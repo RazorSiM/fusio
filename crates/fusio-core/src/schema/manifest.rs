@@ -225,7 +225,7 @@ pub struct KitCamera {
     pub hi_mm: [f64; 2],
     /// Its picture's width and height, in pixels.
     pub size_px: [u32; 2],
-    /// How to render the texture of the caps' tops at the size of its pixels.
+    /// How to render the caps' grain at the size of its pixels.
     pub grain_filter: GrainFilter,
 }
 
@@ -274,7 +274,7 @@ pub struct PlacedCamera {
     pub sensor_width_mm: f64,
     /// Its picture's width and height, in pixels.
     pub size_px: [u32; 2],
-    /// How to render the texture of the caps' tops at the size its pixels have in the middle of
+    /// How to render the caps' grain at the size its pixels have in the middle of
     /// the keyboard.
     pub grain_filter: GrainFilter,
 }

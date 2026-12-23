@@ -54,8 +54,8 @@ fusio blender render my-keyset --camera Overview --preset final
 | `preview`, if left out | half | 8 bits | 256 | a look |
 | `final` | full, the `size` in `keyset.json` | 16 bits | 1024 | publishing |
 
-For a sense of the time: with a GeForce RTX 3080, the demo keyset's `.blend` file took 20 seconds
-and its 11 preview pictures 3 to 6 seconds each.
+For a sense of the time: with a GeForce RTX 3080, the demo keyset's `.blend` file took 30 seconds
+and its 11 preview pictures 3 to 10 seconds each.
 
 ### What is up to date stays
 

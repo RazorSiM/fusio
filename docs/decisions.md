@@ -72,6 +72,15 @@ The Blender backend checks this: it measures each render against the palette and
 lights. The differences have to stay within a mean of 0.6 and a maximum of 1.0 (CIEDE2000), where
 people begin to see them.
 
+## The grain is the shape of the real one
+
+The grain is domes of three sizes that meet in creases, with no flat ground between them, because
+that is what a macro photograph of moulded caps shows. Single bumps on flat ground shade the other
+way round. The top's numbers are fitted to photographs of one set in low sun; the walls are judged
+by eye. Light travels inside the plastic, because legends looked as rough as the caps round them
+without it. The script uses Burley's method for that, because Blender's default one darkens the
+palette.
+
 ## Any renderer, and a thin backend for one
 
 The core knows no renderer. It exports standard `.glb` files, an image and a manifest with

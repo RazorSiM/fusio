@@ -7,7 +7,7 @@ use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::stand::{PITCH, SEAT};
 use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target};
-use fusio_core::material::TopSurface;
+use fusio_core::material::Grain;
 use fusio_core::mesh::{self, Detail};
 use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
@@ -379,8 +379,9 @@ fn the_camera_has_the_whole_keyboard_with_air_round_it() {
         let eye = stand(&camera.matrix, DVec3::ZERO);
         let depth = (eye - middle).dot(backwards);
         let pixel_um = depth / camera.lens_mm * camera.sensor_width_mm / 3840.0 * 1000.0;
-        let filter = TopSurface::default().grain_filter(pixel_um);
-        assert!((filter.bump_scale - camera.grain_filter.bump_scale).abs() < 0.005);
+        let filter = Grain::default().filter(pixel_um);
+        let mut layers = filter.bump_scale.iter().zip(camera.grain_filter.bump_scale);
+        assert!(layers.all(|(want, got)| (want - got).abs() < 0.005));
     }
 }
 

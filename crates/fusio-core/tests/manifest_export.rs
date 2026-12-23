@@ -8,7 +8,7 @@ use std::path::Path;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target};
-use fusio_core::material::TopSurface;
+use fusio_core::material::Grain;
 use fusio_core::mesh::{self, CapMesh, Detail, Slot};
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{self, CapInstance, KitCamera, KitSheet, Manifest, MaterialSlot};
@@ -384,8 +384,9 @@ fn cameras_show_their_kits_with_room_for_labels() {
             let [w, h] = [0, 1].map(|axis| camera.hi_mm[axis] - camera.lo_mm[axis]);
             assert!((w / h * height / width - 1.0).abs() < 1e-10);
             let pixel_um = w * 1000.0 / width;
-            let filter = TopSurface::default().grain_filter(pixel_um);
-            assert!((filter.bump_scale - camera.grain_filter.bump_scale).abs() < 1e-9);
+            let filter = Grain::default().filter(pixel_um);
+            let mut layers = filter.bump_scale.iter().zip(camera.grain_filter.bump_scale);
+            assert!(layers.all(|(want, got)| (want - got).abs() < 1e-9));
             let roughness = camera.grain_filter.added_roughness;
             assert!((filter.added_roughness - roughness).abs() < 1e-9);
         }

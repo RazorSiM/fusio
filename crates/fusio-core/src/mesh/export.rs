@@ -115,10 +115,8 @@ fn preview(slot: Slot) -> gltf::Material {
     let (base_colour, roughness) = match slot {
         Slot::Cap => {
             // From where its texture is too fine to see.
-            let top = plastics.textured_abs.top;
-            let roughness = top
-                .grain_filter(f64::INFINITY)
-                .fold_into(top.ground_roughness);
+            let abs = plastics.textured_abs;
+            let roughness = abs.grain.filter(f64::INFINITY).fold_into(abs.top_roughness);
             ([NEUTRAL, NEUTRAL, NEUTRAL, 1.0], roughness)
         }
         Slot::Clear => {

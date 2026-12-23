@@ -5,9 +5,7 @@
 //! holds from a whole kit sheet to a 1:1 macro, in any renderer. `Default` is the calibrated set.
 //!
 //! The relief is meant to be rendered as a bump (it changes the normal, not the geometry). Where
-//! a pixel is too wide to show it, [`TopSurface::grain_filter`] turns it into roughness.
-
-use std::f64::consts::PI;
+//! a pixel is too wide to show it, [`Grain::filter`] turns it into roughness.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -55,7 +53,7 @@ pub struct KeycapMaterials {
     pub clear: ClearPlastic,
 }
 
-/// Textured ABS: a cap whose top is a field of fine glossy nodules and whose walls are satin.
+/// Textured ABS: a grain all over the cap, deeper and glossier on the top than on the walls.
 ///
 /// The surface normal says which is which. With `z` its component along the cap's upward axis,
 /// a point is wall up to `wall_max_normal_z`, top from `top_min_normal_z`, and a smooth step
@@ -69,11 +67,16 @@ pub struct TexturedAbs {
     pub wall_max_normal_z: f64,
     /// The smallest upward component of the unit normal that is already all top.
     pub top_min_normal_z: f64,
-    pub top: TopSurface,
-    pub walls: WallSurface,
+    /// Microfacet roughness (GGX, perceptual, 0 to 1) of the top, between its grain's slopes.
+    pub top_roughness: f64,
+    /// The same of the walls, which are satin.
+    pub wall_roughness: f64,
+    pub grain: Grain,
     /// Share of the diffuse light that scatters inside the plastic, 0 (opaque) to 1.
     pub subsurface_weight: f64,
-    /// How far that light travels, in millimetres.
+    /// How far that light travels in plastic that absorbs none of it, in millimetres. Pigment stops
+    /// it sooner: for a channel of a colour, multiply this by the channel's linear light. So a red
+    /// legend looks smoother than the dark cap round it, though both have the same grain.
     pub subsurface_radius_mm: f64,
 }
 
@@ -83,70 +86,38 @@ impl Default for TexturedAbs {
             index_of_refraction: 1.54,
             wall_max_normal_z: 0.45,
             top_min_normal_z: 0.80,
-            top: TopSurface::default(),
-            walls: WallSurface::default(),
-            subsurface_weight: 0.0,
-            subsurface_radius_mm: 0.6,
+            top_roughness: 0.17,
+            wall_roughness: 0.45,
+            grain: Grain::default(),
+            subsurface_weight: 1.0,
+            subsurface_radius_mm: 1.0,
         }
     }
 }
 
-/// The texture of a cap's top: nodules (round domes) scattered over a flatter ground.
+/// The moulded texture: round domes of three sizes, packed so that they meet in creases, with no
+/// flat ground between them, as macro photographs of moulded caps show it.
 ///
-/// The relief is a sum of three layers, as shares of `nodule_height_um`: nodules `nodule_spacing_um`
-/// apart (0.6), nodules at 1.9 times that frequency (0.3), and a smooth noise at 4 times (0.15).
-/// Each nodule is a dome `(1 - (r / radius)^2)^2` of random height, 0.35 to 1 of its layer's.
+/// The relief is the sum of a layer for each size. A layer has one point at random in every cube
+/// of a grid `dome_spacing_um` wide, and its height is `-dome_height_ratio * d^2 / spacing`, with `d`
+/// the distance to the nearest of its points. That is a cellular (Voronoi) texture, squared.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct TopSurface {
-    /// Microfacet roughness (GGX, perceptual, 0 to 1) of the ground between the nodules.
-    pub ground_roughness: f64,
-    /// Microfacet roughness of the nodules: glossier, so each can catch a glint.
-    pub nodule_roughness: f64,
-    /// Mean distance between neighbouring nodules, in micrometres.
-    pub nodule_spacing_um: f64,
-    /// Height of the texture, in micrometres: what its layers take their shares of.
-    pub nodule_height_um: f64,
-    /// A nodule's radius as a share of the spacing: 0.5 leaves gaps between them, 0.7 overlaps.
-    pub nodule_radius_ratio: f64,
+pub struct Grain {
+    /// Mean distance between neighbouring domes of each layer, in micrometres.
+    pub dome_spacing_um: [f64; 3],
+    /// How far a dome falls over one spacing, as a share of that spacing.
+    pub dome_height_ratio: f64,
+    /// Height of the relief on the walls, as a share of its height on the top.
+    pub wall_share: f64,
 }
 
-impl Default for TopSurface {
+impl Default for Grain {
     fn default() -> Self {
         Self {
-            ground_roughness: 0.35,
-            nodule_roughness: 0.10,
-            nodule_spacing_um: 120.0,
-            nodule_height_um: 14.0,
-            nodule_radius_ratio: 0.4,
-        }
-    }
-}
-
-/// The satin texture of a cap's walls: a fine grain and a slow waviness that breaks up reflections.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct WallSurface {
-    /// Microfacet roughness (GGX, perceptual, 0 to 1).
-    pub roughness: f64,
-    /// Feature size of the grain, in micrometres.
-    pub grain_size_um: f64,
-    /// Peak-to-valley depth of the grain, in micrometres.
-    pub grain_depth_um: f64,
-    /// Feature size of the waviness, in micrometres.
-    pub wave_size_um: f64,
-    /// Peak-to-valley depth of the waviness, in micrometres.
-    pub wave_depth_um: f64,
-}
-
-impl Default for WallSurface {
-    fn default() -> Self {
-        Self {
-            roughness: 0.45,
-            grain_size_um: 40.0,
-            grain_depth_um: 1.5,
-            wave_size_um: 500.0,
-            wave_depth_um: 0.8,
+            dome_spacing_um: [50.0, 100.0, 200.0],
+            dome_height_ratio: 0.14,
+            wall_share: 0.5,
         }
     }
 }
@@ -320,30 +291,32 @@ impl Default for ClearPlastic {
     }
 }
 
-/// How to render a top's texture through pixels of one size.
+/// How to render the grain through pixels of one size.
 ///
-/// A pixel that covers several nodules cannot show them: rendered as a bump there, they are one
-/// random glint a pixel, which is noise. A camera sees their average, a softer highlight. So the
-/// bump fades out as nodules shrink to a pixel, and the slopes it loses become roughness.
+/// A dome about as wide as a pixel is one glint there or none, which is the shimmer of the real
+/// plastic. Of domes much smaller than that a pixel shows the average, a softer highlight, and
+/// rendered as a bump they are only noise. So each layer's bump fades out as its domes shrink within
+/// a pixel, and the slopes it loses become roughness.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct GrainFilter {
-    /// Multiplies the height of the top's texture: 1 as modelled, 0 gone.
-    pub bump_scale: f64,
+    /// Multiplies the height of each layer of the grain: 1 as modelled, 0 gone.
+    pub bump_scale: [f64; 3],
     /// The roughness that stands for the slopes the bump lost, to fold into the top's own as
-    /// `min(1, (roughness^4 + added_roughness^4)^(1/4))`.
+    /// `min(1, (roughness^4 + added_roughness^4)^(1/4))`. For the walls, first multiply it by the
+    /// root of the grain's `wall_share`.
     pub added_roughness: f64,
 }
 
 impl GrainFilter {
-    /// The texture as modelled.
+    /// The grain as modelled.
     pub const UNFILTERED: Self = Self {
-        bump_scale: 1.0,
+        bump_scale: [1.0; 3],
         added_roughness: 0.0,
     };
 
-    /// A surface's roughness with the lost slopes folded in. The variances of the slopes add up,
-    /// and each goes as the fourth power of its roughness.
+    /// The top's roughness with the lost slopes folded in. The variances of the slopes add up, and
+    /// each goes as the fourth power of its roughness.
     #[must_use]
     pub fn fold_into(self, roughness: f64) -> f64 {
         let variance = roughness.powi(4) + self.added_roughness.powi(4);
@@ -351,53 +324,38 @@ impl GrainFilter {
     }
 }
 
-/// Pixels a nodule spans where its bump is gone, and from where it is whole. At about a pixel
-/// each, nodules still read as a fine sand, so they stay whole down to there.
-const BUMP_FADE_PIXELS: (f64, f64) = (0.55, 1.1);
+/// Pixels a dome spans where its bump is gone, and from where it is whole. Even three domes to
+/// a pixel's width do not even out: without their bump, more than a third of the shimmer goes.
+const BUMP_FADE_PIXELS: (f64, f64) = (0.1, 0.25);
 
-/// The two nodule layers of [`TopSurface`] have the slopes of one layer this much of the full
-/// height tall. Slope variance goes as (height x frequency)^2 and the mean square of a random
-/// height in 0.35 to 1 is 0.491, so it is the root of (0.6^2 + (0.3 x 1.9)^2) x 0.491. The noise
-/// layer is left out.
-const LAYERED_HEIGHT_RATIO: f64 = 0.58;
+/// The mean squared slope, both axes together, of a layer whose domes fall by one spacing over one
+/// spacing: four times the mean square of the level distance to the nearest point.
+const DOME_SLOPE_VARIANCE: f64 = 0.80;
 
-impl TopSurface {
-    /// How to render this texture through pixels `pixel_um` micrometres wide on the cap: the
-    /// width of the camera's field there over the image's width in pixels. 0 leaves it as
-    /// modelled, and infinity gives the look from afar.
+impl Grain {
+    /// How to render this grain through pixels `pixel_um` micrometres wide on the cap: the width of
+    /// the camera's field there over the image's width in pixels. 0 leaves it as modelled, and
+    /// infinity gives the look from afar.
     #[must_use]
-    pub fn grain_filter(&self, pixel_um: f64) -> GrainFilter {
+    pub fn filter(&self, pixel_um: f64) -> GrainFilter {
         if pixel_um <= 0.0 {
             return GrainFilter::UNFILTERED;
         }
         let (gone, whole) = BUMP_FADE_PIXELS;
-        let nodule_pixels = self.nodule_spacing_um / pixel_um;
-        let fade = ((nodule_pixels - gone) / (whole - gone)).clamp(0.0, 1.0);
-        let bump_scale = fade * fade * (3.0 - 2.0 * fade);
-
-        let modelled = nodule_slope_variance(
-            self.nodule_spacing_um,
-            self.nodule_height_um * LAYERED_HEIGHT_RATIO,
-            self.nodule_radius_ratio,
-        );
-        // The bump keeps bump_scale^2 of its slope variance. A GGX lobe of roughness r has slope
-        // variance r^4 (both axes together), so the rest is the roughness of its fourth root.
-        let lost = modelled * (1.0 - bump_scale * bump_scale);
+        let bump_scale = self.dome_spacing_um.map(|spacing| {
+            let fade = ((spacing / pixel_um - gone) / (whole - gone)).clamp(0.0, 1.0);
+            fade * fade * (3.0 - 2.0 * fade)
+        });
+        // A layer keeps bump_scale^2 of its slope variance, which is the same for each. A GGX lobe
+        // of roughness r has slope variance r^4 (both axes together), so the rest is the roughness
+        // of its fourth root.
+        let layer = DOME_SLOPE_VARIANCE * self.dome_height_ratio.powi(2);
+        let lost: f64 = bump_scale.iter().map(|b| layer * (1.0 - b * b)).sum();
         GrainFilter {
             bump_scale,
             added_roughness: lost.powf(0.25).min(1.0),
         }
     }
-}
-
-/// The mean squared slope, both axes together, of a layer of nodules.
-///
-/// Over one dome `height (1 - (r / radius)^2)^2` the squared slope integrates to
-/// `4 pi / 3 height^2`, whatever its radius, and each nodule has a cell of `spacing^2`. Domes
-/// wider than their cell overlap, and only the cell's share of each counts.
-fn nodule_slope_variance(spacing: f64, height: f64, radius_ratio: f64) -> f64 {
-    let cell_share = (1.0 / (PI * radius_ratio * radius_ratio)).min(1.0);
-    4.0 * PI / 3.0 * (height / spacing).powi(2) * cell_share
 }
 
 #[cfg(test)]
@@ -430,78 +388,87 @@ mod tests {
             materials
         );
 
-        json["textured_abs"]["top"]["shininess"] = 1.0.into();
+        json["textured_abs"]["grain"]["shininess"] = 1.0.into();
         assert!(!validator.is_valid(&json));
         assert!(serde_json::from_value::<KeycapMaterials>(json).is_err());
     }
 
     #[test]
     fn golden_grain_filter_values() {
-        let top = TopSurface::default();
+        let plastic = TexturedAbs::default();
         for (pixel_um, bump_scale, added_roughness) in [
-            (0.0, 1.0, 0.0),
-            (30.0, 1.0, 0.0),
-            (109.0, 1.0, 0.0),
-            (110.0, 0.999_189_415_436, 0.074_665_952_917),
-            (120.0, 0.912_847_483_095, 0.237_793_299_688),
-            (150.0, 0.432_006_010_518, 0.353_412_323_368),
-            (180.0, 0.115_897_264_658, 0.370_886_717_877),
-            (219.0, 0.0, 0.372_142_734_009),
-            (f64::INFINITY, 0.0, 0.372_142_734_009),
+            (0.0, [1.0, 1.0, 1.0], 0.0),
+            (200.0, [1.0, 1.0, 1.0], 0.0),
+            (320.0, [0.316_406_250_000, 1.0, 1.0], 0.344_654_155_630),
+            (500.0, [0.0, 0.740_740_740_741, 1.0], 0.388_397_163_390),
+            (800.0, [0.0, 0.074_074_074_074, 1.0], 0.420_528_790_550),
+            (1250.0, [0.0, 0.0, 0.352_000_000_000], 0.460_826_408_437),
+            (f64::INFINITY, [0.0; 3], 0.465_711_356_301),
         ] {
-            let filter = top.grain_filter(pixel_um);
-            assert_close(filter.bump_scale, bump_scale, 1e-9);
+            let filter = plastic.grain.filter(pixel_um);
+            for (got, want) in filter.bump_scale.into_iter().zip(bump_scale) {
+                assert_close(got, want, 1e-9);
+            }
             assert_close(filter.added_roughness, added_roughness, 1e-9);
         }
-        let afar = top.grain_filter(2000.0);
+        let afar = plastic.grain.filter(2000.0);
         assert_close(
-            afar.fold_into(top.ground_roughness),
-            0.429_993_017_757,
+            afar.fold_into(plastic.top_roughness),
+            0.467_764_946_049,
             1e-9,
         );
     }
 
     #[test]
-    fn slope_variance_matches_a_numerical_integral_of_the_dome() {
-        // The summed squared slope of one dome over its disc, by the midpoint rule.
-        let (spacing, height, radius_ratio) = (50.0, 14.0, 0.3);
-        let radius = radius_ratio * spacing;
-        let steps = 10_000;
-        let dr = radius / f64::from(steps);
-        let integral: f64 = (0..steps)
-            .map(|i| {
-                let r = (f64::from(i) + 0.5) * dr;
-                let slope = 4.0 * height * r * (1.0 - (r / radius).powi(2)) / radius.powi(2);
-                slope.powi(2) * 2.0 * PI * r * dr
+    fn slope_variance_matches_domes_round_random_points() {
+        // Even numbers in 0 to 1, always the same (SplitMix64).
+        let mut state = 7_u64;
+        let mut random = || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1_u64 << 53) as f64
+        };
+        // Within the middle one of 5 x 5 x 5 cubes with a point in each, the slope of -d^2.
+        let places = 20_000;
+        let sum: f64 = (0..places)
+            .map(|_| {
+                let here = [0.0; 3].map(|_| 2.0 + random());
+                let offsets = (0..125).map(|i| {
+                    let cube = [i % 5, i / 5 % 5, i / 25].map(f64::from);
+                    let point = cube.map(|low| low + random());
+                    [0, 1, 2].map(|axis| here[axis] - point[axis])
+                });
+                let length = |v: &[f64; 3]| v.iter().map(|x| x * x).sum::<f64>();
+                let nearest = offsets.min_by(|a, b| length(a).total_cmp(&length(b)));
+                let [x, y, _] = nearest.unwrap();
+                4.0 * (x * x + y * y)
             })
             .sum();
-        let variance = nodule_slope_variance(spacing, height, radius_ratio);
-        assert_close(variance, integral / spacing.powi(2), 1e-6);
-
-        // Overlapping domes: wider than their cell by pi 0.6^2.
-        let overlapping = nodule_slope_variance(spacing, height, 0.6);
-        assert_close(overlapping, variance / (PI * 0.36), 1e-12);
+        assert_close(sum / f64::from(places), DOME_SLOPE_VARIANCE, 0.02);
     }
 
     #[test]
     fn wider_pixels_only_ever_move_bump_into_roughness() {
-        let top = TopSurface::default();
-        let filters: Vec<_> = (0..60)
-            .map(|i| top.grain_filter(5.0 * f64::from(i)))
+        let grain = Grain::default();
+        let filters: Vec<_> = (0..100)
+            .map(|i| grain.filter(10.0 * f64::from(i)))
             .collect();
         for pair in filters.windows(2) {
-            assert!(pair[1].bump_scale <= pair[0].bump_scale);
+            let mut layers = pair[0].bump_scale.iter().zip(pair[1].bump_scale);
+            assert!(layers.all(|(narrow, wide)| wide <= *narrow));
             assert!(pair[1].added_roughness >= pair[0].added_roughness);
         }
     }
 
     #[test]
     fn roughness_never_passes_one() {
-        let craggy = TopSurface {
-            nodule_height_um: 5000.0,
-            ..TopSurface::default()
+        let craggy = Grain {
+            dome_height_ratio: 50.0,
+            ..Grain::default()
         };
-        let filter = craggy.grain_filter(1e5);
+        let filter = craggy.filter(1e5);
         assert_close(filter.added_roughness, 1.0, 1e-12);
         assert_close(filter.fold_into(0.9), 1.0, 1e-12);
         assert_close(GrainFilter::UNFILTERED.fold_into(0.3), 0.3, 1e-12);

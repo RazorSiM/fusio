@@ -186,17 +186,43 @@
       ],
       "type": "object"
     },
+    "Grain": {
+      "additionalProperties": false,
+      "description": "The moulded texture: round domes of three sizes, packed so that they meet in creases, with no flat ground between them, as macro photographs of moulded caps show it.\n\nThe relief is the sum of a layer for each size. A layer has one point at random in every cube of a grid `dome_spacing_um` wide, and its height is `-dome_height_ratio * d^2 / spacing`, with `d` the distance to the nearest of its points. That is a cellular (Voronoi) texture, squared.",
+      "properties": {
+        "dome_height_ratio": {
+          "description": "How far a dome falls over one spacing, as a share of that spacing.",
+          "type": "number"
+        },
+        "dome_spacing_um": {
+          "description": "Mean distance between neighbouring domes of each layer, in micrometres.",
+          "items": {"type": "number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "wall_share": {
+          "description": "Height of the relief on the walls, as a share of its height on the top.",
+          "type": "number"
+        }
+      },
+      "required": ["dome_spacing_um", "dome_height_ratio", "wall_share"],
+      "type": "object"
+    },
     "GrainFilter": {
       "additionalProperties": false,
-      "description": "How to render a top's texture through pixels of one size.\n\nA pixel that covers several nodules cannot show them: rendered as a bump there, they are one random glint a pixel, which is noise. A camera sees their average, a softer highlight. So the bump fades out as nodules shrink to a pixel, and the slopes it loses become roughness.",
+      "description": "How to render the grain through pixels of one size.\n\nA dome about as wide as a pixel is one glint there or none, which is the shimmer of the real plastic. Of domes much smaller than that a pixel shows the average, a softer highlight, and rendered as a bump they are only noise. So each layer's bump fades out as its domes shrink within a pixel, and the slopes it loses become roughness.",
       "properties": {
         "added_roughness": {
-          "description": "The roughness that stands for the slopes the bump lost, to fold into the top's own as `min(1, (roughness^4 + added_roughness^4)^(1/4))`.",
+          "description": "The roughness that stands for the slopes the bump lost, to fold into the top's own as `min(1, (roughness^4 + added_roughness^4)^(1/4))`. For the walls, first multiply it by the root of the grain's `wall_share`.",
           "type": "number"
         },
         "bump_scale": {
-          "description": "Multiplies the height of the top's texture: 1 as modelled, 0 gone.",
-          "type": "number"
+          "description": "Multiplies the height of each layer of the grain: 1 as modelled, 0 gone.",
+          "items": {"type": "number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
         }
       },
       "required": ["bump_scale", "added_roughness"],
@@ -283,7 +309,7 @@
       "properties": {
         "grain_filter": {
           "$ref": "#/$defs/GrainFilter",
-          "description": "How to render the texture of the caps' tops at the size of its pixels."
+          "description": "How to render the caps' grain at the size of its pixels."
         },
         "hi_mm": {
           "description": "The x and y of its picture's top right corner. The frame has the picture's proportions.",
@@ -388,7 +414,7 @@
       "properties": {
         "grain_filter": {
           "$ref": "#/$defs/GrainFilter",
-          "description": "How to render the texture of the caps' tops at the size its pixels have in the middle of the keyboard."
+          "description": "How to render the caps' grain at the size its pixels have in the middle of the keyboard."
         },
         "lens_mm": {"description": "Its focal length.", "type": "number"},
         "matrix": {
@@ -504,37 +530,45 @@
     },
     "TexturedAbs": {
       "additionalProperties": false,
-      "description": "Textured ABS: a cap whose top is a field of fine glossy nodules and whose walls are satin.\n\nThe surface normal says which is which. With `z` its component along the cap's upward axis, a point is wall up to `wall_max_normal_z`, top from `top_min_normal_z`, and a smooth step between, so the change falls on the bevel round the top.",
+      "description": "Textured ABS: a grain all over the cap, deeper and glossier on the top than on the walls.\n\nThe surface normal says which is which. With `z` its component along the cap's upward axis, a point is wall up to `wall_max_normal_z`, top from `top_min_normal_z`, and a smooth step between, so the change falls on the bevel round the top.",
       "properties": {
+        "grain": {"$ref": "#/$defs/Grain"},
         "index_of_refraction": {
           "description": "Refractive index; it alone sets the strength of the surface's reflection.",
           "type": "number"
         },
         "subsurface_radius_mm": {
-          "description": "How far that light travels, in millimetres.",
+          "description": "How far that light travels in plastic that absorbs none of it, in millimetres. Pigment stops it sooner: for a channel of a colour, multiply this by the channel's linear light. So a red legend looks smoother than the dark cap round it, though both have the same grain.",
           "type": "number"
         },
         "subsurface_weight": {
           "description": "Share of the diffuse light that scatters inside the plastic, 0 (opaque) to 1.",
           "type": "number"
         },
-        "top": {"$ref": "#/$defs/TopSurface"},
         "top_min_normal_z": {
           "description": "The smallest upward component of the unit normal that is already all top.",
+          "type": "number"
+        },
+        "top_roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1) of the top, between its grain's slopes.",
           "type": "number"
         },
         "wall_max_normal_z": {
           "description": "The largest upward component of the unit normal that is still all wall.",
           "type": "number"
         },
-        "walls": {"$ref": "#/$defs/WallSurface"}
+        "wall_roughness": {
+          "description": "The same of the walls, which are satin.",
+          "type": "number"
+        }
       },
       "required": [
         "index_of_refraction",
         "wall_max_normal_z",
         "top_min_normal_z",
-        "top",
-        "walls",
+        "top_roughness",
+        "wall_roughness",
+        "grain",
         "subsurface_weight",
         "subsurface_radius_mm"
       ],
@@ -545,40 +579,6 @@
       "description": "The program that wrote a manifest.",
       "properties": {"name": {"type": "string"}, "version": {"type": "string"}},
       "required": ["name", "version"],
-      "type": "object"
-    },
-    "TopSurface": {
-      "additionalProperties": false,
-      "description": "The texture of a cap's top: nodules (round domes) scattered over a flatter ground.\n\nThe relief is a sum of three layers, as shares of `nodule_height_um`: nodules `nodule_spacing_um` apart (0.6), nodules at 1.9 times that frequency (0.3), and a smooth noise at 4 times (0.15). Each nodule is a dome `(1 - (r / radius)^2)^2` of random height, 0.35 to 1 of its layer's.",
-      "properties": {
-        "ground_roughness": {
-          "description": "Microfacet roughness (GGX, perceptual, 0 to 1) of the ground between the nodules.",
-          "type": "number"
-        },
-        "nodule_height_um": {
-          "description": "Height of the texture, in micrometres: what its layers take their shares of.",
-          "type": "number"
-        },
-        "nodule_radius_ratio": {
-          "description": "A nodule's radius as a share of the spacing: 0.5 leaves gaps between them, 0.7 overlaps.",
-          "type": "number"
-        },
-        "nodule_roughness": {
-          "description": "Microfacet roughness of the nodules: glossier, so each can catch a glint.",
-          "type": "number"
-        },
-        "nodule_spacing_um": {
-          "description": "Mean distance between neighbouring nodules, in micrometres.",
-          "type": "number"
-        }
-      },
-      "required": [
-        "ground_roughness",
-        "nodule_roughness",
-        "nodule_spacing_um",
-        "nodule_height_um",
-        "nodule_radius_ratio"
-      ],
       "type": "object"
     },
     "UvPrintInk": {
@@ -599,34 +599,6 @@
         }
       },
       "required": ["roughness", "height_um", "texture_fill"],
-      "type": "object"
-    },
-    "WallSurface": {
-      "additionalProperties": false,
-      "description": "The satin texture of a cap's walls: a fine grain and a slow waviness that breaks up reflections.",
-      "properties": {
-        "grain_depth_um": {
-          "description": "Peak-to-valley depth of the grain, in micrometres.",
-          "type": "number"
-        },
-        "grain_size_um": {
-          "description": "Feature size of the grain, in micrometres.",
-          "type": "number"
-        },
-        "roughness": {
-          "description": "Microfacet roughness (GGX, perceptual, 0 to 1).",
-          "type": "number"
-        },
-        "wave_depth_um": {
-          "description": "Peak-to-valley depth of the waviness, in micrometres.",
-          "type": "number"
-        },
-        "wave_size_um": {
-          "description": "Feature size of the waviness, in micrometres.",
-          "type": "number"
-        }
-      },
-      "required": ["roughness", "grain_size_um", "grain_depth_um", "wave_size_um", "wave_depth_um"],
       "type": "object"
     },
     "WeldLines": {

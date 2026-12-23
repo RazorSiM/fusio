@@ -20,10 +20,16 @@ A keyset names colours, and Fusio knows what a plastic or an ink looks like. In 
 
 `finish` is the plastic of a palette colour.
 
-- `solid` is textured ABS: a top of fine glossy grains, and satin walls. It is what a plain
-  `"#RRGGBB"` gets.
+- `solid` is textured ABS: a fine grain of round domes all over, glossier on the top than on the
+  walls. It is what a plain `"#RRGGBB"` gets.
 - `metallic` is the same with aluminium flakes in it, which glint, swirl and leave faint lines where
   the melt met. The palette colour stays the colour of the plastic between the glints.
+
+Light also travels a little way inside the plastic, further the lighter its colour. So a red legend
+looks smoother than the dark cap round it, though both have the same grain.
+
+The grain shimmers in a small, hard light such as the sun. Fusio takes its pictures in wide, soft
+light, where it hardly shows: at most as fine glints along a cap's edges.
 
 ## Inks
 
@@ -59,7 +65,7 @@ has every colour both as hex and in linear light.
 | `fusio preview` | exact in the middle of a top | yes | a stronger shine | shaded walls and dish |
 | `layout_<placement>.glb` | the caps' | no | metallic, glossier | one roughness |
 | `caps.glb`, `fusio cap mesh` | light grey | no | no | one roughness |
-| `fusio blender` | measured and corrected | yes | flakes | grain, ink edges, clear plastic |
+| `fusio blender` | measured and corrected | yes | flakes | grain, light in the plastic, ink edges, clear plastic |
 
 A `.glb` has no legends because glTF has no material that mixes three inks by a mask. A clear part
 is a quarter opaque there, not refracting, so that every viewer shows it.

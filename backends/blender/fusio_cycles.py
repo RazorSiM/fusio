@@ -224,13 +224,16 @@ def ink_coverage(g, at, atlas, image, edge):
     return g.split(texture("Color"))
 
 
-def nodules(g, at, per_mm, radius_ratio):
-    """A layer of round domes: its height, and where the domes are, both 0 to 1."""
-    cells = g.cells(at, per_mm)
-    outward = cells("Distance") / radius_ratio
-    dome = g.math("SUBTRACT", 1.0, outward * outward, clamp=True)
-    tallness = g.split(cells("Color"))[0] * 0.65 + 0.35
-    return dome * dome * tallness, dome
+def packed_domes(g, at, grain):
+    """The relief of the grain, in micrometres: domes of a few sizes, each size packed so that its
+    domes meet in creases. What a pixel cannot show of a size is left out."""
+    shown = g.split(g.property("grain_bump_scale", "Vector", of="VIEW_LAYER"))
+    fall = 0.0
+    for layer, (spacing, share) in enumerate(zip(grain["dome_spacing_um"], shown)):
+        elsewhere = tuple(layer * offset for offset in (37.1, -37.1, 18.5))
+        away = g.cells(at + elsewhere, 1000 / spacing)("Distance")
+        fall = away * away * share * spacing + fall
+    return fall * -grain["dome_height_ratio"]
 
 
 def keycap_material(manifest, image, metallic):
@@ -238,7 +241,7 @@ def keycap_material(manifest, image, metallic):
     the objects. Only the `metallic` one has flakes, as they take long to render."""
     materials = manifest["materials"]
     plastic, printed_ink = materials["textured_abs"], materials["uv_print"]
-    top, walls, seam = plastic["top"], plastic["walls"], materials["doubleshot"]
+    grain, seam = plastic["grain"], materials["doubleshot"]
     g = Graph("Keycap metallic" if metallic else "Keycap")
 
     # Millimetres in the cap's frame, elsewhere in the textures for each cap.
@@ -249,15 +252,8 @@ def keycap_material(manifest, image, metallic):
     )
 
     # The relief, in micrometres.
-    per_mm = 1000 / top["nodule_spacing_um"]
-    shown = g.property("grain_bump_scale", of="VIEW_LAYER")
-    large, on_large = nodules(g, at, per_mm, top["nodule_radius_ratio"])
-    small, on_small = nodules(g, at + (37.1, -37.1, 18.5), per_mm * 1.9, top["nodule_radius_ratio"])
-    fine = g.noise(at, per_mm * 4, 2.0)
-    top_relief = (large * 0.6 + small * 0.3 + fine * 0.15) * (shown * top["nodule_height_um"])
-    grain = g.noise(at, 1000 / walls["grain_size_um"], 3.0) * walls["grain_depth_um"]
-    waves = g.noise(at, 1000 / walls["wave_size_um"], 1.0) * walls["wave_depth_um"]
-    relief = g.mix(on_top, grain + waves, top_relief)
+    height = g.mix(on_top, grain["wall_share"], 1.0)
+    relief = packed_domes(g, at, grain) * height
 
     # The inks, each over the one before.
     colour = g.property("cap_colour", "Color")
@@ -280,14 +276,11 @@ def keycap_material(manifest, image, metallic):
     relief = relief * (1.0 - film * printed_ink["texture_fill"]) + film * printed_ink["height_um"]
     relief = relief - groove * seam["seam_depth_um"]
 
-    # Nodules are glossier than the ground between them, where a pixel can tell them apart. What
-    # it cannot show of their slopes is roughness.
-    on_nodule = g.math("MAXIMUM", on_large, on_small) * shown
-    roughness = g.mix(on_nodule, top["ground_roughness"], top["nodule_roughness"])
+    # What a pixel cannot show of the grain's slopes is roughness.
+    roughness = g.mix(on_top, plastic["wall_roughness"], plastic["top_roughness"])
     lost = g.property("grain_added_roughness", of="VIEW_LAYER")
-    roughness = (roughness**4.0 + lost**4.0) ** 0.25
-    roughness = g.mix(on_top, walls["roughness"], g.math("MINIMUM", roughness, 1.0))
-    roughness = g.mix(film, roughness, printed_ink["roughness"])
+    roughness = (roughness**4.0 + lost**4.0 * height**2.0) ** 0.25
+    roughness = g.mix(film, g.math("MINIMUM", roughness, 1.0), printed_ink["roughness"])
 
     flakes = None
     if metallic:
@@ -297,11 +290,13 @@ def keycap_material(manifest, image, metallic):
         "Roughness": roughness,
         "IOR": plastic["index_of_refraction"],
         "Normal": g.node("ShaderNodeBump", {"Distance": 1e-6, "Height": relief})("Normal"),
+        # Light gets the further inside the plastic, the less of it the pigment takes.
         "Subsurface Weight": plastic["subsurface_weight"],
-        "Subsurface Radius": (1.0, 1.0, 1.0),
+        "Subsurface Radius": colour,
         "Subsurface Scale": plastic["subsurface_radius_mm"] / 1000,
     }
-    shader = g.node("ShaderNodeBsdfPrincipled", surface)("BSDF")
+    # Blender's default method for that light, a random walk, darkens the palette.
+    shader = g.node("ShaderNodeBsdfPrincipled", surface, subsurface_method="BURLEY")("BSDF")
     if flakes:
         shader = g.node("ShaderNodeAddShader", {"Shader": shader, "Shader_001": flakes})("Shader")
     return g.finish(shader)
@@ -618,8 +613,9 @@ def add_camera(name, entry, matrix, studio):
     camera.data.sensor_fit = "HORIZONTAL"
     camera.data.clip_start, camera.data.clip_end = 0.01, SHEET_SIZE
     camera["name"], camera["size_px"] = name, entry["size_px"]
-    for grain, value in entry["grain_filter"].items():
-        camera[f"grain_{grain}"] = float(value)
+    grain = entry["grain_filter"]
+    camera["grain_bump_scale"] = [float(share) for share in grain["bump_scale"]]
+    camera["grain_added_roughness"] = float(grain["added_roughness"])
     return camera
 
 

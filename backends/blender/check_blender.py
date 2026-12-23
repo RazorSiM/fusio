@@ -41,22 +41,15 @@ MATERIALS = {
         "index_of_refraction": 1.54,
         "wall_max_normal_z": 0.45,
         "top_min_normal_z": 0.8,
-        "top": {
-            "ground_roughness": 0.35,
-            "nodule_roughness": 0.1,
-            "nodule_spacing_um": 120,
-            "nodule_height_um": 14,
-            "nodule_radius_ratio": 0.4,
+        "top_roughness": 0.17,
+        "wall_roughness": 0.45,
+        "grain": {
+            "dome_spacing_um": [50, 100, 200],
+            "dome_height_ratio": 0.14,
+            "wall_share": 0.5,
         },
-        "walls": {
-            "roughness": 0.45,
-            "grain_size_um": 40,
-            "grain_depth_um": 1.5,
-            "wave_size_um": 500,
-            "wave_depth_um": 0.8,
-        },
-        "subsurface_weight": 0,
-        "subsurface_radius_mm": 0.6,
+        "subsurface_weight": 1,
+        "subsurface_radius_mm": 1,
     },
     "metallic_abs": {
         "flakes": {
@@ -236,7 +229,8 @@ def make_export(folder):
     case = box((-25, -15, 0), (25, 15, 4))
     (folder / "case_desk.glb").write_bytes(glb("case", {"case": (case, BLUE)}))
 
-    size, grain = [2 * PX * side for side in FRAME], {"bump_scale": 1, "added_roughness": 0}
+    size = [2 * PX * side for side in FRAME]
+    grain = {"bump_scale": [1, 1, 1], "added_roughness": 0}
     low, high = [-side / 2 for side in FRAME], [side / 2 for side in FRAME]
     camera = {"name": "Both", "kits": ["kit"], "lo_mm": low, "hi_mm": high}
     lens = {"matrix": matrix(0, 0, 500), "lens_mm": 360, "sensor_width_mm": 36}

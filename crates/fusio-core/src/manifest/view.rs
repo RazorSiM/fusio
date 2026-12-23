@@ -53,12 +53,12 @@ pub fn camera(keyboard: &[DVec3]) -> PlacedCamera {
         });
     let depth = (place - (low + high) / 2.0).dot(backwards);
     let pixel_um = depth * SENSOR_WIDTH_MM / LENS_MM / width * 1e3;
-    let top = KeycapMaterials::default().textured_abs.top;
+    let grain = KeycapMaterials::default().textured_abs.grain;
     PlacedCamera {
         matrix: rows(DAffine3::from_mat3_translation(axes, place)),
         lens_mm: LENS_MM,
         sensor_width_mm: SENSOR_WIDTH_MM,
         size_px: SIZE_PX,
-        grain_filter: top.grain_filter(pixel_um),
+        grain_filter: grain.filter(pixel_um),
     }
 }
