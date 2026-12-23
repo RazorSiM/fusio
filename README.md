@@ -26,8 +26,8 @@ legends, and one original HHKB-style example keyboard.
 
 ## Quick start
 
-[Download Fusio](docs/install.md) for Linux, macOS or Windows. It is one file, and nothing to build.
-With Nix, `nix run github:RazorSiM/fusio` runs it. Then make a keyset:
+[Download Fusio](docs/install.md) for Linux or Windows. It is one file, and nothing to build. With
+Nix, also on a Mac, `nix run github:RazorSiM/fusio` runs it. Then make a keyset:
 
 ```sh
 fusio init my-keyset

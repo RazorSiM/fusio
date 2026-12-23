@@ -6,8 +6,6 @@
 | --- | --- |
 | Linux, Intel and AMD | [fusio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz) |
 | Linux, ARM | [fusio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-arm64.tar.gz) |
-| macOS, Apple silicon | [fusio-macos-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-macos-arm64.tar.gz) |
-| macOS, Intel | [fusio-macos-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-macos-x86_64.tar.gz) |
 | Windows | [fusio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-windows-x86_64.zip) |
 
 Unpack it and copy `fusio` to a folder on your `PATH`. The program is one file and needs nothing
@@ -21,8 +19,9 @@ install -D fusio-linux-x86_64/fusio ~/.local/bin/fusio
 It runs on Linux with glibc 2.28 or newer, which is every large distribution since 2019. NixOS and
 Alpine are different: use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
 
-The programs are not signed. macOS stops one that a browser has downloaded, until you run
-`xattr -d com.apple.quarantine fusio`. Windows asks once whether to run it.
+There is no download for macOS. Use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
+
+The program is not signed, so Windows asks once whether to run it.
 
 [All releases](https://github.com/RazorSiM/fusio/releases) have a list of their changes, and `SHA256SUMS` to check a download.
 
