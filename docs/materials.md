@@ -1,0 +1,71 @@
+# Materials and colour
+
+A keyset names colours, and Fusio knows what a plastic or an ink looks like. In `keyset.json`:
+
+```json keyset.json
+{
+  "palette": {
+    "Brass": {"hex": "#B08D57", "finish": "metallic"}
+  },
+  "styles": {
+    "accent": {"cap": "Brass", "legend": "Slate"},
+    "two-inks": {"cap": "Fog", "legend": "Slate", "sub": "Buoy", "process": {"sub": "doubleshot"}}
+  }
+}
+```
+
+![Five caps: solid cream, metallic copper, metallic blue, one with a doubleshot legend and one with a UV printed legend](images/plastics.webp)
+
+## Finishes
+
+`finish` is the plastic of a palette colour.
+
+- `solid` is textured ABS: a top of fine glossy grains, and satin walls. It is what a plain
+  `"#RRGGBB"` gets.
+- `metallic` is the same with aluminium flakes in it, which glint, swirl and leave faint lines where
+  the melt met. The palette colour stays the colour of the plastic between the glints.
+
+## Inks
+
+A cap has up to three inks: `legend`, `sub` and `sub2`.
+
+![A cap with a dark Q, an orange @ and a purple arrow](images/inks.webp)
+
+`process` in a style is how an ink gets on the cap.
+
+- `doubleshot` is moulded from plastic of its own, so it is flush, textured like the cap, and can be
+  metallic.
+- `uv-print` is a thin matte film on the surface. It is always solid, even in a metallic colour.
+
+Without a `process`, the legend is doubleshot, and so is a sublegend of the same colour. A sublegend
+of another colour is uv-print. A novelty's inks go by the same rule and by its style's `process`.
+
+## Clear parts
+
+An indicator window's insert and a relegendable cap's lid are clear acrylic. They have no colour to
+choose.
+
+## Colour
+
+A colour in the palette is sRGB, and what a photograph of the cap's top should measure under white
+light. The library's `colour` module has the conversions to linear light and to CIE Lab (D65), and
+the CIEDE2000 difference, of which about 1 is the least that people see side by side. The manifest
+has every colour both as hex and in linear light.
+
+## What each output shows
+
+| | Colours | Legends | Metallic | Surface |
+| --- | --- | --- | --- | --- |
+| `fusio preview` | exact in the middle of a top | yes | a stronger shine | shaded walls and dish |
+| `layout_<placement>.glb` | the caps' | no | metallic, glossier | one roughness |
+| `caps.glb`, `fusio cap mesh` | light grey | no | no | one roughness |
+| `fusio blender` | measured and corrected | yes | flakes | grain, ink edges, clear plastic |
+
+A `.glb` has no legends because glTF has no material that mixes three inks by a mask. A clear part
+is a quarter opaque there, not refracting, so that every viewer shows it.
+
+The numbers behind the real materials, such as grain size, roughness and refractive index, are in
+physical units under `materials` in the manifest, so any renderer can use them. What each means is
+in `fusio schema manifest`. The Blender script builds its shaders from them. Then it compares the
+rendered colours with the palette at the manifest's `probes`, corrects its lights and writes the
+differences to `build/colour-report.txt`. [Pictures](pictures.md#renders) says how to run it.

@@ -1,0 +1,156 @@
+# The Rust library
+
+`fusio-core` does everything that the `fusio` program does. The program only reads arguments and
+prints results. The crate is not on crates.io, so depend on it by its repository:
+
+```toml
+[dependencies]
+fusio-core = { git = "https://github.com/RazorSiM/fusio" }
+```
+
+It builds a C++ library, see [Install](install.md#the-c-library). `cargo doc --open` in this
+repository has the full documentation. From another language, use the program with
+[`--json`](cli.md#for-scripts-and-agents).
+
+## Load a project
+
+`Keyset::load` reads and checks everything. An error has all problems, not just the first:
+
+```rust,no_run
+use std::path::Path;
+
+use fusio_core::kit::keyset::Keyset;
+
+fn main() {
+    match Keyset::load(Path::new("my-keyset")) {
+        Ok(keyset) => println!("{} has {} keys", keyset.name, keyset.keys().count()),
+        Err(problems) => {
+            for problem in problems.diagnostics {
+                println!("{} {}: {}", problem.file, problem.path, problem.message);
+            }
+        }
+    }
+}
+```
+
+What it returns is resolved: every key has its cap, its colours and its legend. Problems are
+`Diagnostic`s with a file, a path, a [code](problems.md) and a message.
+
+## Make a cap
+
+```rust
+use std::error::Error;
+
+use fusio_core::mesh::{self, Detail, export::MeshFormat};
+use fusio_core::profile::spec::CapSpec;
+
+fn main() -> Result<(), Box<dyn Error>> {
+    let cap: CapSpec = "cherry R3 2.25u".parse()?;
+    let mesh = mesh::build(&cap.resolve(), Detail::Normal)?;
+    let file = MeshFormat::Stl.encode(&cap.to_string(), &mesh);
+    println!("{cap} is {} wide, and {} bytes", cap.size(), file.len());
+    Ok(())
+}
+```
+
+`mesh::build_all` makes many caps on all processor cores.
+
+## Draw previews
+
+```rust,no_run
+use std::path::Path;
+
+use fusio_core::FusioError;
+use fusio_core::files;
+use fusio_core::kit::keyset::Keyset;
+use fusio_core::preview::render2d::{Subject, draw};
+
+fn main() -> Result<(), FusioError> {
+    let keyset = Keyset::load(Path::new("my-keyset"))?;
+    let kits: Vec<_> = keyset.kits.iter().map(Subject::Kit).collect();
+    for preview in draw(&keyset, &kits)? {
+        let file = format!("{}.svg", preview.name);
+        files::save(Path::new(&file), preview.svg.as_bytes())?;
+    }
+    Ok(())
+}
+```
+
+Nothing but `files` and the functions that say so writes to the disk.
+
+## Check a keyboard
+
+```rust,no_run
+use std::path::Path;
+
+use fusio_core::FusioError;
+use fusio_core::kit::keyset::Keyset;
+use fusio_core::layout::ExampleBoard;
+use fusio_core::layout::coverage::Coverage;
+use fusio_core::layout::model::Layout;
+use fusio_core::layout::place::place;
+use fusio_core::schema::LayoutRef;
+
+fn main() -> Result<(), FusioError> {
+    let keyset = Keyset::load(Path::new("my-keyset"))?;
+    let board = LayoutRef::Example(ExampleBoard::Hhkb7u);
+    let layout = Layout::load(&board, keyset.profile)?;
+    let coverage = Coverage::new(&place(&keyset, &layout, None));
+    println!("{} seats have no cap", coverage.totals.missing);
+    Ok(())
+}
+```
+
+`None` takes caps from all kits. With one of the keyset's placements, `place` follows its kits,
+`swap` and `fill`.
+
+## Export
+
+```rust,no_run
+use std::path::Path;
+
+use fusio_core::FusioError;
+use fusio_core::kit::keyset::Keyset;
+use fusio_core::manifest::{Export, Target, fingerprint};
+
+fn main() -> Result<(), FusioError> {
+    let project = Path::new("my-keyset");
+    let hash = fingerprint(project, Target::All)?;
+    let keyset = Keyset::load(project)?;
+    Export::new(&keyset, Target::All, hash)?.write(&project.join("build"))
+}
+```
+
+Take the fingerprint before you load the keyset. If a file changes in between, the export then
+counts as outdated, and not as one of the new version. [The export](export.md) describes the files.
+
+## Write files
+
+The JSON files are Rust types in `schema`, and `KitBuilder` lays out a kit row by row:
+
+```rust
+use fusio_core::kit::kit::KitBuilder;
+use fusio_core::profile::SculptRow;
+use fusio_core::{FusioError, schema};
+
+fn main() -> Result<(), FusioError> {
+    let mut kit = KitBuilder::new("Arrows");
+    kit.row(1.0, 0.0, SculptRow::R4, "mod").keys(["Up"]);
+    kit.row(0.0, 1.0, SculptRow::R4, "mod")
+        .keys(["Left", "Down", "Right"]);
+    println!("{}", schema::write(&kit.build())?);
+    Ok(())
+}
+```
+
+## Other parts
+
+| For | See |
+| --- | --- |
+| colour maths: linear light, CIE Lab, CIEDE2000 | `colour` |
+| what the plastics and inks look like | `material` |
+| importing KLE files | `kit::kle::Kle` |
+| finished kit sheets, WebP and AVIF | `preview::kitsheet::KitSheets` |
+| rendering with Blender | `blender::Backend` |
+
+[Architecture](architecture.md) shows how the parts fit together.

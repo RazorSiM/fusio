@@ -1,0 +1,106 @@
+{
+  "$defs": {
+    "CapShape": {
+      "description": "A cap's shape.\n\n- `plain`: A rectangular cap with the row's dish.\n- `convex`: A spacebar: flat across, arched from front to back.\n- `stepped`: A stepped Caps Lock: a raised part and a low ledge on its right.\n- `iso`: An ISO Enter: 1.5u over 1.25u, two rows high.\n- `big-enter`: A Big-Ass Enter: 1.5u over 2.25u, two rows high.\n- `releg`: A relegendable cap: a base and a clear snap-on lid.",
+      "enum": ["plain", "convex", "stepped", "iso", "big-enter", "releg"],
+      "type": "string"
+    },
+    "ExampleBoard": {
+      "description": "A keyboard built into Fusio, named `example:<name>` wherever a layout file can go.\n\n- `hhkb-7u`: An original unibody HHKB 60% with a 7u spacebar.",
+      "enum": ["hhkb-7u"],
+      "type": "string"
+    },
+    "Homing": {
+      "description": "A tactile home-key feature.\n\n- `bar`: A raised bar near the front of the dish.\n- `nub`: A small dome in the middle of the dish.\n- `scoop`: A deeper dish.",
+      "enum": ["bar", "nub", "scoop"],
+      "type": "string"
+    },
+    "SculptRow": {
+      "description": "A sculpt row: the height and tilt of a cap's top.\n\n- `R0`: Tall extra above R1.\n- `R1`: Function and number rows.\n- `R2`: QWERTY row.\n- `R3`: Home row.\n- `R4`: Bottom alpha and modifier rows.\n- `R5`: Tall extra below R4.",
+      "enum": ["R0", "R1", "R2", "R3", "R4", "R5"],
+      "type": "string"
+    },
+    "SeatEntry": {
+      "additionalProperties": false,
+      "description": "A seat: a switch position, the size of its cap, and the legends it accepts.",
+      "properties": {
+        "accepted_legends": {
+          "description": "The legend ids it accepts, the first choice first: `[\"Win\", \"Super\"]`.",
+          "items": {"type": "string"},
+          "minItems": 1,
+          "type": "array"
+        },
+        "h": {
+          "default": 1,
+          "description": "The height of its footprint, in units.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "homing": {
+          "$ref": "#/$defs/Homing",
+          "description": "The homing it prefers where a kit has several caps for it."
+        },
+        "id": {
+          "description": "A name for the seat in reports (left out: its first legend).",
+          "type": "string"
+        },
+        "rotation_deg": {
+          "default": 0,
+          "description": "How far it is turned about its pivot (`rx`, `ry`), in degrees clockwise from above.",
+          "type": "number"
+        },
+        "row": {
+          "$ref": "#/$defs/SculptRow",
+          "description": "The sculpt row of the cap that belongs here."
+        },
+        "rx": {"default": 0, "description": "The pivot's x, in units.", "type": "number"},
+        "ry": {"default": 0, "description": "The pivot's y, in units.", "type": "number"},
+        "shape": {
+          "$ref": "#/$defs/CapShape",
+          "description": "The shape of the cap that belongs here (left out: `convex` for a Space, else `plain`)."
+        },
+        "w": {
+          "default": 1,
+          "description": "The width of its footprint, in units.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "x": {
+          "description": "The left edge of its footprint before it is turned, in units.",
+          "type": "number"
+        },
+        "y": {
+          "description": "The top edge of its footprint before it is turned, in units.",
+          "type": "number"
+        }
+      },
+      "required": ["x", "y", "row", "accepted_legends"],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A keyboard layout: the seats of its switches, each waiting for a cap.\n\nPlaces are in units of 19.05 mm, x to the right and y down (to the typist), from any origin.",
+  "properties": {
+    "$schema": {"description": "Where this file's JSON Schema is, for editors.", "type": "string"},
+    "case": {
+      "$ref": "#/$defs/ExampleBoard",
+      "description": "The built-in example board whose case goes under the caps. Its seats must be that board's, from the same origin."
+    },
+    "name": {"description": "The layout's name.", "type": "string"},
+    "schema_version": {
+      "const": 1,
+      "description": "The version of the file format.",
+      "type": "integer"
+    },
+    "seats": {"description": "Its seats.", "items": {"$ref": "#/$defs/SeatEntry"}, "type": "array"},
+    "typing_angle_deg": {
+      "default": 6,
+      "description": "How far the plate leans towards the typist, in degrees.",
+      "type": "number"
+    }
+  },
+  "required": ["schema_version", "name", "seats"],
+  "title": "Fusio keyboard layout",
+  "type": "object"
+}

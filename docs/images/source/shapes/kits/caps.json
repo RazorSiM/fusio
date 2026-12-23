@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "keys": [
+    {"x": 0, "y": 0, "row": "R3", "style": "alpha", "legend": "text:Plain"},
+    {
+      "x": 1.25,
+      "y": 0,
+      "w": 2,
+      "row": "R3",
+      "style": "mod",
+      "legend": "text:Convex",
+      "shape": "convex"
+    },
+    {
+      "x": 3.5,
+      "y": 0,
+      "w": 1.75,
+      "row": "R3",
+      "style": "alpha",
+      "legend": "text:Stepped",
+      "shape": "stepped"
+    },
+    {"x": 5.5, "y": 0, "row": "R3", "style": "mod", "legend": "Relegendable", "shape": "releg"},
+    {
+      "x": 6.75,
+      "y": 0,
+      "w": 1.5,
+      "h": 2,
+      "row": "R3",
+      "style": "accent",
+      "legend": "ISO Enter",
+      "shape": "iso"
+    },
+    {
+      "x": 8.5,
+      "y": 0,
+      "w": 2.25,
+      "h": 2,
+      "row": "R2",
+      "style": "accent",
+      "legend": "Big Enter",
+      "shape": "big-enter"
+    },
+    {"x": 0, "y": 1.25, "row": "R3", "style": "alpha", "legend": "text:Bar", "homing": "bar"},
+    {"x": 1.25, "y": 1.25, "row": "R3", "style": "mod", "legend": "text:Nub", "homing": "nub"},
+    {"x": 2.5, "y": 1.25, "row": "R3", "style": "alpha", "legend": "text:Scoop", "homing": "scoop"},
+    {
+      "x": 3.75,
+      "y": 1.25,
+      "w": 1.5,
+      "row": "R3",
+      "style": "mod",
+      "legend": "text:Window",
+      "window": true
+    }
+  ]
+}

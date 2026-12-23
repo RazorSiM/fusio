@@ -1,0 +1,1325 @@
+# Golden values: the box round each ink of the standard legends (see legends_standard.rs) on printed
+# tops, in mm from the back left corner of the top. A set has only the legends that are not as in
+# text, icons or the same script without small kana.
+# set	legend	cap	ink	x0	y0	x1	y1
+text	A	R3 1u	legend	0.780	1.260	4.724	5.880
+text	B	R4 1u	legend	0.780	1.260	4.413	5.879
+text	C	R4 1u	legend	0.780	1.191	4.740	5.952
+text	D	R3 1u	legend	0.780	1.260	4.670	5.881
+text	E	R2 1u	legend	0.780	1.260	4.036	5.883
+text	F	R3 1u	legend	0.780	1.260	3.995	5.880
+text	G	R3 1u	legend	0.780	1.191	5.033	5.949
+text	H	R3 1u	legend	0.780	1.260	4.251	5.880
+text	I	R2 1u	legend	0.780	1.260	1.743	5.880
+text	J	R3 1u	legend	0.780	1.260	3.638	5.952
+text	K	R3 1u	legend	0.780	1.260	4.242	5.878
+text	L	R3 1u	legend	0.780	1.260	3.933	5.882
+text	M	R4 1u	legend	0.780	1.260	5.181	5.880
+text	N	R4 1u	legend	0.780	1.260	4.508	5.881
+text	O	R2 1u	legend	0.780	1.191	5.196	5.952
+text	P	R2 1u	legend	0.780	1.260	4.308	5.879
+text	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+text	R	R2 1u	legend	0.780	1.260	4.362	5.880
+text	S	R3 1u	legend	0.780	1.191	4.696	5.952
+text	T	R2 1u	legend	0.780	1.260	4.595	5.880
+text	U	R2 1u	legend	0.780	1.260	4.507	5.947
+text	V	R4 1u	legend	0.780	1.260	4.391	5.882
+text	W	R2 1u	legend	0.780	1.260	6.338	5.878
+text	X	R4 1u	legend	0.780	1.260	4.173	5.883
+text	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+text	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+text	`	R1 1u	legend	0.800	2.059	4.726	10.248
+text	1	R1 1u	legend	0.800	1.337	2.128	11.338
+text	2	R1 1u	legend	0.800	0.907	4.635	11.340
+text	3	R1 1u	legend	0.800	1.478	4.266	11.389
+text	4	R1 1u	legend	0.800	0.907	3.381	11.340
+text	5	R1 1u	legend	0.800	1.350	4.165	11.389
+text	6	R1 1u	legend	0.800	1.301	4.085	11.389
+text	7	R1 1u	legend	0.800	1.301	3.627	11.340
+text	8	R1 1u	legend	0.800	2.358	3.548	11.389
+text	9	R1 1u	legend	0.800	1.257	3.291	11.389
+text	0	R1 1u	legend	0.800	1.257	3.325	11.389
+text	-	R1 1u	legend	0.800	4.620	4.414	10.675
+text	=	R1 1u	legend	0.800	2.099	3.458	10.327
+text	[	R2 1u	legend	0.780	1.260	2.362	11.621
+text	]	R2 1u	legend	0.780	1.260	2.362	11.621
+text	\	R2 1u	legend	0.780	1.107	3.180	11.186
+text	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+text	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+text	;	R3 1u	legend	0.780	2.451	1.876	12.237
+text	'	R3 1u	legend	0.780	4.340	2.171	12.104
+text	,	R4 1u	legend	0.780	2.030	3.187	11.860
+text	.	R4 1u	legend	0.780	2.030	3.244	10.960
+text	/	R4 1u	legend	0.780	1.206	3.389	10.960
+text	ISO \	R4 1u	legend	0.780	1.107	3.180	11.186
+text	ISO #	R3 1u	legend	0.780	2.050	5.156	10.960
+text	JIS 2	R1 1u	legend	0.800	1.512	3.029	11.340
+text	JIS 6	R1 1u	legend	0.800	1.301	3.627	11.389
+text	JIS 7	R1 1u	legend	0.800	1.512	3.396	11.340
+text	JIS 8	R1 1u	legend	0.800	1.257	3.159	11.389
+text	JIS 9	R1 1u	legend	0.800	1.257	3.291	11.389
+text	JIS 0	R1 1u	legend	0.800	8.060	3.325	11.389
+text	JIS -	R1 1u	legend	0.800	1.945	3.213	10.675
+text	JIS ^	R1 1u	legend	0.800	2.059	4.726	10.144
+text	JIS ¥	R1 1u	legend	0.800	1.213	3.336	11.339
+text	JIS @	R2 1u	legend	0.780	1.440	5.055	11.222
+text	JIS [	R2 1u	legend	0.780	1.260	2.362	11.621
+text	JIS ;	R3 1u	legend	0.780	2.095	3.743	12.237
+text	JIS :	R3 1u	legend	0.780	2.384	3.843	10.962
+text	JIS ]	R3 1u	legend	0.780	1.260	2.362	11.621
+text	JIS \	R4 1u	legend	0.780	4.904	4.808	11.186
+text	F1	R1 1u	legend	0.800	5.301	3.807	7.642
+text	F2	R1 1u	legend	0.800	5.266	4.460	7.642
+text	F3	R1 1u	legend	0.800	5.267	4.565	7.677
+text	F4	R1 1u	legend	0.800	5.301	4.684	7.642
+text	F5	R1 1u	legend	0.800	5.301	4.636	7.677
+text	F6	R1 1u	legend	0.800	5.266	4.664	7.677
+text	F7	R1 1u	legend	0.800	5.301	4.725	7.642
+text	F8	R1 1u	legend	0.800	5.266	4.553	7.677
+text	F9	R1 1u	legend	0.800	5.265	4.649	7.677
+text	F10	R1 1u	legend	0.800	5.265	6.074	7.677
+text	F11	R1 1u	legend	0.800	5.301	5.206	7.642
+text	F12	R1 1u	legend	0.800	5.266	5.859	7.642
+text	F13	R1 1u	legend	0.800	5.267	5.965	7.677
+text	F14	R1 1u	legend	0.800	5.301	6.083	7.642
+text	F15	R1 1u	legend	0.800	5.301	6.035	7.677
+text	F16	R1 1u	legend	0.800	5.266	6.064	7.677
+text	F17	R1 1u	legend	0.800	5.301	6.125	7.642
+text	F18	R1 1u	legend	0.800	5.266	5.953	7.677
+text	F19	R1 1u	legend	0.800	5.265	6.049	7.677
+text	F20	R1 1u	legend	0.800	5.265	6.725	7.677
+text	F21	R1 1u	legend	0.800	5.266	5.858	7.642
+text	F22	R1 1u	legend	0.800	5.266	6.511	7.642
+text	F23	R1 1u	legend	0.800	5.266	6.617	7.677
+text	F24	R1 1u	legend	0.800	5.266	6.735	7.642
+text	Esc	R1 1u	legend	0.800	5.021	6.035	7.382
+text	Tab	R2 1u	legend	0.800	5.513	6.408	7.873
+text	Tab	R2 1.25u	legend	1.500	5.505	7.108	7.866
+text	Tab	R2 1.5u	legend	1.500	5.501	7.108	7.861
+text	Tab	R2 1.75u	legend	1.500	5.497	7.108	7.858
+text	Caps Lock	R3 1u	legend	0.800	3.365	8.323	9.951
+text	Caps Lock	R3 1.5u	legend	1.500	5.449	17.908	8.433
+text	Caps Lock	R3 1.75u	legend	1.500	5.445	17.908	8.430
+text	Caps Lock	R3 1.75u stepped	legend	0.460	3.465	8.943	9.741
+text	Caps Lock	R3 2u	legend	1.500	5.443	17.908	8.427
+text	Shift	R4 1u	legend	0.800	5.333	8.476	7.765
+text	Shift	R4 1.25u	legend	1.500	5.326	9.175	7.758
+text	Shift	R4 1.75u	legend	1.500	5.318	9.175	7.750
+text	Shift	R4 2u	legend	1.500	5.316	9.175	7.747
+text	Shift	R4 2.25u	legend	1.500	5.314	9.175	7.745
+text	Shift	R4 2.75u	legend	1.500	5.311	9.175	7.743
+text	Ctrl	R4 1u	legend	0.800	5.354	6.462	7.765
+text	Ctrl	R4 1.25u	legend	1.500	5.346	12.998	7.758
+text	Ctrl	R4 1.5u	legend	1.500	5.342	12.998	7.753
+text	Ctrl	R4 1.75u	legend	1.500	5.338	12.998	7.750
+text	Ctrl	R3 1.75u stepped	legend	1.980	5.453	13.478	7.865
+text	Alt	R4 1u	legend	0.800	5.388	5.015	7.748
+text	Alt	R4 1.25u	legend	1.500	5.381	5.715	7.741
+text	Alt	R4 1.5u	legend	1.500	5.377	5.715	7.736
+text	Alt	R4 1.75u	legend	1.500	5.373	5.715	7.733
+text	AltGr	R4 1u	legend	0.800	5.354	8.833	7.764
+text	AltGr	R4 1.25u	legend	1.500	5.346	10.740	7.756
+text	AltGr	R4 1.5u	legend	1.500	5.342	10.740	7.752
+text	AltGr	R4 1.75u	legend	1.500	5.338	10.740	7.748
+text	Win	R4 1u	legend	0.800	5.354	10.030	8.338
+text	Win	R4 1.25u	legend	1.500	5.346	10.730	8.331
+text	Win	R4 1.5u	legend	1.500	5.342	10.730	8.326
+text	Win	R4 1.75u	legend	1.500	5.338	10.730	8.323
+text	Super	R4 1u	legend	0.800	5.354	10.030	8.338
+text	Super	R4 1.25u	legend	1.500	5.346	10.730	8.331
+text	Super	R4 1.5u	legend	1.500	5.342	10.730	8.326
+text	Super	R4 1.75u	legend	1.500	5.338	10.730	8.323
+text	Menu	R4 1u	legend	0.800	5.389	8.863	7.749
+text	Menu	R4 1.25u	legend	1.500	5.381	9.563	7.742
+text	Menu	R4 1.5u	legend	1.500	5.377	9.563	7.737
+text	Menu	R4 1.75u	legend	1.500	5.373	9.563	7.734
+text	Fn	R4 1u	legend	0.800	5.389	4.327	7.729
+text	Fn	R4 1.25u	legend	1.500	5.381	5.027	7.722
+text	Fn	R4 1.5u	legend	1.500	5.377	5.027	7.717
+text	Fn	R4 1.75u	legend	1.500	5.373	5.027	7.714
+text	Enter	R3 1u	legend	1.550	5.796	9.846	8.155
+text	Enter	R3 1.25u	legend	2.200	5.788	10.496	8.148
+text	Enter	R3 1.5u	legend	2.200	5.784	10.496	8.143
+text	Enter	R3 1.75u	legend	2.200	5.780	10.496	8.140
+text	Enter	R3 2u	legend	2.200	5.778	10.496	8.137
+text	Enter	R3 2.25u	legend	2.200	5.776	10.496	8.135
+text	Enter	R3 2.75u	legend	2.200	5.773	10.496	8.132
+text	Enter	R3 1.5x2u iso	legend	8.300	15.180	16.596	17.539
+text	Enter	R2 2.25x2u big-enter	legend	19.910	16.290	28.206	18.649
+text	Backspace	R1 1u	legend	0.800	5.500	8.136	7.862
+text	Backspace	R1 1.25u	legend	1.500	5.493	8.836	7.855
+text	Backspace	R1 1.5u	legend	1.500	5.489	17.913	8.439
+text	Backspace	R1 1.75u	legend	1.500	5.485	17.913	8.435
+text	Backspace	R1 2u	legend	1.500	5.483	17.913	8.433
+text	Backspace	R1 2.25u	legend	1.500	5.481	17.913	8.431
+text	Insert	R1 1u	legend	0.800	5.502	9.885	7.861
+text	Home	R1 1u	legend	0.800	5.502	9.341	7.862
+text	Page Up	R1 1u	legend	0.800	5.502	8.850	8.451
+text	Delete	R1 1u	legend	0.800	5.501	10.802	7.861
+text	Delete	R1 1.5u	legend	1.500	5.489	11.502	7.849
+text	End	R1 1u	legend	0.800	5.501	6.280	7.843
+text	Page Down	R1 1u	legend	0.800	5.502	8.799	8.450
+text	Print Screen	R1 1u	legend	0.800	5.446	8.427	7.861
+text	Scroll Lock	R1 1u	legend	0.800	3.371	9.881	9.957
+text	Pause	R1 1u	legend	0.800	5.502	10.035	7.862
+text	Num Lock	R1 1u	legend	0.800	3.406	8.027	9.957
+text	Num Enter	R4 1u	legend	1.550	5.689	9.846	8.048
+text	Num Enter	R4 1x2u	legend	1.280	15.260	9.576	17.619
+text	System	R4 1u	legend	0.800	5.354	6.082	8.341
+text	System	R4 1.25u	legend	1.500	5.346	12.853	8.334
+text	System	R4 1.5u	legend	1.500	5.342	12.853	8.329
+text	System	R4 1.75u	legend	1.500	5.338	12.853	8.326
+text	Code	R4 1u	legend	0.800	5.354	8.600	7.765
+text	Code	R4 1.25u	legend	1.500	5.346	9.300	7.758
+text	Code	R4 1.5u	legend	1.500	5.342	9.300	7.753
+text	Code	R4 1.75u	legend	1.500	5.338	9.300	7.750
+text	Lower	R4 1u	legend	0.800	5.389	10.197	7.749
+text	Lower	R4 1.25u	legend	1.500	5.381	10.897	7.742
+text	Lower	R4 1.5u	legend	1.500	5.377	10.897	7.737
+text	Lower	R4 1.75u	legend	1.500	5.373	10.897	7.734
+text	Raise	R4 1u	legend	0.800	5.333	9.085	7.749
+text	Raise	R4 1.25u	legend	1.500	5.326	9.785	7.742
+text	Raise	R4 1.5u	legend	1.500	5.322	9.785	7.737
+text	Raise	R4 1.75u	legend	1.500	5.318	9.785	7.734
+text	Option	R4 1u	legend	0.800	5.333	11.078	8.338
+text	Option	R4 1.25u	legend	1.500	5.326	11.778	8.331
+text	Option	R4 1.5u	legend	1.500	5.322	11.778	8.326
+text	Option	R4 1.75u	legend	1.500	5.318	11.778	8.323
+text	Command	R4 1u	legend	0.800	5.354	7.558	7.765
+text	Command	R4 1.25u	legend	1.500	5.346	8.258	7.758
+text	Command	R4 1.5u	legend	1.500	5.342	16.880	7.753
+text	Command	R4 1.75u	legend	1.500	5.338	16.880	7.750
+text	Up	R4 1u	legend	0.600	1.700	3.680	7.620
+text	Down	R4 1u	legend	0.600	1.700	3.680	7.620
+text	Left	R4 1u	legend	0.640	4.600	6.560	7.680
+text	Right	R4 1u	legend	0.640	4.600	6.560	7.680
+text	Num 0	R4 1u	legend	0.950	1.006	4.655	5.891
+text	Num 0	R4 2u	legend	1.500	1.006	5.205	5.891
+text	Num 1	R4 1u	legend	0.950	1.082	2.899	5.817
+text	Num 2	R4 1u	legend	0.950	1.009	4.221	5.820
+text	Num 3	R4 1u	legend	0.950	1.011	4.435	5.891
+text	Num 4	R3 1u	legend	0.950	1.081	4.675	5.820
+text	Num 5	R3 1u	legend	0.950	1.082	4.578	5.892
+text	Num 5	R3 1u nub	legend	0.950	1.082	4.578	5.892
+text	Num 6	R3 1u	legend	0.950	1.008	4.635	5.891
+text	Num 7	R2 1u	legend	0.950	1.080	4.759	5.820
+text	Num 8	R2 1u	legend	0.950	1.009	4.411	5.892
+text	Num 9	R2 1u	legend	0.950	1.005	4.605	5.892
+text	Num 00	R4 1u	legend	0.950	1.006	9.143	5.891
+text	Num /	R1 1u	legend	1.020	4.781	4.582	8.342
+text	Num *	R1 1u	legend	0.960	5.428	3.678	8.146
+text	Num -	R1 1u	legend	0.780	6.138	4.023	6.699
+text	Num +	R2 1u	legend	0.790	5.800	4.973	9.983
+text	Num +	R3 1x2u	legend	1.280	11.830	7.240	17.790
+text	Num =	R1 1u	legend	0.800	4.247	4.178	6.910
+text	Num ,	R4 1u	legend	0.950	4.523	2.342	7.005
+text	Num .	R4 1u	legend	0.890	4.728	2.010	5.848
+text	^ °	R1 1u	legend	0.800	1.301	4.085	10.144
+text	§ ½	R1 1u	legend	0.800	0.898	5.051	12.474
+text	½ §	R1 1u	legend	0.800	0.654	5.051	11.340
+text	| §	R1 1u	legend	0.800	0.654	3.538	12.005
+text	2 " ²	R1 1u	legend	0.800	1.512	9.534	11.340
+text	2 " @	R1 1u	legend	0.800	1.512	10.475	11.575
+text	3 § ³	R1 1u	legend	0.800	0.654	9.491	11.389
+text	3 # £	R1 1u	legend	0.800	1.478	9.877	11.389
+text	4 $	R1 1u	legend	0.800	0.907	3.381	11.340
+text	4 ¤ $	R1 1u	legend	0.800	1.571	9.848	11.575
+text	5 %	R1 1u	legend	0.800	1.350	4.165	11.389
+text	5 % €	R1 1u	legend	0.800	1.350	10.113	11.566
+text	6 &	R1 1u	legend	0.800	1.301	3.627	11.389
+text	7 / {	R1 1u	legend	0.800	1.422	9.126	11.847
+text	8 ( [	R1 1u	legend	0.800	1.257	9.267	11.933
+text	9 ) ]	R1 1u	legend	0.800	1.257	9.267	11.933
+text	0 = }	R1 1u	legend	0.800	1.945	9.126	11.847
+text	ß ? \	R1 1u	legend	0.800	1.280	9.634	11.543
+text	+ ? \	R1 1u	legend	0.800	1.280	9.634	11.543
+text	+ ?	R1 1u	legend	0.800	1.280	3.893	11.517
+text	´ `	R1 1u	legend	0.800	1.512	2.640	10.269
+text	´ ` |	R1 1u	legend	0.800	1.512	8.828	12.005
+text	\ ` ´	R1 1u	legend	0.800	1.512	9.477	11.543
+text	+ * ~	R2 1u	legend	0.780	2.384	9.815	11.158
+text	¨ ^ ~	R2 1u	legend	0.780	1.206	9.815	9.898
+text	# '	R3 1u	legend	0.780	1.440	4.643	10.960
+text	' *	R3 1u	legend	0.780	2.384	3.843	9.204
+text	' @	R3 1u	legend	0.780	0.766	5.055	9.204
+text	< >	R4 1u	legend	0.780	2.030	3.244	10.910
+text	< > |	R4 1u	legend	0.780	2.030	9.815	11.701
+text	< > \	R4 1u	legend	0.780	2.030	9.815	11.186
+text	, ;	R4 1u	legend	0.780	2.268	1.876	11.860
+text	. :	R4 1u	legend	0.780	2.451	1.845	10.960
+text	- _	R4 1u	legend	0.780	4.904	4.808	10.219
+text	Ä	R3 1u	legend	0.780	0.428	4.644	5.965
+text	Ö	R3 1u	legend	0.780	0.428	5.114	5.989
+text	Ü	R2 1u	legend	0.780	0.428	4.507	5.989
+text	Å	R2 1u	legend	0.780	0.244	4.644	6.054
+text	Æ	R3 1u	legend	0.780	1.191	6.304	5.554
+text	Ø	R3 1u	legend	0.780	1.191	5.114	5.894
+text	Ñ	R3 1u	legend	0.780	0.441	4.292	5.881
+text	Ç	R3 1u	legend	0.780	1.191	4.740	7.399
+text	Q @	R2 1u	legend	0.780	1.191	10.665	12.613
+text	E €	R2 1u	legend	0.780	1.260	10.665	12.601
+text	M µ	R4 1u	legend	0.780	1.260	10.665	13.421
+text	Henkan	R4 1u	legend	2.625	5.062	8.791	8.055
+text	Henkan	R4 1.25u	legend	5.006	5.055	11.172	8.048
+text	Henkan	R4 1.5u	legend	7.387	5.051	13.553	8.043
+text	Muhenkan	R4 1u	legend	1.038	5.062	10.377	8.055
+text	Muhenkan	R4 1.25u	legend	3.420	5.055	12.758	8.048
+text	Muhenkan	R4 1.5u	legend	5.801	5.051	15.139	8.043
+text	Kana	R4 1.25u	legend	1.970	2.885	14.208	10.261
+text	Kana	R4 1.5u	legend	4.351	2.881	16.589	10.256
+text	Eisu	R4 1u	legend	2.611	5.063	8.805	8.054
+text	Eisu	R4 1.25u	legend	4.992	5.056	11.186	8.047
+text	Eisu	R4 1.5u	legend	7.373	5.051	13.567	8.042
+text	Kana Mac	R4 1u	legend	2.707	5.159	8.708	7.958
+text	Kana Mac	R4 1.25u	legend	5.088	5.152	11.089	7.951
+text	Kana Mac	R4 1.5u	legend	7.470	5.147	13.471	7.946
+text	JIS Caps	R3 1.25u	legend	1.500	3.158	9.023	10.114
+text	JIS Caps	R3 1.75u	legend	1.500	3.150	9.023	10.106
+text	JIS Caps	R3 1u	legend	0.800	3.166	8.323	10.121
+text	Zenkaku	R1 1u	legend	1.850	3.010	9.580	10.810
+icons	Tab	R2 1u	legend	1.500	2.520	8.220	12.050
+icons	Tab	R2 1.25u	legend	1.500	2.520	8.220	12.050
+icons	Tab	R2 1.5u	legend	1.500	2.520	8.220	12.050
+icons	Tab	R2 1.75u	legend	1.500	2.520	8.220	12.050
+icons	Caps Lock	R3 1u	legend	1.630	1.580	7.930	7.800
+icons	Caps Lock	R3 1.5u	legend	1.630	1.580	7.930	7.800
+icons	Caps Lock	R3 1.75u	legend	1.630	1.580	7.930	7.800
+icons	Caps Lock	R3 1.75u stepped	legend	1.280	1.560	7.580	7.780
+icons	Caps Lock	R3 2u	legend	1.630	1.580	7.930	7.800
+icons	Shift	R4 1u	legend	1.380	1.520	7.680	7.740
+icons	Shift	R4 1.25u	legend	1.340	1.630	7.640	7.850
+icons	Shift	R4 1.75u	legend	1.340	1.630	7.640	7.850
+icons	Shift	R4 2u	legend	1.710	1.550	8.010	7.770
+icons	Shift	R4 2.25u	legend	1.710	1.550	8.010	7.770
+icons	Shift	R4 2.75u	legend	1.960	1.550	8.260	7.770
+icons	Ctrl	R4 1u	legend	3.043	5.124	8.373	8.594
+icons	Ctrl	R4 1.25u	legend	2.370	5.117	7.700	8.586
+icons	Ctrl	R4 1.5u	legend	2.370	5.112	7.700	8.582
+icons	Ctrl	R4 1.75u	legend	2.370	5.108	7.700	8.578
+icons	Ctrl	R3 1.75u stepped	legend	2.370	5.223	7.700	8.694
+icons	Alt	R4 1u	legend	3.003	5.119	8.413	8.599
+icons	Alt	R4 1.25u	legend	2.370	5.112	7.780	8.591
+icons	Alt	R4 1.5u	legend	2.370	5.107	7.780	8.587
+icons	Alt	R4 1.75u	legend	2.370	5.103	7.780	8.583
+icons	AltGr	R4 1u	legend	3.003	5.119	8.413	8.599
+icons	AltGr	R4 1.25u	legend	2.370	5.112	7.780	8.591
+icons	AltGr	R4 1.5u	legend	2.370	5.107	7.780	8.587
+icons	AltGr	R4 1.75u	legend	2.370	5.103	7.780	8.583
+icons	Win	R4 1u	legend	3.518	3.969	7.898	9.749
+icons	Win	R4 1.25u	legend	2.370	3.962	6.750	9.742
+icons	Win	R4 1.5u	legend	2.370	3.957	6.750	9.737
+icons	Win	R4 1.75u	legend	2.370	3.953	6.750	9.733
+icons	Super	R4 1u	legend	3.518	3.969	7.898	9.749
+icons	Super	R4 1.25u	legend	2.370	3.962	6.750	9.742
+icons	Super	R4 1.5u	legend	2.370	3.957	6.750	9.737
+icons	Super	R4 1.75u	legend	2.370	3.953	6.750	9.733
+icons	Enter	R3 1u	legend	0.270	4.660	10.630	8.365
+icons	Enter	R3 1.25u	legend	0.270	4.660	10.630	8.365
+icons	Enter	R3 1.5u	legend	0.270	4.660	10.630	8.365
+icons	Enter	R3 1.75u	legend	0.270	4.660	10.630	8.365
+icons	Enter	R3 2u	legend	1.410	4.120	17.940	9.230
+icons	Enter	R3 2.25u	legend	1.410	4.120	17.940	9.230
+icons	Enter	R3 2.75u	legend	1.410	4.120	17.940	9.230
+icons	Enter	R3 1.5x2u iso	legend	8.940	9.800	14.480	21.230
+icons	Enter	R2 2.25x2u big-enter	legend	21.180	9.570	26.720	21.000
+icons	Backspace	R1 1u	legend	1.130	4.980	8.450	8.190
+icons	Backspace	R1 1.25u	legend	1.130	4.980	8.450	8.190
+icons	Backspace	R1 1.5u	legend	1.410	4.570	8.730	7.780
+icons	Backspace	R1 1.75u	legend	1.410	4.570	8.730	7.780
+icons	Backspace	R1 2u	legend	1.410	4.570	8.730	7.780
+icons	Backspace	R1 2.25u	legend	1.410	4.570	8.730	7.780
+icons	Num Enter	R4 1u	legend	0.200	4.510	10.560	8.215
+icons	Num Enter	R4 1x2u	legend	1.400	12.650	6.940	20.480
+icons	Option	R4 1u	legend	3.003	5.119	8.413	8.599
+icons	Option	R4 1.25u	legend	2.370	5.112	7.780	8.591
+icons	Option	R4 1.5u	legend	2.370	5.107	7.780	8.587
+icons	Option	R4 1.75u	legend	2.370	5.103	7.780	8.583
+icons	Command	R4 1u	legend	3.623	4.774	7.793	8.944
+icons	Command	R4 1.25u	legend	2.370	4.766	6.540	8.937
+icons	Command	R4 1.5u	legend	2.370	4.762	6.540	8.932
+icons	Command	R4 1.75u	legend	2.370	4.758	6.540	8.928
+icons	JIS Caps	R3 1.25u	legend	1.630	1.580	7.930	7.800
+icons	JIS Caps	R3 1.75u	legend	1.630	1.580	7.930	7.800
+icons	JIS Caps	R3 1u	legend	1.630	1.580	7.930	7.800
+both	Tab	R2 1u	legend	0.800	5.513	6.408	7.873
+both	Tab	R2 1.25u	legend	1.280	1.240	7.500	12.400
+both	Tab	R2 1.5u	legend	1.920	1.010	8.140	12.170
+both	Tab	R2 1.75u	legend	1.920	1.010	8.140	12.170
+both	Caps Lock	R3 1u	legend	0.800	3.365	8.323	9.951
+both	Caps Lock	R3 1.5u	legend	1.500	3.354	16.323	9.939
+both	Caps Lock	R3 1.75u	legend	1.500	3.350	16.323	9.936
+both	Caps Lock	R3 1.75u stepped	legend	0.460	3.465	8.943	9.741
+both	Caps Lock	R3 2u	legend	1.500	3.538	25.208	9.758
+both	Shift	R4 1u	legend	0.800	5.333	8.476	7.765
+both	Shift	R4 1.25u	legend	0.580	2.890	15.236	9.110
+both	Shift	R4 1.75u	legend	0.580	2.550	15.515	8.770
+both	Shift	R4 2u	legend	2.100	3.490	17.175	9.710
+both	Shift	R4 2.25u	legend	2.100	3.490	17.175	9.710
+both	Shift	R4 2.75u	legend	1.960	3.490	17.035	9.710
+both	Ctrl	R4 1u	legend	0.800	5.354	6.462	7.765
+both	Ctrl	R4 1.25u	legend	1.500	4.816	13.492	8.287
+both	Ctrl	R4 1.5u	legend	1.500	4.812	19.328	8.282
+both	Ctrl	R4 1.75u	legend	1.500	4.808	19.328	8.278
+both	Ctrl	R3 1.75u stepped	legend	1.980	5.453	13.478	7.865
+both	Alt	R4 1u	legend	0.800	5.388	5.015	7.748
+both	Alt	R4 1.25u	legend	1.500	4.811	12.125	8.291
+both	Alt	R4 1.5u	legend	1.500	4.807	12.125	8.287
+both	Alt	R4 1.75u	legend	1.500	4.803	12.125	8.283
+both	AltGr	R4 1u	legend	0.800	5.354	8.833	7.764
+both	AltGr	R4 1.25u	legend	1.500	5.346	10.740	7.756
+both	AltGr	R4 1.5u	legend	1.500	4.807	17.150	8.287
+both	AltGr	R4 1.75u	legend	1.500	4.803	17.150	8.283
+both	Win	R4 1u	legend	0.800	5.354	10.030	8.338
+both	Win	R4 1.25u	legend	1.500	5.346	10.730	8.331
+both	Win	R4 1.5u	legend	1.500	3.657	16.110	9.437
+both	Win	R4 1.75u	legend	1.500	3.653	16.110	9.433
+both	Super	R4 1u	legend	0.800	5.354	10.030	8.338
+both	Super	R4 1.25u	legend	1.500	5.346	10.730	8.331
+both	Super	R4 1.5u	legend	1.500	3.657	16.110	9.437
+both	Super	R4 1.75u	legend	1.500	3.653	16.110	9.433
+both	Enter	R3 1u	legend	1.600	2.750	9.936	10.820
+both	Enter	R3 1.25u	legend	3.560	2.790	11.896	10.860
+both	Enter	R3 1.5u	legend	1.480	5.430	18.736	9.160
+both	Enter	R3 1.75u	legend	1.200	5.420	18.456	9.150
+both	Enter	R3 2u	legend	1.720	5.500	18.976	9.230
+both	Enter	R3 2.25u	legend	1.400	5.460	18.656	9.190
+both	Enter	R3 2.75u	legend	1.400	5.460	18.656	9.190
+both	Enter	R3 1.5x2u iso	legend	8.660	11.860	16.996	19.930
+both	Enter	R2 2.25x2u big-enter	legend	19.780	12.530	28.116	20.600
+both	Backspace	R1 1u	legend	0.800	5.500	8.136	7.862
+both	Backspace	R1 1.25u	legend	1.900	5.493	13.056	7.855
+both	Backspace	R1 1.5u	legend	1.900	5.489	13.056	7.850
+both	Backspace	R1 1.75u	legend	1.900	5.485	13.056	7.847
+both	Backspace	R1 2u	legend	1.900	5.483	22.133	8.433
+both	Backspace	R1 2.25u	legend	1.900	5.481	22.133	8.431
+both	Num Enter	R4 1u	legend	1.600	2.750	9.936	10.820
+both	Num Enter	R4 1x2u	legend	0.960	14.600	9.296	22.670
+both	Option	R4 1u	legend	0.800	5.333	11.078	8.338
+both	Option	R4 1.25u	legend	1.500	5.326	11.778	8.331
+both	Option	R4 1.5u	legend	1.500	4.807	18.188	8.326
+both	Option	R4 1.75u	legend	1.500	4.803	18.188	8.323
+both	Command	R4 1u	legend	0.800	5.354	7.558	7.765
+both	Command	R4 1.25u	legend	1.500	4.466	13.428	8.636
+both	Command	R4 1.5u	legend	1.500	4.462	13.428	8.632
+both	Command	R4 1.75u	legend	1.500	4.458	22.050	8.628
+both	JIS Caps	R3 1.75u	legend	1.500	3.350	16.323	9.936
+both	JIS Caps	R3 1u	legend	0.800	3.365	8.323	9.951
+hiragana	A	R3 1u	legend	0.780	1.260	4.724	5.880
+hiragana	A	R3 1u	sub	6.449	7.483	10.301	11.800
+hiragana	B	R4 1u	legend	0.780	1.260	4.413	5.879
+hiragana	B	R4 1u	sub	6.645	7.908	10.106	11.729
+hiragana	C	R4 1u	legend	0.780	1.191	4.740	5.952
+hiragana	C	R4 1u	sub	6.355	7.575	10.396	11.828
+hiragana	D	R3 1u	legend	0.780	1.260	4.670	5.881
+hiragana	D	R3 1u	sub	6.641	7.524	10.110	11.860
+hiragana	E	R2 1u	legend	0.780	1.260	4.036	5.883
+hiragana	E	R2 1u	sub	6.295	7.936	10.456	11.640
+hiragana	F	R3 1u	legend	0.780	1.260	3.995	5.880
+hiragana	F	R3 1u	sub	6.191	7.570	10.559	11.788
+hiragana	G	R3 1u	legend	0.780	1.191	5.033	5.949
+hiragana	G	R3 1u	sub	6.550	7.424	10.200	11.847
+hiragana	H	R3 1u	legend	0.780	1.260	4.251	5.880
+hiragana	H	R3 1u	sub	6.995	7.394	9.755	11.934
+hiragana	I	R2 1u	legend	0.780	1.260	1.743	5.880
+hiragana	I	R2 1u	sub	6.351	7.623	10.399	11.763
+hiragana	J	R3 1u	legend	0.780	1.260	3.638	5.952
+hiragana	J	R3 1u	sub	6.586	7.451	10.164	11.836
+hiragana	K	R3 1u	legend	0.780	1.260	4.242	5.878
+hiragana	K	R3 1u	sub	6.226	7.835	10.524	11.759
+hiragana	L	R3 1u	legend	0.780	1.260	3.933	5.882
+hiragana	L	R3 1u	sub	6.846	7.457	9.904	11.857
+hiragana	M	R4 1u	legend	0.780	1.260	5.181	5.880
+hiragana	M	R4 1u	sub	6.346	7.460	10.405	11.836
+hiragana	N	R4 1u	legend	0.780	1.260	4.508	5.881
+hiragana	N	R4 1u	sub	6.087	7.664	10.663	11.905
+hiragana	O	R2 1u	legend	0.780	1.191	5.196	5.952
+hiragana	O	R2 1u	sub	6.603	7.495	10.147	11.806
+hiragana	P	R2 1u	legend	0.780	1.260	4.308	5.879
+hiragana	P	R2 1u	sub	6.097	7.570	10.653	11.688
+hiragana	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+hiragana	Q	R2 1u	sub	6.275	7.446	10.475	11.782
+hiragana	R	R2 1u	legend	0.780	1.260	4.362	5.880
+hiragana	R	R2 1u	sub	6.210	7.461	10.540	11.881
+hiragana	S	R3 1u	legend	0.780	1.191	4.696	5.952
+hiragana	S	R3 1u	sub	6.698	7.528	10.052	11.741
+hiragana	T	R2 1u	legend	0.780	1.260	4.595	5.880
+hiragana	T	R2 1u	sub	6.056	7.472	10.694	11.759
+hiragana	U	R2 1u	legend	0.780	1.260	4.507	5.947
+hiragana	U	R2 1u	sub	6.177	7.405	10.573	11.858
+hiragana	V	R4 1u	legend	0.780	1.260	4.391	5.882
+hiragana	V	R4 1u	sub	6.186	7.722	10.564	11.855
+hiragana	W	R2 1u	legend	0.780	1.260	6.338	5.878
+hiragana	W	R2 1u	sub	6.301	7.787	10.450	11.754
+hiragana	X	R4 1u	legend	0.780	1.260	4.173	5.883
+hiragana	X	R4 1u	sub	6.537	7.425	10.214	11.816
+hiragana	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+hiragana	Y	R2 1u	sub	6.098	7.523	10.652	11.792
+hiragana	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+hiragana	Z	R4 1u	sub	6.192	8.187	10.559	11.530
+hiragana	`	R1 1u	legend	0.800	2.059	4.726	10.248
+hiragana	`	R1 1u	sub	6.423	7.452	10.327	11.585
+hiragana	1	R1 1u	legend	0.800	1.337	2.128	11.338
+hiragana	1	R1 1u	sub	6.045	7.268	10.705	11.433
+hiragana	2	R1 1u	legend	0.800	0.907	4.635	11.340
+hiragana	2	R1 1u	sub	5.978	7.310	10.772	11.510
+hiragana	3	R1 1u	legend	0.800	1.478	4.266	11.389
+hiragana	3	R1 1u	sub	6.292	7.211	10.458	11.615
+hiragana	4	R1 1u	legend	0.800	0.907	3.381	11.340
+hiragana	4	R1 1u	sub	6.697	7.256	10.053	11.607
+hiragana	5	R1 1u	legend	0.800	1.350	4.165	11.389
+hiragana	5	R1 1u	sub	6.308	7.229	10.442	11.575
+hiragana	6	R1 1u	legend	0.800	1.301	4.085	11.389
+hiragana	6	R1 1u	sub	6.164	7.188	10.586	11.525
+hiragana	7	R1 1u	legend	0.800	1.301	3.627	11.340
+hiragana	7	R1 1u	sub	6.142	7.130	10.608	11.626
+hiragana	8	R1 1u	legend	0.800	2.358	3.548	11.389
+hiragana	8	R1 1u	sub	6.345	7.216	10.405	11.685
+hiragana	9	R1 1u	legend	0.800	1.257	3.291	11.389
+hiragana	9	R1 1u	sub	6.464	7.253	10.286	11.594
+hiragana	0	R1 1u	legend	0.800	1.257	3.325	11.389
+hiragana	0	R1 1u	sub	6.094	7.209	10.656	11.553
+hiragana	-	R1 1u	legend	0.800	4.620	4.414	10.675
+hiragana	-	R1 1u	sub	6.203	7.350	10.547	11.548
+hiragana	=	R1 1u	legend	0.800	2.099	3.458	10.327
+hiragana	=	R1 1u	sub	6.037	8.015	10.713	11.173
+hiragana	[	R2 1u	legend	0.780	1.260	2.362	11.621
+hiragana	[	R2 1u	sub	6.295	1.260	10.455	5.455
+hiragana	]	R2 1u	legend	0.780	1.260	2.362	11.621
+hiragana	]	R2 1u	sub	6.311	1.260	10.439	5.471
+hiragana	\	R2 1u	legend	0.780	1.107	3.180	11.186
+hiragana	\	R2 1u	sub	6.204	1.260	10.547	11.814
+hiragana	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+hiragana	\	R2 1.5u	sub	15.729	1.260	20.072	11.814
+hiragana	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+hiragana	\	R2 1.25u	sub	10.966	1.260	15.309	11.814
+hiragana	;	R3 1u	legend	0.780	2.451	1.876	12.237
+hiragana	;	R3 1u	sub	5.984	7.449	10.766	11.793
+hiragana	'	R3 1u	legend	0.780	4.340	2.171	12.104
+hiragana	'	R3 1u	sub	6.280	7.524	10.470	11.904
+hiragana	,	R4 1u	legend	0.780	2.030	3.187	11.860
+hiragana	,	R4 1u	sub	5.981	7.449	10.769	11.793
+hiragana	.	R4 1u	legend	0.780	2.030	3.244	10.960
+hiragana	.	R4 1u	sub	6.421	7.648	10.330	11.821
+hiragana	/	R4 1u	legend	0.780	1.206	3.389	10.960
+hiragana	/	R4 1u	sub	6.226	7.511	10.524	11.824
+hiragana	ISO \	R4 1u	legend	0.780	1.107	3.180	11.186
+hiragana	ISO \	R4 1u	sub	6.423	7.692	10.327	11.825
+hiragana	ISO #	R3 1u	legend	0.780	2.050	5.156	10.960
+hiragana	ISO #	R3 1u	sub	6.204	7.454	10.547	11.814
+hiragana	JIS 2	R1 1u	legend	0.800	1.512	3.029	11.340
+hiragana	JIS 2	R1 1u	sub	5.978	7.310	10.772	11.510
+hiragana	JIS 6	R1 1u	legend	0.800	1.301	3.627	11.389
+hiragana	JIS 6	R1 1u	sub	6.164	7.188	10.586	11.525
+hiragana	JIS 7	R1 1u	legend	0.800	1.512	3.396	11.340
+hiragana	JIS 7	R1 1u	sub	6.142	7.130	10.608	11.626
+hiragana	JIS 8	R1 1u	legend	0.800	1.257	3.159	11.389
+hiragana	JIS 8	R1 1u	sub	6.345	7.216	10.405	11.685
+hiragana	JIS 9	R1 1u	legend	0.800	1.257	3.291	11.389
+hiragana	JIS 9	R1 1u	sub	6.464	7.253	10.286	11.594
+hiragana	JIS 0	R1 1u	legend	0.800	8.060	3.325	11.389
+hiragana	JIS 0	R1 1u	sub	6.094	7.209	10.656	11.553
+hiragana	JIS -	R1 1u	legend	0.800	1.945	3.213	10.675
+hiragana	JIS -	R1 1u	sub	6.203	7.350	10.547	11.548
+hiragana	JIS ^	R1 1u	legend	0.800	2.059	4.726	10.144
+hiragana	JIS ^	R1 1u	sub	6.037	8.015	10.713	11.173
+hiragana	JIS ¥	R1 1u	legend	0.800	1.213	3.336	11.339
+hiragana	JIS ¥	R1 1u	sub	6.304	9.063	10.446	9.636
+hiragana	JIS @	R2 1u	legend	0.780	1.440	5.055	11.222
+hiragana	JIS @	R2 1u	sub	6.295	1.260	10.455	5.455
+hiragana	JIS [	R2 1u	legend	0.780	1.260	2.362	11.621
+hiragana	JIS [	R2 1u	sub	6.311	1.260	10.439	5.471
+hiragana	JIS ;	R3 1u	legend	0.780	2.095	3.743	12.237
+hiragana	JIS ;	R3 1u	sub	5.984	7.449	10.766	11.793
+hiragana	JIS :	R3 1u	legend	0.780	2.384	3.843	10.962
+hiragana	JIS :	R3 1u	sub	6.280	7.524	10.470	11.904
+hiragana	JIS ]	R3 1u	legend	0.780	1.260	2.362	11.621
+hiragana	JIS ]	R3 1u	sub	6.204	7.454	10.547	11.814
+hiragana	JIS \	R4 1u	legend	0.780	4.904	4.808	11.186
+hiragana	JIS \	R4 1u	sub	6.423	7.692	10.327	11.825
+hiragana-small	E	R2 1u	sub	6.295	3.056	10.456	11.640
+hiragana-small	Z	R4 1u	sub	6.192	3.368	10.559	11.530
+hiragana-small	3	R1 1u	sub	6.292	1.303	10.458	11.615
+hiragana-small	4	R1 1u	sub	6.697	1.425	10.053	11.607
+hiragana-small	5	R1 1u	sub	6.308	1.426	10.442	11.575
+hiragana-small	6	R1 1u	sub	6.164	1.489	10.586	11.525
+hiragana-small	7	R1 1u	sub	6.142	1.427	10.608	11.626
+hiragana-small	8	R1 1u	sub	6.345	1.534	10.405	11.685
+hiragana-small	9	R1 1u	sub	6.464	1.511	10.286	11.594
+hiragana-small	0	R1 1u	sub	6.094	0.638	10.656	11.553
+hiragana-small	-	R1 1u	sub	6.203	2.417	10.547	11.548
+hiragana-small	[	R2 1u	sub	7.921	1.260	10.009	9.387
+hiragana-small	]	R2 1u	sub	8.185	1.260	9.745	9.020
+hiragana-small	\	R2 1u	sub	6.204	7.454	10.547	11.814
+hiragana-small	\	R2 1.5u	sub	15.729	7.454	20.072	11.814
+hiragana-small	\	R2 1.25u	sub	10.966	7.454	15.309	11.814
+hiragana-small	,	R4 1u	sub	5.981	3.538	10.769	11.793
+hiragana-small	.	R4 1u	sub	6.421	3.300	10.330	11.821
+hiragana-small	/	R4 1u	sub	6.226	3.810	10.524	11.824
+hiragana-small	JIS 6	R1 1u	sub	6.164	1.489	10.586	11.525
+hiragana-small	JIS 7	R1 1u	sub	6.142	1.427	10.608	11.626
+hiragana-small	JIS 8	R1 1u	sub	6.345	1.534	10.405	11.685
+hiragana-small	JIS 9	R1 1u	sub	6.464	1.511	10.286	11.594
+hiragana-small	JIS 0	R1 1u	sub	6.094	0.638	10.656	11.553
+hiragana-small	JIS @	R2 1u	sub	7.921	7.460	10.009	9.387
+hiragana-small	JIS [	R2 1u	sub	8.185	1.260	9.745	9.020
+hiragana-small	JIS ]	R3 1u	sub	6.204	1.260	10.547	11.814
+hiragana-only	A	R3 1u	legend	0.780	1.156	5.221	6.133
+hiragana-only	B	R4 1u	legend	0.780	1.647	4.770	6.052
+hiragana-only	C	R4 1u	legend	0.780	1.263	5.439	6.165
+hiragana-only	D	R3 1u	legend	0.780	1.204	4.780	6.203
+hiragana-only	E	R2 1u	legend	0.780	1.679	5.577	5.950
+hiragana-only	F	R3 1u	legend	0.780	1.256	5.815	6.120
+hiragana-only	G	R3 1u	legend	0.780	1.089	4.987	6.188
+hiragana-only	H	R3 1u	legend	0.780	1.054	3.963	6.288
+hiragana-only	I	R2 1u	legend	0.780	1.318	5.447	6.091
+hiragana-only	J	R3 1u	legend	0.780	1.120	4.904	6.176
+hiragana-only	K	R3 1u	legend	0.780	1.563	5.735	6.086
+hiragana-only	L	R3 1u	legend	0.780	1.127	4.306	6.200
+hiragana-only	M	R4 1u	legend	0.780	1.130	5.459	6.176
+hiragana-only	N	R4 1u	legend	0.780	1.366	6.056	6.255
+hiragana-only	O	R2 1u	legend	0.780	1.170	4.866	6.141
+hiragana-only	P	R2 1u	legend	0.780	1.257	6.033	6.005
+hiragana-only	Q	R2 1u	legend	0.780	1.114	5.622	6.113
+hiragana-only	R	R2 1u	legend	0.780	1.132	5.773	6.227
+hiragana-only	S	R3 1u	legend	0.780	1.208	4.646	6.065
+hiragana-only	T	R2 1u	legend	0.780	1.144	6.128	6.086
+hiragana-only	U	R2 1u	legend	0.780	1.067	5.848	6.200
+hiragana-only	V	R4 1u	legend	0.780	1.431	5.828	6.197
+hiragana-only	W	R2 1u	legend	0.780	1.507	5.563	6.081
+hiragana-only	X	R4 1u	legend	0.780	1.089	5.019	6.152
+hiragana-only	Y	R2 1u	legend	0.780	1.203	6.031	6.125
+hiragana-only	Z	R4 1u	legend	0.780	1.968	5.815	5.822
+hiragana-only	`	R1 1u	legend	0.780	1.398	5.280	6.163
+hiragana-only	1	R1 1u	legend	0.780	1.186	6.152	5.987
+hiragana-only	2	R1 1u	legend	0.780	1.234	6.307	6.076
+hiragana-only	3	R1 1u	legend	0.780	1.120	5.582	6.197
+hiragana-only	4	R1 1u	legend	0.780	1.171	4.649	6.188
+hiragana-only	5	R1 1u	legend	0.780	1.141	5.547	6.151
+hiragana-only	6	R1 1u	legend	0.780	1.093	5.879	6.093
+hiragana-only	7	R1 1u	legend	0.780	1.026	5.930	6.209
+hiragana-only	8	R1 1u	legend	0.780	1.126	5.461	6.278
+hiragana-only	9	R1 1u	legend	0.780	1.168	5.186	6.173
+hiragana-only	0	R1 1u	legend	0.780	1.118	6.039	6.126
+hiragana-only	-	R1 1u	legend	0.780	1.280	5.789	6.120
+hiragana-only	=	R1 1u	legend	0.780	2.047	6.172	5.687
+hiragana-only	[	R2 1u	legend	0.780	1.260	5.575	6.097
+hiragana-only	]	R2 1u	legend	0.780	1.260	5.540	6.115
+hiragana-only	\	R2 1u	legend	0.780	1.123	5.787	6.149
+hiragana-only	\	R2 1.5u	legend	0.780	1.123	5.787	6.149
+hiragana-only	\	R2 1.25u	legend	0.780	1.123	5.787	6.149
+hiragana-only	;	R3 1u	legend	0.780	1.118	6.293	6.126
+hiragana-only	'	R3 1u	legend	0.780	1.204	5.610	6.253
+hiragana-only	,	R4 1u	legend	0.780	1.118	6.300	6.126
+hiragana-only	.	R4 1u	legend	0.780	1.347	5.287	6.158
+hiragana-only	/	R4 1u	legend	0.780	1.189	5.736	6.161
+hiragana-only	ISO \	R4 1u	legend	0.780	1.398	5.280	6.163
+hiragana-only	ISO #	R3 1u	legend	0.780	1.123	5.787	6.149
+hiragana-only	JIS 2	R1 1u	legend	0.780	1.234	6.307	6.076
+hiragana-only	JIS 6	R1 1u	legend	0.780	1.093	5.879	6.093
+hiragana-only	JIS 7	R1 1u	legend	0.780	1.026	5.930	6.209
+hiragana-only	JIS 8	R1 1u	legend	0.780	1.126	5.461	6.278
+hiragana-only	JIS 9	R1 1u	legend	0.780	1.168	5.186	6.173
+hiragana-only	JIS 0	R1 1u	legend	0.780	1.118	6.039	6.126
+hiragana-only	JIS -	R1 1u	legend	0.780	1.280	5.789	6.120
+hiragana-only	JIS ^	R1 1u	legend	0.780	2.047	6.172	5.687
+hiragana-only	JIS ¥	R1 1u	legend	0.780	3.255	5.556	3.916
+hiragana-only	JIS @	R2 1u	legend	0.780	1.260	5.575	6.097
+hiragana-only	JIS [	R2 1u	legend	0.780	1.260	5.540	6.115
+hiragana-only	JIS ;	R3 1u	legend	0.780	1.118	6.293	6.126
+hiragana-only	JIS :	R3 1u	legend	0.780	1.204	5.610	6.253
+hiragana-only	JIS ]	R3 1u	legend	0.780	1.123	5.787	6.149
+hiragana-only	JIS \	R4 1u	legend	0.780	1.398	5.280	6.163
+hiragana-only-small	E	R2 1u	legend	0.780	1.679	10.041	6.025
+hiragana-only-small	Z	R4 1u	legend	0.780	1.968	10.095	6.012
+hiragana-only-small	3	R1 1u	legend	0.780	1.120	10.038	6.197
+hiragana-only-small	4	R1 1u	legend	0.780	1.171	9.718	6.188
+hiragana-only-small	5	R1 1u	legend	0.780	1.141	10.008	6.151
+hiragana-only-small	6	R1 1u	legend	0.780	1.093	10.155	6.093
+hiragana-only-small	7	R1 1u	legend	0.780	1.026	10.183	6.209
+hiragana-only-small	8	R1 1u	legend	0.780	1.126	10.020	6.278
+hiragana-only-small	9	R1 1u	legend	0.780	1.168	9.870	6.173
+hiragana-only-small	0	R1 1u	legend	0.780	0.638	10.335	6.126
+hiragana-only-small	-	R1 1u	legend	0.780	1.280	10.343	6.120
+hiragana-only-small	[	R2 1u	legend	0.780	1.260	9.736	6.097
+hiragana-only-small	]	R2 1u	legend	0.780	1.260	9.736	6.115
+hiragana-only-small	,	R4 1u	legend	0.780	1.118	9.745	6.126
+hiragana-only-small	.	R4 1u	legend	0.780	1.347	9.745	6.158
+hiragana-only-small	/	R4 1u	legend	0.780	1.189	9.490	6.161
+hiragana-only-small	JIS 6	R1 1u	legend	0.780	1.093	10.155	6.093
+hiragana-only-small	JIS 7	R1 1u	legend	0.780	1.026	10.183	6.209
+hiragana-only-small	JIS 8	R1 1u	legend	0.780	1.126	10.020	6.278
+hiragana-only-small	JIS 9	R1 1u	legend	0.780	1.168	9.870	6.173
+hiragana-only-small	JIS 0	R1 1u	legend	0.780	0.638	10.335	6.126
+hiragana-only-small	JIS [	R2 1u	legend	0.780	1.260	9.736	6.115
+hiragana-only-small	JIS ]	R3 1u	legend	0.780	1.123	9.736	6.149
+katakana	A	R3 1u	legend	0.780	1.260	4.724	5.880
+katakana	A	R3 1u	sub	5.822	6.838	10.928	11.658
+katakana	B	R4 1u	legend	0.780	1.260	4.413	5.879
+katakana	B	R4 1u	sub	6.238	7.146	10.513	11.337
+katakana	C	R4 1u	legend	0.780	1.191	4.740	5.952
+katakana	C	R4 1u	sub	6.064	6.961	10.686	11.515
+katakana	D	R3 1u	legend	0.780	1.260	4.670	5.881
+katakana	D	R3 1u	sub	5.998	6.855	10.752	11.584
+katakana	E	R2 1u	legend	0.780	1.260	4.036	5.883
+katakana	E	R2 1u	sub	6.004	7.038	10.746	11.676
+katakana	F	R3 1u	legend	0.780	1.260	3.995	5.880
+katakana	F	R3 1u	sub	5.819	7.099	10.931	11.480
+katakana	G	R3 1u	legend	0.780	1.191	5.033	5.949
+katakana	G	R3 1u	sub	5.923	6.693	10.828	11.790
+katakana	H	R3 1u	legend	0.780	1.260	4.251	5.880
+katakana	H	R3 1u	sub	6.166	6.724	10.584	11.608
+katakana	I	R2 1u	legend	0.780	1.260	1.743	5.880
+katakana	I	R2 1u	sub	5.982	7.146	10.768	11.337
+katakana	J	R3 1u	legend	0.780	1.260	3.638	5.952
+katakana	J	R3 1u	sub	5.982	7.062	10.768	11.625
+katakana	K	R3 1u	legend	0.780	1.260	4.242	5.878
+katakana	K	R3 1u	sub	6.336	6.936	10.414	11.587
+katakana	L	R3 1u	legend	0.780	1.260	3.933	5.882
+katakana	L	R3 1u	sub	6.457	6.884	10.293	11.699
+katakana	M	R4 1u	legend	0.780	1.260	5.181	5.880
+katakana	M	R4 1u	sub	5.822	6.985	10.928	11.599
+katakana	N	R4 1u	legend	0.780	1.260	4.508	5.881
+katakana	N	R4 1u	sub	6.103	6.920	10.647	11.586
+katakana	O	R2 1u	legend	0.780	1.191	5.196	5.952
+katakana	O	R2 1u	sub	6.035	6.967	10.714	11.653
+katakana	P	R2 1u	legend	0.780	1.260	4.308	5.879
+katakana	P	R2 1u	sub	5.782	6.730	10.969	11.539
+katakana	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+katakana	Q	R2 1u	sub	6.136	6.688	10.614	11.667
+katakana	R	R2 1u	legend	0.780	1.260	4.362	5.880
+katakana	R	R2 1u	sub	6.090	7.027	10.660	11.468
+katakana	S	R3 1u	legend	0.780	1.191	4.696	5.952
+katakana	S	R3 1u	sub	6.388	6.789	10.363	11.694
+katakana	T	R2 1u	legend	0.780	1.260	4.595	5.880
+katakana	T	R2 1u	sub	6.137	6.629	10.613	11.539
+katakana	U	R2 1u	legend	0.780	1.260	4.507	5.947
+katakana	U	R2 1u	sub	5.864	6.706	10.887	11.593
+katakana	V	R4 1u	legend	0.780	1.260	4.391	5.882
+katakana	V	R4 1u	sub	6.256	6.908	10.494	11.539
+katakana	W	R2 1u	legend	0.780	1.260	6.338	5.878
+katakana	W	R2 1u	sub	5.822	6.967	10.928	11.649
+katakana	X	R4 1u	legend	0.780	1.260	4.173	5.883
+katakana	X	R4 1u	sub	5.781	6.730	10.970	11.625
+katakana	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+katakana	Y	R2 1u	sub	6.083	7.039	10.667	11.465
+katakana	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+katakana	Z	R4 1u	sub	5.985	7.038	10.765	11.580
+katakana	`	R1 1u	legend	0.800	2.059	4.726	10.248
+katakana	`	R1 1u	sub	5.941	6.668	10.809	11.596
+katakana	1	R1 1u	legend	0.800	1.337	2.128	11.338
+katakana	1	R1 1u	sub	6.150	6.745	10.600	11.320
+katakana	2	R1 1u	legend	0.800	0.907	4.635	11.340
+katakana	2	R1 1u	sub	6.101	6.882	10.649	11.320
+katakana	3	R1 1u	legend	0.800	1.478	4.266	11.389
+katakana	3	R1 1u	sub	5.970	6.822	10.780	11.310
+katakana	4	R1 1u	legend	0.800	0.907	3.381	11.340
+katakana	4	R1 1u	sub	6.077	6.347	10.673	11.372
+katakana	5	R1 1u	legend	0.800	1.350	4.165	11.389
+katakana	5	R1 1u	sub	6.042	6.905	10.708	11.097
+katakana	6	R1 1u	legend	0.800	1.301	4.085	11.389
+katakana	6	R1 1u	sub	5.923	6.389	10.827	11.317
+katakana	7	R1 1u	legend	0.800	1.301	3.627	11.340
+katakana	7	R1 1u	sub	5.795	6.520	10.955	11.447
+katakana	8	R1 1u	legend	0.800	2.358	3.548	11.389
+katakana	8	R1 1u	sub	5.864	6.905	10.886	11.097
+katakana	9	R1 1u	legend	0.800	1.257	3.291	11.389
+katakana	9	R1 1u	sub	6.157	6.846	10.593	11.543
+katakana	0	R1 1u	legend	0.800	1.257	3.325	11.389
+katakana	0	R1 1u	sub	6.089	6.822	10.661	11.354
+katakana	-	R1 1u	legend	0.800	4.620	4.414	10.675
+katakana	-	R1 1u	sub	5.834	6.371	10.916	11.418
+katakana	=	R1 1u	legend	0.800	2.099	3.458	10.327
+katakana	=	R1 1u	sub	5.690	7.321	11.060	10.812
+katakana	[	R2 1u	legend	0.780	1.260	2.362	11.621
+katakana	[	R2 1u	sub	5.942	1.260	10.808	6.168
+katakana	]	R2 1u	legend	0.780	1.260	2.362	11.621
+katakana	]	R2 1u	sub	5.960	1.260	10.790	6.186
+katakana	\	R2 1u	legend	0.780	1.107	3.180	11.186
+katakana	\	R2 1u	sub	5.809	1.260	10.941	11.507
+katakana	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+katakana	\	R2 1.5u	sub	15.334	1.260	20.466	11.507
+katakana	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+katakana	\	R2 1.25u	sub	10.572	1.260	15.704	11.507
+katakana	;	R3 1u	legend	0.780	2.451	1.876	12.237
+katakana	;	R3 1u	sub	6.198	6.884	10.552	11.617
+katakana	'	R3 1u	legend	0.780	4.340	2.171	12.104
+katakana	'	R3 1u	sub	5.855	6.688	10.895	11.557
+katakana	,	R4 1u	legend	0.780	2.030	3.187	11.860
+katakana	,	R4 1u	sub	5.921	6.611	10.830	11.753
+katakana	.	R4 1u	legend	0.780	2.030	3.244	10.960
+katakana	.	R4 1u	sub	5.724	6.908	11.027	11.593
+katakana	/	R4 1u	legend	0.780	1.206	3.389	10.960
+katakana	/	R4 1u	sub	6.088	6.840	10.662	11.582
+katakana	ISO \	R4 1u	legend	0.780	1.107	3.180	11.186
+katakana	ISO \	R4 1u	sub	5.941	6.908	10.810	11.836
+katakana	ISO #	R3 1u	legend	0.780	2.050	5.156	10.960
+katakana	ISO #	R3 1u	sub	5.809	6.876	10.941	11.507
+katakana	JIS 2	R1 1u	legend	0.800	1.512	3.029	11.340
+katakana	JIS 2	R1 1u	sub	6.101	6.882	10.649	11.320
+katakana	JIS 6	R1 1u	legend	0.800	1.301	3.627	11.389
+katakana	JIS 6	R1 1u	sub	5.923	6.389	10.827	11.317
+katakana	JIS 7	R1 1u	legend	0.800	1.512	3.396	11.340
+katakana	JIS 7	R1 1u	sub	5.795	6.520	10.955	11.447
+katakana	JIS 8	R1 1u	legend	0.800	1.257	3.159	11.389
+katakana	JIS 8	R1 1u	sub	5.864	6.905	10.886	11.097
+katakana	JIS 9	R1 1u	legend	0.800	1.257	3.291	11.389
+katakana	JIS 9	R1 1u	sub	6.157	6.846	10.593	11.543
+katakana	JIS 0	R1 1u	legend	0.800	8.060	3.325	11.389
+katakana	JIS 0	R1 1u	sub	6.089	6.822	10.661	11.354
+katakana	JIS -	R1 1u	legend	0.800	1.945	3.213	10.675
+katakana	JIS -	R1 1u	sub	5.834	6.371	10.916	11.418
+katakana	JIS ^	R1 1u	legend	0.800	2.059	4.726	10.144
+katakana	JIS ^	R1 1u	sub	5.690	7.321	11.060	10.812
+katakana	JIS ¥	R1 1u	legend	0.800	1.213	3.336	11.339
+katakana	JIS ¥	R1 1u	sub	5.923	8.604	10.827	9.399
+katakana	JIS @	R2 1u	legend	0.780	1.440	5.055	11.222
+katakana	JIS @	R2 1u	sub	5.942	1.260	10.808	6.168
+katakana	JIS [	R2 1u	legend	0.780	1.260	2.362	11.621
+katakana	JIS [	R2 1u	sub	5.960	1.260	10.790	6.186
+katakana	JIS ;	R3 1u	legend	0.780	2.095	3.743	12.237
+katakana	JIS ;	R3 1u	sub	6.198	6.884	10.552	11.617
+katakana	JIS :	R3 1u	legend	0.780	2.384	3.843	10.962
+katakana	JIS :	R3 1u	sub	5.855	6.688	10.895	11.557
+katakana	JIS ]	R3 1u	legend	0.780	1.260	2.362	11.621
+katakana	JIS ]	R3 1u	sub	5.809	6.876	10.941	11.507
+katakana	JIS \	R4 1u	legend	0.780	4.904	4.808	11.186
+katakana	JIS \	R4 1u	sub	5.941	6.908	10.810	11.836
+katakana	Zenkaku	R1 1u	legend	0.800	4.988	8.862	7.988
+katakana-small	E	R2 1u	sub	6.004	2.450	10.746	11.676
+katakana-small	Z	R4 1u	sub	5.985	2.428	10.765	11.580
+katakana-small	3	R1 1u	sub	5.970	1.140	10.780	11.310
+katakana-small	4	R1 1u	sub	6.077	0.790	10.673	11.372
+katakana-small	5	R1 1u	sub	6.042	1.196	10.708	11.097
+katakana-small	6	R1 1u	sub	5.923	0.819	10.827	11.317
+katakana-small	7	R1 1u	sub	5.795	0.915	10.955	11.447
+katakana-small	8	R1 1u	sub	5.864	1.196	10.886	11.097
+katakana-small	9	R1 1u	sub	6.157	1.151	10.593	11.543
+katakana-small	0	R1 1u	sub	6.089	0.288	10.661	11.354
+katakana-small	-	R1 1u	sub	5.834	1.980	10.916	11.418
+katakana-small	[	R2 1u	sub	5.785	1.260	10.965	11.580
+katakana-small	]	R2 1u	sub	5.805	1.260	10.945	11.580
+katakana-small	\	R2 1u	sub	5.809	6.876	10.941	11.507
+katakana-small	\	R2 1.5u	sub	15.334	6.876	20.466	11.507
+katakana-small	\	R2 1.25u	sub	10.572	6.876	15.704	11.507
+katakana-small	,	R4 1u	sub	5.921	1.260	10.830	11.753
+katakana-small	.	R4 1u	sub	5.724	1.260	11.027	11.593
+katakana-small	/	R4 1u	sub	6.020	1.260	10.730	11.582
+katakana-small	JIS 6	R1 1u	sub	5.923	0.819	10.827	11.317
+katakana-small	JIS 7	R1 1u	sub	5.795	0.915	10.955	11.447
+katakana-small	JIS 8	R1 1u	sub	5.864	1.196	10.886	11.097
+katakana-small	JIS 9	R1 1u	sub	6.157	1.151	10.593	11.543
+katakana-small	JIS 0	R1 1u	sub	6.089	0.288	10.661	11.354
+katakana-small	JIS @	R2 1u	sub	5.785	6.356	10.965	11.580
+katakana-small	JIS [	R2 1u	sub	5.805	1.260	10.945	11.580
+katakana-small	JIS ]	R3 1u	sub	5.809	1.260	10.941	11.507
+katakana-only	A	R3 1u	legend	0.780	1.335	5.674	5.955
+katakana-only	B	R4 1u	legend	0.780	1.629	4.878	5.647
+katakana-only	C	R4 1u	legend	0.780	1.453	5.210	5.817
+katakana-only	D	R3 1u	legend	0.780	1.351	5.337	5.884
+katakana-only	E	R2 1u	legend	0.780	1.527	5.324	5.972
+katakana-only	F	R3 1u	legend	0.780	1.585	5.680	5.784
+katakana-only	G	R3 1u	legend	0.780	1.196	5.481	6.081
+katakana-only	H	R3 1u	legend	0.780	1.225	5.015	5.906
+katakana-only	I	R2 1u	legend	0.780	1.629	5.367	5.647
+katakana-only	J	R3 1u	legend	0.780	1.550	5.367	5.923
+katakana-only	K	R3 1u	legend	0.780	1.429	4.689	5.887
+katakana-only	L	R3 1u	legend	0.780	1.379	4.456	5.994
+katakana-only	M	R4 1u	legend	0.780	1.476	5.674	5.898
+katakana-only	N	R4 1u	legend	0.780	1.413	5.135	5.886
+katakana-only	O	R2 1u	legend	0.780	1.459	5.265	5.950
+katakana-only	P	R2 1u	legend	0.780	1.231	5.752	5.841
+katakana-only	Q	R2 1u	legend	0.780	1.191	5.071	5.963
+katakana-only	R	R2 1u	legend	0.780	1.516	5.160	5.773
+katakana-only	S	R3 1u	legend	0.780	1.288	4.590	5.989
+katakana-only	T	R2 1u	legend	0.780	1.134	5.071	5.841
+katakana-only	U	R2 1u	legend	0.780	1.208	5.595	5.892
+katakana-only	V	R4 1u	legend	0.780	1.402	4.842	5.841
+katakana-only	W	R2 1u	legend	0.780	1.459	5.674	5.947
+katakana-only	X	R4 1u	legend	0.780	1.231	5.754	5.923
+katakana-only	Y	R2 1u	legend	0.780	1.528	5.174	5.770
+katakana-only	Z	R4 1u	legend	0.780	1.527	5.362	5.880
+katakana-only	`	R1 1u	legend	0.780	1.402	5.447	6.125
+katakana-only	1	R1 1u	legend	0.780	1.476	5.045	5.861
+katakana-only	2	R1 1u	legend	0.780	1.607	5.140	5.861
+katakana-only	3	R1 1u	legend	0.780	1.550	5.390	5.851
+katakana-only	4	R1 1u	legend	0.780	1.095	5.185	5.910
+katakana-only	5	R1 1u	legend	0.780	1.629	5.253	5.647
+katakana-only	6	R1 1u	legend	0.780	1.134	5.481	5.858
+katakana-only	7	R1 1u	legend	0.780	1.260	5.726	5.983
+katakana-only	8	R1 1u	legend	0.780	1.629	5.595	5.647
+katakana-only	9	R1 1u	legend	0.780	1.573	5.031	6.074
+katakana-only	0	R1 1u	legend	0.780	1.550	5.162	5.894
+katakana-only	-	R1 1u	legend	0.780	1.117	5.651	5.955
+katakana-only	=	R1 1u	legend	0.780	2.028	5.928	5.374
+katakana-only	[	R2 1u	legend	0.780	1.260	5.444	5.965
+katakana-only	]	R2 1u	legend	0.780	1.260	5.410	5.982
+katakana-only	\	R2 1u	legend	0.780	1.371	5.699	5.810
+katakana-only	\	R2 1.5u	legend	0.780	1.371	5.699	5.810
+katakana-only	\	R2 1.25u	legend	0.780	1.371	5.699	5.810
+katakana-only	;	R3 1u	legend	0.780	1.379	4.954	5.915
+katakana-only	'	R3 1u	legend	0.780	1.191	5.611	5.858
+katakana-only	,	R4 1u	legend	0.780	1.117	5.485	6.046
+katakana-only	.	R4 1u	legend	0.780	1.402	5.862	5.893
+katakana-only	/	R4 1u	legend	0.780	1.337	5.165	5.882
+katakana-only	ISO \	R4 1u	legend	0.780	1.402	5.447	6.125
+katakana-only	ISO #	R3 1u	legend	0.780	1.371	5.699	5.810
+katakana-only	JIS 2	R1 1u	legend	0.780	1.607	5.140	5.861
+katakana-only	JIS 6	R1 1u	legend	0.780	1.134	5.481	5.858
+katakana-only	JIS 7	R1 1u	legend	0.780	1.260	5.726	5.983
+katakana-only	JIS 8	R1 1u	legend	0.780	1.629	5.595	5.647
+katakana-only	JIS 9	R1 1u	legend	0.780	1.573	5.031	6.074
+katakana-only	JIS 0	R1 1u	legend	0.780	1.550	5.162	5.894
+katakana-only	JIS -	R1 1u	legend	0.780	1.117	5.651	5.955
+katakana-only	JIS ^	R1 1u	legend	0.780	2.028	5.928	5.374
+katakana-only	JIS ¥	R1 1u	legend	0.780	3.257	5.481	4.020
+katakana-only	JIS @	R2 1u	legend	0.780	1.260	5.444	5.965
+katakana-only	JIS [	R2 1u	legend	0.780	1.260	5.410	5.982
+katakana-only	JIS ;	R3 1u	legend	0.780	1.379	4.954	5.915
+katakana-only	JIS :	R3 1u	legend	0.780	1.191	5.611	5.858
+katakana-only	JIS ]	R3 1u	legend	0.780	1.371	5.699	5.810
+katakana-only	JIS \	R4 1u	legend	0.780	1.402	5.447	6.125
+katakana-only	F1	R1 1u	legend	0.800	6.190	3.800	6.630
+katakana-only	F2	R1 1u	legend	0.800	5.303	3.701	7.673
+katakana-only	F3	R1 1u	legend	0.800	5.203	3.667	7.773
+katakana-only	F4	R1 1u	legend	0.800	5.197	3.681	7.836
+katakana-only	F5	R1 1u	legend	0.800	5.170	3.780	7.806
+katakana-only	F6	R1 1u	legend	0.800	4.975	3.667	7.871
+katakana-only	F7	R1 1u	legend	0.800	5.041	3.770	7.935
+katakana-only	F8	R1 1u	legend	0.800	5.180	3.804	7.876
+katakana-only	F9	R1 1u	legend	0.800	4.942	3.889	7.935
+katakana-only	F10	R1 1u	legend	0.800	4.965	3.846	8.011
+katakana-only	F11	R1 1u	legend	0.800	4.965	7.134	8.011
+katakana-only	F12	R1 1u	legend	0.800	4.965	7.085	8.011
+katakana-only	F13	R1 1u	legend	0.800	4.965	7.068	8.011
+katakana-only	F14	R1 1u	legend	0.800	4.965	7.075	8.011
+katakana-only	F15	R1 1u	legend	0.800	4.965	7.125	8.011
+katakana-only	F16	R1 1u	legend	0.800	4.965	7.068	8.011
+katakana-only	F17	R1 1u	legend	0.800	4.965	7.136	8.011
+katakana-only	F18	R1 1u	legend	0.800	4.965	7.154	8.011
+katakana-only	F19	R1 1u	legend	0.800	4.942	7.241	8.011
+katakana-only	F20	R1 1u	legend	0.800	4.965	7.085	8.011
+katakana-only	F21	R1 1u	legend	0.800	4.965	10.373	8.011
+katakana-only	F22	R1 1u	legend	0.800	4.965	10.323	8.011
+katakana-only	F23	R1 1u	legend	0.800	4.965	10.307	8.011
+katakana-only	F24	R1 1u	legend	0.800	4.965	10.313	8.011
+katakana-only	Esc	R1 1u	legend	2.433	3.697	8.557	9.822
+katakana-only	Num 0	R4 1u	legend	0.950	1.111	5.627	5.789
+katakana-only	Num 1	R4 1u	legend	0.950	2.979	5.690	3.675
+katakana-only	Num 2	R4 1u	legend	0.950	1.577	5.533	5.323
+katakana-only	Num 3	R4 1u	legend	0.950	1.420	5.481	5.480
+katakana-only	Num 4	R3 1u	legend	0.950	1.410	5.502	5.579
+katakana-only	Num 5	R3 1u	legend	0.950	1.368	5.659	5.532
+katakana-only	Num 5	R3 1u nub	legend	0.950	1.368	5.659	5.532
+katakana-only	Num 6	R3 1u	legend	0.950	1.059	5.481	5.635
+katakana-only	Num 7	R2 1u	legend	0.950	1.164	5.643	5.736
+katakana-only	Num 8	R2 1u	legend	0.950	1.383	5.696	5.643
+katakana-only	Num 9	R2 1u	legend	0.950	1.007	5.831	5.736
+katakana-only	Num 00	R4 1u	legend	0.950	1.106	9.140	4.972
+katakana-only	Zenkaku	R1 1u	legend	0.800	4.988	8.862	7.988
+katakana-only-small	E	R2 1u	legend	0.780	1.527	10.177	5.972
+katakana-only-small	Z	R4 1u	legend	0.780	1.527	10.200	5.891
+katakana-only-small	3	R1 1u	legend	0.780	1.140	10.214	5.851
+katakana-only-small	4	R1 1u	legend	0.780	0.790	10.135	5.910
+katakana-only-small	5	R1 1u	legend	0.780	1.196	10.157	5.647
+katakana-only-small	6	R1 1u	legend	0.780	0.819	10.248	5.858
+katakana-only-small	7	R1 1u	legend	0.780	0.915	10.343	5.983
+katakana-only-small	8	R1 1u	legend	0.780	1.196	10.293	5.647
+katakana-only-small	9	R1 1u	legend	0.780	1.151	10.073	6.074
+katakana-only-small	0	R1 1u	legend	0.780	0.288	10.510	5.894
+katakana-only-small	-	R1 1u	legend	0.780	1.117	10.704	5.955
+katakana-only-small	[	R2 1u	legend	0.780	1.260	9.146	5.965
+katakana-only-small	]	R2 1u	legend	0.780	1.260	9.146	5.982
+katakana-only-small	,	R4 1u	legend	0.780	1.117	10.730	6.046
+katakana-only-small	.	R4 1u	legend	0.780	1.260	10.730	5.970
+katakana-only-small	/	R4 1u	legend	0.780	1.260	10.730	5.970
+katakana-only-small	JIS 6	R1 1u	legend	0.780	0.819	10.248	5.858
+katakana-only-small	JIS 7	R1 1u	legend	0.780	0.915	10.343	5.983
+katakana-only-small	JIS 8	R1 1u	legend	0.780	1.196	10.293	5.647
+katakana-only-small	JIS 9	R1 1u	legend	0.780	1.151	10.073	6.074
+katakana-only-small	JIS 0	R1 1u	legend	0.780	0.288	10.510	5.894
+katakana-only-small	JIS [	R2 1u	legend	0.780	1.260	9.146	5.982
+katakana-only-small	JIS ]	R3 1u	legend	0.780	1.260	9.146	5.810
+hangul	A	R3 1u	legend	0.780	1.260	4.724	5.880
+hangul	A	R3 1u	sub	6.511	8.798	9.799	11.541
+hangul	B	R4 1u	legend	0.780	1.260	4.413	5.879
+hangul	B	R4 1u	sub	5.357	9.677	10.054	12.385
+hangul	C	R4 1u	legend	0.780	1.191	4.740	5.952
+hangul	C	R4 1u	sub	6.320	8.159	9.990	11.475
+hangul	D	R3 1u	legend	0.780	1.260	4.670	5.881
+hangul	D	R3 1u	sub	6.505	8.703	9.805	11.632
+hangul	E	R2 1u	legend	0.780	1.260	4.036	5.883
+hangul	E	R2 1u	sub	6.519	2.196	9.791	11.573
+hangul	F	R3 1u	legend	0.780	1.260	3.995	5.880
+hangul	F	R3 1u	sub	6.466	8.720	9.844	11.581
+hangul	G	R3 1u	legend	0.780	1.191	5.033	5.949
+hangul	G	R3 1u	sub	6.436	8.149	9.874	11.653
+hangul	H	R3 1u	legend	0.780	1.260	4.251	5.880
+hangul	H	R3 1u	sub	5.357	8.959	10.053	11.546
+hangul	I	R2 1u	legend	0.780	1.260	1.743	5.880
+hangul	I	R2 1u	sub	7.276	7.633	9.034	12.499
+hangul	J	R3 1u	legend	0.780	1.260	3.638	5.952
+hangul	J	R3 1u	sub	7.256	7.631	9.054	12.499
+hangul	K	R3 1u	legend	0.780	1.260	4.242	5.878
+hangul	K	R3 1u	sub	7.264	7.639	9.046	12.506
+hangul	L	R3 1u	legend	0.780	1.260	3.933	5.882
+hangul	L	R3 1u	sub	7.815	7.625	8.495	12.493
+hangul	M	R4 1u	legend	0.780	1.260	5.181	5.880
+hangul	M	R4 1u	sub	5.357	10.779	10.054	11.334
+hangul	N	R4 1u	legend	0.780	1.260	4.508	5.881
+hangul	N	R4 1u	sub	5.358	9.742	10.053	12.439
+hangul	O	R2 1u	legend	0.780	1.191	5.196	5.952
+hangul	O	R2 1u	sub	7.152	1.063	9.158	12.493
+hangul	P	R2 1u	legend	0.780	1.260	4.308	5.879
+hangul	P	R2 1u	sub	6.870	1.058	9.440	12.500
+hangul	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+hangul	Q	R2 1u	sub	6.490	2.183	9.820	11.580
+hangul	R	R2 1u	legend	0.780	1.260	4.362	5.880
+hangul	R	R2 1u	sub	6.440	2.211	9.870	11.574
+hangul	S	R3 1u	legend	0.780	1.191	4.696	5.952
+hangul	S	R3 1u	sub	6.489	8.795	9.821	11.503
+hangul	T	R2 1u	legend	0.780	1.260	4.595	5.880
+hangul	T	R2 1u	sub	6.205	2.266	10.105	11.660
+hangul	U	R2 1u	legend	0.780	1.260	4.507	5.947
+hangul	U	R2 1u	sub	7.245	7.639	9.065	12.507
+hangul	V	R4 1u	legend	0.780	1.260	4.391	5.882
+hangul	V	R4 1u	sub	6.392	8.769	9.918	11.618
+hangul	W	R2 1u	legend	0.780	1.260	6.338	5.878
+hangul	W	R2 1u	sub	6.352	2.124	10.288	11.636
+hangul	X	R4 1u	legend	0.780	1.260	4.173	5.883
+hangul	X	R4 1u	sub	6.494	8.765	9.817	11.580
+hangul	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+hangul	Y	R2 1u	sub	5.357	9.204	10.053	11.904
+hangul	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+hangul	Z	R4 1u	sub	6.467	8.719	9.844	11.622
+hangul	\	R2 1u	legend	0.780	1.107	3.180	11.186
+hangul	\	R2 1u	sub	5.003	7.360	10.065	10.958
+hangul	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+hangul	\	R2 1.5u	sub	7.939	7.360	13.001	10.958
+hangul	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+hangul	\	R2 1.25u	sub	5.558	7.360	10.620	10.958
+hangul	Han/Yeong	R4 1u	legend	0.800	5.780	5.015	8.139
+hangul	Han/Yeong	R4 1u	sub	1.136	8.611	9.235	12.482
+hangul	Han/Yeong	R4 1.25u	legend	1.500	5.780	5.715	8.139
+hangul	Han/Yeong	R4 1.25u	sub	6.748	8.611	14.848	12.482
+hangul	Han/Yeong	R4 1.5u	legend	1.500	5.780	5.715	8.139
+hangul	Han/Yeong	R4 1.5u	sub	11.511	8.611	19.610	12.482
+hangul	Hanja	R4 1u	legend	0.800	5.745	6.462	8.157
+hangul	Hanja	R4 1u	sub	2.383	8.611	9.235	12.121
+hangul	Hanja	R4 1.25u	legend	1.500	5.745	12.998	8.157
+hangul	Hanja	R4 1.25u	sub	7.995	8.611	14.848	12.121
+hangul	Hanja	R4 1.5u	legend	1.500	5.745	12.998	8.157
+hangul	Hanja	R4 1.5u	sub	12.758	8.611	19.610	12.121
+hangul-only	A	R3 1u	legend	1.440	2.338	4.727	5.082
+hangul-only	B	R4 1u	legend	1.440	2.847	6.137	5.555
+hangul-only	C	R4 1u	legend	1.440	1.949	5.110	5.265
+hangul-only	D	R3 1u	legend	1.440	2.243	4.739	5.172
+hangul-only	E	R2 1u	legend	1.440	2.317	10.027	11.215
+hangul-only	F	R3 1u	legend	1.440	2.260	4.817	5.121
+hangul-only	G	R3 1u	legend	1.440	1.889	4.878	5.393
+hangul-only	H	R3 1u	legend	1.440	2.239	6.137	4.827
+hangul-only	I	R2 1u	legend	1.440	1.190	3.197	6.331
+hangul-only	J	R3 1u	legend	1.440	1.188	3.239	6.331
+hangul-only	K	R3 1u	legend	1.440	1.195	3.221	6.338
+hangul-only	L	R3 1u	legend	1.440	1.182	2.119	6.325
+hangul-only	M	R4 1u	legend	1.440	3.369	6.137	3.924
+hangul-only	N	R4 1u	legend	1.440	2.862	6.135	5.559
+hangul-only	O	R2 1u	legend	1.440	1.182	9.303	12.309
+hangul-only	P	R2 1u	legend	1.440	1.190	9.557	12.305
+hangul-only	Q	R2 1u	legend	1.440	2.260	10.039	11.264
+hangul-only	R	R2 1u	legend	1.440	2.335	10.144	11.265
+hangul-only	S	R3 1u	legend	1.440	2.335	4.772	5.043
+hangul-only	T	R2 1u	legend	1.440	2.235	10.373	11.224
+hangul-only	U	R2 1u	legend	1.440	1.196	3.260	6.338
+hangul-only	V	R4 1u	legend	1.440	2.309	4.966	5.159
+hangul-only	W	R2 1u	legend	1.440	2.266	10.422	11.344
+hangul-only	X	R4 1u	legend	1.440	2.305	4.763	5.120
+hangul-only	Y	R2 1u	legend	1.440	2.274	6.135	4.974
+hangul-only	Z	R4 1u	legend	1.440	2.259	4.817	5.162
+hangul-only	\	R2 1u	legend	0.780	1.107	3.180	11.186
+hangul-only	\	R2 1u	sub	5.003	7.360	10.065	10.958
+hangul-only	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+hangul-only	\	R2 1.5u	sub	7.939	7.360	13.001	10.958
+hangul-only	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+hangul-only	\	R2 1.25u	sub	5.558	7.360	10.620	10.958
+hangul-only	Han/Yeong	R4 1u	legend	0.800	5.780	5.015	8.139
+hangul-only	Han/Yeong	R4 1u	sub	1.136	8.611	9.235	12.482
+hangul-only	Han/Yeong	R4 1.25u	legend	1.500	5.780	5.715	8.139
+hangul-only	Han/Yeong	R4 1.25u	sub	6.748	8.611	14.848	12.482
+hangul-only	Han/Yeong	R4 1.5u	legend	1.500	5.780	5.715	8.139
+hangul-only	Han/Yeong	R4 1.5u	sub	11.511	8.611	19.610	12.482
+hangul-only	Hanja	R4 1u	legend	0.800	5.745	6.462	8.157
+hangul-only	Hanja	R4 1u	sub	2.383	8.611	9.235	12.121
+hangul-only	Hanja	R4 1.25u	legend	1.500	5.745	12.998	8.157
+hangul-only	Hanja	R4 1.25u	sub	7.995	8.611	14.848	12.121
+hangul-only	Hanja	R4 1.5u	legend	1.500	5.745	12.998	8.157
+hangul-only	Hanja	R4 1.5u	sub	12.758	8.611	19.610	12.121
+cyrillic	A	R3 1u	legend	0.780	1.260	4.724	5.880
+cyrillic	A	R3 1u	sub	5.605	7.540	10.295	12.160
+cyrillic	B	R4 1u	legend	0.780	1.260	4.413	5.879
+cyrillic	B	R4 1u	sub	6.567	7.540	10.295	12.161
+cyrillic	C	R4 1u	legend	0.780	1.191	4.740	5.952
+cyrillic	C	R4 1u	sub	6.335	7.471	10.295	12.232
+cyrillic	D	R3 1u	legend	0.780	1.260	4.670	5.881
+cyrillic	D	R3 1u	sub	6.662	7.540	10.295	12.159
+cyrillic	E	R2 1u	legend	0.780	1.260	4.036	5.883
+cyrillic	E	R2 1u	sub	6.667	7.540	10.295	12.160
+cyrillic	F	R3 1u	legend	0.780	1.260	3.995	5.880
+cyrillic	F	R3 1u	sub	6.351	7.540	10.295	12.160
+cyrillic	G	R3 1u	legend	0.780	1.191	5.033	5.949
+cyrillic	G	R3 1u	sub	6.824	7.540	10.295	12.160
+cyrillic	H	R3 1u	legend	0.780	1.260	4.251	5.880
+cyrillic	H	R3 1u	sub	6.767	7.540	10.295	12.159
+cyrillic	I	R2 1u	legend	0.780	1.260	1.743	5.880
+cyrillic	I	R2 1u	sub	5.087	7.540	10.295	12.163
+cyrillic	J	R3 1u	legend	0.780	1.260	3.638	5.952
+cyrillic	J	R3 1u	sub	5.879	7.471	10.295	12.232
+cyrillic	K	R3 1u	legend	0.780	1.260	4.242	5.878
+cyrillic	K	R3 1u	sub	6.824	7.540	10.295	12.160
+cyrillic	L	R3 1u	legend	0.780	1.260	3.933	5.882
+cyrillic	L	R3 1u	sub	6.125	7.540	10.295	12.921
+cyrillic	M	R4 1u	legend	0.780	1.260	5.181	5.880
+cyrillic	M	R4 1u	sub	6.768	7.541	10.295	12.160
+cyrillic	N	R4 1u	legend	0.780	1.260	4.508	5.881
+cyrillic	N	R4 1u	sub	6.480	7.540	10.295	12.160
+cyrillic	O	R2 1u	legend	0.780	1.191	5.196	5.952
+cyrillic	O	R2 1u	sub	4.580	7.540	10.295	12.921
+cyrillic	P	R2 1u	legend	0.780	1.260	4.308	5.879
+cyrillic	P	R2 1u	sub	6.898	7.473	10.295	12.230
+cyrillic	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+cyrillic	Q	R2 1u	sub	6.567	6.589	10.295	12.161
+cyrillic	R	R2 1u	legend	0.780	1.260	4.362	5.880
+cyrillic	R	R2 1u	sub	6.833	7.540	10.295	12.158
+cyrillic	S	R3 1u	legend	0.780	1.191	4.696	5.952
+cyrillic	S	R3 1u	sub	5.196	7.540	10.295	12.160
+cyrillic	T	R2 1u	legend	0.780	1.260	4.595	5.880
+cyrillic	T	R2 1u	sub	7.039	7.540	10.295	12.163
+cyrillic	U	R2 1u	legend	0.780	1.260	4.507	5.947
+cyrillic	U	R2 1u	sub	7.341	7.540	10.295	12.160
+cyrillic	V	R4 1u	legend	0.780	1.260	4.391	5.882
+cyrillic	V	R4 1u	sub	5.894	7.540	10.295	12.160
+cyrillic	W	R2 1u	legend	0.780	1.260	6.338	5.878
+cyrillic	W	R2 1u	sub	6.317	7.540	10.295	12.921
+cyrillic	X	R4 1u	legend	0.780	1.260	4.173	5.883
+cyrillic	X	R4 1u	sub	6.569	7.540	10.295	12.160
+cyrillic	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+cyrillic	Y	R2 1u	sub	6.824	7.540	10.295	12.160
+cyrillic	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+cyrillic	Z	R4 1u	sub	6.714	7.540	10.295	12.161
+cyrillic	`	R1 1u	legend	0.800	2.059	4.726	10.248
+cyrillic	`	R1 1u	sub	7.039	5.611	10.295	11.343
+cyrillic	2	R1 1u	legend	0.800	0.907	4.635	11.340
+cyrillic	2	R1 1u	sub	9.047	1.512	10.295	2.675
+cyrillic	3	R1 1u	legend	0.800	1.478	4.266	11.389
+cyrillic	3	R1 1u	sub	5.827	1.350	10.295	4.581
+cyrillic	4	R1 1u	legend	0.800	0.907	3.381	11.340
+cyrillic	4	R1 1u	sub	9.312	2.254	10.295	5.725
+cyrillic	6	R1 1u	legend	0.800	1.301	4.085	11.389
+cyrillic	6	R1 1u	sub	9.529	2.418	10.295	4.582
+cyrillic	7	R1 1u	legend	0.800	1.301	3.627	11.340
+cyrillic	7	R1 1u	sub	8.133	1.301	10.295	4.580
+cyrillic	[	R2 1u	legend	0.780	1.260	2.362	11.621
+cyrillic	[	R2 1u	sub	6.902	7.540	10.295	12.163
+cyrillic	]	R2 1u	legend	0.780	1.260	2.362	11.621
+cyrillic	]	R2 1u	sub	5.817	7.540	10.295	12.160
+cyrillic	\	R2 1u	legend	0.780	1.107	3.180	11.186
+cyrillic	\	R2 1u	sub	7.686	1.340	10.295	4.860
+cyrillic	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+cyrillic	\	R2 1.5u	sub	7.686	1.340	10.295	4.860
+cyrillic	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+cyrillic	\	R2 1.25u	sub	7.686	1.340	10.295	4.860
+cyrillic	;	R3 1u	legend	0.780	2.451	1.876	12.237
+cyrillic	;	R3 1u	sub	4.845	7.540	10.295	12.158
+cyrillic	'	R3 1u	legend	0.780	4.340	2.171	12.104
+cyrillic	'	R3 1u	sub	6.335	7.471	10.295	12.232
+cyrillic	,	R4 1u	legend	0.780	2.030	3.187	11.860
+cyrillic	,	R4 1u	sub	6.768	7.540	10.295	12.160
+cyrillic	.	R4 1u	legend	0.780	2.030	3.244	10.960
+cyrillic	.	R4 1u	sub	4.733	7.471	10.295	12.232
+cyrillic	/	R4 1u	legend	0.780	1.206	3.389	10.960
+cyrillic	/	R4 1u	sub	9.231	3.875	10.295	12.160
+cyrillic	ISO \	R4 1u	legend	0.780	1.107	3.180	11.186
+cyrillic	ISO \	R4 1u	sub	7.687	1.340	10.295	4.860
+cyrillic	ISO #	R3 1u	legend	0.780	2.050	5.156	10.960
+cyrillic	ISO #	R3 1u	sub	7.686	1.340	10.295	4.860
+cyrillic-only	A	R3 1u	legend	0.780	1.260	5.470	5.880
+cyrillic-only	B	R4 1u	legend	0.780	1.260	4.508	5.881
+cyrillic-only	C	R4 1u	legend	0.780	1.191	4.740	5.952
+cyrillic-only	D	R3 1u	legend	0.780	1.260	4.413	5.879
+cyrillic-only	E	R2 1u	legend	0.780	1.260	4.408	5.880
+cyrillic-only	F	R3 1u	legend	0.780	1.260	4.724	5.880
+cyrillic-only	G	R3 1u	legend	0.780	1.260	4.251	5.880
+cyrillic-only	H	R3 1u	legend	0.780	1.260	4.308	5.879
+cyrillic-only	I	R2 1u	legend	0.780	1.260	5.989	5.883
+cyrillic-only	J	R3 1u	legend	0.780	1.191	5.196	5.952
+cyrillic-only	K	R3 1u	legend	0.780	1.260	4.251	5.880
+cyrillic-only	L	R3 1u	legend	0.780	1.260	4.950	6.641
+cyrillic-only	M	R4 1u	legend	0.780	1.261	4.308	5.880
+cyrillic-only	N	R4 1u	legend	0.780	1.260	4.595	5.880
+cyrillic-only	O	R2 1u	legend	0.780	1.260	6.495	6.641
+cyrillic-only	P	R2 1u	legend	0.780	1.193	4.177	5.950
+cyrillic-only	Q	R2 1u	legend	0.780	0.309	4.508	5.881
+cyrillic-only	R	R2 1u	legend	0.780	1.260	4.242	5.878
+cyrillic-only	S	R3 1u	legend	0.780	1.260	5.879	5.880
+cyrillic-only	T	R2 1u	legend	0.780	1.260	4.036	5.883
+cyrillic-only	U	R2 1u	legend	0.780	1.260	3.734	5.880
+cyrillic-only	V	R4 1u	legend	0.780	1.260	5.181	5.880
+cyrillic-only	W	R2 1u	legend	0.780	1.260	4.758	6.641
+cyrillic-only	X	R4 1u	legend	0.780	1.260	4.507	5.880
+cyrillic-only	Y	R2 1u	legend	0.780	1.260	4.251	5.880
+cyrillic-only	Z	R4 1u	legend	0.780	1.260	4.362	5.880
+cyrillic-only	`	R1 1u	legend	0.780	0.151	4.036	5.883
+cyrillic-only	2	R1 1u	legend	0.800	0.907	4.635	11.340
+cyrillic-only	2	R1 1u	sub	9.047	1.512	10.295	2.675
+cyrillic-only	3	R1 1u	legend	0.800	1.478	4.266	11.389
+cyrillic-only	3	R1 1u	sub	5.827	1.350	10.295	4.581
+cyrillic-only	4	R1 1u	legend	0.800	0.907	3.381	11.340
+cyrillic-only	4	R1 1u	sub	9.312	2.254	10.295	5.725
+cyrillic-only	6	R1 1u	legend	0.800	1.301	4.085	11.389
+cyrillic-only	6	R1 1u	sub	9.529	2.418	10.295	4.582
+cyrillic-only	7	R1 1u	legend	0.800	1.301	3.627	11.340
+cyrillic-only	7	R1 1u	sub	8.133	1.301	10.295	4.580
+cyrillic-only	[	R2 1u	legend	0.780	1.260	4.173	5.883
+cyrillic-only	]	R2 1u	legend	0.780	1.260	5.258	5.880
+cyrillic-only	\	R2 1u	legend	0.780	1.107	3.180	11.186
+cyrillic-only	\	R2 1u	sub	7.686	1.340	10.295	4.860
+cyrillic-only	\	R2 1.5u	legend	1.500	1.107	3.900	11.186
+cyrillic-only	\	R2 1.5u	sub	7.686	1.340	10.295	4.860
+cyrillic-only	\	R2 1.25u	legend	1.500	1.107	3.900	11.186
+cyrillic-only	\	R2 1.25u	sub	7.686	1.340	10.295	4.860
+cyrillic-only	;	R3 1u	legend	0.780	1.260	6.230	5.878
+cyrillic-only	'	R3 1u	legend	0.780	1.191	4.740	5.952
+cyrillic-only	,	R4 1u	legend	0.780	1.260	4.308	5.880
+cyrillic-only	.	R4 1u	legend	0.780	1.191	6.342	5.952
+cyrillic-only	/	R4 1u	legend	0.780	1.206	3.389	10.960
+cyrillic-only	/	R4 1u	sub	9.231	3.875	10.295	12.160
+cyrillic-only	ISO \	R4 1u	legend	0.780	1.107	3.180	11.186
+cyrillic-only	ISO \	R4 1u	sub	7.687	1.340	10.295	4.860
+cyrillic-only	ISO #	R3 1u	legend	0.780	2.050	5.156	10.960
+cyrillic-only	ISO #	R3 1u	sub	7.686	1.340	10.295	4.860
+greek	C	R4 1u	legend	0.780	1.191	4.740	5.952
+greek	C	R4 1u	sub	5.859	7.540	10.295	12.160
+greek	D	R3 1u	legend	0.780	1.260	4.670	5.881
+greek	D	R3 1u	sub	6.351	7.540	10.295	12.160
+greek	F	R3 1u	legend	0.780	1.260	3.995	5.880
+greek	F	R3 1u	sub	5.605	7.540	10.295	12.160
+greek	G	R3 1u	legend	0.780	1.191	5.033	5.949
+greek	G	R3 1u	sub	7.341	7.540	10.295	12.160
+greek	J	R3 1u	legend	0.780	1.260	3.638	5.952
+greek	J	R3 1u	sub	7.039	7.540	10.295	12.160
+greek	L	R3 1u	legend	0.780	1.260	3.933	5.882
+greek	L	R3 1u	sub	6.351	7.540	10.295	12.160
+greek	P	R2 1u	legend	0.780	1.260	4.308	5.879
+greek	P	R2 1u	sub	6.824	7.540	10.295	12.160
+greek	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+greek	Q	R2 1u	sub	9.199	3.471	10.295	13.437
+greek	R	R2 1u	legend	0.780	1.260	4.362	5.880
+greek	R	R2 1u	sub	6.767	7.540	10.295	12.159
+greek	S	R3 1u	legend	0.780	1.191	4.696	5.952
+greek	S	R3 1u	sub	6.849	7.540	10.295	12.161
+greek	U	R2 1u	legend	0.780	1.260	4.507	5.947
+greek	U	R2 1u	sub	5.879	7.471	10.295	12.232
+greek	V	R4 1u	legend	0.780	1.260	4.391	5.882
+greek	V	R4 1u	sub	5.879	7.471	10.295	12.186
+greek	W	R2 1u	legend	0.780	1.260	6.338	5.878
+greek	W	R2 1u	sub	6.652	7.679	10.295	13.470
+greek	;	R3 1u	legend	0.780	2.451	1.876	12.237
+greek	;	R3 1u	sub	8.409	1.373	10.295	9.246
+greek-only	C	R4 1u	legend	0.780	1.260	5.216	5.880
+greek-only	D	R3 1u	legend	0.780	1.260	4.724	5.880
+greek-only	F	R3 1u	legend	0.780	1.260	5.470	5.880
+greek-only	G	R3 1u	legend	0.780	1.260	3.734	5.880
+greek-only	J	R3 1u	legend	0.780	1.260	4.036	5.880
+greek-only	L	R3 1u	legend	0.780	1.260	4.724	5.880
+greek-only	P	R2 1u	legend	0.780	1.260	4.251	5.880
+greek-only	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+greek-only	Q	R2 1u	sub	9.199	3.471	10.295	13.437
+greek-only	R	R2 1u	legend	0.780	1.260	4.308	5.879
+greek-only	S	R3 1u	legend	0.780	1.260	4.226	5.881
+greek-only	U	R2 1u	legend	0.780	1.191	5.196	5.952
+greek-only	V	R4 1u	legend	0.780	1.191	5.196	5.906
+greek-only	W	R2 1u	legend	0.780	2.517	3.663	7.098
+greek-only	;	R3 1u	legend	0.780	2.451	1.876	12.237
+greek-only	;	R3 1u	sub	8.409	1.373	10.295	9.246
+greek-full	A	R3 1u	legend	0.780	1.260	4.724	5.880
+greek-full	A	R3 1u	sub	0.780	8.190	4.724	12.810
+greek-full	B	R4 1u	legend	0.780	1.260	4.413	5.879
+greek-full	B	R4 1u	sub	0.780	8.190	4.413	12.809
+greek-full	C	R4 1u	legend	0.780	1.191	4.740	5.952
+greek-full	C	R4 1u	sub	0.780	8.190	5.216	12.810
+greek-full	D	R3 1u	legend	0.780	1.260	4.670	5.881
+greek-full	D	R3 1u	sub	0.780	8.190	4.724	12.810
+greek-full	E	R2 1u	legend	0.780	1.260	4.036	5.883
+greek-full	E	R2 1u	sub	0.780	8.190	4.036	12.813
+greek-full	F	R3 1u	legend	0.780	1.260	3.995	5.880
+greek-full	F	R3 1u	sub	0.780	8.190	5.470	12.810
+greek-full	G	R3 1u	legend	0.780	1.191	5.033	5.949
+greek-full	G	R3 1u	sub	0.780	8.190	3.734	12.810
+greek-full	H	R3 1u	legend	0.780	1.260	4.251	5.880
+greek-full	H	R3 1u	sub	0.780	8.190	4.251	12.810
+greek-full	I	R2 1u	legend	0.780	1.260	1.743	5.880
+greek-full	I	R2 1u	sub	0.780	8.190	1.743	12.810
+greek-full	J	R3 1u	legend	0.780	1.260	3.638	5.952
+greek-full	J	R3 1u	sub	0.780	8.190	4.036	12.810
+greek-full	K	R3 1u	legend	0.780	1.260	4.242	5.878
+greek-full	K	R3 1u	sub	0.780	8.190	4.242	12.808
+greek-full	L	R3 1u	legend	0.780	1.260	3.933	5.882
+greek-full	L	R3 1u	sub	0.780	8.190	4.724	12.810
+greek-full	M	R4 1u	legend	0.780	1.260	5.181	5.880
+greek-full	M	R4 1u	sub	0.780	8.190	5.181	12.810
+greek-full	N	R4 1u	legend	0.780	1.260	4.508	5.881
+greek-full	N	R4 1u	sub	0.780	8.190	4.508	12.811
+greek-full	O	R2 1u	legend	0.780	1.191	5.196	5.952
+greek-full	O	R2 1u	sub	0.780	8.121	5.196	12.882
+greek-full	P	R2 1u	legend	0.780	1.260	4.308	5.879
+greek-full	P	R2 1u	sub	0.780	8.190	4.251	12.810
+greek-full	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+greek-full	Q	R2 1u	sub	9.199	3.471	10.295	13.470
+greek-full	R	R2 1u	legend	0.780	1.260	4.362	5.880
+greek-full	R	R2 1u	sub	0.780	8.190	4.308	12.809
+greek-full	S	R3 1u	legend	0.780	1.191	4.696	5.952
+greek-full	S	R3 1u	sub	0.780	8.190	4.226	12.811
+greek-full	T	R2 1u	legend	0.780	1.260	4.595	5.880
+greek-full	T	R2 1u	sub	0.780	8.190	4.595	12.810
+greek-full	U	R2 1u	legend	0.780	1.260	4.507	5.947
+greek-full	U	R2 1u	sub	0.780	8.121	5.196	12.882
+greek-full	V	R4 1u	legend	0.780	1.260	4.391	5.882
+greek-full	V	R4 1u	sub	0.780	8.121	5.196	12.836
+greek-full	W	R2 1u	legend	0.780	1.260	6.338	5.878
+greek-full	W	R2 1u	sub	0.780	7.107	4.784	13.470
+greek-full	X	R4 1u	legend	0.780	1.260	4.173	5.883
+greek-full	X	R4 1u	sub	0.780	8.190	4.173	12.813
+greek-full	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+greek-full	Y	R2 1u	sub	0.780	8.190	4.408	12.809
+greek-full	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+greek-full	Z	R4 1u	sub	0.780	8.190	4.658	12.810
+greek-full	;	R3 1u	legend	0.780	2.451	1.876	12.237
+greek-full	;	R3 1u	sub	8.409	1.373	10.295	9.896
+greek-full-only	A	R3 1u	legend	0.780	1.260	4.724	5.880
+greek-full-only	B	R4 1u	legend	0.780	1.260	4.413	5.879
+greek-full-only	C	R4 1u	legend	0.780	1.260	5.216	5.880
+greek-full-only	D	R3 1u	legend	0.780	1.260	4.724	5.880
+greek-full-only	E	R2 1u	legend	0.780	1.260	4.036	5.883
+greek-full-only	F	R3 1u	legend	0.780	1.260	5.470	5.880
+greek-full-only	G	R3 1u	legend	0.780	1.260	3.734	5.880
+greek-full-only	H	R3 1u	legend	0.780	1.260	4.251	5.880
+greek-full-only	I	R2 1u	legend	0.780	1.260	1.743	5.880
+greek-full-only	J	R3 1u	legend	0.780	1.260	4.036	5.880
+greek-full-only	K	R3 1u	legend	0.780	1.260	4.242	5.878
+greek-full-only	L	R3 1u	legend	0.780	1.260	4.724	5.880
+greek-full-only	M	R4 1u	legend	0.780	1.260	5.181	5.880
+greek-full-only	N	R4 1u	legend	0.780	1.260	4.508	5.881
+greek-full-only	O	R2 1u	legend	0.780	1.191	5.196	5.952
+greek-full-only	P	R2 1u	legend	0.780	1.260	4.251	5.880
+greek-full-only	Q	R2 1u	legend	0.780	1.191	5.176	5.951
+greek-full-only	Q	R2 1u	sub	9.199	3.471	10.295	13.470
+greek-full-only	R	R2 1u	legend	0.780	1.260	4.308	5.879
+greek-full-only	S	R3 1u	legend	0.780	1.260	4.226	5.881
+greek-full-only	T	R2 1u	legend	0.780	1.260	4.595	5.880
+greek-full-only	U	R2 1u	legend	0.780	1.191	5.196	5.952
+greek-full-only	V	R4 1u	legend	0.780	1.191	5.196	5.906
+greek-full-only	W	R2 1u	legend	0.780	2.517	3.663	7.098
+greek-full-only	X	R4 1u	legend	0.780	1.260	4.173	5.883
+greek-full-only	Y	R2 1u	legend	0.780	1.260	4.408	5.879
+greek-full-only	Z	R4 1u	legend	0.780	1.260	4.658	5.880
+greek-full-only	;	R3 1u	legend	0.780	2.451	1.876	12.237
+greek-full-only	;	R3 1u	sub	8.409	1.373	10.295	9.896

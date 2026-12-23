@@ -1,0 +1,70 @@
+[
+  {
+    "name": "First Pour",
+    "palette": {
+      "Plaster": "#E3DED2",
+      "Ink": "#3A3340",
+      "Damson": "#5B4C5C",
+      "Ember": "#D9773F",
+      "Putty": "#9C9088"
+    },
+    "styles": {
+      "alpha": {"cap": "Plaster", "legend": "Ink"},
+      "mod": {"cap": "Damson", "legend": "Plaster"},
+      "accent": {"cap": "Ember", "legend": "Ink"},
+      "pour": {"cap": "Ink", "legend": "Plaster"}
+    },
+    "backdrop": "Putty"
+  },
+  {
+    "name": "Slack Water",
+    "palette": {
+      "Shell": "#DDE4E2",
+      "Deep": "#1F3A42",
+      "Lagoon": "#3C6A74",
+      "Lamp": "#E2A63C",
+      "Shale": "#8C9A9C"
+    },
+    "styles": {
+      "alpha": {"cap": "Shell", "legend": "Deep"},
+      "mod": {"cap": "Lagoon", "legend": "Shell"},
+      "accent": {"cap": "Lamp", "legend": "Deep"},
+      "pour": {"cap": "Deep", "legend": "Shell"}
+    },
+    "backdrop": "Shale"
+  },
+  {
+    "name": "Third Shift",
+    "palette": {
+      "Slate": "#3C4048",
+      "Mist": "#CBD5DC",
+      "Coal": "#25272C",
+      "Signal": "#7FB2D9",
+      "Haze": "#8F95A0"
+    },
+    "styles": {
+      "alpha": {"cap": "Slate", "legend": "Mist"},
+      "mod": {"cap": "Coal", "legend": "Mist"},
+      "accent": {"cap": "Signal", "legend": "Coal"},
+      "pour": {"cap": "Coal", "legend": "Mist"}
+    },
+    "backdrop": "Haze"
+  },
+  {
+    "name": "Fiddlehead",
+    "palette": {
+      "Oat": "#E6E1CF",
+      "Bark": "#33302A",
+      "Fern": "#55694A",
+      "Clay": "#C96F4A",
+      "Lichen": "#A09C86"
+    },
+    "styles": {
+      "alpha": {"cap": "Oat", "legend": "Bark"},
+      "mod": {"cap": "Fern", "legend": "Oat"},
+      "accent": {"cap": "Clay", "legend": "Bark"},
+      "pour": {"cap": "Bark", "legend": "Oat"}
+    },
+    "backdrop": "Lichen"
+  }
+]

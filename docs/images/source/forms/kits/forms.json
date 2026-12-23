@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "name": "Forms",
+  "keys": [
+    {"x": 0, "y": 0, "w": 1.5, "row": "R2", "style": "mod", "legend": "Tab", "form": "text"},
+    {
+      "x": 1.5,
+      "y": 0,
+      "w": 1.75,
+      "row": "R3",
+      "style": "mod",
+      "legend": "Caps Lock",
+      "form": "text"
+    },
+    {"x": 3.25, "y": 0, "w": 2.25, "row": "R4", "style": "mod", "legend": "Shift", "form": "text"},
+    {"x": 5.5, "y": 0, "w": 1.25, "row": "R4", "style": "mod", "legend": "Ctrl", "form": "text"},
+    {"x": 6.75, "y": 0, "w": 1.25, "row": "R4", "style": "mod", "legend": "Alt", "form": "text"},
+    {"x": 8.0, "y": 0, "w": 2, "row": "R1", "style": "mod", "legend": "Backspace", "form": "text"},
+    {
+      "x": 10.0,
+      "y": 0,
+      "w": 2.25,
+      "row": "R3",
+      "style": "accent",
+      "legend": "Enter",
+      "form": "text"
+    },
+    {"x": 0, "y": 1, "w": 1.5, "row": "R2", "style": "mod", "legend": "Tab", "form": "icon"},
+    {
+      "x": 1.5,
+      "y": 1,
+      "w": 1.75,
+      "row": "R3",
+      "style": "mod",
+      "legend": "Caps Lock",
+      "form": "icon"
+    },
+    {"x": 3.25, "y": 1, "w": 2.25, "row": "R4", "style": "mod", "legend": "Shift", "form": "icon"},
+    {"x": 5.5, "y": 1, "w": 1.25, "row": "R4", "style": "mod", "legend": "Ctrl", "form": "icon"},
+    {"x": 6.75, "y": 1, "w": 1.25, "row": "R4", "style": "mod", "legend": "Alt", "form": "icon"},
+    {"x": 8.0, "y": 1, "w": 2, "row": "R1", "style": "mod", "legend": "Backspace", "form": "icon"},
+    {
+      "x": 10.0,
+      "y": 1,
+      "w": 2.25,
+      "row": "R3",
+      "style": "accent",
+      "legend": "Enter",
+      "form": "icon"
+    },
+    {"x": 0, "y": 2, "w": 1.5, "row": "R2", "style": "mod", "legend": "Tab", "form": "both"},
+    {
+      "x": 1.5,
+      "y": 2,
+      "w": 1.75,
+      "row": "R3",
+      "style": "mod",
+      "legend": "Caps Lock",
+      "form": "both"
+    },
+    {"x": 3.25, "y": 2, "w": 2.25, "row": "R4", "style": "mod", "legend": "Shift", "form": "both"},
+    {"x": 5.5, "y": 2, "w": 1.25, "row": "R4", "style": "mod", "legend": "Ctrl", "form": "both"},
+    {"x": 6.75, "y": 2, "w": 1.25, "row": "R4", "style": "mod", "legend": "Alt", "form": "both"},
+    {"x": 8.0, "y": 2, "w": 2, "row": "R1", "style": "mod", "legend": "Backspace", "form": "both"},
+    {
+      "x": 10.0,
+      "y": 2,
+      "w": 2.25,
+      "row": "R3",
+      "style": "accent",
+      "legend": "Enter",
+      "form": "both"
+    }
+  ]
+}

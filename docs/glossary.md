@@ -1,4 +1,4 @@
-# Fusio — Domain Glossary
+# Glossary
 
 Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 
@@ -38,27 +38,27 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 
 ## Surface, Legends & Materials
 
-- **Legend:** The artwork rendered on a cap's printed top — one or more positioned items (text,
+- **Legend:** The artwork rendered on a cap's printed top: one or more positioned items (text,
   built-in icon, custom icon, programmatic glyph path, or novelty art).
 - **Ink:** One of up to three legend channels (`legend`, `sub`, `sub2`) packed into RGB channels
   of the legend atlas.
-- **Process:** How an ink is manufactured and shaded: `doubleshot` (moulded plastic, flush/subtle
-  seam ridge) or `uv-print` (surface ink, matte finish).
+- **Process:** How an ink is manufactured and shaded: `doubleshot` (moulded plastic, flush
+  with the cap) or `uv-print` (surface ink, matte finish).
 - **Finish:** The plastic surface finish of a palette colour: `solid` (textured ABS) or `metallic`
   (metallic flake + marbling ABS).
 - **Novelty:** Custom 1:1 mm artwork (`novelties/<name>.svg`) with up to three ink layers carrying
   their own hex colours or palette bindings (`data-colour`). *(Avoid: artisan)*
 - **Custom icon:** A single-colour vector icon (`icons/<name>.svg` or inline SVG path) tinted by
   the key's style.
-- **Atlas (`legends.png` + `legends.json`):** Shelf-packed coverage texture containing every unique
-  legend used in a build, paired with UV rect mappings per cap.
+- **Atlas (`legends.png`):** Shelf-packed coverage texture containing every unique legend used in a
+  build. The manifest says where on it each cap finds its legend.
 
 ## Layouts, Placement & Rendering
 
-- **Layout (`layout.json`):** A keyboard's physical key seats — grid coordinates, sizes, rows,
+- **Layout (`layout.json`):** A keyboard's physical key seats: grid coordinates, sizes, rows,
   rotations, and typing angle. Can be written natively or imported from KLE JSON.
 - **Seat:** One switch position in a keyboard layout waiting to receive a matching cap from a kit.
-- **Placement:** The act of matching caps from a keyset's kits onto a layout's seats and computing
-  each cap's 3D transform.
+- **Placement:** A keyboard of the keyset: a layout, and the kits whose caps go on its seats. Also
+  the matching of the caps to the seats.
 - **Manifest (`manifest.json`):** The resolved, renderer-agnostic handoff file emitted by
   `fusio export` (meshes, transforms, UV rects, material descriptors, cameras, calibration probes).

@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "name": "First Pour",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Copper": {"hex": "#A9623F", "finish": "metallic"},
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "alpha": {"cap": "Plaster", "legend": "Ink"},
+    "mod": {"cap": "Damson", "legend": "Plaster"},
+    "accent": {"cap": "Ember", "legend": "Ink"},
+    "kana": {"cap": "Plaster", "legend": "Ink", "sub": "Ember"},
+    "kana-mod": {"cap": "Damson", "legend": "Plaster", "sub": "Ember"},
+    "pour": {"cap": "Ink", "legend": "Plaster"},
+    "copper": {"cap": "Copper", "legend": "Plaster"}
+  },
+  "kits": [
+    {"kit": "base", "at": [0, 0]},
+    {"kit": "numpad", "at": [18.75, 1.25]},
+    {"kit": "kana", "at": [0, 6.75]},
+    {"kit": "hhkb", "at": [15.75, 6.75]},
+    {"kit": "forty", "at": [0, 11.25]},
+    {"kit": "extras", "at": [15.75, 11.25]}
+  ],
+  "backdrop": "Putty",
+  "cameras": {
+    "Overview": ["base", "numpad", "kana", "hhkb", "forty", "extras"],
+    "Base": ["base", "numpad"],
+    "Kana": ["kana"],
+    "Forty": ["forty"],
+    "Extras": ["hhkb", "extras"]
+  },
+  "size": [3200, 2200],
+  "placements": {
+    "hhkb": {
+      "layout": "example:hhkb-7u",
+      "kits": ["base", "hhkb", "extras"],
+      "swap": {"Esc": "extras"}
+    }
+  }
+}

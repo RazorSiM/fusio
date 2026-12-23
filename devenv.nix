@@ -6,11 +6,19 @@
   # statically into the binary.
   languages.rust.enable = true;
 
+  # Node and pnpm for the documentation site in docs/.
+  languages.javascript = {
+    enable = true;
+    pnpm.enable = true;
+  };
+
   packages = [
     pkgs.cmake      # static C++ Manifold build for compound keycap booleans
     pkgs.pkg-config # native build discovery
-    pkgs.git-lfs    # bundled OFL font binaries
     pkgs.libavif    # optional: 10-bit 4:4:4 AVIF export (`fusio web`)
+    pkgs.imagemagick # the pictures of the documentation (docs/images/make.mjs)
+    pkgs.cargo-about # the licences that go with the program (licences/collect.sh)
+    pkgs.actionlint # checks .github/workflows
   ];
 
   enterShell = ''
@@ -23,7 +31,8 @@
     clippy-driver --version
     rustfmt --version
     cmake --version
-    git lfs version
     avifenc --version
+    cargo about --version
+    actionlint --version
   '';
 }

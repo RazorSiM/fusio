@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "name": "Anchors",
+  "keys": [{"x": 0, "y": 0, "row": "R3", "style": "alpha", "legend": "Anchors"}]
+}

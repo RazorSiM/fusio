@@ -1,0 +1,423 @@
+{
+  "$defs": {
+    "Anchor": {
+      "description": "Where artwork hangs on a cap's printed top.\n\n- `tl`: Top left.\n- `tc`: Top centre.\n- `tr`: Top right.\n- `ml`: Middle left.\n- `mc`: The middle.\n- `mr`: Middle right.\n- `bl`: Bottom left.\n- `bc`: Bottom centre.\n- `br`: Bottom right.",
+      "enum": ["tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"],
+      "type": "string"
+    },
+    "Finish": {
+      "description": "The plastic of a palette colour.\n\n- `solid`: Textured ABS in one opaque colour.\n- `metallic`: The same ABS with aluminium flakes in the resin.",
+      "enum": ["solid", "metallic"],
+      "type": "string"
+    },
+    "FontFace": {
+      "additionalProperties": false,
+      "description": "A font file.",
+      "properties": {
+        "file": {"description": "The `.ttf` or `.otf` file.", "type": "string"},
+        "weight": {
+          "description": "The weight to set a variable font at (left out: the font's own default).",
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": ["file"],
+      "type": "object"
+    },
+    "Fonts": {
+      "additionalProperties": false,
+      "description": "The faces legends are set in: the bundled ones, or font files of the keyset's own.",
+      "properties": {
+        "default": {
+          "description": "The face of every legend that has no other (left out: Fusio Sans).",
+          "type": "string"
+        },
+        "faces": {
+          "additionalProperties": {"$ref": "#/$defs/FontFace"},
+          "description": "The keyset's own faces, by the name to use them under.",
+          "type": "object"
+        },
+        "scripts": {
+          "additionalProperties": {"type": "string"},
+          "description": "The faces of scripts' sublegends, where not the bundled one for the script.",
+          "propertyNames": {
+            "enum": ["hiragana", "katakana", "hangul", "cyrillic", "greek", "greek-full"]
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
+    "FullPaletteColour": {
+      "additionalProperties": false,
+      "description": "A colour with its plastic.",
+      "properties": {
+        "finish": {
+          "$ref": "#/$defs/Finish",
+          "default": "solid",
+          "description": "The plastic a cap or a doubleshot ink of this colour is moulded from."
+        },
+        "hex": {"$ref": "#/$defs/HexColour"}
+      },
+      "required": ["hex"],
+      "type": "object"
+    },
+    "Glyph": {
+      "additionalProperties": false,
+      "description": "A character's or an icon's shape: a path written here, or an SVG file.\n\nA character's view box is its cell in a line of text. It is scaled so that its height is that of a capital letter; its bottom edge is the baseline and its width the space the character takes. The shape may reach outside it, as a comma's tail does. An icon's view box is scaled to the icon's own height.",
+      "oneOf": [{"required": ["path", "view_box"]}, {"required": ["file"]}],
+      "properties": {
+        "file": {
+          "description": "An SVG file such as `icons/arrow.svg`, with a view box of its own.",
+          "type": "string"
+        },
+        "path": {
+          "description": "The filled outline as SVG path data, `M ... Z`.",
+          "type": "string"
+        },
+        "view_box": {
+          "description": "The path's view box, as an SVG's: left, top, width and height, y down.",
+          "items": {"type": "number"},
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {"type": "number"},
+            {"type": "number"},
+            {"exclusiveMinimum": 0, "type": "number"},
+            {"exclusiveMinimum": 0, "type": "number"}
+          ],
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "HexColour": {
+      "description": "An sRGB colour as `#RRGGBB`.",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "type": "string"
+    },
+    "IconShape": {
+      "additionalProperties": false,
+      "description": "An icon in one colour, the ink's, drawn as a path.",
+      "properties": {
+        "height_mm": {
+          "description": "The height the view box prints at, in millimetres, where a legend gives the icon size 1.",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "path": {
+          "description": "The filled outline as SVG path data, `M ... Z`.",
+          "type": "string"
+        },
+        "view_box": {
+          "description": "The path's view box, as an SVG's: left, top, width and height, y down.",
+          "items": {"type": "number"},
+          "maxItems": 4,
+          "minItems": 4,
+          "prefixItems": [
+            {"type": "number"},
+            {"type": "number"},
+            {"exclusiveMinimum": 0, "type": "number"},
+            {"exclusiveMinimum": 0, "type": "number"}
+          ],
+          "type": "array"
+        }
+      },
+      "required": ["path", "view_box", "height_mm"],
+      "type": "object"
+    },
+    "InkChannel": {
+      "description": "One of a legend's three inks; each is a channel of the legend atlas.\n\n- `legend`: The main legend (red channel).\n- `sub`: The first sublegend (green channel).\n- `sub2`: The second sublegend (blue channel).",
+      "enum": ["legend", "sub", "sub2"],
+      "type": "string"
+    },
+    "InkProcess": {
+      "description": "How an ink is put on a cap.\n\n- `doubleshot`: Moulded from its own plastic: flush, with the cap's texture and either finish.\n- `uv-print`: Printed on the surface: a thin, opaque, matte film, never metallic.",
+      "enum": ["doubleshot", "uv-print"],
+      "type": "string"
+    },
+    "KitEntry": {
+      "additionalProperties": false,
+      "description": "A kit of the keyset and its place on the kit sheet.",
+      "properties": {
+        "at": {
+          "description": "The place of the kit's top-left corner on the kit sheet, in units (x right, y down).",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "kit": {
+          "description": "The kit's file name: `base` for `kits/base.json`.",
+          "type": "string"
+        }
+      },
+      "required": ["kit", "at"],
+      "type": "object"
+    },
+    "LayoutRef": {
+      "anyOf": [
+        {"enum": ["example:hhkb-7u"], "type": "string"},
+        {"pattern": "[^/]\\.json$", "type": "string"}
+      ],
+      "description": "A layout: one built into Fusio, or a file such as `layouts/65.json`."
+    },
+    "LegendEntry": {
+      "additionalProperties": false,
+      "description": "A legend: one text or icon with where it goes, a list of such `items`, or a `base` legend with items to `add` to it.",
+      "oneOf": [
+        {"required": ["text"]},
+        {"required": ["icon"]},
+        {"properties": {"at": false, "centred": false, "dx": false, "dy": false, "ink": false, "size": false}, "required": ["items"]},
+        {"properties": {"at": false, "centred": false, "dx": false, "dy": false, "family": false, "ink": false, "inset": false, "size": false, "spacing": false}, "required": ["base", "add"]}
+      ],
+      "properties": {
+        "add": {
+          "description": "What to print besides the base.",
+          "items": {"$ref": "#/$defs/LegendItem"},
+          "minItems": 1,
+          "type": "array"
+        },
+        "at": {
+          "$ref": "#/$defs/Anchor",
+          "description": "Where on the printed top it hangs (left out: `tl`)."
+        },
+        "base": {
+          "description": "The id of the legend to build on, as the key's kit prints it.",
+          "type": "string"
+        },
+        "centred": {
+          "description": "Whether a text hangs by its middle instead of its edge.",
+          "type": "boolean"
+        },
+        "dx": {"description": "Then moved to the right, in millimetres.", "type": "number"},
+        "dy": {"description": "Then moved to the front, in millimetres.", "type": "number"},
+        "family": {
+          "description": "The face of its texts (left out: the keyset's).",
+          "type": "string"
+        },
+        "icon": {
+          "description": "The icon to print: a built-in one, one of `icons`, or a file `icons/<name>.svg`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "ink": {
+          "$ref": "#/$defs/InkChannel",
+          "description": "The ink it prints in (left out: `legend`)."
+        },
+        "inset": {
+          "description": "How far the ink stays from the printed top's sides and from its back and front, in millimetres (left out: as the standard letters).",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "items": {
+          "description": "Several texts and icons, each with a place of its own.",
+          "items": {"$ref": "#/$defs/LegendItem"},
+          "type": "array"
+        },
+        "size": {
+          "description": "A text's type size in millimetres (left out: the modifiers'), or how many times its natural size an icon is (left out: 1).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "spacing": {"description": "More space between letters, in millimetres.", "type": "number"},
+        "text": {
+          "description": "What to print; `\\n` starts a new line.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "LegendItem": {
+      "additionalProperties": false,
+      "description": "One text or icon of a legend, with where it goes and its ink.",
+      "oneOf": [{"required": ["text"]}, {"required": ["icon"]}],
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/Anchor",
+          "default": "tl",
+          "description": "Where on the printed top it hangs."
+        },
+        "centred": {
+          "default": false,
+          "description": "Whether a text hangs by its middle instead of its edge.",
+          "type": "boolean"
+        },
+        "dx": {
+          "default": 0,
+          "description": "Then moved to the right, in millimetres.",
+          "type": "number"
+        },
+        "dy": {
+          "default": 0,
+          "description": "Then moved to the front, in millimetres.",
+          "type": "number"
+        },
+        "family": {"description": "A text's face (left out: the legend's).", "type": "string"},
+        "icon": {
+          "description": "The icon to print: a built-in one, one of `icons`, or a file `icons/<name>.svg`.",
+          "minLength": 1,
+          "type": "string"
+        },
+        "ink": {
+          "$ref": "#/$defs/InkChannel",
+          "default": "legend",
+          "description": "The ink it prints in."
+        },
+        "size": {
+          "description": "A text's type size in millimetres (left out: the modifiers'), or how many times its natural size an icon is (left out: 1).",
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "text": {
+          "description": "What to print; `\\n` starts a new line.",
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PaletteColour": {
+      "anyOf": [{"$ref": "#/$defs/HexColour"}, {"$ref": "#/$defs/FullPaletteColour"}],
+      "description": "A palette colour: `\"#RRGGBB\"`, or with its plastic, `{\"hex\": \"#RRGGBB\", \"finish\": \"metallic\"}`."
+    },
+    "Placement": {
+      "additionalProperties": false,
+      "description": "A keyboard layout whose seats take caps from the kits.",
+      "properties": {
+        "fill": {
+          "description": "The style of caps made up for the seats that no kit covers (left out: such a seat is a problem).",
+          "type": "string"
+        },
+        "kits": {
+          "description": "The kits (by file name) that seats take caps from, the first choice first.",
+          "items": {"type": "string"},
+          "minItems": 1,
+          "type": "array"
+        },
+        "layout": {"$ref": "#/$defs/LayoutRef"},
+        "swap": {
+          "additionalProperties": {"type": "string"},
+          "description": "Legend id to the kit (by file name) that seats of that legend try before the others.",
+          "type": "object"
+        }
+      },
+      "required": ["layout", "kits"],
+      "type": "object"
+    },
+    "ProfileId": {
+      "description": "A parametric family of keycap shapes.\n\n- `cherry`: Cherry profile: sculpted, cylindrical tops.",
+      "enum": ["cherry"],
+      "type": "string"
+    },
+    "Style": {
+      "additionalProperties": false,
+      "description": "A style: the palette colours of a cap and its inks, and how each ink is made.",
+      "properties": {
+        "cap": {"description": "The cap's colour.", "type": "string"},
+        "legend": {"description": "The legend's colour.", "type": "string"},
+        "process": {
+          "additionalProperties": {"$ref": "#/$defs/InkProcess"},
+          "description": "How inks are made, where it is not the usual way: a legend is doubleshot, and so is a sublegend in its colour; a sublegend in a colour of its own is uv-print.",
+          "propertyNames": {"enum": ["legend", "sub", "sub2"]},
+          "type": "object"
+        },
+        "sub": {
+          "description": "The first sublegend's colour (left out: the legend's).",
+          "type": "string"
+        },
+        "sub2": {
+          "description": "The second sublegend's colour (left out: the legend's).",
+          "type": "string"
+        }
+      },
+      "required": ["cap", "legend"],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A keyset: one keycap product, with its colours, styles, legends, kits and keyboards.\n\nIts folder holds everything it uses: `kits/<name>.json`, `icons/<name>.svg`, `novelties/<name>.svg`, `layouts/<name>.json` and fonts. Paths are relative to that folder.",
+  "properties": {
+    "$schema": {"description": "Where this file's JSON Schema is, for editors.", "type": "string"},
+    "backdrop": {
+      "default": "#000000",
+      "description": "The colour behind the caps on a kit sheet: a palette colour's name, or `#RRGGBB`.",
+      "pattern": "^(#[0-9A-Fa-f]{6}|[^#].*)$",
+      "type": "string"
+    },
+    "cameras": {
+      "additionalProperties": {"items": {"type": "string"}, "type": "array"},
+      "description": "The kit sheet's pictures: a name, and the kits it shows. Left out: one for each kit, under the kit's name, and `Overview` with all of them if there are several.",
+      "type": "object"
+    },
+    "fonts": {"$ref": "#/$defs/Fonts", "description": "The faces legends are set in."},
+    "glyphs": {
+      "additionalProperties": {"$ref": "#/$defs/Glyph"},
+      "description": "Shapes drawn instead of a font's or an icon's wherever a legend prints them: by a single character (one the font lacks, too), or by the name of a built-in icon.",
+      "type": "object"
+    },
+    "icons": {
+      "additionalProperties": {"$ref": "#/$defs/IconShape"},
+      "description": "More icons for legends, by name, besides the built-in ones and the files in `icons/`.",
+      "type": "object"
+    },
+    "kits": {
+      "description": "The kits, and where each lies on the kit sheet.",
+      "items": {"$ref": "#/$defs/KitEntry"},
+      "type": "array"
+    },
+    "legends": {
+      "additionalProperties": {"$ref": "#/$defs/LegendEntry"},
+      "description": "Legends by the id keys name them with: new ones, or others for standard ids.",
+      "type": "object"
+    },
+    "margin": {
+      "default": 0.5,
+      "description": "The least backdrop round the kits in a picture, in units.",
+      "minimum": 0,
+      "type": "number"
+    },
+    "name": {"description": "The keyset's name.", "type": "string"},
+    "palette": {
+      "additionalProperties": {"$ref": "#/$defs/PaletteColour"},
+      "description": "The colours, by name (which does not start with `#`): what a cap's top measures, and its plastic.",
+      "type": "object"
+    },
+    "placements": {
+      "additionalProperties": {"$ref": "#/$defs/Placement"},
+      "description": "Keyboards wearing the caps of these kits, by name.",
+      "type": "object"
+    },
+    "profile": {
+      "$ref": "#/$defs/ProfileId",
+      "default": "cherry",
+      "description": "The profile of every kit that names none."
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of the file format.",
+      "type": "integer"
+    },
+    "size": {
+      "default": [4000, 3000],
+      "description": "Width and height of each of those pictures, in pixels.",
+      "items": {"minimum": 1, "type": "integer"},
+      "maxItems": 2,
+      "minItems": 2,
+      "type": "array"
+    },
+    "styles": {
+      "additionalProperties": {"$ref": "#/$defs/Style"},
+      "description": "The styles, by name: which colours a key's cap and legends have.",
+      "type": "object"
+    }
+  },
+  "required": ["schema_version", "name", "palette", "styles", "kits"],
+  "title": "Fusio keyset",
+  "type": "object"
+}

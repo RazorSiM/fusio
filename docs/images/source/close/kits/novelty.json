@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "name": "Novelty",
+  "keys": [
+    {"x": 0, "y": 0, "row": "R1", "style": "pour", "legend": "Esc", "art": "fusio/pour"}
+  ]
+}

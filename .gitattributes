@@ -1,3 +1,9 @@
-*.otf filter=lfs diff=lfs merge=lfs -text
-*.ttf filter=lfs diff=lfs merge=lfs -text
-*.glb filter=lfs diff=lfs merge=lfs -text
+# The same bytes on every system: tests compare files with what Fusio writes.
+* text=auto eol=lf
+
+# Fonts are plain files and not in Git LFS: GitHub's archives, which Nix downloads, leave LFS out.
+*.otf binary
+*.ttf binary
+*.glb binary
+*.png binary
+*.webp binary

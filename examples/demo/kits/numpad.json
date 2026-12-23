@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "name": "Numpad",
+  "keys": [
+    {"x": 0, "y": 0, "row": "R1", "style": "mod", "legend": "Num Lock"},
+    {"x": 1, "y": 0, "row": "R1", "style": "mod", "legend": "Num /"},
+    {"x": 2, "y": 0, "row": "R1", "style": "mod", "legend": "Num *"},
+    {"x": 3, "y": 0, "row": "R1", "style": "mod", "legend": "Num -"},
+    {"x": 0, "y": 1, "row": "R2", "style": "alpha", "legend": "Num 7"},
+    {"x": 1, "y": 1, "row": "R2", "style": "alpha", "legend": "Num 8"},
+    {"x": 2, "y": 1, "row": "R2", "style": "alpha", "legend": "Num 9"},
+    {"x": 3, "y": 1, "h": 2, "row": "R3", "style": "mod", "legend": "Num +"},
+    {"x": 0, "y": 2, "row": "R3", "style": "alpha", "legend": "Num 4"},
+    {"x": 1, "y": 2, "row": "R3", "style": "alpha", "legend": "Num 5"},
+    {"x": 2, "y": 2, "row": "R3", "style": "alpha", "legend": "Num 6"},
+    {"x": 0, "y": 3, "row": "R4", "style": "alpha", "legend": "Num 1"},
+    {"x": 1, "y": 3, "row": "R4", "style": "alpha", "legend": "Num 2"},
+    {"x": 2, "y": 3, "row": "R4", "style": "alpha", "legend": "Num 3"},
+    {"x": 3, "y": 3, "h": 2, "row": "R4", "style": "accent", "legend": "Num Enter"},
+    {"x": 0, "y": 4, "w": 2, "row": "R4", "style": "alpha", "legend": "Num 0"},
+    {"x": 2, "y": 4, "row": "R4", "style": "alpha", "legend": "Num ."}
+  ]
+}

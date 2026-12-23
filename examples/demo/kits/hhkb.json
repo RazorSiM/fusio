@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "HHKB",
+  "keys": [
+    {"x": 0, "y": 0, "row": "R1", "style": "alpha", "legend": "\\"},
+    {"x": 1, "y": 0, "w": 1.5, "row": "R2", "style": "mod", "legend": "Backspace"},
+    {"x": 2.5, "y": 0, "w": 1.75, "row": "R3", "style": "mod", "legend": "Ctrl"},
+    {"x": 4.25, "y": 0, "w": 1.75, "row": "R4", "style": "mod", "legend": "Shift"},
+    {"x": 6, "y": 0, "row": "R4", "style": "mod", "legend": "Fn"},
+    {"x": 0, "y": 1, "row": "R4", "style": "mod", "legend": "Alt"},
+    {"x": 1, "y": 1, "w": 1.5, "row": "R4", "style": "mod", "legend": "Win"},
+    {"x": 4.5, "y": 1, "w": 1.5, "row": "R4", "style": "mod", "legend": "Win"},
+    {"x": 6, "y": 1, "row": "R4", "style": "mod", "legend": "Alt"},
+    {"x": 0, "y": 2, "w": 7, "row": "R4", "style": "alpha", "legend": "Space"}
+  ]
+}

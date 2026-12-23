@@ -1,0 +1,106 @@
+# Design decisions
+
+Why Fusio is the way it is. If you want to change one of these, start by changing this page.
+
+## What it is for
+
+Fusio is for designing keysets: to see them early, to know which keyboards they fit, and to hand
+them on to any renderer. Two kinds of users count the same: people at a terminal, and programs or AI
+agents that write the files and read the answers.
+
+## The project is text
+
+A keyset is a folder of JSON and SVG files, not a database or a document of some program. Text can
+be compared, reviewed, generated and kept in git.
+
+The JSON formats are Fusio's own, and are generated as JSON Schemas from the Rust types that read
+them, so the two cannot differ. An unknown field is an error. Otherwise a typing mistake would only
+show in a finished picture.
+
+Files of keyboard-layout-editor can be imported, but are not a format to work in: they have no place
+for styles, kits, inks or sculpt rows.
+
+## All problems at once, with codes
+
+A check that stops at the first mistake makes people and agents go in circles. So Fusio reads on
+after a problem and lists all of them, each with its file, place, a code that never changes and a
+message for people. Exit codes tell a wrong input (2) from a failure at run time (1).
+
+## One program, and fast
+
+Fusio is one program in Rust, without a runtime, a server or system fonts. A check takes
+milliseconds and a preview less than a second, because a design is tried many times. The same input
+gives the same bytes on any number of processor cores, so results can be compared and cached.
+
+## Previews without a renderer
+
+`fusio preview` draws caps from their real outlines in 2D. Most questions about a keyset, such as
+colours, legends and coverage, do not need a rendered picture, and should not need Blender.
+
+## Caps are made from numbers
+
+A profile is a table of design numbers and rules, and every cap is computed from them. There are no
+mesh files to keep, any width works, and a cap can be exact: normals and texture coordinates come
+from the formula and not from the triangles. Caps of several parts are joined by
+[Manifold](https://github.com/elalish/manifold), whose results are always closed solids.
+
+The caps are for pictures. They have no stem and no hollow, because nobody can see those.
+
+## Legends are drawn from fonts when they are needed
+
+There are no ready-made legend pictures in the repository that could get out of date. Fusio reads
+the outlines from the fonts itself and draws all legends into one image, in milliseconds. A font of
+yours, another shape for one character or artwork in three inks go the same way.
+
+A character that a font lacks is an error. A font that quietly stands in for another is a mistake
+that nobody sees before the caps are made.
+
+## Colours are what you would measure
+
+A palette colour is what a cap's top measures under white light, not a value to try out in a shader.
+The Blender backend checks this: it measures each render against the palette and calibrates its
+lights. The differences have to stay within a mean of 0.6 and a maximum of 1.0 (CIEDE2000), where
+people begin to see them.
+
+## Any renderer, and a thin backend for one
+
+The core knows no renderer. It exports standard `.glb` files, an image and a manifest with
+everything resolved. The Blender backend is one script that reads only these files, imports nothing
+of Fusio and builds no meshes. There is no Blender add-on, because those break with every new
+version of its interface.
+
+## Bring your own keyboard
+
+Keyboards are files of yours or imports. The repository has one example with a case, which is an
+original design made from numbers in the code. Models of other people's keyboards would bring their
+licences and mistakes with them.
+
+## Neutral words
+
+Profiles, plastics and rows have neutral names: Cherry profile, textured ABS, `R1` to `R4`. The
+[glossary](glossary.md) has the words that code, files and documents use.
+
+## Licences
+
+The code is under the Apache License 2.0. It is a free licence with a grant of patents, keeps the
+name Fusio out of the grant, asks others to pass on the [NOTICE](../NOTICE), and goes together with
+version 3 of the GPL, which matters for a script that runs in Blender. The bundled fonts are under
+the SIL Open Font License 1.1, which allows building them into a program. Everything in the
+repository is original or under a free licence.
+
+## One file to download
+
+A release has the program for Linux, macOS and Windows as one file with everything in it, because a
+designer should not need a compiler. The Linux one is built against an old glibc, and the Windows one
+has Microsoft's libraries inside, so both run on systems that are not up to date. The fonts are plain
+files in the repository and not in Git LFS. GitHub leaves LFS files out of the archives that Nix
+downloads, and 24 MB are little enough.
+
+## Left out on purpose
+
+- **A graphical interface.** The files and the previews are the interface. The website only shows the
+  documents.
+- **Bindings for Python or the web.** Any language can run a program and read JSON. They can be
+  added if somebody needs them.
+- **Staged photographs**, with desk mats, dust, or film grain. Renders are to show the caps.
+- **Caps for manufacture.** See above.

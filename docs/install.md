@@ -1,0 +1,113 @@
+# Install
+
+## Download
+
+| System | File |
+| --- | --- |
+| Linux, Intel and AMD | [fusio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz) |
+| Linux, ARM | [fusio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-arm64.tar.gz) |
+| macOS, Apple silicon | [fusio-macos-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-macos-arm64.tar.gz) |
+| macOS, Intel | [fusio-macos-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-macos-x86_64.tar.gz) |
+| Windows | [fusio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-windows-x86_64.zip) |
+
+Unpack it and copy `fusio` to a folder on your `PATH`. The program is one file and needs nothing
+else. On Linux that is
+
+```sh
+curl -L https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz | tar -xz
+install -D fusio-linux-x86_64/fusio ~/.local/bin/fusio
+```
+
+It runs on Linux with glibc 2.28 or newer, which is every large distribution since 2019. NixOS and
+Alpine are different: use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
+
+The programs are not signed. macOS stops one that a browser has downloaded, until you run
+`xattr -d com.apple.quarantine fusio`. Windows asks once whether to run it.
+
+[All releases](https://github.com/RazorSiM/fusio/releases) have a list of their changes, and `SHA256SUMS` to check a download.
+
+## Nix, NixOS and devenv
+
+The repository is a flake for Linux, and for macOS on Apple silicon. To try Fusio without installing
+it:
+
+```sh
+nix run github:RazorSiM/fusio -- info
+```
+
+`github:RazorSiM/fusio` is the newest state. For a release, put its tag behind it, such as
+`github:RazorSiM/fusio/v0.1.0`. Nix builds the program, which takes a few minutes the first time.
+
+For your user:
+
+```sh
+nix profile add github:RazorSiM/fusio
+```
+
+In a [devenv](https://devenv.sh), add the input to `devenv.yaml`
+
+```yaml
+inputs:
+  fusio:
+    url: github:RazorSiM/fusio
+```
+
+and the package to `devenv.nix`:
+
+```nix
+{ pkgs, inputs, ... }:
+
+{
+  packages = [ inputs.fusio.packages.${pkgs.stdenv.hostPlatform.system}.default ];
+}
+```
+
+For NixOS, home-manager and nix-darwin, add the same input to your flake. Then use that package, or
+the overlay, which makes it `pkgs.fusio`:
+
+```nix
+{
+  nixpkgs.overlays = [ inputs.fusio.overlays.default ];
+  environment.systemPackages = [ pkgs.fusio ];
+}
+```
+
+## Build it
+
+You need [Rust](https://rustup.rs) 1.89 or newer, CMake, a C++ compiler and git. It takes a few
+minutes the first time.
+
+```sh
+git clone https://github.com/RazorSiM/fusio
+cd fusio
+cargo build --release
+export PATH="$PWD/target/release:$PATH"
+```
+
+The last line is for the terminal that you are in. With [devenv](https://devenv.sh), which brings
+all the tools, put `devenv shell --` before `cargo`.
+
+## The C++ library
+
+The meshes of caps with several parts are joined by [Manifold](https://github.com/elalish/manifold),
+a C++ library that is linked statically. The build script of its Rust bindings fetches the C++ source
+of a fixed release with git and compiles it, so the first build needs a network connection. To build
+without one, set `MANIFOLD3D_LIB_DIR` to a folder that has the library already.
+
+## Optional programs
+
+| Program | For |
+| --- | --- |
+| [Blender](https://www.blender.org/download/) 5.3 or newer | [renders](pictures.md#renders) |
+| `avifenc` from [libavif](https://github.com/AOMediaCodec/libavif) | [AVIF files](pictures.md#for-the-web). The devenv has it |
+
+Fusio finds them on the `PATH`. Everything else works without them.
+
+## Does it work?
+
+```sh
+fusio info
+fusio list examples
+```
+
+Go on with [Your first keyset](getting-started.md).

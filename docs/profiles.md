@@ -1,0 +1,95 @@
+# Profiles, caps and meshes
+
+## Naming a cap
+
+A cap is a profile, a row, a size, and maybe a shape, a homing mark and a window. As text, which is
+what `fusio cap` takes and what meshes are named after:
+
+```text
+<profile> <row> <width>[x<height>]u [shape] [homing] [window]
+```
+
+```sh
+fusio cap inspect "cherry R3 1u bar"
+fusio cap mesh "cherry R4 7u convex" -o space.glb
+fusio cap mesh "cherry R1 1.75u window" -o caps-lock.stl --detail 2
+```
+
+Text may be in any case, and its options in any order. In a kit the same things are fields of a
+key: `row`, `w`, `h`, `shape`, `homing` and `window`.
+
+## Rows
+
+There is one profile, `cherry`. Its rows differ in height and tilt. From the left, with the typist at
+the right:
+
+![The outlines of the rows R0 to R5 with their heights](images/rows.webp)
+
+| Row | Keys | Highest point of a 1u cap |
+| --- | --- | --- |
+| `R0` | extra tall, behind R1 | 12.99 mm |
+| `R1` | function and number rows | 9.80 mm |
+| `R2` | Q row | 7.87 mm |
+| `R3` | home row | 7.32 mm |
+| `R4` | bottom letters and modifiers | 8.59 mm |
+| `R5` | extra tall, in front of R4 | 10.35 mm |
+
+## Shapes
+
+| `shape` | Sizes | Rows | Homing | Window |
+| --- | --- | --- | --- | --- |
+| `plain` | 0.75u to 10u wide, 1u to 3u high | all | `bar`, `nub`, `scoop` | yes |
+| `convex` (spacebar) | 0.75u to 10u wide, 1u high | all | `bar`, `nub` | yes |
+| `stepped` (Caps Lock) | 1.25u to 10u wide, 1u high | all | none | yes |
+| `iso` (ISO Enter) | 1.5x2u | R3 | none | no |
+| `big-enter` | 2.25x2u | R2 | none | no |
+| `releg` (relegendable) | 1u to 10u wide, 1u to 3u high | all | none | no |
+
+![Ten caps with their names on them: plain, convex, stepped, relegendable, ISO Enter and Big Enter, then a bar, a nub, a scoop and a window](images/shapes.webp)
+
+What the table does not have is an error. Without a `shape` a key is `plain`, or `convex` if its
+legend is `Space`. Without a `homing`, F, J and the numpad's 5 have a bar, or F and J a scoop if the
+kit prints a [script](surface.md#options-of-a-kit). `"homing": "none"` leaves it out.
+
+In `kits/base.json`:
+
+```json kits/base.json
+{
+  "keys": [
+    {"x": 4, "y": 0, "w": 1.75, "row": "R3", "style": "mod", "legend": "Caps Lock", "shape": "stepped"},
+    {"x": 5.75, "y": 0, "row": "R3", "style": "alpha", "legend": "F", "homing": "none"},
+    {"x": 6.75, "y": 0, "row": "R3", "style": "alpha", "legend": "J", "homing": "nub"},
+    {"x": 4, "y": 1, "w": 1.75, "row": "R3", "style": "mod", "legend": "Caps Lock", "window": true},
+    {"x": 5.75, "y": 1, "w": 1.5, "h": 2, "row": "R3", "style": "mod", "legend": "Enter", "shape": "iso"}
+  ]
+}
+```
+
+A key's row is that of the cap, not of its place: an ISO Enter spans two rows and is an R3.
+
+## Sizes
+
+One unit (1u) is 19.05 mm from key to key. A cap's foot is 0.95 mm smaller than its place, so a 1u
+cap is 18.10 mm wide. The printed top is smaller still, and `fusio cap inspect` has its size: it is
+the area that [legends and novelties](surface.md) are placed on.
+
+## Meshes
+
+A cap is modelled as its outer surface over a flat underside. It has **no stem and no hollow**: the
+meshes are for pictures and models of keyboards, not for making caps that fit a switch.
+
+- Every solid is closed, with exact normals on the curved surface.
+- A window's insert and a relegendable cap's lid are clear solids of their own that do not touch the
+  cap.
+- `--detail 1`, the default and what exports use, is enough for pictures of whole keyboards.
+  `--detail 2` has about four times the faces, for close-ups and for formats without normals.
+- UVs run over the printed top, from (0, 0) at the front left to (1, 1) at the back right.
+
+| File | Unit | Up | Holds |
+| --- | --- | --- | --- |
+| `.glb` | metre | y | triangles, normals, UVs, preview materials |
+| `.obj` | millimetre | z | quads and triangles, normals, UVs, material names |
+| `.stl` | millimetre | z | triangles only. A clear part is a second solid in the same file |
+
+A `.glb` cap has materials for looking at and no legend. See [materials](materials.md) for what they
+show.

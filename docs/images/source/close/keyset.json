@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "name": "Close",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "alpha": {"cap": "Plaster", "legend": "Ink", "sub": "Ember"},
+    "inks": {"cap": "Plaster", "legend": "Ink", "sub": "Ember", "sub2": "Damson"},
+    "pour": {"cap": "Ink", "legend": "Plaster"}
+  },
+  "kits": [
+    {"kit": "anchors", "at": [0, 0]},
+    {"kit": "inks", "at": [2, 0]},
+    {"kit": "novelty", "at": [4, 0]}
+  ],
+  "backdrop": "Putty",
+  "legends": {
+    "Anchors": {
+      "items": [
+        {"text": "tl", "at": "tl", "size": 2.6},
+        {"text": "tc", "at": "tc", "size": 2.6},
+        {"text": "tr", "at": "tr", "size": 2.6},
+        {"text": "ml", "at": "ml", "size": 2.6},
+        {"text": "mc", "at": "mc", "size": 2.6},
+        {"text": "mr", "at": "mr", "size": 2.6},
+        {"text": "bl", "at": "bl", "size": 2.6},
+        {"text": "bc", "at": "bc", "size": 2.6},
+        {"text": "br", "at": "br", "size": 2.6}
+      ]
+    },
+    "Three inks": {
+      "items": [
+        {"text": "Q", "at": "tl", "size": 6.34},
+        {"text": "@", "at": "tr", "ink": "sub", "size": 4.2},
+        {"icon": "up", "at": "br", "ink": "sub2"}
+      ]
+    }
+  },
+  "cameras": {"anchors": ["anchors"], "inks": ["inks"], "novelty": ["novelty"]},
+  "size": [6400, 2700],
+  "margin": 1.3
+}

@@ -1,13 +1,15 @@
-# Fusio — Agent Guide
+# Fusio: agent guide
 
-Read [GLOSSARY.md](GLOSSARY.md) first, then check `bd ready` to see the next unblocked ticket.
+Read [docs/architecture.md](docs/architecture.md), [docs/decisions.md](docs/decisions.md) and
+[docs/glossary.md](docs/glossary.md) first. [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) explains the
+setup, the checks and the tests, and the [README](README.md#documentation) lists all documents.
 
 ## Environment & Checks
 
 All Rust/C++ tools come from `devenv` (`devenv shell -- <cmd>` when direnv is not active).
 Blender (optional, only for `backends/blender/` verification) comes from system `PATH`.
 
-Run before finishing any ticket:
+Run before finishing any change:
 
 ```sh
 devenv shell -- cargo test
@@ -22,22 +24,13 @@ verify the schema freshness test passes. When touching `backends/blender/`, run:
 blender -b --factory-startup --python-exit-code 1 -P backends/blender/check_blender.py
 ```
 
-## Task Tracking (`beads`)
+Every fact has one place in the documents. When you change what Fusio does, change the document that
+says so: tests in `crates/fusio-cli/tests/docs.rs` compare them with the program.
 
-This repository tracks all epics, architectural decisions, and implementation tickets in `beads`
-(`.beads/`).
+## Scope of a Change
 
-```sh
-bd ready                          # next unblocked tickets
-bd show <id>                      # full spec, design notes, and acceptance criteria
-bd update <id> --claim            # claim a ticket before starting work
-bd close <id> --reason "..."      # close once checks pass
-bd graph                          # inspect full dependency graph
-```
-
-- Work one ticket at a time; follow each ticket's acceptance criteria strictly.
-- If a ticket uncovers follow-up work, create a linked bead (`bd create ... --deps discovered-from:<id>`)
-  rather than expanding scope silently.
+- Do one thing at a time, and do all of it: the code, its tests and the document that describes it.
+- If you find something else that needs work, report it rather than widening the change silently.
 
 ## Repo Hygiene & Open-Source Rules
 
@@ -58,4 +51,5 @@ bd graph                          # inspect full dependency graph
 - **Agent-friendly CLI contract:** Every CLI command must support `--json` (valid JSON on stdout,
   human diagnostics on stderr), structured validation errors (`file`, `path`, `code`, `message`),
   and deterministic exit codes (`0` ok, `1` runtime error, `2` validation error).
-- Commit only when the user asks.
+- Commit only when the user asks. Messages are Conventional Commits, because they decide the next
+  version: see [Commits and releases](docs/CONTRIBUTING.md#commits-and-releases).

@@ -1,0 +1,246 @@
+:root {
+  --vp-font-family-base: 'Instrument Sans Variable', ui-sans-serif, system-ui, sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', Menlo, Consolas, monospace;
+
+  --vp-c-bg: #fcfbfd;
+  --vp-c-bg-alt: #f4f2f6;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #f4f2f6;
+  --vp-c-border: #cbc5d1;
+  --vp-c-divider: #e3dfe7;
+  --vp-c-gutter: #e3dfe7;
+  --vp-c-text-1: #2a2430;
+  --vp-c-text-2: #5d5566;
+  --vp-c-text-3: #8d8496;
+  --vp-c-brand-1: #7a3f82;
+  --vp-c-brand-2: #8d4f95;
+  --vp-c-brand-3: #6a4470;
+  --vp-c-brand-soft: rgb(122 63 130 / 0.12);
+  --vp-nav-home-bg-color: transparent;
+}
+
+.dark {
+  --vp-c-bg: #1e1a22;
+  --vp-c-bg-alt: #18151b;
+  --vp-c-bg-elv: #27222c;
+  --vp-c-bg-soft: #27222c;
+  --vp-c-border: #4a4351;
+  --vp-c-divider: #342e3a;
+  --vp-c-gutter: #342e3a;
+  --vp-c-text-1: #ece8ef;
+  --vp-c-text-2: #b0a7b9;
+  --vp-c-text-3: #7d7486;
+  --vp-c-brand-1: #d3a8dc;
+  --vp-c-brand-2: #c192cb;
+  --vp-c-brand-3: #7b5383;
+  --vp-c-brand-soft: rgb(201 162 208 / 0.16);
+}
+
+body {
+  font-size: 1.0625rem;
+}
+
+h1,
+h2,
+h3 {
+  font-weight: 650;
+}
+
+.vp-doc :is(h1, h2, h3) {
+  letter-spacing: -0.01em;
+}
+
+.vp-doc h1 {
+  font-size: 2.25rem;
+  line-height: 1.15;
+}
+
+.vp-doc :is(p, li, td) {
+  text-wrap: pretty;
+}
+
+.VPNavBarTitle .logo {
+  height: 1.375rem;
+}
+
+/* The top of the home page is a desk in both themes, and the bar lies on it. Narrow screens scroll
+   the bar away with the desk, wide ones keep it. */
+.VPNavBar.home.top {
+  --vp-c-text-1: #221c28;
+  --vp-c-text-2: #3a3340;
+  --vp-c-text-3: #3a3340;
+  --vp-c-brand-1: #221c28;
+  --vp-c-bg-alt: rgb(34 28 40 / 0.1);
+  --vp-c-bg: rgb(34 28 40 / 0.1);
+  --vp-c-divider: rgb(34 28 40 / 0.3);
+}
+
+.dark .VPNavBar.home.top .VPImage.dark {
+  display: none;
+}
+
+.dark .VPNavBar.home.top .VPImage.light {
+  display: block;
+}
+
+@media (max-width: 59.99rem) {
+  .VPNavBar.home:not(.screen-open) {
+    --vp-c-text-1: #221c28;
+    --vp-c-text-2: #3a3340;
+  }
+
+  /* The icon is a mask over the button's colour. */
+  .dark .VPNavBar.home:not(.screen-open) .VPNavBarSearchButton,
+  .dark .VPNavBar.home:not(.screen-open) .vpi-search {
+    color: #221c28;
+  }
+
+  .dark .VPNavBar.home:not(.screen-open) .VPImage.dark {
+    display: none;
+  }
+
+  .dark .VPNavBar.home:not(.screen-open) .VPImage.light {
+    display: block;
+  }
+}
+
+/* Pictures bring their own backdrop. */
+.vp-doc p > img {
+  width: 100%;
+  border-radius: 8px;
+}
+
+.vp-doc p > img[src*='template'] {
+  width: 12rem;
+  border-radius: 0;
+}
+
+.dark .vp-doc p > img[src*='template'] {
+  background: #fcfbfd;
+}
+
+/* A block of code that is a file, or a part of one, has the file's name on top. */
+.vp-doc .file {
+  margin: 1rem 0;
+}
+
+.vp-doc .file figcaption {
+  width: fit-content;
+  padding: 0.3rem 0.875rem 0.25rem;
+  border-radius: 8px 8px 0 0;
+  background: var(--vp-code-block-bg);
+  color: var(--vp-c-text-1);
+  font: 600 0.8125rem/1.6 var(--vp-font-family-mono);
+}
+
+.vp-doc .file div[class*='language-'] {
+  margin: 0;
+  border-top-left-radius: 0;
+}
+
+.vp-doc .file .lang {
+  display: none;
+}
+
+/* The home page below the desk */
+.show {
+  display: grid;
+  gap: 1.25rem 4rem;
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 4.5rem 1.5rem 0;
+}
+
+.show > * {
+  min-width: 0;
+}
+
+.show h2 {
+  max-width: 16ch;
+  font-size: clamp(1.75rem, 1.3rem + 1.6vw, 2.5rem);
+  line-height: 1.1;
+  letter-spacing: -0.015em;
+}
+
+.show .header-anchor {
+  display: none;
+}
+
+.show p {
+  max-width: 32rem;
+  font-size: 1.125rem;
+  line-height: 1.55;
+}
+
+.show p + p,
+.show h2 + p {
+  margin-top: 1rem;
+}
+
+.show p a {
+  color: var(--vp-c-brand-1);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+
+.show code {
+  font-family: var(--vp-font-family-mono);
+  font-size: 0.875em;
+}
+
+.show .pictures {
+  display: grid;
+  gap: 1rem;
+}
+
+.show .pictures p {
+  max-width: none;
+  margin: 0;
+}
+
+.show .pictures img {
+  width: 100%;
+  border-radius: 10px;
+}
+
+.show div[class*='language-'] {
+  position: relative;
+  overflow: hidden;
+  border-radius: 10px;
+  background: var(--vp-code-block-bg);
+}
+
+.show pre {
+  overflow-x: auto;
+  padding: 1.25rem 1.5rem;
+}
+
+.show pre code {
+  line-height: 1.7;
+}
+
+.show :is(.copy, .lang) {
+  display: none;
+}
+
+@media (min-width: 60rem) {
+  .show {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 8fr);
+    align-items: start;
+    padding: 7rem 2rem 0;
+  }
+
+  .show.wide {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2rem;
+  }
+
+  .show.wide h2 {
+    max-width: none;
+  }
+
+  .show .pair {
+    grid-template-columns: 1fr 1fr;
+  }
+}

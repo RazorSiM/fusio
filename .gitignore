@@ -12,6 +12,12 @@ build/
 examples/*/build/
 examples/*/renders/
 
+# Documentation site (docs/)
+/docs/node_modules/
+/docs/.vitepress/cache/
+/docs/.vitepress/dist/
+/docs/images/.work/
+
 # Python cache (for optional backends/blender/)
 __pycache__/
 *.py[cod]
@@ -20,10 +26,3 @@ __pycache__/
 .DS_Store
 *.swp
 *.swo
-
-# Beads / Dolt files (added by bd init)
-.dolt/
-*.db
-.beads-credential-key
-.beads/proxieddb/
-*.gate.lock*

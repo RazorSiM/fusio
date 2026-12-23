@@ -1,0 +1,346 @@
+//! Ready-made kits for common keyboards, and projects to start from.
+
+use std::collections::BTreeMap;
+
+use super::keyset::KEYSET_FILE;
+use super::kit::KitBuilder;
+use crate::FusioError;
+use crate::colour::HexColour;
+use crate::profile::SculptRow::{R1, R2, R3, R4};
+use crate::profile::{CapShape, ProfileId};
+use crate::registry::registry;
+use crate::schema::{
+    self, ColourRef, Fonts, KeysetFile, KitEntry, KitFile, NameMap, SchemaVersion, Style,
+};
+
+/// The style of letters, digits and the Space.
+const ALPHA: &str = "alpha";
+/// The style of modifiers and all other keys.
+const MOD: &str = "mod";
+/// The style of Esc and Enter.
+const ACCENT: &str = "accent";
+
+const DIGITS: &str = "1234567890-=";
+const ARROWS: [&str; 3] = ["Left", "Down", "Right"];
+
+registry! {
+    /// A keyboard to scaffold a whole kit for. Its keys have the styles `alpha`, `mod` and `accent`.
+    pub enum KitPreset ("kit preset") {
+        /// A tenkeyless board, ANSI: 87 keys.
+        TklBase = "tkl-base",
+        /// A 65% board with a full bottom row, ANSI: 68 keys.
+        SixtyFive = "65",
+        /// An HHKB-style 60% board with a 7u spacebar: 60 keys.
+        Hhkb = "hhkb",
+        /// A numpad: 17 keys.
+        Numpad = "numpad",
+        /// A tenkeyless board, ISO: 88 keys.
+        Iso = "iso",
+        /// A 40% board of 12 by 4 with a 2u spacebar: 47 keys.
+        Forty = "40",
+    }
+}
+
+impl KitPreset {
+    #[must_use]
+    pub fn kit(self) -> KitFile {
+        match self {
+            Self::TklBase => tenkeyless("Base", false),
+            Self::SixtyFive => sixty_five(),
+            Self::Hhkb => hhkb(),
+            Self::Numpad => numpad(),
+            Self::Iso => tenkeyless("ISO Base", true),
+            Self::Forty => forty(),
+        }
+    }
+}
+
+/// Six rows, with the navigation keys on the right.
+fn tenkeyless(name: &str, iso: bool) -> KitFile {
+    let mut kit = KitBuilder::new(name);
+    kit.row(0.0, 0.0, R1, ACCENT)
+        .keys(["Esc"])
+        .gap(1.0)
+        .style(MOD)
+        .keys(["F1", "F2", "F3", "F4"])
+        .gap(0.5)
+        .style(ALPHA)
+        .keys(["F5", "F6", "F7", "F8"])
+        .gap(0.5)
+        .style(MOD)
+        .keys(["F9", "F10", "F11", "F12"])
+        .gap(0.25)
+        .keys(["Print Screen", "Scroll Lock", "Pause"]);
+    kit.row(0.0, 1.25, R1, ALPHA)
+        .keys(["`"])
+        .keys(DIGITS.chars())
+        .style(MOD)
+        .wide(2.0, "Backspace")
+        .gap(0.25)
+        .keys(["Insert", "Home", "Page Up"]);
+
+    let mut row = kit.row(0.0, 2.25, R2, MOD);
+    row.wide(1.5, "Tab")
+        .style(ALPHA)
+        .keys("QWERTYUIOP[]".chars());
+    if iso {
+        row.style(ACCENT).add("Enter", |key| {
+            // It reaches down to the home row, whose sculpt it has.
+            (key.w, key.h, key.row) = (1.5, 2.0, R3);
+            key.shape = Some(CapShape::Iso);
+        });
+        row.style(MOD);
+    } else {
+        row.style(MOD).wide(1.5, "\\");
+    }
+    row.gap(0.25).keys(["Delete", "End", "Page Down"]);
+
+    let mut row = kit.row(0.0, 3.25, R3, MOD);
+    row.wide(1.75, "Caps Lock")
+        .style(ALPHA)
+        .keys("ASDFGHJKL;'".chars());
+    if iso {
+        row.keys(["ISO #"]);
+    } else {
+        row.style(ACCENT).wide(2.25, "Enter");
+    }
+
+    let mut row = kit.row(0.0, 4.25, R4, MOD);
+    if iso {
+        row.wide(1.25, "Shift").style(ALPHA).keys(["ISO \\"]);
+    } else {
+        row.wide(2.25, "Shift").style(ALPHA);
+    }
+    row.keys("ZXCVBNM,./".chars())
+        .style(MOD)
+        .wide(2.75, "Shift")
+        .gap(1.25)
+        .keys(["Up"]);
+    kit.row(0.0, 5.25, R4, MOD)
+        .wide(1.25, "Ctrl")
+        .wide(1.25, "Win")
+        .wide(1.25, "Alt")
+        .style(ALPHA)
+        .wide(6.25, "Space")
+        .style(MOD)
+        .wide(1.25, if iso { "AltGr" } else { "Alt" })
+        .wide(1.25, "Win")
+        .wide(1.25, "Menu")
+        .wide(1.25, "Ctrl")
+        .gap(0.25)
+        .keys(ARROWS);
+    kit.build()
+}
+
+/// Five rows of 16u without a gap.
+fn sixty_five() -> KitFile {
+    let mut kit = KitBuilder::new("65");
+    kit.row(0.0, 0.0, R1, ACCENT)
+        .keys(["Esc"])
+        .style(ALPHA)
+        .keys(DIGITS.chars())
+        .style(MOD)
+        .wide(2.0, "Backspace")
+        .keys(["Delete"]);
+    kit.row(0.0, 1.0, R2, MOD)
+        .wide(1.5, "Tab")
+        .style(ALPHA)
+        .keys("QWERTYUIOP[]".chars())
+        .style(MOD)
+        .wide(1.5, "\\")
+        .keys(["Page Up"]);
+    kit.row(0.0, 2.0, R3, MOD)
+        .wide(1.75, "Caps Lock")
+        .style(ALPHA)
+        .keys("ASDFGHJKL;'".chars())
+        .style(ACCENT)
+        .wide(2.25, "Enter")
+        .style(MOD)
+        .keys(["Page Down"]);
+    kit.row(0.0, 3.0, R4, MOD)
+        .wide(2.25, "Shift")
+        .style(ALPHA)
+        .keys("ZXCVBNM,./".chars())
+        .style(MOD)
+        .wide(1.75, "Shift")
+        .keys(["Up", "End"]);
+    kit.row(0.0, 4.0, R4, MOD)
+        .wide(1.25, "Ctrl")
+        .wide(1.25, "Win")
+        .wide(1.25, "Alt")
+        .style(ALPHA)
+        .wide(6.25, "Space")
+        .style(MOD)
+        .keys(["Alt", "Fn", "Ctrl"])
+        .keys(ARROWS);
+    kit.build()
+}
+
+/// Five rows of 15u, the last one without its corners.
+fn hhkb() -> KitFile {
+    let mut kit = KitBuilder::new("HHKB");
+    kit.row(0.0, 0.0, R1, ACCENT)
+        .keys(["Esc"])
+        .style(ALPHA)
+        .keys(DIGITS.chars())
+        .style(MOD)
+        .keys(["\\", "`"]);
+    kit.row(0.0, 1.0, R2, MOD)
+        .wide(1.5, "Tab")
+        .style(ALPHA)
+        .keys("QWERTYUIOP[]".chars())
+        .style(MOD)
+        .wide(1.5, "Backspace");
+    kit.row(0.0, 2.0, R3, MOD)
+        .wide(1.75, "Ctrl")
+        .style(ALPHA)
+        .keys("ASDFGHJKL;'".chars())
+        .style(ACCENT)
+        .wide(2.25, "Enter");
+    kit.row(0.0, 3.0, R4, MOD)
+        .wide(2.25, "Shift")
+        .style(ALPHA)
+        .keys("ZXCVBNM,./".chars())
+        .style(MOD)
+        .wide(1.75, "Shift")
+        .keys(["Fn"]);
+    kit.row(1.5, 4.0, R4, MOD)
+        .keys(["Alt"])
+        .wide(1.5, "Win")
+        .style(ALPHA)
+        .wide(7.0, "Space")
+        .style(MOD)
+        .wide(1.5, "Win")
+        .keys(["Alt"]);
+    kit.build()
+}
+
+fn numpad() -> KitFile {
+    let mut kit = KitBuilder::new("Numpad");
+    kit.row(0.0, 0.0, R1, MOD)
+        .keys(["Num Lock", "Num /", "Num *", "Num -"]);
+    kit.row(0.0, 1.0, R2, ALPHA)
+        .keys(["Num 7", "Num 8", "Num 9"])
+        .style(MOD)
+        // A cap two rows high has the sculpt of the lower one.
+        .add("Num +", |key| (key.h, key.row) = (2.0, R3));
+    kit.row(0.0, 2.0, R3, ALPHA)
+        .keys(["Num 4", "Num 5", "Num 6"]);
+    kit.row(0.0, 3.0, R4, ALPHA)
+        .keys(["Num 1", "Num 2", "Num 3"])
+        .style(ACCENT)
+        .add("Num Enter", |key| key.h = 2.0);
+    kit.row(0.0, 4.0, R4, ALPHA)
+        .wide(2.0, "Num 0")
+        .keys(["Num ."]);
+    kit.build()
+}
+
+fn forty() -> KitFile {
+    let mut kit = KitBuilder::new("40");
+    kit.row(0.0, 0.0, R2, MOD)
+        .keys(["Tab"])
+        .style(ALPHA)
+        .keys("QWERTYUIOP".chars())
+        .style(MOD)
+        .keys(["Backspace"]);
+    kit.row(0.0, 1.0, R3, ACCENT)
+        .keys(["Esc"])
+        .style(ALPHA)
+        .keys("ASDFGHJKL;'".chars());
+    kit.row(0.0, 2.0, R4, MOD)
+        .keys(["Shift"])
+        .style(ALPHA)
+        .keys("ZXCVBNM,./".chars())
+        .style(ACCENT)
+        .keys(["Enter"]);
+    kit.row(0.0, 3.0, R4, MOD)
+        .keys(["Fn", "Ctrl", "Alt", "Win", "Lower"])
+        .style(ALPHA)
+        .wide(2.0, "Space")
+        .style(MOD)
+        .keys(["Raise", "Left", "Down", "Up", "Right"]);
+    kit.build()
+}
+
+// ----------------------------------------------------------------------------------- projects
+
+registry! {
+    /// A project to start from.
+    #[derive(Default)]
+    pub enum ProjectTemplate ("template") {
+        /// One kit for a 60% board.
+        #[default]
+        Minimal = "minimal",
+        /// A tenkeyless base kit and a numpad.
+        Tkl = "tkl",
+    }
+}
+
+impl ProjectTemplate {
+    /// The project's files, by their path in its folder, for a keyset of this name.
+    pub fn files(self, name: &str) -> Result<Vec<(String, String)>, FusioError> {
+        let kits: &[(&str, KitPreset, [f64; 2])] = match self {
+            Self::Minimal => &[("base", KitPreset::Hhkb, [0.0, 0.0])],
+            Self::Tkl => &[
+                ("base", KitPreset::TklBase, [0.0, 0.0]),
+                // In line with the base's own rows.
+                ("numpad", KitPreset::Numpad, [18.75, 1.25]),
+            ],
+        };
+        let entries = kits.iter().map(|(id, _, at)| KitEntry {
+            kit: (*id).to_owned(),
+            at: *at,
+        });
+        let keyset = keyset(name, entries.collect());
+        let mut files = vec![(KEYSET_FILE.to_owned(), schema::write(&keyset)?)];
+        for (id, preset, _) in kits {
+            files.push((format!("kits/{id}.json"), schema::write(&preset.kit())?));
+        }
+        Ok(files)
+    }
+}
+
+/// Light letters, blue-green modifiers and a warm accent, on a dark backdrop.
+fn keyset(name: &str, kits: Vec<KitEntry>) -> KeysetFile {
+    let colours = [
+        ("Oat", HexColour::new(0xE6, 0xDF, 0xD1)),
+        ("Soot", HexColour::new(0x2C, 0x30, 0x34)),
+        ("Lagoon", HexColour::new(0x3E, 0x68, 0x70)),
+        ("Clay", HexColour::new(0xD8, 0x83, 0x5F)),
+    ];
+    let style = |cap: &str, legend: &str| Style {
+        cap: cap.to_owned(),
+        legend: legend.to_owned(),
+        sub: None,
+        sub2: None,
+        process: BTreeMap::new(),
+    };
+    KeysetFile {
+        schema: None,
+        schema_version: SchemaVersion,
+        name: name.to_owned(),
+        profile: ProfileId::default(),
+        palette: colours
+            .map(|(name, hex)| (name, hex.into()))
+            .into_iter()
+            .collect(),
+        styles: [
+            (ALPHA, style("Oat", "Soot")),
+            (MOD, style("Lagoon", "Oat")),
+            (ACCENT, style("Clay", "Soot")),
+        ]
+        .into_iter()
+        .collect(),
+        fonts: Fonts::default(),
+        glyphs: NameMap::default(),
+        icons: NameMap::default(),
+        legends: NameMap::default(),
+        kits,
+        backdrop: ColourRef::Name("Soot".to_owned()),
+        cameras: NameMap::default(),
+        size: [4000, 3000],
+        margin: 0.5,
+        placements: NameMap::default(),
+    }
+}

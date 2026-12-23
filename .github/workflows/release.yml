@@ -1,0 +1,56 @@
+name: Release
+
+# Every push to main brings a pull request up to date that has the next version and its changelog.
+# Merging that one makes the release. It stays a draft until all the programs are in it.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        id: release
+        with:
+          config-file: .github/release-please-config.json
+          manifest-file: .github/release-please-manifest.json
+
+  programs:
+    needs: version
+    if: needs.version.outputs.created == 'true'
+    uses: ./.github/workflows/programs.yml
+    with:
+      ref: ${{ needs.version.outputs.tag }}
+
+  publish:
+    needs: [version, programs]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fusio-*
+          merge-multiple: true
+      - run: sha256sum fusio-* > SHA256SUMS && cat SHA256SUMS
+      - run: gh release upload "$TAG" fusio-* SHA256SUMS --clobber
+      - run: gh release edit "$TAG" --draft=false

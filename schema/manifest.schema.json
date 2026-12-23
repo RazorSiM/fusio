@@ -1,0 +1,721 @@
+{
+  "$defs": {
+    "Atlas": {
+      "additionalProperties": false,
+      "description": "The legend atlas: how much of each ink covers a point, as plain numbers, not a colour. Red is the legend, green the first sublegend, blue the second.",
+      "properties": {
+        "image": {"description": "The PNG file.", "type": "string"},
+        "px_per_mm": {
+          "description": "How many of its pixels cover a millimetre of cap.",
+          "type": "number"
+        },
+        "size_px": {
+          "description": "Its width and height, in pixels.",
+          "items": {"minimum": 0, "type": "integer"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": ["image", "size_px", "px_per_mm"],
+      "type": "object"
+    },
+    "CapInstance": {
+      "additionalProperties": false,
+      "description": "A cap where it stands.",
+      "properties": {
+        "art": {"description": "The novelty it prints instead of its legend.", "type": "string"},
+        "inks": {
+          "$ref": "#/$defs/Inks",
+          "description": "The inks to use instead of its style's: a novelty brings its own colours."
+        },
+        "kit": {
+          "description": "The kit it is from, by file name. Left out for a cap a placement made up.",
+          "type": "string"
+        },
+        "legend": {"description": "The id of its legend.", "type": "string"},
+        "legend_uv": {
+          "$ref": "#/$defs/LegendUv",
+          "description": "Where its legend is. Left out for a blank cap."
+        },
+        "matrix": {
+          "description": "From the mesh's frame to where the cap stands.",
+          "items": {"items": {"type": "number"}, "maxItems": 4, "minItems": 4, "type": "array"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "mesh": {"description": "Its mesh, one of `meshes`.", "type": "string"},
+        "name": {
+          "description": "A name no other cap here has: `base.Shift`, and `base.Shift.2` for the second.",
+          "type": "string"
+        },
+        "row": {"$ref": "#/$defs/SculptRow", "description": "Its sculpt row."},
+        "style": {"description": "Its style, one of `styles`.", "type": "string"},
+        "unit_rect": {
+          "description": "On a kit sheet, its footprint before it is turned: x, y, width and height in units of 19.05 mm, y down.",
+          "items": {"type": "number"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": ["name", "mesh", "style", "legend", "row", "matrix"],
+      "type": "object"
+    },
+    "CapMesh": {
+      "additionalProperties": false,
+      "description": "The mesh of one distinct cap. It stands on z = 0, the middle of its footprint at the origin.",
+      "properties": {
+        "file": {
+          "description": "The `.glb` file: in metres with y up, as glTF is, so an importer brings it back upright.",
+          "type": "string"
+        },
+        "material_slots": {
+          "description": "What each of the mesh's materials stands for, in the file's order.",
+          "items": {"$ref": "#/$defs/MaterialSlot"},
+          "type": "array"
+        },
+        "node": {"description": "The mesh's node in that file.", "type": "string"},
+        "spec": {
+          "description": "The cap: `<profile> <row> <width>[x<height>]u [shape] [homing] [window]`.",
+          "type": "string"
+        },
+        "top_rect_mm": {
+          "description": "The printed top, seen from above: left, front, right and back edge. Its canonical UVs run from (0, 0) at the front left to (1, 1) at the back right.",
+          "items": {"type": "number"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": ["file", "node", "spec", "top_rect_mm", "material_slots"],
+      "type": "object"
+    },
+    "CaseMesh": {
+      "additionalProperties": false,
+      "description": "The mesh of a keyboard's case, and where it stands.",
+      "properties": {
+        "file": {"description": "The `.glb` file, in metres with y up.", "type": "string"},
+        "matrix": {
+          "description": "From the mesh's frame to where the case stands.",
+          "items": {"items": {"type": "number"}, "maxItems": 4, "minItems": 4, "type": "array"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "node": {"description": "The mesh's node in that file.", "type": "string"}
+      },
+      "required": ["file", "node", "matrix"],
+      "type": "object"
+    },
+    "ClearPlastic": {
+      "additionalProperties": false,
+      "description": "Clear plastic (acrylic): fully transmissive, polished, no texture.",
+      "properties": {
+        "index_of_refraction": {"description": "Refractive index.", "type": "number"},
+        "roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1).",
+          "type": "number"
+        },
+        "tint": {
+          "$ref": "#/$defs/HexColour",
+          "description": "Colour of the light it lets through."
+        }
+      },
+      "required": ["tint", "roughness", "index_of_refraction"],
+      "type": "object"
+    },
+    "DoubleshotInk": {
+      "additionalProperties": false,
+      "description": "The hairline groove where a doubleshot ink's plastic meets the cap's.",
+      "properties": {
+        "seam_coverage_width": {
+          "description": "Width of the groove, as the range of ink coverage (0 to 1) it spans, centred on 0.5.",
+          "type": "number"
+        },
+        "seam_depth_um": {
+          "description": "Depth of the groove, in micrometres; 0 is flush, with no visible seam.",
+          "type": "number"
+        }
+      },
+      "required": ["seam_coverage_width", "seam_depth_um"],
+      "type": "object"
+    },
+    "Finish": {
+      "description": "The plastic of a palette colour.\n\n- `solid`: Textured ABS in one opaque colour.\n- `metallic`: The same ABS with aluminium flakes in the resin.",
+      "enum": ["solid", "metallic"],
+      "type": "string"
+    },
+    "Flakes": {
+      "additionalProperties": false,
+      "description": "The aluminium flakes, moulded nearly flat to the surface.",
+      "properties": {
+        "max_tilt_slope": {
+          "description": "Largest random tilt of a flake off the surface, as a slope (the tangent of the angle).",
+          "type": "number"
+        },
+        "reflectance": {
+          "description": "Strength of a flake's reflection, 0 to 1.",
+          "type": "number"
+        },
+        "roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1) of a flake's reflection.",
+          "type": "number"
+        },
+        "spacing_um": {
+          "description": "Mean distance between neighbouring flakes, in micrometres.",
+          "type": "number"
+        },
+        "tint": {
+          "description": "How far the plastic's colour, at full brightness, tints the reflection: 0 is bare aluminium, 1 the full tint.",
+          "type": "number"
+        },
+        "visible_share": {
+          "description": "Share of the flakes near enough the surface to glint, 0 to 1.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "spacing_um",
+        "visible_share",
+        "max_tilt_slope",
+        "roughness",
+        "reflectance",
+        "tint"
+      ],
+      "type": "object"
+    },
+    "GrainFilter": {
+      "additionalProperties": false,
+      "description": "How to render a top's texture through pixels of one size.\n\nA pixel that covers several nodules cannot show them: rendered as a bump there, they are one random glint a pixel, which is noise. A camera sees their average, a softer highlight. So the bump fades out as nodules shrink to a pixel, and the slopes it loses become roughness.",
+      "properties": {
+        "added_roughness": {
+          "description": "The roughness that stands for the slopes the bump lost, to fold into the top's own as `min(1, (roughness^4 + added_roughness^4)^(1/4))`.",
+          "type": "number"
+        },
+        "bump_scale": {
+          "description": "Multiplies the height of the top's texture: 1 as modelled, 0 gone.",
+          "type": "number"
+        }
+      },
+      "required": ["bump_scale", "added_roughness"],
+      "type": "object"
+    },
+    "HexColour": {
+      "description": "An sRGB colour as `#RRGGBB`.",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "type": "string"
+    },
+    "InkEdge": {
+      "additionalProperties": false,
+      "description": "An ink's outline on the cap: a little soft and uneven, at any legend atlas resolution.",
+      "properties": {
+        "blur_um": {
+          "description": "Width of the soft ramp from cap colour to ink colour, in micrometres.",
+          "type": "number"
+        },
+        "wobble_um": {
+          "description": "How far the outline wanders off the artwork, over about 0.1 mm along it, in micrometres.",
+          "type": "number"
+        }
+      },
+      "required": ["blur_um", "wobble_um"],
+      "type": "object"
+    },
+    "InkProcess": {
+      "description": "How an ink is put on a cap.\n\n- `doubleshot`: Moulded from its own plastic: flush, with the cap's texture and either finish.\n- `uv-print`: Printed on the surface: a thin, opaque, matte film, never metallic.",
+      "enum": ["doubleshot", "uv-print"],
+      "type": "string"
+    },
+    "Inks": {
+      "additionalProperties": false,
+      "description": "The three inks of a cap, each the colour of one channel of the legend atlas.",
+      "properties": {
+        "legend": {
+          "$ref": "#/$defs/ResolvedInk",
+          "description": "The main legend: the atlas's red channel."
+        },
+        "sub": {
+          "$ref": "#/$defs/ResolvedInk",
+          "description": "The first sublegend: the green channel."
+        },
+        "sub2": {
+          "$ref": "#/$defs/ResolvedInk",
+          "description": "The second sublegend: the blue channel."
+        }
+      },
+      "required": ["legend", "sub", "sub2"],
+      "type": "object"
+    },
+    "KeycapMaterials": {
+      "additionalProperties": false,
+      "description": "Everything a renderer needs to shade a keycap besides its colours and legend coverage.",
+      "properties": {
+        "clear": {
+          "$ref": "#/$defs/ClearPlastic",
+          "description": "The clear second piece of a cap: an indicator window or a relegendable cap's lid."
+        },
+        "doubleshot": {
+          "$ref": "#/$defs/DoubleshotInk",
+          "description": "The joint round a doubleshot ink."
+        },
+        "ink_edge": {
+          "$ref": "#/$defs/InkEdge",
+          "description": "The outline of every ink, whatever its process."
+        },
+        "metallic_abs": {
+          "$ref": "#/$defs/MetallicAbs",
+          "description": "What the metallic finish adds to that surface."
+        },
+        "textured_abs": {
+          "$ref": "#/$defs/TexturedAbs",
+          "description": "The moulded surface of every cap and every doubleshot ink, whatever its finish."
+        },
+        "uv_print": {"$ref": "#/$defs/UvPrintInk", "description": "The film of a printed ink."}
+      },
+      "required": ["textured_abs", "metallic_abs", "ink_edge", "doubleshot", "uv_print", "clear"],
+      "type": "object"
+    },
+    "KitCamera": {
+      "additionalProperties": false,
+      "description": "An orthographic camera looking straight down, the back of the caps at the top of its picture.",
+      "properties": {
+        "grain_filter": {
+          "$ref": "#/$defs/GrainFilter",
+          "description": "How to render the texture of the caps' tops at the size of its pixels."
+        },
+        "hi_mm": {
+          "description": "The x and y of its picture's top right corner. The frame has the picture's proportions.",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "kits": {
+          "description": "The kits it frames, by file name.",
+          "items": {"type": "string"},
+          "type": "array"
+        },
+        "lo_mm": {
+          "description": "The x and y of its picture's bottom left corner.",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "name": {"type": "string"},
+        "size_px": {
+          "description": "Its picture's width and height, in pixels.",
+          "items": {"minimum": 0, "type": "integer"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": ["name", "kits", "lo_mm", "hi_mm", "size_px", "grain_filter"],
+      "type": "object"
+    },
+    "KitSheet": {
+      "additionalProperties": false,
+      "description": "The kits laid out flat on the backdrop, z = 0, and the cameras over them.",
+      "properties": {
+        "cameras": {"items": {"$ref": "#/$defs/KitCamera"}, "type": "array"},
+        "caps": {"items": {"$ref": "#/$defs/CapInstance"}, "type": "array"},
+        "probes": {
+          "description": "Where to measure rendered colours against the palette.",
+          "items": {"$ref": "#/$defs/Probe"},
+          "type": "array"
+        }
+      },
+      "required": ["caps", "cameras", "probes"],
+      "type": "object"
+    },
+    "LegendUv": {
+      "additionalProperties": false,
+      "description": "Where a cap's legend is: one rectangle on the cap and the same one in the atlas. Nothing is printed outside it.",
+      "properties": {
+        "atlas": {
+          "description": "In the atlas's UVs.",
+          "items": {"type": "number"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "cap": {
+          "description": "In the mesh's canonical UVs.",
+          "items": {"type": "number"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        }
+      },
+      "required": ["cap", "atlas"],
+      "type": "object"
+    },
+    "Marbling": {
+      "additionalProperties": false,
+      "description": "Swirls the melt's flow leaves: patches where the flakes lean the same way, light or dark as the light moves.",
+      "properties": {
+        "max_tilt_slope": {
+          "description": "Largest shared lean of a patch's flakes, as a slope (the tangent of the angle).",
+          "type": "number"
+        },
+        "patch_size_um": {"description": "Size of a patch, in micrometres.", "type": "number"}
+      },
+      "required": ["patch_size_um", "max_tilt_slope"],
+      "type": "object"
+    },
+    "MaterialSlot": {
+      "description": "A part of a cap mesh with a material of its own.\n\n- `keycap`: The cap itself: its style's plastic, with the legend.\n- `clear`: A clear second piece: an indicator window or a relegendable cap's lid.",
+      "enum": ["keycap", "clear"],
+      "type": "string"
+    },
+    "MetallicAbs": {
+      "additionalProperties": false,
+      "description": "Metallic ABS: aluminium flakes in the resin, under the same moulded surface.\n\nThe palette colour stays the body's exact colour. The flakes add a mirror-like lobe on top of it that only light from the right angle reaches, and the melt's flow leaves its marks.",
+      "properties": {
+        "flakes": {"$ref": "#/$defs/Flakes"},
+        "marbling": {"$ref": "#/$defs/Marbling"},
+        "weld_lines": {"$ref": "#/$defs/WeldLines"}
+      },
+      "required": ["flakes", "marbling", "weld_lines"],
+      "type": "object"
+    },
+    "PlacedCamera": {
+      "additionalProperties": false,
+      "description": "A perspective camera that has the whole keyboard in its picture.",
+      "properties": {
+        "grain_filter": {
+          "$ref": "#/$defs/GrainFilter",
+          "description": "How to render the texture of the caps' tops at the size its pixels have in the middle of the keyboard."
+        },
+        "lens_mm": {"description": "Its focal length.", "type": "number"},
+        "matrix": {
+          "description": "From the camera's frame to where it stands. In its own frame it looks along -z, with x to the right of its picture and y to the top, as in glTF.",
+          "items": {"items": {"type": "number"}, "maxItems": 4, "minItems": 4, "type": "array"},
+          "maxItems": 4,
+          "minItems": 4,
+          "type": "array"
+        },
+        "sensor_width_mm": {
+          "description": "The part of its sensor that the picture's width covers. The height follows from `size_px`.",
+          "type": "number"
+        },
+        "size_px": {
+          "description": "Its picture's width and height, in pixels.",
+          "items": {"minimum": 0, "type": "integer"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": ["matrix", "lens_mm", "sensor_width_mm", "size_px", "grain_filter"],
+      "type": "object"
+    },
+    "PlacedLayout": {
+      "additionalProperties": false,
+      "description": "A keyboard wearing caps. It stands on a desk at z = 0, and the typing angle is already in every matrix.",
+      "properties": {
+        "camera": {
+          "$ref": "#/$defs/PlacedCamera",
+          "description": "The camera that takes its picture."
+        },
+        "caps": {"items": {"$ref": "#/$defs/CapInstance"}, "type": "array"},
+        "case": {"$ref": "#/$defs/CaseMesh", "description": "The keyboard's case, if it has one."},
+        "layout": {"description": "The layout's name.", "type": "string"},
+        "name": {"description": "The placement's name.", "type": "string"},
+        "typing_angle_deg": {
+          "description": "How far the plate leans towards the typist, in degrees.",
+          "type": "number"
+        }
+      },
+      "required": ["name", "layout", "typing_angle_deg", "caps", "camera"],
+      "type": "object"
+    },
+    "Probe": {
+      "additionalProperties": false,
+      "description": "A point to measure a rendered colour at: on the flat of a cap's top, clear of ink and homing marks.",
+      "properties": {
+        "cap": {"description": "The cap's name.", "type": "string"},
+        "point_mm": {
+          "description": "The point, on the kit sheet.",
+          "items": {"type": "number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "reference": {
+          "$ref": "#/$defs/HexColour",
+          "description": "The colour a calibrated render shows there."
+        }
+      },
+      "required": ["cap", "point_mm", "reference"],
+      "type": "object"
+    },
+    "ResolvedColour": {
+      "additionalProperties": false,
+      "description": "A colour in the forms renderers want, with its plastic.",
+      "properties": {
+        "finish": {
+          "$ref": "#/$defs/Finish",
+          "description": "The plastic. A printed ink is `solid` even in a metallic colour."
+        },
+        "hex": {"$ref": "#/$defs/HexColour", "description": "The colour, gamma-encoded sRGB."},
+        "linear_rgb": {
+          "description": "The same colour as linear light with sRGB primaries, 0 to 1.",
+          "items": {"type": "number"},
+          "maxItems": 3,
+          "minItems": 3,
+          "type": "array"
+        },
+        "name": {
+          "description": "Its name in the palette. Left out if it is not from there: a novelty's own.",
+          "type": "string"
+        }
+      },
+      "required": ["hex", "linear_rgb", "finish"],
+      "type": "object"
+    },
+    "ResolvedInk": {
+      "additionalProperties": false,
+      "description": "An ink's colour, and how it is made.",
+      "properties": {
+        "colour": {"$ref": "#/$defs/ResolvedColour"},
+        "process": {"$ref": "#/$defs/InkProcess"}
+      },
+      "required": ["colour", "process"],
+      "type": "object"
+    },
+    "ResolvedStyle": {
+      "additionalProperties": false,
+      "description": "A style's colours, and how its inks are made.",
+      "properties": {
+        "cap": {"$ref": "#/$defs/ResolvedColour", "description": "The cap's colour."},
+        "inks": {"$ref": "#/$defs/Inks"}
+      },
+      "required": ["cap", "inks"],
+      "type": "object"
+    },
+    "SculptRow": {
+      "description": "A sculpt row: the height and tilt of a cap's top.\n\n- `R0`: Tall extra above R1.\n- `R1`: Function and number rows.\n- `R2`: QWERTY row.\n- `R3`: Home row.\n- `R4`: Bottom alpha and modifier rows.\n- `R5`: Tall extra below R4.",
+      "enum": ["R0", "R1", "R2", "R3", "R4", "R5"],
+      "type": "string"
+    },
+    "TexturedAbs": {
+      "additionalProperties": false,
+      "description": "Textured ABS: a cap whose top is a field of fine glossy nodules and whose walls are satin.\n\nThe surface normal says which is which. With `z` its component along the cap's upward axis, a point is wall up to `wall_max_normal_z`, top from `top_min_normal_z`, and a smooth step between, so the change falls on the bevel round the top.",
+      "properties": {
+        "index_of_refraction": {
+          "description": "Refractive index; it alone sets the strength of the surface's reflection.",
+          "type": "number"
+        },
+        "subsurface_radius_mm": {
+          "description": "How far that light travels, in millimetres.",
+          "type": "number"
+        },
+        "subsurface_weight": {
+          "description": "Share of the diffuse light that scatters inside the plastic, 0 (opaque) to 1.",
+          "type": "number"
+        },
+        "top": {"$ref": "#/$defs/TopSurface"},
+        "top_min_normal_z": {
+          "description": "The smallest upward component of the unit normal that is already all top.",
+          "type": "number"
+        },
+        "wall_max_normal_z": {
+          "description": "The largest upward component of the unit normal that is still all wall.",
+          "type": "number"
+        },
+        "walls": {"$ref": "#/$defs/WallSurface"}
+      },
+      "required": [
+        "index_of_refraction",
+        "wall_max_normal_z",
+        "top_min_normal_z",
+        "top",
+        "walls",
+        "subsurface_weight",
+        "subsurface_radius_mm"
+      ],
+      "type": "object"
+    },
+    "Tool": {
+      "additionalProperties": false,
+      "description": "The program that wrote a manifest.",
+      "properties": {"name": {"type": "string"}, "version": {"type": "string"}},
+      "required": ["name", "version"],
+      "type": "object"
+    },
+    "TopSurface": {
+      "additionalProperties": false,
+      "description": "The texture of a cap's top: nodules (round domes) scattered over a flatter ground.\n\nThe relief is a sum of three layers, as shares of `nodule_height_um`: nodules `nodule_spacing_um` apart (0.6), nodules at 1.9 times that frequency (0.3), and a smooth noise at 4 times (0.15). Each nodule is a dome `(1 - (r / radius)^2)^2` of random height, 0.35 to 1 of its layer's.",
+      "properties": {
+        "ground_roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1) of the ground between the nodules.",
+          "type": "number"
+        },
+        "nodule_height_um": {
+          "description": "Height of the texture, in micrometres: what its layers take their shares of.",
+          "type": "number"
+        },
+        "nodule_radius_ratio": {
+          "description": "A nodule's radius as a share of the spacing: 0.5 leaves gaps between them, 0.7 overlaps.",
+          "type": "number"
+        },
+        "nodule_roughness": {
+          "description": "Microfacet roughness of the nodules: glossier, so each can catch a glint.",
+          "type": "number"
+        },
+        "nodule_spacing_um": {
+          "description": "Mean distance between neighbouring nodules, in micrometres.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ground_roughness",
+        "nodule_roughness",
+        "nodule_spacing_um",
+        "nodule_height_um",
+        "nodule_radius_ratio"
+      ],
+      "type": "object"
+    },
+    "UvPrintInk": {
+      "additionalProperties": false,
+      "description": "A UV-printed ink: a thin matte film that follows the texture under it.",
+      "properties": {
+        "height_um": {
+          "description": "Thickness of the film over the surface, in micrometres.",
+          "type": "number"
+        },
+        "roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1).",
+          "type": "number"
+        },
+        "texture_fill": {
+          "description": "How much of the texture under it the film levels out: 0 none, 1 all.",
+          "type": "number"
+        }
+      },
+      "required": ["roughness", "height_um", "texture_fill"],
+      "type": "object"
+    },
+    "WallSurface": {
+      "additionalProperties": false,
+      "description": "The satin texture of a cap's walls: a fine grain and a slow waviness that breaks up reflections.",
+      "properties": {
+        "grain_depth_um": {
+          "description": "Peak-to-valley depth of the grain, in micrometres.",
+          "type": "number"
+        },
+        "grain_size_um": {
+          "description": "Feature size of the grain, in micrometres.",
+          "type": "number"
+        },
+        "roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1).",
+          "type": "number"
+        },
+        "wave_depth_um": {
+          "description": "Peak-to-valley depth of the waviness, in micrometres.",
+          "type": "number"
+        },
+        "wave_size_um": {
+          "description": "Feature size of the waviness, in micrometres.",
+          "type": "number"
+        }
+      },
+      "required": ["roughness", "grain_size_um", "grain_depth_um", "wave_size_um", "wave_depth_um"],
+      "type": "object"
+    },
+    "WeldLines": {
+      "additionalProperties": false,
+      "description": "Thin dark lines where two fronts of the melt met and the flakes stand on edge. They run along the borders of large irregular cells, faint on most caps and marked on a few.",
+      "properties": {
+        "cell_size_um": {
+          "description": "Size of the cells the lines bound, in micrometres.",
+          "type": "number"
+        },
+        "darkening": {
+          "description": "How much darker the body is on the strongest line, 0 to 1. No flake glints there.",
+          "type": "number"
+        },
+        "width_um": {"description": "Width of a line, in micrometres.", "type": "number"}
+      },
+      "required": ["cell_size_um", "width_um", "darkening"],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "What `fusio export` hands to a renderer, everything resolved: no other file of the keyset is needed, only the images and meshes named here, whose paths are relative to this file.\n\nLengths are millimetres in a right-handed frame: x to the right, y to the back, z up, so the front of a cap, where the typist sits, is towards -y. A `matrix` is a list of rows and moves points as columns: its last column is the translation and its last row 0, 0, 0, 1. UVs have their origin at the bottom left, u to the right and v up (glTF stores v the other way round, and its importers turn it back), and a UV rectangle is `[u0, v0, u1, v1]`.",
+  "properties": {
+    "$schema": {"description": "Where this file's JSON Schema is, for editors.", "type": "string"},
+    "atlas": {"$ref": "#/$defs/Atlas", "description": "The image with every legend."},
+    "backdrop": {
+      "$ref": "#/$defs/ResolvedColour",
+      "description": "The colour behind the caps on a kit sheet."
+    },
+    "fingerprint": {
+      "description": "The SHA-256 of everything that went in, as 64 hexadecimal digits: equal for equal builds.",
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "kit_sheet": {
+      "$ref": "#/$defs/KitSheet",
+      "description": "The kits laid out flat. Left out if they were not exported."
+    },
+    "materials": {
+      "$ref": "#/$defs/KeycapMaterials",
+      "description": "The surfaces of the plastics and inks, whatever their colours."
+    },
+    "meshes": {
+      "additionalProperties": {"$ref": "#/$defs/CapMesh"},
+      "description": "The cap meshes, by the id caps refer to them with: one for each distinct cap.",
+      "type": "object"
+    },
+    "name": {"description": "The keyset's name.", "type": "string"},
+    "palette": {
+      "description": "The keyset's colours, in its order.",
+      "items": {"$ref": "#/$defs/ResolvedColour"},
+      "type": "array"
+    },
+    "placements": {
+      "description": "The keyboards wearing the kits' caps.",
+      "items": {"$ref": "#/$defs/PlacedLayout"},
+      "type": "array"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of the file format.",
+      "type": "integer"
+    },
+    "slug": {
+      "description": "The name as files carry it: lower-case letters, digits and hyphens.",
+      "type": "string"
+    },
+    "styles": {
+      "additionalProperties": {"$ref": "#/$defs/ResolvedStyle"},
+      "description": "The keyset's styles, by the name caps refer to them with.",
+      "type": "object"
+    },
+    "tool": {"$ref": "#/$defs/Tool", "description": "What wrote this file."}
+  },
+  "required": [
+    "schema_version",
+    "tool",
+    "fingerprint",
+    "name",
+    "slug",
+    "palette",
+    "backdrop",
+    "styles",
+    "materials",
+    "atlas",
+    "meshes",
+    "placements"
+  ],
+  "title": "Fusio build manifest",
+  "type": "object"
+}

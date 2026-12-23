@@ -8,19 +8,50 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+# What the newest of the dependencies needs (resvg).
+rust-version = "1.89"
 license = "Apache-2.0"
 description = "Keycap modeling, legends, materials, kitting, and keyboard placement toolkit"
-repository = ""
+homepage = "https://fusio.raz.wtf"
+repository = "https://github.com/RazorSiM/fusio"
+readme = "README.md"
+keywords = ["keycap", "keyboard", "mechanical-keyboard", "3d", "design"]
 
 [workspace.dependencies]
 fusio-core = { path = "crates/fusio-core" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip: every number in a file parses to exactly the f64 that was written.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 schemars = "1"
 thiserror = "2"
+serde_path_to_error = "0.1"
 glam = "0.34"
 rayon = "1"
+# Compound-cap booleans: safe bindings that build Manifold (Apache-2.0) statically from source.
+# Without "parallel" there is no TBB dependency; Fusio parallelises per cap with rayon instead.
+manifold3d = { version = "0.5.1", default-features = false }
+# Fonts: read-fonts is re-exported as `skrifa::raw`.
+skrifa = "0.50"
+kurbo = "0.13"
+# No "text" feature: Fusio outlines its own glyphs, so no system font can ever be picked up.
+# usvg and tiny-skia are re-exported as `resvg::usvg` and `resvg::tiny_skia`.
+resvg = { version = "0.51", default-features = false }
+roxmltree = "0.21"
+png = "0.18"
+image-webp = "0.2"
+sha2 = "0.11"
+jsonschema = { version = "0.67", default-features = false }
+tempfile = "3"
+
+# Rasterising, booleans and font parsing are unusably slow unoptimised: optimise the dependencies
+# fully (built once) and Fusio's own code lightly, so `cargo test` stays quick.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false
 
 [workspace.lints.rust]
 unsafe_code = "warn"

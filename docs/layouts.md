@@ -1,0 +1,123 @@
+# Keyboards
+
+A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
+kits cover the keyboard and what it looks like. Fusio has one example, `example:hhkb-7u`. Any other
+keyboard is a file of yours.
+
+## A layout file
+
+`layouts/pad.json`:
+
+```json layouts/pad.json
+{
+  "schema_version": 1,
+  "name": "Pad",
+  "typing_angle_deg": 4,
+  "seats": [
+    {"x": 0, "y": 0, "row": "R1", "accepted_legends": ["Esc"]},
+    {"x": 1, "y": 0, "row": "R1", "accepted_legends": ["1"]},
+    {"x": 0, "y": 1, "w": 1.5, "row": "R2", "accepted_legends": ["Tab", "Ctrl"]},
+    {"x": 1.5, "y": 1, "row": "R2", "accepted_legends": ["Q"]},
+    {"id": "thumb", "x": 0.5, "y": 2.25, "w": 2, "row": "R4", "accepted_legends": ["Space"],
+     "rotation_deg": 10, "rx": 1.5, "ry": 2.75}
+  ]
+}
+```
+
+![Five caps on a small keyboard, the last one turned by ten degrees](images/pad.webp)
+
+`typing_angle_deg` is how far the keyboard leans towards the typist, from -45 to 45, and 6 if left
+out. `case` puts a [case](#the-example-board-and-cases) under the caps. A seat is one switch:
+
+| Field | What it is | If left out |
+| --- | --- | --- |
+| `x`, `y` | its left and back edge in units, from any origin | required |
+| `row` | the [row](profiles.md#rows) of the cap that belongs there | required |
+| `accepted_legends` | the legends it takes, the first choice first | required |
+| `w`, `h` | the size of its cap in units | 1 |
+| `shape` | the [shape](profiles.md#shapes) of its cap | `convex` for a Space, else `plain` |
+| `homing` | the homing it prefers, if there is a choice | none |
+| `rotation_deg` | how far it is turned clockwise about the point (`rx`, `ry`) | 0 |
+| `rx`, `ry` | that point | 0 |
+| `id` | its name in reports | its first legend |
+
+## Importing from KLE
+
+Fusio reads a download of keyboard-layout-editor.com, or the text of its Raw data tab:
+
+```sh
+fusio import kle board.json --as layout -o layouts/board.json --angle 7
+fusio import kle board.json --as kit -o kits/board.json
+```
+
+The result lists what the file did not say and Fusio had to guess, such as sculpt rows, and what it
+left out, see [the notes](problems.md#kle-import). Check the rows: write `CHERRY R3` as the profile
+of a key in the editor to set one. An imported kit comes with the `palette` and `styles` to paste
+into `keyset.json`.
+
+## Coverage
+
+```sh
+fusio coverage my-keyset --layout layouts/board.json
+fusio coverage my-keyset --layout example:hhkb-7u --json
+```
+
+A preview shows it too, here for a kit that lacks half of the modifiers. Dashed seats have no cap:
+
+```sh
+fusio preview my-keyset --layout example:hhkb-7u -o previews
+```
+
+![A keyboard with letters and a few modifiers. The empty seats name the legend and the cap they need](images/coverage.webp)
+
+A cap can go on a seat if its foot has the same size and outline, and its legend is accepted or
+prints the same as one that is. Every key of a kit is one cap, so two Shifts need two keys.
+
+| Status | Meaning |
+| --- | --- |
+| `covered` | a kit has the cap |
+| `wrong-row` | a kit has one that fits but is sculpted for another row. It counts as covered |
+| `filled` | the placement made it up, see `fill` below |
+| `missing` | no kit has one. The exit code is 2 |
+
+Where there is a choice, Fusio covers as many seats as possible, then follows `swap`, then takes
+caps of the right row, and then the first kits.
+
+## Placements
+
+A placement in `keyset.json` says which kits dress a keyboard, for previews, exports and renders:
+
+```json keyset.json
+{
+  "placements": {
+    "pad": {
+      "layout": "layouts/pad.json",
+      "kits": ["base"],
+      "swap": {"Esc": "base"},
+      "fill": "alpha"
+    }
+  }
+}
+```
+
+- `kits` is in order of preference.
+- `swap` takes the caps of a legend from one kit first, for example a novelty Esc.
+- `fill` makes up caps in this style for seats that no kit covers. Without it such a seat is an
+  error, which `fusio validate` reports.
+
+`fusio preview` draws every placement as `layout_<placement>.png`. `fusio export` writes each as it
+stands on the desk, with a camera, see [the export](export.md).
+
+## The example board and cases
+
+`example:hhkb-7u` is an original one-piece 60% board with 60 seats and a 7u spacebar. Its case is
+made from a list of measures in the code, at 6 degrees.
+
+A layout file can use that case too, with `"case": "hhkb-7u"`. Its seats then have to be on that
+board's switches, from the same origin, and its angle has to be 6 degrees. Other legends and fewer
+seats are fine. There is no way to bring a case of another keyboard: a layout without a `case` is
+caps in the air above the desk, as high as they would be on switches.
+
+On the desk, the keyboard leans by its typing angle and stands on its lowest point: that of the
+case, or without one that of the switches' pins, 8.3 mm below the plate. A cap's foot is 6.6 mm
+above the plate.

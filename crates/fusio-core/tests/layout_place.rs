@@ -1,0 +1,680 @@
+//! Which cap each seat takes, and the coverage report about it.
+
+use std::path::Path;
+
+use fusio_core::kit::keyset::{Keyset, Placement};
+use fusio_core::kit::templates::ProjectTemplate;
+use fusio_core::layout::coverage::SeatStatus::{Covered, Filled, Missing};
+use fusio_core::layout::coverage::{Coverage, SeatStatus, Totals};
+use fusio_core::layout::model::Layout;
+use fusio_core::layout::place::{Placed, place, placements_on};
+use fusio_core::profile::ProfileId;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use keyset_project::{keyset, kit, project};
+
+#[expect(dead_code, reason = "it has projects for other tests too")]
+mod keyset_project;
+
+/// `Shift R4 2.25 stepped` with the fields in `more`, `x` units from the left.
+fn cap(x: f64, text: &str, more: &Value) -> Value {
+    let words: Vec<&str> = text.split(' ').collect();
+    let mut cap = json!({"x": x, "y": 0, "row": words[1]});
+    if let Some(width) = words.get(2) {
+        cap["w"] = json!(width.parse::<f64>().unwrap());
+    }
+    if let Some(shape) = words.get(3) {
+        cap["shape"] = json!(shape);
+    }
+    let cap_fields = cap.as_object_mut().unwrap();
+    cap_fields.extend(more.as_object().unwrap().clone());
+    cap
+}
+
+/// Keys such as `Shift R4 2.25`, side by side.
+fn keys(style: &str, keys: &[&str]) -> Value {
+    let keys = keys.iter().enumerate().map(|(n, key)| {
+        let legend = key.split(' ').next().unwrap().replace('_', " ");
+        let x = n as f64 * 10.0;
+        cap(x, key, &json!({"legend": legend, "style": style}))
+    });
+    keys.collect()
+}
+
+/// Seats such as `Win/Super R4 1.25`, side by side.
+fn seats(seats: &[&str]) -> Layout {
+    let seats = seats.iter().enumerate().map(|(n, seat)| {
+        let legends = seat.split(' ').next().unwrap().replace('_', " ");
+        let legends: Vec<&str> = legends.split('/').collect();
+        cap(n as f64 * 10.0, seat, &json!({"accepted_legends": legends}))
+    });
+    let file = json!({"schema_version": 1, "name": "Test", "seats": seats.collect::<Value>()});
+    let file = serde_json::from_value(file).unwrap();
+    Layout::new(&file, "test.json", ProfileId::Cherry).unwrap()
+}
+
+/// A keyset of these kits, and `more` fields.
+fn load(kits: &[(&str, Value)], more: Value) -> Keyset {
+    let listed = kits.iter().enumerate();
+    let listed = listed.map(|(n, (id, _))| json!({"kit": id, "at": [0, n * 5]}));
+    let mut fields = json!({"kits": listed.collect::<Value>()});
+    let Value::Object(more) = more else {
+        panic!("fields")
+    };
+    fields.as_object_mut().unwrap().extend(more);
+    let mut files = vec![("keyset.json".to_owned(), keyset(fields))];
+    files.extend(
+        kits.iter()
+            .map(|(id, keys)| (format!("kits/{id}.json"), kit(id, keys))),
+    );
+    let files: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    Keyset::load(project(&files).path()).unwrap_or_else(|problems| panic!("{problems}"))
+}
+
+/// What is on each seat: `base[3] Shift`, `fill Shift`, or `none`; a `!` for a wrong row.
+fn worn(placed: &Placed) -> Vec<String> {
+    let seats = placed.layout.seats.iter().map(|seat| {
+        let worn = placed
+            .caps
+            .iter()
+            .find(|worn| worn.seat.index == seat.index);
+        let Some(worn) = worn else {
+            return "none".to_owned();
+        };
+        let from = worn.from.map_or("fill".to_owned(), |(kit, key)| {
+            format!("{}[{}]", kit.id, key.index)
+        });
+        let wrong = if worn.has_wrong_row() { "!" } else { "" };
+        format!("{from} {}{wrong}", worn.legend)
+    });
+    seats.collect()
+}
+
+/// What seats take from all kits.
+fn from_all(kits: &[(&str, Value)], layout: &Layout) -> Vec<String> {
+    worn(&place(&load(kits, json!({})), layout, None))
+}
+
+/// What seats take in a placement with these fields.
+fn from_placement(kits: &[(&str, Value)], placement: Value, layout: &Layout) -> Vec<String> {
+    let mut placement = placement;
+    placement["layout"] = json!("example:hhkb-7u");
+    let keyset = load(kits, json!({"placements": {"desk": placement}}));
+    worn(&place(&keyset, layout, keyset.placements.first()))
+}
+
+// --------------------------------------------------------------------------------- one by one
+
+#[test]
+fn a_cap_has_the_size_of_its_seat_and_is_there_once() {
+    let base = keys(
+        "mod",
+        &["Shift R4 2.25", "Shift R4 2.75", "Esc R1", "Esc R1"],
+    );
+    let layout = seats(&[
+        "Shift R4 2.75",
+        "Shift R4 2.25",
+        "Shift R4 2.25",
+        "Shift R4 1.75",
+        "Esc R1",
+    ]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        [
+            "base[1] Shift",
+            "base[0] Shift",
+            "none",
+            "none",
+            "base[2] Esc"
+        ]
+    );
+}
+
+#[test]
+fn an_l_shaped_foot_is_not_a_rectangle() {
+    let tall = |shape: &str| {
+        let more = json!({"h": 2, "legend": "Enter", "style": "mod"});
+        json!([cap(0.0, &format!("Enter R3 1.5 {shape}"), &more)])
+    };
+    let file = |shape: &str| {
+        let more = json!({"h": 2, "accepted_legends": ["Enter"]});
+        let seat = cap(0.0, &format!("Enter R3 1.5 {shape}"), &more);
+        let file = json!({"schema_version": 1, "name": "Test", "seats": [seat]});
+        Layout::new(
+            &serde_json::from_value(file).unwrap(),
+            "",
+            ProfileId::Cherry,
+        )
+        .unwrap()
+    };
+    assert_eq!(from_all(&[("base", tall("plain"))], &file("iso")), ["none"]);
+    assert_eq!(from_all(&[("base", tall("iso"))], &file("plain")), ["none"]);
+    assert_eq!(
+        from_all(&[("base", tall("iso"))], &file("iso")),
+        ["base[0] Enter"]
+    );
+}
+
+#[test]
+fn equal_caps_go_to_the_seats_from_left_to_right() {
+    let base = keys("mod", &["Alt R4", "Esc R1", "Alt R4", "Alt R4"]);
+    let layout = seats(&["Alt R4", "Alt R4"]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        ["base[0] Alt", "base[2] Alt"]
+    );
+}
+
+#[test]
+fn a_seat_would_rather_have_its_first_legend() {
+    let base = keys("mod", &["Alt R4 1.25", "AltGr R4 1.25", "Alt R4 1.25"]);
+    let layout = seats(&["AltGr/Alt R4 1.25", "AltGr/Alt R4 1.25"]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        ["base[1] AltGr", "base[0] Alt"]
+    );
+    let only = keys("mod", &["Alt R4 1.25"]);
+    assert_eq!(
+        from_all(&[("base", only)], &seats(&["AltGr R4 1.25"])),
+        ["none"]
+    );
+}
+
+#[test]
+fn a_seat_leaves_a_cap_to_one_that_can_have_no_other() {
+    // The first seat's first choice is the only one that the second can have.
+    let base = keys("mod", &["AltGr R4", "Alt R4"]);
+    let layout = seats(&["AltGr/Alt R4", "AltGr R4"]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        ["base[1] Alt", "base[0] AltGr"]
+    );
+    // The right row for one is a wrong row for the other.
+    let rows = keys("mod", &["Delete R2", "Delete R1"]);
+    let layout = seats(&["Delete R1", "Delete R2"]);
+    assert_eq!(
+        from_all(&[("base", rows)], &layout),
+        ["base[1] Delete", "base[0] Delete"]
+    );
+    // One is missing, and it is the one that no kit has.
+    let only = keys("mod", &["Alt R4"]);
+    let layout = seats(&["AltGr/Alt R4", "Alt R4"]);
+    assert_eq!(
+        from_all(&[("base", only)], &layout),
+        ["none", "base[0] Alt"]
+    );
+}
+
+#[test]
+fn win_and_super_are_one_key_to_a_seat_that_accepts_both() {
+    let layout = seats(&["Win/Super R4 1.25", "Win/Super R4 1.25"]);
+    for named in [["Win", "Win"], ["Super", "Super"], ["Super", "Win"]] {
+        let base = keys(
+            "mod",
+            &named
+                .map(|legend| format!("{legend} R4 1.25"))
+                .each_ref()
+                .map(String::as_str),
+        );
+        let taken = from_all(&[("base", base)], &layout);
+        assert!(taken.iter().all(|cap| cap != "none"), "{taken:?}");
+    }
+}
+
+#[test]
+fn legends_that_print_the_same_are_the_same() {
+    let base = keys("mod", &["Return R3 2.25", "Control R4 1.25", "text:Esc R1"]);
+    let layout = seats(&["Enter R3 2.25", "Ctrl R4 1.25", "Esc R1"]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        ["base[0] Return", "base[1] Control", "base[2] text:Esc"]
+    );
+    // But not those that print nothing.
+    let blank = keys("mod", &["Blank R4"]);
+    assert_eq!(
+        from_all(&[("base", blank)], &seats(&["Space R4"])),
+        ["none"]
+    );
+}
+
+#[test]
+fn a_wrong_row_covers_a_seat_only_if_no_kit_has_the_right_one() {
+    let base = keys("mod", &["Delete R2"]);
+    let extra = keys("mod", &["Delete R1"]);
+    let layout = seats(&["Delete R1"]);
+    let kits = [("base", base), ("extra", extra)];
+    assert_eq!(from_all(&kits[..1], &layout), ["base[0] Delete!"]);
+    assert_eq!(from_all(&kits, &layout), ["extra[0] Delete"]);
+}
+
+#[test]
+fn shape_and_homing_only_choose_between_caps() {
+    let both = keys("mod", &["Caps_Lock R3 1.75 stepped", "Caps_Lock R3 1.75"]);
+    let plain = seats(&["Caps_Lock R3 1.75"]);
+    let stepped = seats(&["Caps_Lock R3 1.75 stepped"]);
+    let kits = [("base", both)];
+    assert_eq!(from_all(&kits, &plain), ["base[1] Caps Lock"]);
+    assert_eq!(from_all(&kits, &stepped), ["base[0] Caps Lock"]);
+    let only = [("base", keys("mod", &["Caps_Lock R3 1.75 stepped"]))];
+    assert_eq!(from_all(&only, &plain), ["base[0] Caps Lock"]);
+
+    let mut homed = keys("mod", &["F R3", "F R3", "F R3"]);
+    homed[0]["homing"] = json!("none");
+    homed[1]["homing"] = json!("nub");
+    let mut nub = seats(&["F R3"]);
+    let kits = [("base", homed)];
+    assert_eq!(from_all(&kits, &nub), ["base[2] F"], "the usual bar");
+    nub.seats[0].cap = "cherry R3 1u nub".parse().unwrap();
+    assert_eq!(from_all(&kits, &nub), ["base[1] F"]);
+}
+
+#[test]
+fn kits_come_in_the_order_of_the_placement() {
+    let kits = [
+        ("base", keys("mod", &["Esc R1", "Tab R2 1.5"])),
+        ("extra", keys("alpha", &["Esc R1"])),
+    ];
+    let layout = seats(&["Esc R1", "Tab R2 1.5", "Esc R1"]);
+    assert_eq!(
+        from_all(&kits, &layout),
+        ["base[0] Esc", "base[1] Tab", "extra[0] Esc"]
+    );
+    assert_eq!(
+        from_placement(&kits, json!({"kits": ["extra", "base"]}), &layout),
+        ["extra[0] Esc", "base[1] Tab", "base[0] Esc"]
+    );
+    assert_eq!(
+        from_placement(&kits, json!({"kits": ["extra"]}), &layout),
+        ["extra[0] Esc", "none", "none"]
+    );
+}
+
+#[test]
+fn swap_takes_a_legend_from_another_kit_first() {
+    let kits = [
+        ("base", keys("mod", &["Esc R1", "Enter R3 2.25"])),
+        ("accents", keys("alpha", &["Enter R3 2.25", "Esc R2"])),
+    ];
+    let layout = seats(&["Esc R1", "Enter R3 2.25"]);
+    let swap =
+        |swap: Value| from_placement(&kits, json!({"kits": ["base"], "swap": swap}), &layout);
+    // A kit that only a swap names gives nothing else.
+    assert_eq!(swap(json!({})), ["base[0] Esc", "base[1] Enter"]);
+    assert_eq!(
+        swap(json!({"Enter": "accents"})),
+        ["base[0] Esc", "accents[0] Enter"]
+    );
+    // It is asked for, wrong row or not.
+    assert_eq!(
+        swap(json!({"Esc": "accents"})),
+        ["accents[1] Esc!", "base[1] Enter"]
+    );
+    // It is tried first, but does not have it.
+    assert_eq!(
+        swap(json!({"Tab": "accents"})),
+        ["base[0] Esc", "base[1] Enter"]
+    );
+    let two = seats(&["Enter R3 2.25", "Enter R3 2.25"]);
+    let placement = json!({"kits": ["base"], "swap": {"Enter": "accents"}});
+    assert_eq!(
+        from_placement(&kits, placement, &two),
+        ["accents[0] Enter", "base[1] Enter"]
+    );
+}
+
+#[test]
+fn fill_makes_up_what_no_kit_has() {
+    let kits = [("base", keys("mod", &["Shift R4 2.25", "Esc R1"]))];
+    let layout = seats(&[
+        "Esc R1",
+        "Shift R4 1.75",
+        "F R3",
+        "Space R4 7",
+        "Hyper/Super R4",
+        "Nope R4",
+    ]);
+    let placement = json!({"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha"});
+    let keyset = load(&kits, json!({"placements": {"desk": placement}}));
+    let placed = place(&keyset, &layout, keyset.placements.first());
+    assert_eq!(
+        worn(&placed),
+        [
+            "base[1] Esc",
+            "fill Shift",
+            "fill F",
+            "fill Space",
+            "fill Super",
+            "none"
+        ]
+    );
+    let names: Vec<&str> = placed.caps.iter().map(|worn| worn.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "base.Esc",
+            "fill.Shift",
+            "fill.F",
+            "fill.Space",
+            "fill.Super"
+        ]
+    );
+
+    // They are caps like those of a kit.
+    let shift = &placed.caps[1];
+    assert_eq!(shift.cap.to_string(), "cherry R4 1.75u");
+    assert_eq!(
+        (shift.style.name.as_str(), shift.inks()),
+        ("alpha", &shift.style.inks)
+    );
+    assert_ne!(shift.form.items.len(), 0);
+    assert_eq!(placed.caps[2].cap.to_string(), "cherry R3 1u bar");
+    assert_eq!(placed.caps[3].cap.to_string(), "cherry R4 7u convex");
+    assert_eq!(placed.caps[3].form.items.len(), 0);
+
+    let report = Coverage::new(&placed);
+    let statuses: Vec<SeatStatus> = report.seats.iter().map(|seat| seat.status).collect();
+    assert_eq!(statuses, [Covered, Filled, Filled, Filled, Filled, Missing]);
+    assert!(!report.ok);
+    assert!(
+        report.missing[0]
+            .not_filled
+            .as_ref()
+            .unwrap()
+            .contains("Nope")
+    );
+}
+
+#[test]
+fn a_made_up_cap_shares_the_form_of_a_key_that_prints_the_same() {
+    let placement = json!({"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha"});
+    let kits = [("base", keys("mod", &["A R3"]))];
+    let keyset = load(&kits, json!({"placements": {"desk": placement}}));
+    let layout = seats(&["A R3", "A R3"]);
+    let placed = place(&keyset, &layout, keyset.placements.first());
+    assert_eq!(worn(&placed), ["base[0] A", "fill A"]);
+    assert!(std::sync::Arc::ptr_eq(
+        &placed.caps[0].form,
+        &placed.caps[1].form
+    ));
+}
+
+// ----------------------------------------------------------------------------------- reports
+
+/// A project that `fusio init` makes, with some of a kit's keys taken out.
+fn template(template: ProjectTemplate, without: &[&str]) -> (TempDir, Keyset) {
+    let mut files = template.files("Test").unwrap();
+    for (_, text) in &mut files {
+        let mut file: Value = serde_json::from_str(text).unwrap();
+        if let Some(keys) = file.get_mut("keys").and_then(Value::as_array_mut) {
+            keys.retain(|key| !without.contains(&key["legend"].as_str().unwrap()));
+        }
+        *text = file.to_string();
+    }
+    let files: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    let folder = project(&files);
+    let keyset = Keyset::load(folder.path()).unwrap_or_else(|problems| panic!("{problems}"));
+    (folder, keyset)
+}
+
+fn example() -> Layout {
+    Layout::load(&"example:hhkb-7u".parse().unwrap(), ProfileId::Cherry).unwrap()
+}
+
+/// The missing caps as `2 Alt cherry R4 1u`.
+fn missing(report: &Coverage) -> Vec<String> {
+    let missing = report.missing.iter();
+    missing
+        .map(|cap| format!("{} {} {}", cap.count, cap.legend, cap.cap))
+        .collect()
+}
+
+#[test]
+fn the_minimal_project_covers_the_example() {
+    let (_folder, keyset) = template(ProjectTemplate::Minimal, &[]);
+    let layout = example();
+    let report = Coverage::new(&place(&keyset, &layout, None));
+    let totals = Totals {
+        seats: 60,
+        covered: 60,
+        ..Totals::default()
+    };
+    assert_eq!((report.ok, report.totals), (true, totals));
+    assert_eq!(report.kits[0].unused, 0);
+    // Every key is on the seat it was made for.
+    let places: Vec<usize> = report
+        .seats
+        .iter()
+        .map(|seat| seat.has.as_ref().unwrap().from.as_ref().unwrap().key)
+        .collect();
+    assert_eq!(places, (0..60).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_tenkeyless_kit_lacks_exactly_the_examples_own_sizes() {
+    let (_folder, keyset) = template(ProjectTemplate::Tkl, &[]);
+    let layout = example();
+    let report = Coverage::new(&place(&keyset, &layout, None));
+    assert_eq!(
+        missing(&report),
+        [
+            "1 \\ cherry R1 1u",
+            "1 Backspace cherry R2 1.5u",
+            "1 Ctrl cherry R3 1.75u",
+            "1 Shift cherry R4 1.75u",
+            "1 Fn cherry R4 1u",
+            "2 Alt cherry R4 1u",
+            "2 Win cherry R4 1.5u",
+            "1 Space cherry R4 7u convex",
+        ]
+    );
+    let totals = Totals {
+        seats: 60,
+        covered: 50,
+        missing: 10,
+        ..Totals::default()
+    };
+    assert_eq!((report.ok, report.totals), (false, totals));
+    let kits: Vec<_> = report
+        .kits
+        .iter()
+        .map(|kit| (kit.kit.as_str(), kit.keys, kit.used, kit.unused))
+        .collect();
+    assert_eq!(kits, [("base", 87, 50, 37), ("numpad", 17, 0, 17)]);
+    let mut left: Vec<&str> = report.kits[0]
+        .unused_keys
+        .iter()
+        .map(|key| key.legend.as_str())
+        .collect();
+    left.sort_unstable();
+    let mut expected: Vec<String> = (1..=12).map(|n| format!("F{n}")).collect();
+    let others = "Print Screen,Scroll Lock,Pause,Backspace,Insert,Home,Page Up,\\,Delete,End,\
+                  Page Down,Caps Lock,Shift,Up,Ctrl,Win,Alt,Space,Alt,Win,Menu,Ctrl,Left,Down,Right";
+    expected.extend(others.split(',').map(str::to_owned));
+    expected.sort_unstable();
+    assert_eq!(left, expected);
+}
+
+#[test]
+fn a_kit_with_holes_lacks_what_was_taken_out() {
+    let (_folder, keyset) = template(ProjectTemplate::Minimal, &["F", "Win", "Esc"]);
+    let layout = example();
+    let report = Coverage::new(&place(&keyset, &layout, None));
+    assert_eq!(
+        missing(&report),
+        [
+            "1 Esc cherry R1 1u",
+            "1 F cherry R3 1u bar",
+            "2 Win cherry R4 1.5u"
+        ]
+    );
+    assert_eq!(report.missing[2].or, ["Super"]);
+    assert_eq!(report.missing[2].seats, ["Win", "Win.2"]);
+    assert_eq!(report.totals.covered, 56);
+}
+
+/// One of everything: a wrong row, another shape, a cap that is missing and one that is left over.
+fn mixed() -> (Keyset, Layout) {
+    let base = keys(
+        "mod",
+        &[
+            "Delete R2",
+            "Home R2",
+            "Caps_Lock R3 1.75 stepped",
+            "Win R4 1.25",
+            "F5 R1",
+        ],
+    );
+    let more = json!({"placements": {
+        "plain": {"layout": "example:hhkb-7u", "kits": ["base"]},
+        "filled": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha"},
+    }});
+    let layout = seats(&[
+        "Delete R1",
+        "Home R1",
+        "Caps_Lock R3 1.75",
+        "Win/Super R4 1.25",
+        "Win/Super R4 1.25",
+        "Entr R3 2.25",
+        "Alt R4 1.25",
+        "Alt R4 1.25",
+    ]);
+    (load(&[("base", base)], more), layout)
+}
+
+fn filled(keyset: &Keyset) -> Option<&Placement> {
+    let mut placements = keyset.placements.iter();
+    placements.find(|placement| placement.name == "filled")
+}
+
+#[test]
+fn the_text_starts_with_what_is_missing() {
+    let (keyset, layout) = mixed();
+    let text = |placement| Coverage::new(&place(&keyset, &layout, placement)).to_string();
+    assert_eq!(
+        text(None),
+        "\
+Test: 4 of 8 seats have a cap.
+
+Missing:
+  1 x Win or Super  cherry R4 1.25u
+  1 x Entr          cherry R3 2.25u
+  2 x Alt           cherry R4 1.25u
+
+Caps that fit, but with the sculpt or shape of another seat:
+  R2 on R1, from base: Delete, Home
+  stepped on plain, from base: Caps Lock
+
+Caps left over: 1 of 5 in base."
+    );
+    assert_eq!(
+        text(filled(&keyset)),
+        "\
+Test as placed by 'filled': 7 of 8 seats have a cap.
+
+Missing:
+  1 x Entr  cherry R3 2.25u, which cannot be made up: there is no legend 'Entr' (see `fusio list legends`; any text prints as 'text:Entr')
+
+Caps that fit, but with the sculpt or shape of another seat:
+  R2 on R1, from base: Delete, Home
+  stepped on plain, from base: Caps Lock
+
+In no kit, and made up by the placement:
+  1 x Win or Super  cherry R4 1.25u
+  2 x Alt           cherry R4 1.25u
+
+Caps left over: 1 of 5 in base."
+    );
+}
+
+#[test]
+fn the_json_has_every_seat() {
+    let (keyset, layout) = mixed();
+    let placed = place(&keyset, &layout, filled(&keyset));
+    let json = serde_json::to_value(Coverage::new(&placed)).unwrap();
+    assert_eq!(
+        json["totals"],
+        json!({"seats": 8, "covered": 2, "wrong_row": 2, "filled": 3, "missing": 1})
+    );
+    assert_eq!(
+        (&json["ok"], &json["placement"]),
+        (&json!(false), &json!("filled"))
+    );
+    assert_eq!(json["missing"][0]["cap"], "cherry R3 2.25u");
+    let filled =
+        json!({"legend": "Alt", "cap": "cherry R4 1.25u", "count": 2, "seats": ["Alt", "Alt.2"]});
+    assert_eq!(json["filled"][1], filled);
+    let left = json!([{"key": 4, "legend": "F5", "cap": "cherry R1 1u"}]);
+    assert_eq!(json["kits"][0]["unused_keys"], left);
+    let seats = json["seats"].as_array().unwrap();
+    assert_eq!(
+        seats[0],
+        json!({"seat": "Delete", "status": "wrong-row", "needs": "cherry R1 1u", "accepts": ["Delete"],
+            "has": {"cap": "cherry R2 1u", "legend": "Delete", "style": "mod", "kit": "base", "key": 0}})
+    );
+    assert_eq!(
+        seats[5],
+        json!({"seat": "Entr", "status": "missing", "needs": "cherry R3 2.25u", "accepts": ["Entr"]})
+    );
+    assert_eq!(
+        seats[6]["has"],
+        json!({"cap": "cherry R4 1.25u", "legend": "Alt", "style": "alpha"})
+    );
+}
+
+#[test]
+fn placements_are_found_by_their_layout() {
+    let layout = json!({"schema_version": 1, "name": "Own", "seats": [
+        cap(0.0, "A R3", &json!({"accepted_legends": ["A"]})),
+    ]});
+    let more = json!({"placements": {
+        "one": {"layout": "example:hhkb-7u", "kits": ["base"]},
+        "own": {"layout": "boards/own.json", "kits": ["base"]},
+        "two": {"layout": "example:hhkb-7u", "kits": ["base"]},
+    }});
+    let folder = project(&[
+        ("keyset.json", keyset(more)),
+        ("kits/base.json", kit("Base", &keys("mod", &["A R3"]))),
+        ("boards/own.json", layout.to_string()),
+        ("boards/other.json", layout.to_string()),
+    ]);
+    let keyset = Keyset::load(folder.path()).unwrap();
+    let on = |named: &str| -> Vec<String> {
+        let placements = placements_on(&keyset, &named.parse().unwrap()).into_iter();
+        placements.map(|placement| placement.name.clone()).collect()
+    };
+    let file = |name: &str| Path::new(folder.path()).join(name).display().to_string();
+    assert_eq!(on("example:hhkb-7u"), ["one", "two"]);
+    assert_eq!(on(&file("boards/own.json")), ["own"]);
+    assert_eq!(on(&file("kits/../boards/own.json")), ["own"]);
+    assert_eq!(on(&file("boards/other.json")).len(), 0);
+    assert_eq!(on(&file("boards/gone.json")).len(), 0);
+
+    let own = placements_on(&keyset, &file("boards/own.json").parse().unwrap())[0];
+    let own = Layout::of(&own.layout, keyset.profile).unwrap();
+    let named = Layout::load(&file("boards/own.json").parse().unwrap(), keyset.profile).unwrap();
+    assert_eq!(own, named);
+}
+
+#[test]
+fn a_keyset_checks_the_seats_of_its_placements() {
+    let layout = json!({"schema_version": 1, "name": "Own", "seats": [
+        cap(0.0, "A R3 0.5", &json!({"accepted_legends": ["A"]})),
+    ]});
+    let placement = json!({"layout": "boards/own.json", "kits": ["base"]});
+    let folder = project(&[
+        (
+            "keyset.json",
+            keyset(json!({"placements": {"one": placement, "two": placement}})),
+        ),
+        ("kits/base.json", kit("Base", &keys("mod", &["A R3"]))),
+        ("boards/own.json", layout.to_string()),
+    ]);
+    let problems = Keyset::load(folder.path()).unwrap_err();
+    assert_eq!(problems.len(), 1, "once for both: {problems}");
+    let problem = &problems.diagnostics[0];
+    assert_eq!(
+        (&*problem.file, &*problem.path, &*problem.code),
+        ("boards/own.json", "seats[0]", "cap-size-not-allowed")
+    );
+}

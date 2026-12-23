@@ -3,5 +3,44 @@ Copyright 2026 Fusio Contributors
 
 This product includes software developed by the Fusio project.
 
-Fonts bundled under assets/fonts/ are licensed separately under the
-SIL Open Font License 1.1 (see each font directory's OFL.txt).
+
+Fonts
+
+The fonts in assets/fonts/ are not under Fusio's licence but under the SIL Open
+Font License 1.1, whose text is beside each of them as OFL.txt. The fusio
+program has them built in.
+
+  Fusio Sans         Copyright 2026 The Fusio Project Authors
+  Jost               Copyright 2020 The Jost Project Authors
+                     (https://github.com/indestructible-type/Jost)
+  Noto Sans JP       Copyright 2014-2021 Adobe (http://www.adobe.com/),
+  Noto Sans KR       with Reserved Font Name 'Source'
+  Rounded Mplus 1c   Copyright 2016 The Rounded M+ Project Authors
+                     Copyright 2021 The M+ FONTS Project Authors
+                     (https://github.com/coz-m/MPLUS_FONTS)
+
+
+Libraries in the fusio program
+
+These are not in this repository. A build fetches them and links them into the
+program, so whoever passes the program on has to pass on their notices too.
+`licences/collect.sh` writes them, and every release has them in
+THIRD-PARTY-LICENSES.txt.
+
+Manifold (https://github.com/elalish/manifold)
+  Copyright The Manifold Authors. Apache License 2.0.
+  It includes work of others:
+  - tbtSVD, Copyright (c) 2019 wi-re. MIT License.
+  - dset, Copyright (c) 2015 Wenzel Jakob. zlib License. Altered by Manifold.
+  - PhysX, Copyright (c) 2008-2025 NVIDIA Corporation. BSD 3-Clause License.
+  - FreeBSD's msun, Copyright (C) 1993 by Sun Microsystems, Inc. All rights
+    reserved. Developed at SunPro/SunSoft, a Sun Microsystems, Inc. business.
+    Permission to use, copy, modify, and distribute this software is freely
+    granted, provided that this notice is preserved.
+  - linalg.h by Sterling Orsten and quickhull by Antti Kuukka, both in the
+    public domain.
+
+Rust crates
+  They are under the Apache License 2.0, the MIT, BSD 2-Clause, BSD 3-Clause,
+  zlib and Unicode 3.0 licences. `cargo tree -p fusio -e normal -f "{p} {l}"`
+  lists them, and each crate's source has its notice.

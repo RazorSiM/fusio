@@ -1,0 +1,528 @@
+//! The standard legends: each set is whole on every key of the usual layouts, its ink is where
+//! `golden/legends_standard.tsv` has it, and stays on the cap and apart.
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+use fusio_core::profile::params::Solid;
+use fusio_core::profile::spec::CapSpec;
+use fusio_core::schema::LegendOptions;
+use fusio_core::surface::InkChannel;
+use fusio_core::surface::legends::context::LegendContext;
+use fusio_core::surface::legends::model::{Content, Form, IconItem, IconName, Item, LegendSet};
+use fusio_core::surface::legends::shape::LegendArt;
+use fusio_core::surface::legends::standard::{find, has_icon, names, standard};
+use kurbo::{BezPath, ParamCurve, Point, Rect, Shape, Size};
+use resvg::{tiny_skia, usvg};
+use serde_json::{Value, json};
+
+/// Every set of the golden values, as a kit asks for it.
+fn sets() -> [(&'static str, Value); 19] {
+    let script = |name: &str| json!({ "script": name });
+    let only = |name: &str| json!({ "script": name, "script_only": true });
+    [
+        ("text", json!({})),
+        ("icons", json!({ "mods": "icon" })),
+        ("both", json!({ "mods": "both" })),
+        ("hiragana", script("hiragana")),
+        ("hiragana-only", only("hiragana")),
+        (
+            "hiragana-small",
+            json!({ "script": "hiragana", "small_kana": true }),
+        ),
+        (
+            "hiragana-only-small",
+            json!({ "script": "hiragana", "script_only": true, "small_kana": true }),
+        ),
+        ("katakana", script("katakana")),
+        (
+            "katakana-only",
+            json!({ "script": "katakana", "script_only": true, "mods": "icon" }),
+        ),
+        (
+            "katakana-small",
+            json!({ "script": "katakana", "small_kana": true }),
+        ),
+        (
+            "katakana-only-small",
+            json!({ "script": "katakana", "script_only": true, "small_kana": true }),
+        ),
+        ("hangul", script("hangul")),
+        ("hangul-only", only("hangul")),
+        ("cyrillic", script("cyrillic")),
+        ("cyrillic-only", only("cyrillic")),
+        ("greek", script("greek")),
+        ("greek-only", only("greek")),
+        ("greek-full", script("greek-full")),
+        ("greek-full-only", only("greek-full")),
+    ]
+}
+
+/// The keys of full-size ANSI, ISO (with the German and Nordic ones) and JIS boards, on the caps
+/// they come on.
+const KEYS: &[(&str, &[&str])] = &[
+    (
+        "R1 1u",
+        &[
+            "Esc", "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",
+            "F13", "F14", "F15", "F16", "F17", "F18", "F19", "F20", "F21", "F22", "F23", "F24",
+        ],
+    ),
+    (
+        "R1 1u",
+        &[
+            "Print Screen",
+            "Scroll Lock",
+            "Pause",
+            "Insert",
+            "Home",
+            "Page Up",
+            "Delete",
+            "End",
+            "Page Down",
+            "PrtSc",
+            "Break",
+            "Ins",
+            "Del",
+            "PgUp",
+            "PgDn",
+        ],
+    ),
+    (
+        "R1 1u",
+        &[
+            "`",
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+            "6",
+            "7",
+            "8",
+            "9",
+            "0",
+            "-",
+            "=",
+            "Backspace",
+        ],
+    ),
+    (
+        "R1 1u",
+        &[
+            "Zenkaku", "JIS 2", "JIS 6", "JIS 7", "JIS 8", "JIS 9", "JIS 0", "JIS -", "JIS ^",
+            "JIS ¥",
+        ],
+    ),
+    (
+        "R1 1u",
+        &[
+            "^ °", "§ ½", "½ §", "| §", "2 \" ²", "2 \" @", "3 § ³", "3 # £", "4 $", "4 ¤ $",
+            "5 %", "5 % €", "6 &", "7 / {", "8 ( [", "9 ) ]", "0 = }", "ß ? \\", "+ ? \\", "+ ?",
+            "´ `", "´ ` |", "\\ ` ´",
+        ],
+    ),
+    ("R1 1.5u", &["Backspace", "Delete"]),
+    ("R1 2u", &["Backspace"]),
+    (
+        "R2 1u",
+        &[
+            "Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", "[", "]", "\\", "Tab",
+        ],
+    ),
+    (
+        "R2 1u",
+        &["Ü", "Å", "Q @", "E €", "+ * ~", "¨ ^ ~", "JIS @", "JIS ["],
+    ),
+    ("R2 1.5u", &["Tab", "\\"]),
+    (
+        "R3 1u",
+        &[
+            "A", "S", "D", "F", "G", "H", "J", "K", "L", ";", "'", "ISO #",
+        ],
+    ),
+    (
+        "R3 1u",
+        &[
+            "Ö", "Ä", "Æ", "Ø", "Ñ", "Ç", "# '", "' *", "' @", "JIS ;", "JIS :", "JIS ]",
+        ],
+    ),
+    ("R3 1u bar", &["F", "J"]),
+    ("R3 1u scoop", &["F", "J"]),
+    ("R3 1.25u", &["Caps Lock", "JIS Caps"]),
+    ("R3 1.75u", &["Caps Lock", "JIS Caps", "Ctrl", "Control"]),
+    ("R3 1.75u stepped", &["Caps Lock", "Ctrl"]),
+    ("R3 2.25u", &["Enter", "Return"]),
+    ("R3 1.5x2u iso", &["Enter", "Return"]),
+    ("R2 2.25x2u big-enter", &["Enter"]),
+    (
+        "R4 1u",
+        &[
+            "Z", "X", "C", "V", "B", "N", "M", ",", ".", "/", "ISO \\", "JIS \\", "Shift",
+        ],
+    ),
+    (
+        "R4 1u",
+        &["M µ", "< >", "< > |", "< > \\", ", ;", ". :", "- _"],
+    ),
+    ("R4 1.25u", &["Shift"]),
+    ("R4 1.75u", &["Shift"]),
+    ("R4 2.25u", &["Shift"]),
+    ("R4 2.75u", &["Shift"]),
+    ("R4 1u", MODIFIERS),
+    ("R4 1.25u", MODIFIERS),
+    ("R4 1.5u", MODIFIERS),
+    ("R4 6.25u convex", &["Space", "Blank"]),
+    ("R4 1u", &["Up", "Down", "Left", "Right"]),
+    ("R1 1u", &["Num Lock", "Num /", "Num *", "Num -", "Num ="]),
+    ("R2 1u", &["Num 7", "Num 8", "Num 9", "Num +"]),
+    ("R3 1u", &["Num 4", "Num 5", "Num 6", "Num ,"]),
+    ("R3 1u nub", &["Num 5"]),
+    ("R3 1x2u", &["Num +"]),
+    (
+        "R4 1u",
+        &[
+            "Num 1",
+            "Num 2",
+            "Num 3",
+            "Num 0",
+            "Num 00",
+            "Num .",
+            "Num Enter",
+        ],
+    ),
+    ("R4 2u", &["Num 0"]),
+    ("R4 1x2u", &["Num Enter"]),
+];
+const MODIFIERS: &[&str] = &[
+    "Ctrl", "Control", "Super", "Win", "Alt", "AltGr", "Option", "Command", "Menu", "App", "Fn",
+    "System", "Code", "Lower", "Raise", "Muhenkan", "Henkan", "Kana", "Eisu", "Kana Mac",
+];
+/// The keys that only sets with Hangul have.
+const KOREAN_KEYS: &[(&str, &[&str])] = &[
+    ("R4 1u", &["Han/Yeong", "Hanja"]),
+    ("R4 1.25u", &["Han/Yeong", "Hanja"]),
+];
+
+fn options(json: &Value) -> LegendOptions {
+    serde_json::from_value(json.clone()).unwrap()
+}
+
+fn set(json: &Value, context: &LegendContext) -> LegendSet {
+    standard(&options(json), context, "kit.json").unwrap()
+}
+
+fn cap(cap: &str) -> CapSpec {
+    format!("cherry {cap}").parse().unwrap()
+}
+
+/// The ink of a legend on a cap, as boxes on its printed top.
+fn inks(
+    set: &LegendSet,
+    id: &str,
+    on: &CapSpec,
+    context: &LegendContext,
+) -> Vec<(InkChannel, Rect)> {
+    let art = set[id]
+        .for_cap(on)
+        .draw(on.top_rect().size(), context)
+        .unwrap();
+    let ink = |&ink| art.bounds(ink).map(|bounds| (ink, bounds));
+    InkChannel::ALL.iter().filter_map(ink).collect()
+}
+
+#[test]
+fn ink_is_where_it_should_be() {
+    const TOLERANCE: f64 = 0.01;
+    let context = LegendContext::default();
+    for (name, json) in sets() {
+        let set = set(&json, &context);
+        let rows = include_str!("golden/legends_standard.tsv").lines();
+        let rows: Vec<Vec<&str>> = rows
+            .map(|row| row.split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[0] == name)
+            .collect();
+        assert!(!rows.is_empty(), "no golden values for {name}");
+        for fields in rows {
+            let inks = inks(&set, fields[1], &cap(fields[2]), &context);
+            let ink = inks.iter().find(|(ink, _)| ink.as_str() == fields[3]);
+            let (_, ink) = ink.unwrap_or_else(|| panic!("{fields:?} is not printed"));
+            let edges = [ink.x0, ink.y0, ink.x1, ink.y1];
+            for (edge, golden) in edges.iter().zip(&fields[4..]) {
+                let off = edge - golden.parse::<f64>().unwrap();
+                assert!(off.abs() < TOLERANCE, "{fields:?}: {ink:?}");
+            }
+        }
+    }
+}
+
+/// The corners of a printed top that is not a rectangle, from its back left (mm).
+fn corners(cap: &CapSpec) -> Option<BezPath> {
+    let resolved = cap.resolve();
+    let Solid::Poly(poly) = resolved.printed() else {
+        return None;
+    };
+    let top = resolved.top_rect;
+    let points = poly
+        .top
+        .map(|corner| Point::new(corner.at.x - top.x0, top.y1 - corner.at.y));
+    let mut path = BezPath::new();
+    path.move_to(points[0]);
+    points[1..].iter().for_each(|&point| path.line_to(point));
+    path.close_path();
+    Some(path)
+}
+
+/// Which pixels of a printed top a legend inks.
+fn mask(art: &LegendArt, top: Size) -> Vec<bool> {
+    const FINE: f64 = 20.0;
+    let side = |length: f64| (length * FINE).ceil() as u32;
+    let mut pixels = tiny_skia::Pixmap::new(side(top.width), side(top.height)).unwrap();
+    let white = "#ffffff".parse().unwrap();
+    let ink: String = InkChannel::ALL
+        .iter()
+        .map(|&ink| art.svg(ink, white))
+        .collect();
+    let svg = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}">{ink}</svg>"#,
+        top.width, top.height
+    );
+    let (options, resolvers) = (usvg::Options::default(), usvg::Resolvers::default());
+    let tree = usvg::Tree::from_str(&svg, &options, &resolvers).unwrap();
+    let to_pixels = tiny_skia::Transform::from_scale(FINE as f32, FINE as f32);
+    resvg::render(&tree, to_pixels, &mut pixels.as_mut());
+    pixels
+        .pixels()
+        .iter()
+        .map(|pixel| pixel.alpha() > 127)
+        .collect()
+}
+
+/// Two items of a form with ink at the same place.
+fn overlap(form: &Form, top: Size, context: &LegendContext) -> Option<(usize, usize)> {
+    let draw = |item: &Item| {
+        let alone = Form {
+            items: vec![item.clone()],
+            ..form.clone()
+        };
+        let art = alone.draw(top, context).unwrap();
+        (art.bounds(item.ink).unwrap(), art)
+    };
+    let items: Vec<_> = form.items.iter().map(draw).collect();
+    let pairs = (0..items.len()).flat_map(|i| (0..i).map(move |j| (j, i)));
+    pairs.into_iter().find(|&(i, j)| {
+        let ((a, first), (b, second)) = (&items[i], &items[j]);
+        let shared = |(a, b): (bool, bool)| a && b;
+        a.overlaps(*b)
+            && mask(first, top)
+                .into_iter()
+                .zip(mask(second, top))
+                .any(shared)
+    })
+}
+
+/// Every key of every layout in every set: it is there, nothing it prints is missing, its ink is
+/// on the printed top, and no part of it is on another.
+#[test]
+fn every_set_prints_every_key() {
+    /// The least there is between ink and the edge of the top (mm).
+    const MARGIN: f64 = 0.15;
+    let context = LegendContext::default();
+    for (name, json) in sets() {
+        let set = set(&json, &context);
+        for (id, legend) in &set {
+            assert_eq!(legend.problems(&context), [], "{name}: {id}");
+        }
+        let hangul = name.starts_with("hangul");
+        let korean = if hangul { KOREAN_KEYS } else { &[] };
+        let keys = KEYS.iter().chain(korean);
+        for (cap_name, id) in keys.flat_map(|(cap, ids)| ids.iter().map(move |id| (*cap, *id))) {
+            let on = cap(cap_name);
+            let place = format!("{name}: {id} on {cap_name}");
+            assert!(set.contains_key(id), "{place}");
+            let top = on.top_rect().size();
+            let inks = inks(&set, id, &on, &context);
+            assert_eq!(inks.is_empty(), ["Space", "Blank"].contains(&id), "{place}");
+            let edge = top.to_rect().inset(-MARGIN);
+            let outline = corners(&on);
+            for (_, ink) in inks {
+                assert!(edge.contains_rect(ink), "{place}: {ink:?} on {top:?}");
+                let mut corners = ink.path_segments(0.1).map(|side| side.start());
+                let on_top = |point| outline.as_ref().is_none_or(|top| top.contains(point));
+                assert!(corners.all(on_top), "{place}: {ink:?} is off the corner");
+            }
+            let form = set[id].for_cap(&on);
+            assert_eq!(overlap(form, top, &context), None, "{place}: items overlap");
+        }
+    }
+}
+
+/// Where a kit's legend is not at the golden values' place, it is where its neighbours are.
+#[test]
+fn words_line_up() {
+    let context = LegendContext::default();
+    let left = |set: &LegendSet, id: &str, on: &str| inks(set, id, &cap(on), &context)[0].1.x0;
+    let both = set(&json!({ "mods": "both" }), &context);
+    for id in ["Caps Lock", "JIS Caps", "Menu"] {
+        assert!((left(&both, id, "R3 1.25u") - 1.5).abs() < 0.01, "{id}");
+    }
+    // The Japanese words are centred on one line, also those that are smaller to fit.
+    let text = set(&json!({}), &context);
+    let middle = |id: &str, on: &str| {
+        let [(_, ink)] = inks(&text, id, &cap(on), &context)[..] else {
+            panic!("{id} prints one ink");
+        };
+        ink.center() - cap(on).top_rect().size().to_rect().center()
+    };
+    for on in ["R4 1u", "R4 1.25u"] {
+        for id in ["Henkan", "Muhenkan", "Eisu", "Kana Mac", "Kana"] {
+            assert!(middle(id, on).x.abs() < 0.01, "{id} on {on}");
+            assert!(
+                (middle(id, on).y - middle("Henkan", on).y).abs() < 0.25,
+                "{id} on {on}"
+            );
+        }
+    }
+    // A digit is as high on a wide cap as on a narrow one, in kanji too.
+    let kanji = set(
+        &json!({ "script": "katakana", "script_only": true }),
+        &context,
+    );
+    for set in [&text, &kanji] {
+        let top = |on| inks(set, "Num 0", &cap(on), &context)[0].1.y0;
+        assert!((top("R4 1u") - top("R4 2u")).abs() < 0.01);
+    }
+}
+
+/// What is wrong with them as `path code`.
+fn wrong(json: &Value) -> Vec<String> {
+    let result = standard(&options(json), &LegendContext::default(), "kit.json");
+    let problems = result.err().unwrap_or_default().into_iter();
+    problems
+        .map(|problem| {
+            assert_eq!(problem.file, "kit.json");
+            format!("{} {}", problem.path, problem.code)
+        })
+        .collect()
+}
+
+#[test]
+fn options_that_do_not_go_together_are_all_reported() {
+    assert_eq!(
+        wrong(&json!({ "icons": ["Return", "Shift"], "both": ["Tab"] })),
+        [""; 0]
+    );
+    assert_eq!(
+        wrong(&json!({
+            "icons": ["Shift", "Q"],
+            "both": ["Shift", "Shfit"],
+            "small_kana": true,
+            "script_only": true,
+        })),
+        [
+            "legends.icons[1] no-icon-form",
+            "legends.both[1] no-icon-form",
+            "legends conflicting-forms",
+            "legends.small_kana small-kana-without-kana",
+            "legends.script_only script-only-without-script",
+        ]
+    );
+    // An alias names the same key.
+    assert_eq!(
+        wrong(&json!({ "icons": ["Enter"], "both": ["Return"] })),
+        ["legends conflicting-forms"]
+    );
+    assert_eq!(
+        wrong(&json!({ "script": "cyrillic", "small_kana": true })),
+        ["legends.small_kana small-kana-without-kana"]
+    );
+}
+
+/// The words and the icons a legend prints on a cap.
+fn printed(set: &LegendSet, id: &str, on: &str) -> Vec<String> {
+    let items = &set[id].for_cap(&cap(on)).items;
+    let printed = items.iter().map(|item| match &item.content {
+        Content::Text(text) => text.text.clone(),
+        Content::Icon(IconItem {
+            icon: IconName::Builtin(icon),
+            ..
+        }) => format!("({icon})"),
+        other => panic!("{id} prints {other:?}"),
+    });
+    printed.collect()
+}
+
+#[test]
+fn a_key_s_form_comes_before_that_of_all_modifiers() {
+    let context = LegendContext::default();
+    let kit = set(
+        &json!({ "mods": "icon", "icons": ["Tab"], "both": ["Control", "Caps Lock"] }),
+        &context,
+    );
+    assert_eq!(printed(&kit, "Shift", "R4 2.25u"), ["(shift)"]);
+    assert_eq!(printed(&kit, "Ctrl", "R4 1.25u"), ["(ctrl)", "Ctrl"]);
+    assert_eq!(printed(&kit, "Control", "R4 1.5u"), ["(ctrl)", "Control"]);
+    assert_eq!(
+        printed(&kit, "Caps Lock", "R3 1.75u"),
+        ["(caps)", "Caps\nLock"]
+    );
+    // Japanese boards' Caps Lock follows the other.
+    assert_eq!(kit["JIS Caps"], kit["Caps Lock"]);
+    assert_eq!(printed(&kit, "Esc", "R1 1u"), ["Esc"]);
+    // Where there is no room for the icon and the word, the word.
+    assert_eq!(printed(&kit, "Ctrl", "R4 1u"), ["Ctrl"]);
+}
+
+#[test]
+fn a_key_names_a_legend_or_any_text() {
+    let context = LegendContext::default();
+    let set = set(&json!({ "script": "hiragana" }), &context);
+    let found = |id: &str| find(&set, id, &context);
+    assert!(matches!(found("A"), Ok(Cow::Borrowed(legend)) if *legend == set["A"]));
+    // Text that is a legend's name is that legend; other text prints as it is.
+    assert!(matches!(found("text:A"), Ok(Cow::Borrowed(legend)) if *legend == set["A"]));
+    let literal = |id: &str| found(id).unwrap().into_owned();
+    let on = cap("R4 1u");
+    let ink = |id: &str| {
+        let art = literal(id)
+            .for_cap(&on)
+            .draw(on.top_rect().size(), &context)
+            .unwrap();
+        art.bounds(InkChannel::Legend).unwrap()
+    };
+    // A letter is as tall as the set's, words as tall as a modifier's and on its line.
+    let latin = |id: &str| {
+        let form = Form {
+            items: set[id].for_cap(&on).items[..1].to_vec(),
+            ..Form::default()
+        };
+        form.draw(on.top_rect().size(), &context)
+            .unwrap()
+            .bounds(InkChannel::Legend)
+            .unwrap()
+    };
+    assert!((ink("text:Þ").height() - latin("H").height()).abs() < 0.01);
+    let menu = inks(&set, "Menu", &on, &context)[0].1;
+    let macro_key = ink("text:Mn");
+    assert!((macro_key.y0 - menu.y0).abs() < 0.01 && (macro_key.x0 - menu.x0).abs() < 0.01);
+
+    for unknown in ["Shfit", "text:", "text: ", ""] {
+        let error = found(unknown).unwrap_err();
+        assert_eq!(error.code(), "unknown-legend", "{unknown}");
+    }
+}
+
+#[test]
+fn the_names_are_those_of_every_set() {
+    let context = LegendContext::default();
+    let listed: Vec<String> = names().into_iter().map(|legend| legend.name).collect();
+    let listed_once: BTreeSet<&str> = listed.iter().map(String::as_str).collect();
+    assert_eq!(listed.len(), listed_once.len());
+    let sets = sets().map(|(_, json)| set(&json, &context));
+    let ids: BTreeSet<&str> = sets
+        .iter()
+        .flat_map(|set| set.keys().map(String::as_str))
+        .collect();
+    assert_eq!(listed_once, ids);
+    assert!(has_icon("Shift") && has_icon("Return") && !has_icon("Esc"));
+}

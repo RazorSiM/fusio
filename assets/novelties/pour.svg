@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The example novelty "fusio/pour": a thin stream and the ripples it makes, 1:1 in mm on the
+     printed top of a cherry R1 1u cap. One group for each ink: "legend" is the ripples, and "sub",
+     which prints over it, the stream. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="11.415mm" height="13.943mm" viewBox="0 0 11.415 13.943">
+  <g id="legend" fill="none" stroke="#E67E3C" stroke-width="0.42">
+    <ellipse cx="5.7075" cy="9.9" rx="2.3" ry="0.97"/>
+    <ellipse cx="5.7075" cy="9.9" rx="3.6" ry="1.51"/>
+    <ellipse cx="5.7075" cy="9.9" rx="4.9" ry="2.06"/>
+  </g>
+  <g id="sub" fill="#F6E3C0">
+    <path d="M5.05 0.3H6.365C6.25 4 6.1 7 6.1 9.1C6.1 9.5 6.9 9.55 6.9 9.95A1.1925 0.5 0 0 1 4.515 9.95C4.515 9.55 5.315 9.5 5.315 9.1C5.315 7 5.165 4 5.05 0.3Z"/>
+  </g>
+</svg>

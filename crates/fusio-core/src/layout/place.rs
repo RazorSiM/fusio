@@ -1,0 +1,363 @@
+//! Which cap each seat of a keyboard takes.
+//!
+//! [`place`](fn@place) gives a layout's seats caps from a keyset's kits. A cap can go on a seat if
+//! its foot has the same size and outline, and its legend is one that the seat accepts, or prints
+//! the same as one of those. Each cap is there once. Of all ways to give them out, the best is the
+//! one that
+//!
+//! 1. covers the most seats, then
+//! 2. takes the most caps from the kit that `swap` names for their legend, then
+//! 3. has the fewest caps in a wrong sculpt row, then
+//! 4. takes them from the earliest kits, then
+//! 5. has the legends that the seats would rather have,
+//! 6. the shapes, and
+//! 7. the homing.
+//!
+//! Among equals the first keys of a kit are taken, and the first seats have the better choice. So a
+//! seat gets its favourite unless another seat, which can have no other cap, needs it.
+//!
+//! A cap in a wrong row **does cover** its seat: it fits the switch and has the right legend, and
+//! people do use such caps. But rows are sculpted, so it stands out from its neighbours. It is only
+//! taken where no kit has the right one, and [`Worn::has_wrong_row`] tells.
+
+use std::borrow::Cow;
+use std::collections::HashSet;
+use std::sync::Arc;
+
+use kurbo::Rect;
+
+use super::assign::{Choice, Cost, assign};
+use super::model::{Layout, Seat};
+use super::names::Names;
+use crate::kit::keyset::{Keyset, Placement, PlacementLayout};
+use crate::kit::kit::{Key, KeyArt, Kit, Style};
+use crate::profile::spec::CapSpec;
+use crate::schema::{Inks, LayoutRef, NameMap};
+use crate::surface::legends::error::LegendError;
+use crate::surface::legends::model::{Form, Legend};
+use crate::surface::legends::standard::find;
+
+/// A layout wearing caps.
+#[derive(Debug, Clone)]
+pub struct Placed<'a> {
+    pub layout: &'a Layout,
+    /// The placement of the keyset that says where the caps are from. `None`: all of its kits.
+    pub placement: Option<&'a Placement>,
+    /// The caps on their seats, in the order of the seats.
+    pub caps: Vec<Worn<'a>>,
+    /// The seats that no cap is there for, in their order.
+    pub missing: Vec<Missing<'a>>,
+    /// The kits that the caps are from, the first choice first.
+    pub kits: Vec<Supply<'a>>,
+}
+
+/// A cap on a seat.
+#[derive(Debug, Clone)]
+pub struct Worn<'a> {
+    /// Its name, which no other cap here has: `base.Shift`, `base.Shift.2`.
+    pub name: String,
+    pub seat: &'a Seat,
+    /// The kit it is from, and its key there. `None`: the placement made it up.
+    pub from: Option<(&'a Kit, &'a Key)>,
+    pub cap: CapSpec,
+    /// The id of its legend.
+    pub legend: &'a str,
+    pub style: &'a Arc<Style>,
+    /// What it prints. One that a key of the keyset prints as well is the same `Arc`.
+    pub form: Arc<Form>,
+    /// The novelty that it is, if it is one.
+    pub art: Option<&'a KeyArt>,
+}
+
+/// A seat without a cap.
+#[derive(Debug, Clone)]
+pub struct Missing<'a> {
+    pub seat: &'a Seat,
+    /// The cap that a kit would need for it, with the seat's first legend.
+    pub cap: CapSpec,
+    /// If the placement makes up caps, why it could not make this one.
+    pub not_made: Option<LegendError>,
+}
+
+/// A kit that seats took caps from.
+#[derive(Debug, Clone)]
+pub struct Supply<'a> {
+    pub kit: &'a Kit,
+    /// The keys that no seat took.
+    pub unused: Vec<&'a Key>,
+}
+
+impl<'a> Worn<'a> {
+    fn of_key(names: &mut Names, seat: &'a Seat, kit: &'a Kit, key: &'a Key) -> Self {
+        Self {
+            name: names.cap(Some(&kit.id), &key.legend),
+            seat,
+            from: Some((kit, key)),
+            cap: key.cap,
+            legend: &key.legend,
+            style: &key.style,
+            form: Arc::clone(&key.form),
+            art: key.art.as_ref(),
+        }
+    }
+
+    /// The colours it prints in, and how each is made: its style's, or its novelty's.
+    #[must_use]
+    pub fn inks(&self) -> &'a Inks {
+        self.art.map_or(&self.style.inks, |art| &art.inks)
+    }
+
+    /// Whether it is sculpted for another row than its seat is in.
+    #[must_use]
+    pub fn has_wrong_row(&self) -> bool {
+        self.cap.row() != self.seat.cap.row()
+    }
+}
+
+/// The placements of a keyset that are on a layout, named as for [`Layout::load`].
+#[must_use]
+pub fn placements_on<'a>(keyset: &'a Keyset, layout: &LayoutRef) -> Vec<&'a Placement> {
+    let named = match layout {
+        LayoutRef::Example(_) => None,
+        LayoutRef::File(file) => std::fs::canonicalize(file).ok(),
+    };
+    let is_on = |placement: &&Placement| match (&placement.layout, layout) {
+        (PlacementLayout::Example(board), LayoutRef::Example(named)) => board == named,
+        (PlacementLayout::File { file, .. }, LayoutRef::File(_)) => {
+            let own = std::fs::canonicalize(keyset.folder.join(file)).ok();
+            own.is_some() && own == named
+        }
+        _ => false,
+    };
+    keyset.placements.iter().filter(is_on).collect()
+}
+
+/// Put caps on a layout: from the kits of a placement as it says, or from all kits of the keyset in
+/// its order. The same input always gives the same caps.
+#[must_use]
+pub fn place<'a>(
+    keyset: &'a Keyset,
+    layout: &'a Layout,
+    placement: Option<&'a Placement>,
+) -> Placed<'a> {
+    let offer = Offer::new(keyset, placement);
+    let taken = offer.take(&layout.seats);
+
+    let mut names = Names::default();
+    let (mut caps, mut missing) = (Vec::new(), Vec::new());
+    for (seat, taken) in layout.seats.iter().zip(&taken) {
+        if let Some(taken) = taken {
+            let Offered { kit, key, .. } = offer.keys[*taken];
+            caps.push(Worn::of_key(&mut names, seat, kit, key));
+            continue;
+        }
+        let made = placement.and_then(|placement| {
+            let style = placement.fill.as_ref()?;
+            offer.make(seat, style, &mut names)
+        });
+        match made {
+            Some(Ok(made)) => caps.push(made),
+            none => missing.push(Missing {
+                seat,
+                cap: offer.wanted(seat),
+                not_made: none.and_then(Result::err),
+            }),
+        }
+    }
+    let taken: HashSet<usize> = taken.into_iter().flatten().collect();
+    let kits = offer.kits.iter().enumerate().map(|(rank, kit)| {
+        let keys = offer.keys.iter().enumerate();
+        let unused = keys.filter(|(n, offered)| offered.rank == rank && !taken.contains(n));
+        Supply {
+            kit,
+            unused: unused.map(|(_, offered)| offered.key).collect(),
+        }
+    });
+    Placed {
+        layout,
+        placement,
+        caps,
+        missing,
+        kits: kits.collect(),
+    }
+}
+
+/// The parts of what it costs to put a cap on a seat, the weightiest first: the seven that the
+/// [module](self) lists, then the places of the key and of the seat, and last how much the seat
+/// likes it.
+const PARTS: usize = 10;
+
+/// What a seat without a cap costs.
+const MISSING: Cost<PARTS> = Cost([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+/// The caps that seats can choose from.
+struct Offer<'a> {
+    keyset: &'a Keyset,
+    /// The first choice first. Those that only `swap` names are at the end.
+    kits: Vec<&'a Kit>,
+    /// How many of them any seat can take from.
+    open: usize,
+    /// Legend ids, each with the rank of the kit that its seats try first.
+    swap: NameMap<usize>,
+    keys: Vec<Offered<'a>>,
+}
+
+struct Offered<'a> {
+    kit: &'a Kit,
+    /// The kit's place in the offer.
+    rank: usize,
+    key: &'a Key,
+    /// The outline of its foot.
+    cells: Vec<Rect>,
+    /// What its legend prints, see [`printed`].
+    legend: Option<Cow<'a, Legend>>,
+}
+
+impl<'a> Offer<'a> {
+    fn new(keyset: &'a Keyset, placement: Option<&Placement>) -> Self {
+        let mut kits: Vec<usize> = match placement {
+            Some(placement) => placement.kits.clone(),
+            None => (0..keyset.kits.len()).collect(),
+        };
+        let open = kits.len();
+        let swaps = placement.into_iter().flat_map(|p| p.swap.iter());
+        let swap = swaps.map(|(legend, kit)| {
+            let known = kits.iter().position(|known| known == kit);
+            let rank = known.unwrap_or_else(|| {
+                kits.push(*kit);
+                kits.len() - 1
+            });
+            (legend, rank)
+        });
+        let swap = swap.collect();
+        let kits: Vec<&Kit> = kits.into_iter().map(|kit| &keyset.kits[kit]).collect();
+        let keys = kits.iter().enumerate().flat_map(|(rank, &kit)| {
+            kit.keys.iter().map(move |key| Offered {
+                kit,
+                rank,
+                key,
+                cells: key.cap.cells(),
+                legend: printed(keyset, kit, &key.legend),
+            })
+        });
+        Self {
+            keyset,
+            keys: keys.collect(),
+            open,
+            swap,
+            kits,
+        }
+    }
+
+    /// The place in `keys` of the cap that each seat takes.
+    fn take(&self, seats: &[Seat]) -> Vec<Option<usize>> {
+        let choices: Vec<_> = seats.iter().map(|seat| self.choices(seat)).collect();
+        assign(&choices, self.keys.len(), MISSING)
+    }
+
+    /// The caps that can go on a seat.
+    fn choices(&self, seat: &Seat) -> Vec<Choice<PARTS>> {
+        let cells = seat.cap.cells();
+        let first = seat.legends.iter().find_map(|legend| self.swap.get(legend));
+        // By kit: the homing that it would give the seat's cap, and what the seat's legends print.
+        let kits: Vec<_> = self
+            .kits
+            .iter()
+            .map(|kit| {
+                let legends = seat.legends.iter();
+                let legends = legends.map(|legend| printed(self.keyset, kit, legend));
+                let homing = seat.cap_from(&kit.options).homing();
+                (homing, legends.collect::<Vec<_>>())
+            })
+            .collect();
+        let keys = self.keys.iter().enumerate();
+        let choices = keys.filter_map(|(item, offered)| {
+            let Offered { rank, key, .. } = *offered;
+            let is_first = first == Some(&rank);
+            if offered.cells != cells || (rank >= self.open && !is_first) {
+                return None;
+            }
+            let (homing, legends) = &kits[rank];
+            let mut accepted = seat.legends.iter().zip(legends).enumerate();
+            let legend = accepted.find_map(|(n, (id, prints))| {
+                let same_print = || prints.is_some() && *prints == offered.legend;
+                (*id == key.legend)
+                    .then_some(2 * n)
+                    .or_else(|| same_print().then_some(2 * n + 1))
+            })?;
+            let cost = Cost([
+                0,
+                isize::from(first.is_some() && !is_first),
+                isize::from(key.cap.row() != seat.cap.row()),
+                rank.cast_signed(),
+                legend.cast_signed(),
+                isize::from(key.cap.shape() != seat.cap.shape()),
+                isize::from(key.cap.homing() != *homing),
+                item.cast_signed(),
+                seat.index.cast_signed(),
+                0,
+            ]);
+            Some(Choice { item, cost })
+        });
+        let mut choices: Vec<_> = choices.collect();
+        choices.sort_by_key(|choice| choice.cost);
+        for (place, choice) in choices.iter_mut().enumerate() {
+            // The sum of these is the least if earlier seats have what they like better.
+            choice.cost.0[PARTS - 1] = -(seat.index * place).cast_signed();
+        }
+        choices
+    }
+
+    /// The cap that a kit would need for a seat. The first kit says what is usual.
+    fn wanted(&self, seat: &Seat) -> CapSpec {
+        let kit = self.kits.first();
+        kit.map_or(seat.cap, |kit| seat.cap_from(&kit.options))
+    }
+
+    /// Make up a cap for a seat, with its first legend that the first kit can print.
+    fn make(
+        &self,
+        seat: &'a Seat,
+        style: &'a Arc<Style>,
+        names: &mut Names,
+    ) -> Option<Result<Worn<'a>, LegendError>> {
+        let kit = self.kits.first()?;
+        let context = &self.keyset.context;
+        let cap = self.wanted(seat);
+        let form = |legend: &String| {
+            let legend = find(&kit.legends, legend, context)?;
+            let form = legend.for_cap(&cap);
+            let mut items = form.items.iter();
+            items.try_for_each(|item| item.check(form, context))?;
+            Ok(form.clone())
+        };
+        let mut wrong = None;
+        for legend in &seat.legends {
+            match form(legend) {
+                Ok(form) => {
+                    let mut known = self.keyset.keys().map(|(_, key)| &key.form);
+                    let known = known.find(|known| ***known == form).cloned();
+                    return Some(Ok(Worn {
+                        name: names.cap(None, legend),
+                        seat,
+                        from: None,
+                        cap,
+                        legend,
+                        style,
+                        form: known.unwrap_or_else(|| Arc::new(form)),
+                        art: None,
+                    }));
+                }
+                Err(error) => wrong = wrong.or(Some(error)),
+            }
+        }
+        wrong.map(Err)
+    }
+}
+
+/// What a kit prints for a legend, `None` if it is nothing or the kit does not have it. Legends
+/// with different ids that print the same, as `Return` and `Enter` do, are the same cap.
+fn printed<'a>(keyset: &'a Keyset, kit: &'a Kit, legend: &str) -> Option<Cow<'a, Legend>> {
+    let legend = find(&kit.legends, legend, &keyset.context).ok()?;
+    (*legend != Legend::default()).then_some(legend)
+}

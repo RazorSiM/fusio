@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "seats": [
+    {"id": "1", "x": 0, "y": 0, "row": "R3", "accepted_legends": ["text:Plain"]},
+    {
+      "id": "2",
+      "x": 1.25,
+      "y": 0,
+      "w": 2,
+      "row": "R3",
+      "shape": "convex",
+      "accepted_legends": ["text:Convex"]
+    },
+    {
+      "id": "3",
+      "x": 3.5,
+      "y": 0,
+      "w": 1.75,
+      "row": "R3",
+      "shape": "stepped",
+      "accepted_legends": ["text:Stepped"]
+    },
+    {
+      "id": "4",
+      "x": 5.5,
+      "y": 0,
+      "row": "R3",
+      "shape": "releg",
+      "accepted_legends": ["Relegendable"]
+    },
+    {
+      "id": "5",
+      "x": 6.75,
+      "y": 0,
+      "w": 1.5,
+      "h": 2,
+      "row": "R3",
+      "shape": "iso",
+      "accepted_legends": ["ISO Enter"]
+    },
+    {
+      "id": "6",
+      "x": 8.5,
+      "y": 0,
+      "w": 2.25,
+      "h": 2,
+      "row": "R2",
+      "shape": "big-enter",
+      "accepted_legends": ["Big Enter"]
+    },
+    {"id": "7", "x": 0, "y": 1.25, "row": "R3", "homing": "bar", "accepted_legends": ["text:Bar"]},
+    {
+      "id": "8",
+      "x": 1.25,
+      "y": 1.25,
+      "row": "R3",
+      "homing": "nub",
+      "accepted_legends": ["text:Nub"]
+    },
+    {
+      "id": "9",
+      "x": 2.5,
+      "y": 1.25,
+      "row": "R3",
+      "homing": "scoop",
+      "accepted_legends": ["text:Scoop"]
+    },
+    {"id": "10", "x": 3.75, "y": 1.25, "w": 1.5, "row": "R3", "accepted_legends": ["text:Window"]}
+  ]
+}

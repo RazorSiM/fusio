@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "name": "Forms",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "mod": {"cap": "Damson", "legend": "Plaster", "sub": "Ember"},
+    "accent": {"cap": "Ember", "legend": "Ink"}
+  },
+  "kits": [{"kit": "forms", "at": [0, 0]}],
+  "backdrop": "Putty"
+}

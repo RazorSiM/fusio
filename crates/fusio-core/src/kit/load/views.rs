@@ -1,0 +1,141 @@
+//! What shows the kits: the kit sheet's cameras, and keyboards wearing their caps.
+
+use std::sync::Arc;
+
+use super::print::KitLegends;
+use super::sources::{OUTSIDE, leads_outside};
+use super::{Loader, at, read_text};
+use crate::kit::keyset::{Camera, KEYSET_FILE, Placement, PlacementLayout};
+use crate::kit::kit::Kit;
+use crate::layout::model::Layout;
+use crate::schema::{self, LayoutRef, NameMap};
+use crate::{JsonPath, files};
+
+/// The name of the usual picture with all the kits in it.
+pub const OVERVIEW: &str = "Overview";
+
+impl Loader<'_> {
+    /// The kits' pictures: the keyset's own, or one of each kit and one of them all.
+    pub fn cameras(&mut self, kits: &[Kit]) -> Vec<Camera> {
+        if self.file.cameras.is_empty() {
+            let each = kits.iter().enumerate().map(|(index, kit)| Camera {
+                name: kit.name.clone(),
+                kits: vec![index],
+            });
+            let all = (kits.len() > 1).then(|| Camera {
+                name: OVERVIEW.to_owned(),
+                kits: (0..kits.len()).collect(),
+            });
+            return each.chain(all).collect();
+        }
+        self.check_file_names("cameras", &self.file.cameras);
+        let cameras = self.file.cameras.iter();
+        let cameras = cameras.map(|(name, kits)| {
+            let path = at(&["cameras", name]);
+            if kits.is_empty() {
+                let message = "a camera shows at least one kit";
+                self.report(KEYSET_FILE, path.clone(), "empty-list", message);
+            }
+            Camera {
+                name: name.to_owned(),
+                kits: self.kits_named(kits, &path),
+            }
+        });
+        cameras.collect()
+    }
+
+    /// Check the names of a field's entries, which their pictures and models have in their files'
+    /// names. Some systems do not tell upper from lower case there.
+    fn check_file_names<T>(&mut self, field: &str, entries: &NameMap<T>) {
+        let names: Vec<&str> = entries.iter().map(|(name, _)| name).collect();
+        for (index, name) in names.iter().enumerate() {
+            let same = |other: &&&str| other.to_lowercase() == name.to_lowercase();
+            let same = names[..index].iter().find(same);
+            let same = same.map(|other| format!("it differs from '{other}' by case alone"));
+            if let Some(why) = files::unfit(name).or(same) {
+                let message =
+                    format!("'{name}' cannot name a file, and pictures need it to: {why}");
+                self.report(KEYSET_FILE, at(&[field, name]), "bad-name", message);
+            }
+        }
+    }
+
+    /// The places of the kits that a list in the keyset names.
+    fn kits_named(&mut self, ids: &[String], path: &JsonPath) -> Vec<usize> {
+        let mut kits = Vec::new();
+        for (index, id) in ids.iter().enumerate() {
+            let path = path.index(index);
+            if ids[..index].contains(id) {
+                let message = format!("the kit '{id}' is there twice");
+                self.report(KEYSET_FILE, path, "duplicate-kit", message);
+            } else {
+                kits.extend(self.kit_named(id, path));
+            }
+        }
+        kits
+    }
+
+    fn kit_named(&mut self, id: &str, path: JsonPath) -> Option<usize> {
+        let found = self.kits.find(id, KEYSET_FILE, path, &mut self.problems);
+        found.copied()
+    }
+
+    pub fn placements(&mut self, kits: &[Kit]) -> Vec<Placement> {
+        self.check_file_names("placements", &self.file.placements);
+        let mut placements = Vec::new();
+        for (name, placement) in self.file.placements.iter() {
+            let path = at(&["placements", name]);
+            let layout = self.layout(&placement.layout, &path.key("layout"));
+            let from = self.kits_named(&placement.kits, &path.key("kits"));
+            let fill = placement.fill.as_ref();
+            let fill = fill.map(|style| self.style(style, KEYSET_FILE, path.key("fill")));
+            let mut swap = NameMap::default();
+            for (legend, id) in placement.swap.iter() {
+                let path = path.key("swap").key(legend);
+                let Some(kit) = self.kit_named(id, path.clone()) else {
+                    continue;
+                };
+                let legends = KitLegends {
+                    options: kits[kit].options.clone(),
+                    set: Arc::clone(&kits[kit].legends),
+                };
+                if let Err((code, message)) = self.printer.legend(legend, &legends, true) {
+                    self.report(KEYSET_FILE, path, code, message);
+                }
+                swap.insert(legend, kit);
+            }
+            placements.extend(layout.map(|layout| Placement {
+                name: name.to_owned(),
+                layout,
+                kits: from,
+                fill,
+                swap,
+            }));
+        }
+        placements
+    }
+
+    fn layout(&mut self, layout: &LayoutRef, path: &JsonPath) -> Option<PlacementLayout> {
+        let file = match layout {
+            LayoutRef::Example(board) => return Some(PlacementLayout::Example(*board)),
+            LayoutRef::File(file) => file,
+        };
+        let text = leads_outside(file)
+            .map_or(Ok(()), |message| Err((OUTSIDE, message)))
+            .and_then(|()| read_text(self.folder, file));
+        match text {
+            Ok(text) => {
+                let layout = schema::read(&text, file, &mut self.problems)?;
+                if let Err(wrong) = Layout::new(&layout, file, self.file.profile) {
+                    self.problems.extend(wrong);
+                }
+                let file = file.clone();
+                Some(PlacementLayout::File { file, layout })
+            }
+            Err((code, message)) => {
+                self.report(KEYSET_FILE, path.clone(), code, message);
+                None
+            }
+        }
+    }
+}

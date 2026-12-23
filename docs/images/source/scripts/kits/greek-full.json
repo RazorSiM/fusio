@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "name": "Greek",
+  "legends": {"script": "greek-full"},
+  "keys": [
+    {"x": 0, "y": 0, "w": 1.5, "row": "R2", "style": "mod", "legend": "text:Greek"},
+    {"x": 1.5, "y": 0, "row": "R2", "style": "alpha", "legend": "Q"},
+    {"x": 2.5, "y": 0, "row": "R2", "style": "alpha", "legend": "W"},
+    {"x": 3.5, "y": 0, "row": "R2", "style": "alpha", "legend": "E"},
+    {"x": 4.5, "y": 0, "row": "R2", "style": "alpha", "legend": "R"},
+    {"x": 5.5, "y": 0, "row": "R2", "style": "alpha", "legend": "T"},
+    {"x": 6.5, "y": 0, "row": "R2", "style": "alpha", "legend": "Y"}
+  ]
+}

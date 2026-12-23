@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "keys": [
+    {"x": 0, "y": 0, "w": 1.25, "row": "R3", "style": "alpha", "legend": "text:Solid"},
+    {"x": 1.25, "y": 0, "w": 1.5, "row": "R3", "style": "copper", "legend": "text:Metallic"},
+    {"x": 2.75, "y": 0, "w": 1.5, "row": "R3", "style": "steel", "legend": "text:Metallic"},
+    {"x": 4.25, "y": 0, "w": 1.75, "row": "R3", "style": "shot", "legend": "text:Doubleshot"},
+    {"x": 6, "y": 0, "w": 1.5, "row": "R3", "style": "printed", "legend": "text:UV print"}
+  ]
+}

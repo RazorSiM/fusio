@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "Extras",
+  "keys": [
+    {"x": 0, "y": 0, "row": "R1", "style": "pour", "legend": "Esc", "art": "fusio/pour"},
+    {"x": 1, "y": 0, "row": "R1", "style": "alpha", "legend": "text:M1", "shape": "releg"},
+    {"x": 2.25, "y": 0, "w": 1.75, "row": "R3", "style": "mod", "legend": "Caps Lock", "shape": "stepped", "window": true},
+    {"x": 5.5, "y": 0, "w": 1.5, "h": 2, "row": "R3", "style": "copper", "legend": "Enter", "shape": "iso"},
+    {"x": 0, "y": 1, "w": 1.25, "row": "R4", "style": "mod", "legend": "Shift"},
+    {"x": 1.25, "y": 1, "row": "R4", "style": "alpha", "legend": "ISO \\"},
+    {"x": 4.5, "y": 1, "row": "R3", "style": "alpha", "legend": "ISO #"}
+  ]
+}

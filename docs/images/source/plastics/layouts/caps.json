@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "seats": [
+    {"id": "1", "x": 0, "y": 0, "w": 1.25, "row": "R3", "accepted_legends": ["text:Solid"]},
+    {"id": "2", "x": 1.25, "y": 0, "w": 1.5, "row": "R3", "accepted_legends": ["text:Metallic"]},
+    {"id": "3", "x": 2.75, "y": 0, "w": 1.5, "row": "R3", "accepted_legends": ["text:Metallic"]},
+    {"id": "4", "x": 4.25, "y": 0, "w": 1.75, "row": "R3", "accepted_legends": ["text:Doubleshot"]},
+    {"id": "5", "x": 6, "y": 0, "w": 1.5, "row": "R3", "accepted_legends": ["text:UV print"]}
+  ]
+}

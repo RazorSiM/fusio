@@ -1,0 +1,233 @@
+//! The standard legends: every key of the usual layouts, as a kit's options ask for them.
+//!
+//! They are laid out by the ink of their type for the printed tops of Cherry profile caps. A keyset
+//! that brings a face of its own gets the same sizes and places.
+//!
+//! - `latin`, `numpad`, `words` and `japanese`: the keys of every set.
+//! - `kana`, `hangul` and `alphabets`: the scripts that print beside or instead of the Latin
+//!   letters.
+//! - `numbers` and `typeset`: the measures they share, and how type is placed by its ink.
+
+mod alphabets;
+mod hangul;
+mod japanese;
+mod kana;
+mod latin;
+mod names;
+mod numbers;
+mod numpad;
+mod typeset;
+mod words;
+
+use std::borrow::Cow;
+use std::collections::BTreeSet;
+
+pub use self::names::{LegendName, names};
+
+use self::alphabets::{CYRILLIC, GREEK, GREEK_FULL};
+use self::typeset::Type;
+use self::words::{WORDS, Word};
+use super::context::LegendContext;
+use super::error::LegendError;
+use super::model::{Legend, LegendSet};
+use super::{ModifierForm, Script};
+use crate::schema::LegendOptions;
+use crate::surface::fonts::FontError;
+use crate::{JsonPath, ValidationError};
+
+/// Starts a legend that is any text, as in `text:Macro`.
+pub const TEXT: &str = "text:";
+
+/// Other names of standard legends.
+const ALIASES: [(&str, &str); 9] = [
+    ("Control", "Ctrl"),
+    ("Return", "Enter"),
+    ("Del", "Delete"),
+    ("Ins", "Insert"),
+    ("PgUp", "Page Up"),
+    ("PgDn", "Page Down"),
+    ("PrtSc", "Print Screen"),
+    ("Break", "Pause"),
+    ("App", "Menu"),
+];
+
+/// The legends that print nothing.
+const BLANK: [&str; 2] = ["Space", "Blank"];
+
+/// The standard legends as a kit prints them, or what is wrong with its options, in `file`.
+///
+/// A legend with a character that its face lacks is there all the same:
+/// [`Legend::problems`] says so, and only matters if a key prints it.
+pub fn standard(
+    options: &LegendOptions,
+    context: &LegendContext,
+    file: &str,
+) -> Result<LegendSet, ValidationError> {
+    let forms = Forms::new(options, file)?;
+    print(options, &forms, context).map_err(|error| {
+        error
+            .diagnostic(file, JsonPath::root().key("legends"))
+            .into()
+    })
+}
+
+fn print(
+    options: &LegendOptions,
+    forms: &Forms,
+    context: &LegendContext,
+) -> Result<LegendSet, FontError> {
+    let mut set = LegendSet::new();
+    let latin = Type::latin(context)?;
+    latin::add(&mut set, &latin);
+    numpad::add(&mut set, &latin);
+    words::add(&mut set, &latin, |word| forms.of(word.id));
+    japanese::add(&mut set, &latin)?;
+    if forms.of("Caps Lock") != ModifierForm::Text {
+        set.insert(japanese::CAPS_LOCK.to_owned(), set["Caps Lock"].clone());
+    }
+    let only = options.script_only;
+    match options.script {
+        Some(script @ (Script::Hiragana | Script::Katakana)) => {
+            let style = kana::Style {
+                katakana: script == Script::Katakana,
+                small: options.small_kana,
+                only,
+            };
+            kana::add(&mut set, &latin, style)?;
+            if style.katakana && only && options.mods == ModifierForm::Icon {
+                set.insert("Esc".to_owned(), kana::escape().into());
+            }
+        }
+        Some(Script::Hangul) => hangul::add(&mut set, &latin, only)?,
+        Some(Script::Cyrillic) => alphabets::add(&mut set, &latin, &CYRILLIC, only),
+        Some(Script::Greek) => alphabets::add(&mut set, &latin, &GREEK, only),
+        Some(Script::GreekFull) => alphabets::add(&mut set, &latin, &GREEK_FULL, only),
+        None => {}
+    }
+    for id in BLANK {
+        set.insert(id.to_owned(), Legend::default());
+    }
+    for (alias, id) in ALIASES {
+        set.insert(alias.to_owned(), set[id].clone());
+    }
+    Ok(set)
+}
+
+/// Print items over every form of a legend of the set.
+fn add_sub(set: &mut LegendSet, id: &str, sub: impl Into<Legend>) {
+    if let Some(legend) = set.get_mut(id) {
+        *legend = legend.with_sub(&sub.into());
+    }
+}
+
+// ------------------------------------------------------------------------------ keys' legends
+
+/// The legend a key names: one of the set, or after `text:` one of the set or else the text itself.
+pub fn find<'a>(
+    set: &'a LegendSet,
+    id: &str,
+    context: &LegendContext,
+) -> Result<Cow<'a, Legend>, LegendError> {
+    let text = id.strip_prefix(TEXT);
+    if let Some(legend) = set.get(text.unwrap_or(id)) {
+        return Ok(Cow::Borrowed(legend));
+    }
+    match text {
+        Some(text) if !text.trim().is_empty() => Ok(Cow::Owned(literal(text, context)?)),
+        _ => Err(LegendError::UnknownLegend {
+            name: id.to_owned(),
+        }),
+    }
+}
+
+/// Any text as the standard legends would print it: a single character as a letter, else as the
+/// words of a modifier, a line for each of its lines.
+pub fn literal(text: &str, context: &LegendContext) -> Result<Legend, FontError> {
+    let latin = Type::latin(context)?;
+    let mut characters = text.chars();
+    Ok(match (characters.next(), characters.next()) {
+        (Some(character), None) => latin::letter(&latin, character).into(),
+        _ => words::words(&latin, text, numbers::WORD_RISE),
+    })
+}
+
+// ----------------------------------------------------------------------------------- options
+
+/// The legends that can print as an icon.
+#[must_use]
+pub fn icon_names() -> Vec<&'static str> {
+    let words = WORDS.iter().filter(|word| word.icon.is_some());
+    words.map(|word| word.id).collect()
+}
+
+/// Whether a legend, by its name or an alias, can print as an icon.
+#[must_use]
+pub fn has_icon(id: &str) -> bool {
+    icon_word(id).is_some()
+}
+
+/// The word that a legend prints and that has an icon.
+fn icon_word(id: &str) -> Option<&'static Word> {
+    let alias = ALIASES.iter().find(|(alias, _)| *alias == id);
+    let id = alias.map_or(id, |(_, id)| id);
+    WORDS
+        .iter()
+        .find(|word| word.id == id && word.icon.is_some())
+}
+
+/// How each key that has an icon prints.
+struct Forms {
+    /// Where an option does not say otherwise.
+    default: ModifierForm,
+    icons: BTreeSet<&'static str>,
+    both: BTreeSet<&'static str>,
+}
+
+impl Forms {
+    /// Read a kit's options, or say everything that is wrong with them.
+    fn new(options: &LegendOptions, file: &str) -> Result<Self, ValidationError> {
+        let root = JsonPath::root().key("legends");
+        let mut problems = ValidationError::new();
+        let mut named = |ids: &[String], list: &str| {
+            let mut words = BTreeSet::new();
+            for (index, id) in ids.iter().enumerate() {
+                if let Some(word) = icon_word(id) {
+                    words.insert(word.id);
+                } else {
+                    let error = LegendError::NoIcon { name: id.clone() };
+                    problems.push(error.diagnostic(file, root.key(list).index(index)));
+                }
+            }
+            words
+        };
+        let forms = Self {
+            default: options.mods,
+            icons: named(&options.icons, "icons"),
+            both: named(&options.both, "both"),
+        };
+        for name in forms.icons.intersection(&forms.both) {
+            let error = LegendError::TwoForms { name };
+            problems.push(error.diagnostic(file, root.clone()));
+        }
+        let kana = matches!(options.script, Some(Script::Hiragana | Script::Katakana));
+        if options.small_kana && !kana {
+            let error = LegendError::SmallKanaWithoutKana;
+            problems.push(error.diagnostic(file, root.key("small_kana")));
+        }
+        if options.script_only && options.script.is_none() {
+            let error = LegendError::ScriptOnlyWithoutScript;
+            problems.push(error.diagnostic(file, root.key("script_only")));
+        }
+        problems.into_result(forms)
+    }
+
+    fn of(&self, id: &str) -> ModifierForm {
+        if self.icons.contains(id) {
+            ModifierForm::Icon
+        } else if self.both.contains(id) {
+            ModifierForm::Both
+        } else {
+            self.default
+        }
+    }
+}

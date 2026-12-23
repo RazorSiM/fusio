@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "name": "Plastics",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Copper": {"hex": "#A9623F", "finish": "metallic"},
+    "Steel": {"hex": "#5F7387", "finish": "metallic"},
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "alpha": {"cap": "Plaster", "legend": "Ink"},
+    "copper": {"cap": "Copper", "legend": "Plaster"},
+    "steel": {"cap": "Steel", "legend": "Plaster"},
+    "shot": {"cap": "Damson", "legend": "Ember"},
+    "printed": {"cap": "Damson", "legend": "Ember", "process": {"legend": "uv-print"}}
+  },
+  "kits": [{"kit": "caps", "at": [0, 0]}],
+  "backdrop": "Putty",
+  "placements": {"caps": {"layout": "layouts/caps.json", "kits": ["caps"]}}
+}

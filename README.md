@@ -1,43 +1,88 @@
-# Fusio
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/public/logo-dark.svg">
+    <img src="docs/public/logo.svg" alt="Fusio" width="400">
+  </picture>
+</h1>
 
-*Fusio* (Latin: casting / pouring) is a fast, open-source Rust toolkit for mechanical keycap
-design:
+*Fusio* (Latin for casting, pouring) is a toolkit for designing mechanical keycaps, as a command
+line program and a Rust library. You describe a keyset in JSON: colours, legends, kits. Fusio checks
+it, draws it, tells which keyboards it covers, and makes the caps in 3D.
 
-- **Keycap modeling** — parametric profiles (Cherry profile, extensible) → watertight,
-  exact-normal quad meshes and compound shapes exported directly to `.glb`, `.obj`, and `.stl`.
-- **Surface: labels, legends & novelties** — live font rendering (`Fusio Sans` + OFL scripts +
-  bring-your-own `.ttf`/`.otf`), procedural icons, programmatic per-symbol vector overrides,
-  custom 1-colour icons, and 1:1 mm multi-ink novelties packed into high-resolution legend atlases.
-- **Materials & colour** — physical material descriptors (textured ABS, metallic ABS, doubleshot
-  vs UV-printed inks, clear inserts), CIE Lab / ΔE2000 colour math, glTF PBR previews, and
-  calibrated Cycles shader presets.
-- **Kitting** — native versioned JSON schemas (`keyset.json`, `kits/*.json`) + KLE import,
-  layout scaffolding, coverage verification, instant 2D previews, and kit-sheet overlays.
-- **Keyboard layout & placement** — native `layout.json` + KLE import; matches kit caps onto
-  keyboard seats and exports ready-to-render 3D `.glb` scenes, plus one original parametric
-  unibody HHKB 60% (7u spacebar) example board.
-- **Agent-friendly CLI & library** — single binary (`fusio`) with `--json` output, runtime JSON
-  Schema export (`fusio schema`), and the `fusio-core` Rust crate.
+![A 60% keyboard with cream, purple and orange keycaps, rendered from the demo keyset](docs/images/keyboard.webp)
 
-Rendering is intentionally **modular**: `fusio` exports renderer-agnostic `.glb` + `legends.png`
-+ `manifest.json` usable in any 3D app, alongside an optional, thin headless Cycles script under
-`backends/blender/` for calibrated kit-sheet and example-board renders.
+- **Checks** the whole project and reports every problem at once, for people and for programs.
+- **Draws** kits and keyboards as SVG and PNG in less than a second.
+- **Compares** kits with keyboards, lists the caps that are missing, and imports layouts from KLE.
+- **Models** every cap and exports meshes (`.glb`, `.obj`, `.stl`), a legend texture and a manifest
+  for any renderer.
+- **Renders** pictures with measured colours in Blender's Cycles, if you have Blender, and finishes
+  them as labelled kit sheets.
 
-## Development
+It comes with the Cherry profile, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
+legends, and one original HHKB-style example keyboard.
+
+![The kit sheet of the demo keyset, with the rows and sizes of its caps](docs/images/kit-sheet.webp)
+
+## Quick start
+
+[Download Fusio](docs/install.md) for Linux, macOS or Windows. It is one file, and nothing to build.
+With Nix, `nix run github:RazorSiM/fusio` runs it. Then make a keyset:
 
 ```sh
-devenv shell -- cargo check
-devenv shell -- cargo test
-devenv shell -- cargo clippy --all-targets -- -D warnings
-devenv shell -- cargo fmt --check
+fusio init my-keyset
+fusio validate my-keyset
+fusio preview my-keyset -o my-keyset/previews
+fusio coverage my-keyset --layout example:hhkb-7u
+fusio export my-keyset -o my-keyset/build
 ```
+
+`my-keyset/previews/kit_base.png` shows the kit. [Your first keyset](docs/getting-started.md) goes
+on from there. `examples/demo` is the keyset in the pictures above.
 
 ## Documentation
 
-- Domain vocabulary: [GLOSSARY.md](GLOSSARY.md)
-- Agent guide: [AGENTS.md](AGENTS.md)
+The guides are also a website, with search: [fusio.raz.wtf](https://fusio.raz.wtf).
+
+Start here:
+
+- [Install](docs/install.md): downloads, Nix, building it, and the optional programs.
+- [Your first keyset](docs/getting-started.md): from an empty folder to two kits and a keyboard.
+- [Pictures](docs/pictures.md): previews, renders with Blender, kit sheets, files for the web.
+- [Problems](docs/problems.md): every message code, and what to do about it.
+
+Designing a keyset:
+
+- [Project files](docs/format.md): the folder, and every field of `keyset.json` and the kits.
+- [Legends, icons and novelties](docs/surface.md): what a cap prints, fonts, your own artwork.
+- [Materials and colour](docs/materials.md): plastics, inks, and what each output shows of them.
+- [Profiles, caps and meshes](docs/profiles.md): rows, sizes, shapes, homing marks, mesh files.
+- [Keyboards](docs/layouts.md): layouts, KLE import, coverage, placements, the example board.
+
+Using Fusio from other programs:
+
+- [Command line](docs/cli.md): every command and option, `--json`, exit codes, notes for agents.
+- [The export](docs/export.md): the manifest and the legend atlas, for any renderer.
+- [The Rust library](docs/library.md): examples for `fusio-core`.
+- [The Blender script](docs/blender.md): the Cycles script on its own.
+
+Working on Fusio:
+
+- [Working on Fusio](docs/CONTRIBUTING.md): setup, checks, tests, what can go in.
+- [Architecture](docs/architecture.md): crates, modules, frames and units, adding things.
+- [Design decisions](docs/decisions.md): why it is the way it is.
+- [Glossary](docs/glossary.md): what the words mean.
+- [Agent guide](AGENTS.md): the rules in short, for AI agents.
+
+## What it does not do
+
+- The caps are for pictures. They have no stem and no hollow, so you cannot print or mould them to
+  fit a switch.
+- Cherry is the only profile so far.
+- Any keyboard's layout works, but only the example keyboard has a case.
+- There is no graphical interface.
 
 ## Licence
 
-Licensed under the **Apache License 2.0** (see [LICENSE](LICENSE) and [NOTICE](NOTICE)).
-Bundled fonts under `assets/fonts/` are licensed under the **SIL Open Font License 1.1**.
+Fusio is under the [Apache License 2.0](LICENSE). The fonts in `assets/fonts/` are under the SIL
+Open Font License 1.1. [NOTICE](NOTICE) names the authors of the fonts and libraries.

@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "name": "Shapes",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "alpha": {"cap": "Plaster", "legend": "Ink", "sub": "Ember"},
+    "mod": {"cap": "Damson", "legend": "Plaster", "sub": "Ember"},
+    "accent": {"cap": "Ember", "legend": "Ink"}
+  },
+  "kits": [{"kit": "caps", "at": [0, 0]}],
+  "backdrop": "Putty",
+  "legends": {
+    "ISO Enter": {"text": "ISO", "at": "mr"},
+    "Big Enter": {"text": "Big Enter", "at": "br"},
+    "Relegendable": {"text": "Releg", "at": "ml"}
+  },
+  "placements": {"caps": {"layout": "layouts/caps.json", "kits": ["caps"]}}
+}
