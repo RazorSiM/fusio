@@ -9,8 +9,8 @@ error: 2 problems
 ```
 
 A line has the file, the place in it, what is wrong and a code. The place is empty if it is the
-whole file. With `--json` they are the fields `file`, `path`, `message` and `code`, see [For scripts
-and agents](cli.md#for-scripts-and-agents). Messages may change between versions, codes do not.
+whole file. With `--json` they are the fields `file`, `path`, `message` and `code`, see [For
+scripts](cli.md#for-scripts). Messages may change between versions, codes do not.
 
 Problems of the input end a command with exit code 2, those at run time with 1.
 

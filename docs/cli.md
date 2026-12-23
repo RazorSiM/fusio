@@ -10,7 +10,7 @@ terminal.
 | look | [`preview`](#fusio-preview) |
 | render | [`blender build`](#fusio-blender-build), [`blender render`](#fusio-blender-render), [`sheet`](#fusio-sheet), [`web`](#fusio-web) |
 | use elsewhere | [`export`](#fusio-export), [`cap mesh`](#fusio-cap-mesh) |
-| look up | [`list`](#fusio-list), [`schema`](#fusio-schema), [`cap inspect`](#fusio-cap-inspect), [`cap template`](#fusio-cap-template), [`info`](#fusio-info) |
+| look up | [`guide`](#fusio-guide), [`list`](#fusio-list), [`schema`](#fusio-schema), [`cap inspect`](#fusio-cap-inspect), [`cap template`](#fusio-cap-template), [`info`](#fusio-info) |
 
 ## For all commands
 
@@ -30,21 +30,13 @@ terminal.
 Wrong usage, such as an unknown option, is exit code 2 with a message on stderr and nothing on
 stdout.
 
-## For scripts and agents
-
-A loop that works without a person looking:
-
-1. `fusio schema` has the format of every file, and `fusio list` all names that can go in.
-2. Write or change the JSON files.
-3. `fusio validate <PROJECT> --json` lists every problem with its file, its place in the file and a
-   stable code. Fix them all, then run it again. See [Problems](problems.md).
-4. `fusio coverage <PROJECT> --layout <LAYOUT> --json` says which caps are missing.
-5. `fusio preview <PROJECT> -o <OUT>` draws pictures to look at, in less than a second.
+## For scripts
 
 The same input always gives the same previews and exports, byte for byte, so a comparison with an
-earlier result shows what changed. From Rust, use [the library](library.md) instead.
+earlier result shows what changed. From Rust, use [the library](library.md) instead. [For AI
+agents](agents.md) says how to design a keyset with these commands.
 
-A failure looks like this for every command:
+With `--json`, a failure looks like this for every command:
 
 ```json
 {
@@ -62,6 +54,19 @@ A failure looks like this for every command:
 
 The sections below list the fields that `--json` answers with on success. New versions may add
 fields.
+
+## `fusio guide`
+
+```sh
+fusio guide
+fusio guide surface
+```
+
+Prints one of these documents, as Markdown. They are inside the program, so they are always those
+of its version. Without a name it is [the page for AI agents](agents.md), which lists the others. A
+name is that of the document's file: a link to `surface.md` is `fusio guide surface`.
+
+`--json`: `topic`, `text`.
 
 ## `fusio init`
 

@@ -4,6 +4,7 @@ pub mod blender;
 pub mod cap;
 pub mod coverage;
 pub mod export;
+pub mod guide;
 pub mod import;
 pub mod init;
 pub mod kit;

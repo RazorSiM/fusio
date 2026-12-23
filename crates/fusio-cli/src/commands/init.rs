@@ -51,10 +51,11 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
              Next:\n  \
              change its colours in {}\n  \
              fusio validate {dir}\n  \
-             fusio preview {dir} -o {}",
+             fusio preview {dir} -o {}\n  \
+             fusio guide format explains the files",
             written.join("\n  "),
             args.dir.join(written[0]).display(),
-            args.dir.join("preview").display(),
+            args.dir.join("previews").display(),
         ),
     )
 }

@@ -32,6 +32,16 @@ Fusio is one program in Rust, without a runtime, a server or system fonts. A che
 milliseconds and a preview less than a second, because a design is tried many times. The same input
 gives the same bytes on any number of processor cores, so results can be compared and cached.
 
+## The guide is in the program
+
+An agent often has the program and nothing else, so `fusio guide` prints the documents. They are the
+files in `docs/`, built in, so they are always those of its version. The skill in `skills/fusio/`
+only says when to run it: a skill with a guide of its own would be out of date after the next
+release.
+
+There is no MCP server, because every agent can run a program and read JSON. Fusio does not install
+the skill by itself either. The folders of other programs are theirs, and they change.
+
 ## Previews without a renderer
 
 `fusio preview` draws caps from their real outlines in 2D. Most questions about a keyset, such as

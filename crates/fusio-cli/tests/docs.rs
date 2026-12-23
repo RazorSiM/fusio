@@ -129,7 +129,12 @@ fn documents() -> Vec<Document> {
         .map(|path| format!("docs/{}", path.file_name().unwrap().display()))
         .collect();
     names.sort();
-    let others = ["README.md", "AGENTS.md", "backends/blender/README.md"];
+    let others = [
+        "README.md",
+        "AGENTS.md",
+        "backends/blender/README.md",
+        "skills/fusio/SKILL.md",
+    ];
     names.extend(others.map(str::to_owned));
     names.iter().map(|name| Document::read(name)).collect()
 }

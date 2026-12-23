@@ -104,6 +104,20 @@ without one, set `MANIFOLD3D_LIB_DIR` to a folder that has the library already.
 
 Fusio finds them on the `PATH`. Everything else works without them.
 
+## A skill for AI agents
+
+An agent that can run programs can work with Fusio: tell it to begin with `fusio guide`. With the
+skill in `skills/fusio/` it does so by itself, when you ask for keycaps or it sees a keyset. The
+installer of [skills.sh](https://skills.sh) puts it in place for Claude Code, Codex, Cursor and
+others:
+
+```sh
+npx skills add RazorSiM/fusio
+```
+
+Without that, copy the folder to where your agent looks for skills, such as `~/.claude/skills/`. The
+skill only points to the guide in the program, so it stays right when you update Fusio.
+
 ## Does it work?
 
 ```sh

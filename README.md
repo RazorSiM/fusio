@@ -61,7 +61,9 @@ Designing a keyset:
 
 Using Fusio from other programs:
 
-- [Command line](docs/cli.md): every command and option, `--json`, exit codes, notes for agents.
+- [For AI agents](docs/agents.md): the way to work for an agent, also as `fusio guide`. There is a
+  [skill](docs/install.md#a-skill-for-ai-agents) that leads there.
+- [Command line](docs/cli.md): every command and option, `--json`, exit codes.
 - [The export](docs/export.md): the manifest and the legend atlas, for any renderer.
 - [The Rust library](docs/library.md): examples for `fusio-core`.
 - [The Blender script](docs/blender.md): the Cycles script on its own.

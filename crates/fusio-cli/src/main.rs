@@ -13,7 +13,8 @@ use output::{Context, Outcome, finish};
 #[command(
     name = "fusio",
     version,
-    about = "Keycap modeling, legends, materials, kitting, and keyboard placement"
+    about = "Keycap modeling, legends, materials, kitting, and keyboard placement",
+    after_help = "`fusio guide` says how to work with Fusio, and has the documents. AI agents start there."
 )]
 struct Cli {
     /// Emit machine-readable JSON on stdout.
@@ -28,6 +29,8 @@ struct Cli {
 enum Command {
     /// Print version and workspace info.
     Info,
+    /// Read the documents, beginning with the one for AI agents.
+    Guide(commands::guide::Args),
     /// Create a new keyset project.
     Init(commands::init::Args),
     /// Check a project and report every problem at once.
@@ -64,6 +67,7 @@ fn main() -> ExitCode {
             &serde_json::json!({ "name": "Fusio", "version": fusio_core::VERSION }),
             format!("Fusio {}", fusio_core::VERSION),
         ),
+        Command::Guide(args) => commands::guide::run(args, context),
         Command::Init(args) => commands::init::run(args, context),
         Command::Validate(args) => commands::validate::run(args, context),
         Command::Coverage(args) => commands::coverage::run(args, context),

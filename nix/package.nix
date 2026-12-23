@@ -37,7 +37,7 @@ rustPlatform.buildRustPackage {
   pname = "fusio";
   inherit ((lib.importTOML ../Cargo.toml).workspace.package) version;
 
-  # What the program is made of, so that a change of a document builds nothing.
+  # What the program is made of. `fusio guide` has the documents, but not their pictures.
   src = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -48,6 +48,7 @@ rustPlatform.buildRustPackage {
       ../assets
       ../backends
       ../crates
+      (lib.fileset.fileFilter (file: file.hasExt "md") ../docs)
       ../examples
     ];
   };

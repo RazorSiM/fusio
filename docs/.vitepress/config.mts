@@ -34,6 +34,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
   {
     text: 'Using it from other programs',
     items: [
+      { text: 'For AI agents', link: '/agents' },
       { text: 'Command line', link: '/cli' },
       { text: 'The export', link: '/export' },
       { text: 'The Rust library', link: '/library' },

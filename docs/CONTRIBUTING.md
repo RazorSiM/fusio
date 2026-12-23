@@ -62,7 +62,8 @@ Each fact has one place, and other documents link to it. Tests check that
 - the examples of [The Rust library](library.md) compile.
 
 Write short sentences and plain words. A new document also goes into the list of the README and into
-the sidebar in `docs/.vitepress/config.mts`.
+the sidebar in `docs/.vitepress/config.mts`. One for users goes into `fusio guide` too: add it in
+`crates/fusio-cli/src/commands/guide.rs` and to the list of [For AI agents](agents.md).
 
 The website is these files, rendered by [VitePress](https://vitepress.dev). Look at it while you
 write:

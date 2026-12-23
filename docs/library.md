@@ -10,7 +10,7 @@ fusio-core = { git = "https://github.com/RazorSiM/fusio" }
 
 It builds a C++ library, see [Install](install.md#the-c-library). `cargo doc --open` in this
 repository has the full documentation. From another language, use the program with
-[`--json`](cli.md#for-scripts-and-agents).
+[`--json`](cli.md#for-scripts).
 
 ## Load a project
 
