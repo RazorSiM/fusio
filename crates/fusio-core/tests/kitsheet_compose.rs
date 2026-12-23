@@ -190,7 +190,9 @@ fn what_is_no_picture_is_refused_by_name() {
         assert!(error.contains("render.png"), "{error}");
         assert!(error.contains(because), "{error}");
     };
-    refused("No such file");
+    // Each system has its own words for it.
+    let missing = fs::read(&file).unwrap_err().to_string();
+    refused(&missing);
     fs::write(&file, "GIF89a").unwrap();
     refused("not a readable PNG");
     // Cut short, as by a render that is still being written.
