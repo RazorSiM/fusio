@@ -1,7 +1,8 @@
 name: Release
 
 # Every push to main brings a pull request up to date that has the next version and its changelog.
-# Merging that one makes the release. It stays a draft until all the programs are in it.
+# Merging that one makes the release. It stays a draft until the checks have passed and all the
+# programs are in it.
 on:
   push:
     branches: [main]
@@ -16,6 +17,7 @@ concurrency:
 jobs:
   version:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
       issues: write
@@ -30,6 +32,11 @@ jobs:
           config-file: .github/release-please-config.json
           manifest-file: .github/release-please-manifest.json
 
+  checks:
+    needs: version
+    if: needs.version.outputs.created == 'true'
+    uses: ./.github/workflows/ci.yml
+
   programs:
     needs: version
     if: needs.version.outputs.created == 'true'
@@ -38,10 +45,13 @@ jobs:
       ref: ${{ needs.version.outputs.tag }}
 
   publish:
-    needs: [version, programs]
+    needs: [version, checks, programs]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -52,5 +62,9 @@ jobs:
           pattern: fusio-*
           merge-multiple: true
       - run: sha256sum fusio-* > SHA256SUMS && cat SHA256SUMS
+      # Proves that this workflow made them: `gh attestation verify <file> -R RazorSiM/fusio`.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: fusio-*
       - run: gh release upload "$TAG" fusio-* SHA256SUMS --clobber
       - run: gh release edit "$TAG" --draft=false

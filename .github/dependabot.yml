@@ -1,0 +1,33 @@
+# Once a month, one pull request with the updates of each kind. `build` and `ci` make no release.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # A new manifold3d may need a change of nix/package.nix: the build with Nix says so.
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+    groups:
+      crates:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /docs
+    schedule:
+      interval: monthly
+    commit-message:
+      prefix: build
+    groups:
+      site:
+        patterns: ["*"]

@@ -105,11 +105,14 @@ What can break is all that others build on: the JSON files, the arguments and an
 the export and the Rust library.
 
 To make a release, merge the pull request called `chore(main): release ...`. The workflow Release
-opens it and keeps it up to date with the version and `CHANGELOG.md`. After the merge it builds the
-programs and publishes the release when it has all of them. If a build fails, the release stays a
-draft: run the failed jobs again. The checks do not run on that pull request, because it only changes
-the version of what `main` has. For another version, such as the step to 1.0.0, end a commit's
-message with `Release-As: 1.0.0`.
+opens it and keeps it up to date with the version and `CHANGELOG.md`. After the merge it runs all the
+checks, builds the programs, and publishes the release when both are done. If something fails, the
+release stays a draft. Run the failed jobs again if the fault was GitHub's. If it is in the code,
+delete the draft and release the fix as the next version. For another version, such as the step to
+1.0.0, end a commit's message with `Release-As: 1.0.0`.
+
+On that pull request, the checks wait until you approve them there, because a workflow opened it.
+Once a month, Dependabot opens pull requests with updates. They make no release.
 
 To only see whether the programs build, run the workflow Programs by hand. After a change of a
 workflow, run `devenv shell -- actionlint`.

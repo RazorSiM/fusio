@@ -24,6 +24,8 @@ There is no download for macOS. Use [Nix](#nix-nixos-and-devenv) there, or [buil
 The program is not signed, so Windows asks once whether to run it.
 
 [All releases](https://github.com/RazorSiM/fusio/releases) have a list of their changes, and `SHA256SUMS` to check a download.
+For those after 0.1.0, `gh attestation verify <file> -R RazorSiM/fusio` proves that a file was built
+from this repository.
 
 ## Nix, NixOS and devenv
 
