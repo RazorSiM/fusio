@@ -1,0 +1,64 @@
+# Fusio — Domain Glossary
+
+Canonical terms used across code, JSON schemas, CLI flags, and documentation.
+
+## Kitting & Products
+
+- **Keyset:** One complete keycap product (`keyset.json`): its profile, colour palette, finishes,
+  styles, fonts/overrides, kits, cameras, and optional placements. *(Avoid: set alone, project)*
+- **Kit:** A group of keycaps offered together (`kits/<name>.json`), laid out on its own kit
+  sheet. *(Avoid: pack, bundle)*
+- **Kitting:** The selection of kits in a keyset and which caps belong to each kit. *(Avoid: kit
+  list)*
+- **Base kit:** The primary kit covering standard boards up to TKL (alphas, modifiers, and
+  accents). *(Avoid: main kit, core kit)*
+- **Colourway:** An assignment of palette colours to styles; a keyset may support multiple
+  colourways by mixing kits. *(Avoid: theme, variant)*
+- **Inverted kit:** A kit repeating one style's caps in another style's cap colour (e.g. inverted
+  mods or inverted alphas), legends unchanged. *(Avoid: alt kit, reverse kit)*
+- **Accent:** A cap in a highlight colour (e.g. Esc, Enter), shared across colourways.
+- **Coverage:** Whether a keyset's kits supply every physical cap required by a target keyboard
+  layout.
+
+## Cap Geometry & Profiles
+
+- **Profile:** A parametric family of keycap shapes (e.g. `cherry` / `CHE`), defined by design
+  numbers rather than a static mesh table.
+- **Sculpt row (R-row):** Row contour height and top tilt: `R1` (function/number), `R2` (QWERTY),
+  `R3` (home), `R4` (bottom/modifiers), plus tall extras `R0` and `R5`.
+- **CapSpec:** Canonical identity of a cap's geometry:
+  `<profile> <row> <width>[x<height>]u [shape] [homing] [window]`.
+- **Shape:** `plain`, `convex` (spacebars), `stepped` (Caps Lock), `iso` (ISO Enter),
+  `big-enter` (Big-Ass Enter), or `releg` (relegendable base + clear snap-on lid).
+- **Homing:** Tactile home-key feature: `bar`, `nub`, or `scoop`.
+- **Window:** Clear indicator insert set into a slot on the front wall of any cap (material
+  slot `1`).
+- **Printed top (`top_rect`):** The printable region of a cap's top dish in millimetres, mapped
+  to `[0, 1]²` in canonical UV space.
+
+## Surface, Legends & Materials
+
+- **Legend:** The artwork rendered on a cap's printed top — one or more positioned items (text,
+  built-in icon, custom icon, programmatic glyph path, or novelty art).
+- **Ink:** One of up to three legend channels (`legend`, `sub`, `sub2`) packed into RGB channels
+  of the legend atlas.
+- **Process:** How an ink is manufactured and shaded: `doubleshot` (moulded plastic, flush/subtle
+  seam ridge) or `uv-print` (surface ink, matte finish).
+- **Finish:** The plastic surface finish of a palette colour: `solid` (textured ABS) or `metallic`
+  (metallic flake + marbling ABS).
+- **Novelty:** Custom 1:1 mm artwork (`novelties/<name>.svg`) with up to three ink layers carrying
+  their own hex colours or palette bindings (`data-colour`). *(Avoid: artisan)*
+- **Custom icon:** A single-colour vector icon (`icons/<name>.svg` or inline SVG path) tinted by
+  the key's style.
+- **Atlas (`legends.png` + `legends.json`):** Shelf-packed coverage texture containing every unique
+  legend used in a build, paired with UV rect mappings per cap.
+
+## Layouts, Placement & Rendering
+
+- **Layout (`layout.json`):** A keyboard's physical key seats — grid coordinates, sizes, rows,
+  rotations, and typing angle. Can be written natively or imported from KLE JSON.
+- **Seat:** One switch position in a keyboard layout waiting to receive a matching cap from a kit.
+- **Placement:** The act of matching caps from a keyset's kits onto a layout's seats and computing
+  each cap's 3D transform.
+- **Manifest (`manifest.json`):** The resolved, renderer-agnostic handoff file emitted by
+  `fusio export` (meshes, transforms, UV rects, material descriptors, cameras, calibration probes).
