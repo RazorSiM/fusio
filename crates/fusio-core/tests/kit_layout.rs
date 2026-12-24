@@ -151,9 +151,16 @@ fn presets_are_the_usual_boards() {
         ),
         (
             KitPreset::SixtyFive,
-            67,
-            [16.0, 5.0],
-            &[(16.0, 15), (16.0, 15), (16.0, 14), (16.0, 14), (16.0, 9)],
+            71,
+            [16.0, 6.25],
+            &[
+                (16.0, 15),
+                (16.0, 15),
+                (16.0, 14),
+                (16.0, 14),
+                (16.0, 9),
+                (4.25, 4),
+            ],
         ),
         (
             KitPreset::Hhkb,
@@ -254,7 +261,7 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
 
 #[test]
 fn presets_have_every_legend_once_but_modifiers() {
-    let twice = ["Shift", "Ctrl", "Alt", "Win"];
+    let twice = ["Shift", "Ctrl", "Alt", "Win", "Fn"];
     for preset in KitPreset::ALL {
         let kit = preset.kit();
         let mut legends: Vec<&str> = kit.keys.iter().map(|key| key.legend.as_str()).collect();
