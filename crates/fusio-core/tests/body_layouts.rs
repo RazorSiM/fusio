@@ -1,18 +1,20 @@
 //! Bodies round layouts, the example boards' and made-up ones: a sound solid that no cap touches
 //! and that stands flat on the desk, whatever its designer does to its numbers.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
+use fusio_core::kit::footprint::Footprint;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::{ANGLES, Body, Design, Edge, Outline, Plan, outlines};
 use fusio_core::layout::model::Layout;
-use fusio_core::layout::stand::SEAT;
+use fusio_core::layout::stand::{PITCH, SEAT};
 use fusio_core::mesh::export::gltf::Document;
 use fusio_core::mesh::{self, CapMesh, Detail};
+use fusio_core::profile::spec::CapSpec;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{LayoutFile, SchemaVersion, SeatEntry};
-use glam::{DAffine3, DVec3};
-use manifold3d::Manifold;
+use glam::{DAffine3, DVec2, DVec3};
+use manifold3d::{CrossSection, JoinType, Manifold};
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -107,6 +109,88 @@ fn tenkeyless(mut keys: Vec<SeatEntry>) -> Vec<SeatEntry> {
     keys
 }
 
+/// Turn keys about a place, by degrees clockwise.
+fn turned(mut keys: Vec<SeatEntry>, [x, y]: [f64; 2], degrees: f64) -> Vec<SeatEntry> {
+    for key in &mut keys {
+        (key.rx, key.ry, key.rotation_deg) = (x, y, degrees);
+    }
+    keys
+}
+
+/// A keyboard like an Alice: two blocks that lean away from each other by 12 degrees, and a straight
+/// one at each side.
+fn alice() -> Vec<SeatEntry> {
+    /// How far a row starts further to the left than the one before.
+    const STEP: f64 = 0.2;
+    /// The back left corner of the turned block, before it is turned about it.
+    const CORNER: [f64; 2] = [3.9, 0.0];
+    /// The right edge of the right half: the thumb keys of the two are 0.45 units apart.
+    const WIDTH: f64 = 16.86;
+    let straight: [&[f64]; 5] = [&[1.0; 3], &[1.5, 1.0], &[1.75, 1.0], &[2.25, 1.0], &[1.5]];
+    let mut left = Vec::new();
+    for (widths, n) in straight.iter().zip(0..) {
+        let from = (0.6 - STEP * f64::from(n)).max(0.0);
+        left.extend(row(from, 0.4 + f64::from(n), widths));
+    }
+    let slanted: [(f64, &[f64]); 5] = [
+        (0.5, &[1.0; 4]),
+        (0.0, &[1.0; 4]),
+        (0.25, &[1.0; 4]),
+        (0.75, &[1.0; 4]),
+        (0.75, &[1.5, 2.0, 1.0]),
+    ];
+    let [x, y] = CORNER;
+    let rows = slanted.iter().zip(0..);
+    let rows = rows.flat_map(|((from, widths), n)| row(x + from, y + f64::from(n), widths));
+    left.extend(turned(rows.collect(), CORNER, 12.0));
+    let right = left.clone().into_iter().map(|mut key| {
+        key.x = WIDTH - key.x - key.w;
+        (key.rx, key.rotation_deg) = (WIDTH - key.rx, -key.rotation_deg);
+        key
+    });
+    let right: Vec<_> = right.collect();
+    [left, right].concat()
+}
+
+/// Two turned blocks between two straight ones, by an angle from 0 to 20 degrees, wherever they
+/// happen to be: the same ones for the same number. Keys that would lie on others are left out.
+fn scattered(seed: u64) -> Layout {
+    let mut state = seed;
+    let mut between = |least: f64, most: f64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        least + (most - least) * (state >> 33) as f64 / f64::from(1_u32 << 31)
+    };
+    // The first numbers of seeds that are close are close as well.
+    for _ in 0..4 {
+        between(0.0, 1.0);
+    }
+    let angle = between(0.0, 20.0);
+    let blocks = [
+        ([0.0, 0.0], 0.0, [3, 4]),
+        ([between(4.0, 6.5), between(-1.0, 1.0)], angle, [4, 5]),
+        ([between(10.0, 13.0), between(0.0, 2.0)], -angle, [4, 5]),
+        ([between(16.0, 18.0), between(-1.0, 1.0)], 0.0, [3, 4]),
+    ];
+    let mut seats = Vec::new();
+    let mut footprints: Vec<Footprint> = Vec::new();
+    for ([x, y], angle, [across, down]) in blocks {
+        for n in 0..down {
+            let from = x + between(0.0, 4.0).floor() / 4.0;
+            let keys = block(from, y + n as f64, across, 1);
+            for key in turned(keys, [x, y], angle) {
+                let found = layout("one of many", vec![key.clone()]).seats[0].footprint();
+                if !footprints.iter().any(|other| other.overlaps(&found)) {
+                    footprints.push(found);
+                    seats.push(key);
+                }
+            }
+        }
+    }
+    layout(&format!("{seed}, turned by {angle:.2}"), seats)
+}
+
 fn layout(name: &str, seats: Vec<SeatEntry>) -> Layout {
     let file = LayoutFile {
         schema: None,
@@ -129,11 +213,13 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
     full.extend(block(18.5, 2.25, 3, 3));
     full.extend(row(18.5, 5.25, &[2.0, 1.0]));
     full.extend([key(21.5, 2.25, 1.0, 2.0), key(21.5, 4.25, 1.0, 2.0)]);
-    // A quarter unit of body between keys, which goes, and a whole unit, which stays.
+    // Pieces of body between keys: a quarter unit, a whole one, and a quarter between wide keys.
     let pieces = [
         row(0.0, 0.0, &[1.0; 7]),
         row(0.0, 1.0, &[1.0, -0.25, 1.0, 1.0, -1.0, 1.0, 1.0, 0.75]),
         row(0.0, 2.0, &[1.0; 7]),
+        vec![key(0.0, 3.0, 3.0, 1.0), key(3.25, 3.0, 3.75, 1.0)],
+        row(0.0, 4.0, &[1.0; 7]),
     ];
     // A whole unit of body round a key, which goes too: an island has no key within.
     let mut nested = [row(0.0, 0.0, &[1.0; 5]), row(0.0, 4.0, &[1.0; 5])].concat();
@@ -151,6 +237,9 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
     let columns = stagger.iter().zip(0..);
     let columns = columns.flat_map(|(y, x)| block(f64::from(x), *y, 1, 3));
 
+    // Two keys that stand cornerwise, with no more than a neck of body between them.
+    let cornerwise = vec![key(0.0, 0.0, 1.0, 1.0), key(1.04, 1.04, 1.0, 1.0)];
+
     let made_up = [
         ("60", sixty(0.0, &ANSI), 1, 0),
         ("winkeyless 60", sixty(0.0, &WINKEYLESS), 1, 0),
@@ -159,10 +248,12 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
         ("ISO tenkeyless", tenkeyless(iso(1.25)), 8, 0),
         ("full size", full, 9, 0),
         ("ortho 4x12", block(0.0, 0.0, 12, 4), 1, 0),
-        ("body between keys", pieces.concat(), 1, 1),
+        ("body between keys", pieces.concat(), 1, 3),
         ("a key within body", nested, 1, 0),
         ("openings in line", in_line, 3, 0),
         ("staggered columns", columns.collect(), 1, 0),
+        ("cornerwise", cornerwise, 1, 0),
+        ("like an Alice", alice(), 2, 0),
         ("one key", block(0.0, 0.0, 1, 1), 1, 0),
         ("2x2", block(0.0, 0.0, 2, 2), 1, 0),
     ];
@@ -170,13 +261,18 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
         .into_iter()
         .map(|(name, seats, openings, islands)| (layout(name, seats), openings, islands));
     let openings = |board: ExampleBoard| match board {
-        ExampleBoard::SeventyFiveAnsi | ExampleBoard::FullAnsi => 9,
-        ExampleBoard::TklAnsi => 8,
-        _ => 1,
+        ExampleBoard::SeventyFiveAnsi | ExampleBoard::FullAnsi => (9, 0),
+        ExampleBoard::TklAnsi => (8, 0),
+        // One for each half, and one for the arrows. The islands are beside the column, and on the
+        // ISO one beside the Enter.
+        ExampleBoard::Alice => (2, 2),
+        ExampleBoard::AliceArrows | ExampleBoard::AliceArrowsIso => (3, 1),
+        _ => (1, 0),
     };
     let examples = ExampleBoard::ALL.iter().map(|&board| {
         let layout = Layout::new(&board.layout(), "example", ProfileId::Cherry);
-        (layout.unwrap(), openings(board), 0)
+        let (openings, islands) = openings(board);
+        (layout.unwrap(), openings, islands)
     });
     examples.chain(made_up).collect()
 }
@@ -197,16 +293,20 @@ fn solid(mesh: &CapMesh, matrix: DAffine3) -> Manifold {
 
 /// Every cap of a layout on its seat, in the plate's frame, let down by `pressed`.
 fn caps(layout: &Layout, pressed: f64) -> Vec<(String, Manifold)> {
-    let caps: Vec<_> = layout.seats.iter().map(|seat| seat.cap.resolve()).collect();
-    let meshes = mesh::build_all(&caps, Detail::Normal);
+    // Many seats have the same cap.
+    let kinds: BTreeSet<CapSpec> = layout.seats.iter().map(|seat| seat.cap).collect();
+    let resolved: Vec<_> = kinds.iter().map(CapSpec::resolve).collect();
+    let meshes = mesh::build_all(&resolved, Detail::Normal).into_iter();
+    let solids = meshes.map(|mesh| solid(&mesh.unwrap(), DAffine3::IDENTITY));
+    let solids: BTreeMap<_, _> = kinds.into_iter().zip(solids).collect();
     let down = DAffine3::from_translation(DVec3::NEG_Z * pressed);
-    let caps = layout.seats.iter().zip(meshes);
-    caps.map(|(seat, mesh)| {
-        let cap = solid(&mesh.unwrap(), down * seat.on_plate());
+    let caps = layout.seats.iter().map(|seat| {
+        let to_seat = down * seat.on_plate();
+        let cap = solids[&seat.cap].transform(&to_seat.to_cols_array());
         assert!(cap.volume() > 100.0);
         (seat.id.clone(), cap)
-    })
-    .collect()
+    });
+    caps.collect()
 }
 
 /// A layout's body and its outlines, with the layout at the design's angle.
@@ -279,28 +379,61 @@ fn no_cap_touches_its_body_pressed_or_not() {
     let design = Design::default();
     for (mut layout, _, _) in layouts() {
         let (body, _) = body(&mut layout, &design);
-        let body = solid(body.mesh(), DAffine3::IDENTITY);
-        for pressed in [0.0, TRAVEL] {
-            let gaps = caps(&layout, pressed).into_par_iter().map(|(cap, solid)| {
-                let name = format!("{cap} of {}", layout.name);
-                let shared = body.intersection(&solid);
-                assert!(shared.is_empty() && shared.volume() == 0.0, "{name}");
-                let gap = body.min_gap(&solid, 3.0);
-                assert!(gap > design.clearance - 0.02, "{name}: {gap}");
-                gap
-            });
-            let gaps: Vec<f64> = gaps.collect();
-            let at_a_wall = gaps.iter().filter(|gap| **gap < design.clearance + 1e-3);
-            let at_a_wall = at_a_wall.count();
+        for at_a_wall in caps_have_room(&layout, &body, &design) {
             assert!(at_a_wall > 0, "{}", layout.name);
             if layout.name == "HHKB 7u" {
-                assert_eq!(gaps.len(), 60);
+                assert_eq!(layout.seats.len(), 60);
                 // All of the first and the last row, the ends of the others, and the right Shift,
                 // which is partly behind a block.
-                assert_eq!(at_a_wall, 15 + 5 + 3 * 2 + 1, "at {pressed}");
+                assert_eq!(at_a_wall, 15 + 5 + 3 * 2 + 1);
             }
         }
     }
+}
+
+/// Check that the feet of the caps do not come near the body, neither pressed nor not: from above,
+/// at the heights that they are at then. No cap is wider further up.
+fn feet_have_room(layout: &Layout, body: &Body, design: &Design) {
+    /// The radius of a foot's corners.
+    const CORNER: f64 = 0.38;
+    let grown = |shape: &CrossSection, by, join| shape.offset(by, join, 4.0, 64);
+    let feet = layout.seats.iter().map(|seat| {
+        let corners = seat.cap.footprint().into_iter();
+        let corners = corners.map(|at| seat.on_plate().transform_point3(at.extend(0.0)));
+        let corners: Vec<[f64; 2]> = corners.map(|at| [at.x, at.y]).collect();
+        let foot = CrossSection::from_simple_polygon(&corners);
+        assert!(!foot.is_empty());
+        let round = CORNER + design.clearance - 0.02;
+        grown(
+            &grown(&foot, -CORNER, JoinType::Miter),
+            round,
+            JoinType::Round,
+        )
+    });
+    let feet = CrossSection::batch_union(&feet.collect::<Vec<_>>());
+    let body = solid(body.mesh(), DAffine3::IDENTITY);
+    for height in [SEAT, SEAT - TRAVEL] {
+        let near = body.slice_to_cross_section(height).intersection(&feet);
+        assert!(near.area() < 1e-6, "{}: {:?}", layout.name, near.bounds());
+    }
+}
+
+/// Check that no cap comes near the body, neither pressed nor not. Returns how many are as near to
+/// a wall as they are meant to be, for both.
+fn caps_have_room(layout: &Layout, body: &Body, design: &Design) -> [usize; 2] {
+    let body = solid(body.mesh(), DAffine3::IDENTITY);
+    [0.0, TRAVEL].map(|pressed| {
+        let caps = caps(layout, pressed).into_par_iter();
+        let at_a_wall = caps.filter(|(cap, solid)| {
+            let name = format!("{cap} of {}, {pressed} down", layout.name);
+            let shared = body.intersection(solid);
+            assert!(shared.is_empty() && shared.volume() == 0.0, "{name}");
+            let gap = body.min_gap(solid, 3.0);
+            assert!(gap > design.clearance - 0.02, "{name}: {gap}");
+            gap < design.clearance + 1e-3
+        });
+        at_a_wall.count()
+    })
 }
 
 #[test]
@@ -369,7 +502,7 @@ fn the_front_is_as_high_as_the_design_says_or_as_the_switches_need() {
 }
 
 #[test]
-fn a_layout_has_a_body_unless_it_leans_too_far_or_keys_are_turned() {
+fn a_layout_has_a_body_unless_it_leans_too_far() {
     let design = Design::default();
     let has_body = |layout: &Layout| {
         let body = Body::new(layout, &design).is_some();
@@ -388,25 +521,87 @@ fn a_layout_has_a_body_unless_it_leans_too_far_or_keys_are_turned() {
         assert_eq!(has_body(&layout), expected, "{angle}");
     }
 
-    // A key beside others, turned about its middle.
-    let turned = |degrees: f64| {
-        let mut turned = key(4.0, 1.0, 1.0, 1.0);
-        (turned.rx, turned.ry, turned.rotation_deg) = (4.5, 1.5, degrees);
-        let seats = [block(0.0, 0.0, 3, 3), vec![turned]].concat();
-        self::layout("a key turned", seats)
-    };
-    let straight = outlines(&turned(0.0), &design);
-    assert!(straight.is_some());
-    for degrees in [90.0, 180.0, 270.0, -90.0, 360.0] {
-        assert_eq!(outlines(&turned(degrees), &design), straight, "{degrees}");
-    }
-    for degrees in [12.0, -1.0, 45.0, 90.5] {
-        assert!(!has_body(&turned(degrees)), "{degrees}");
-    }
-
     layout.typing_angle_deg = 6.0;
     layout.seats.clear();
     assert!(!has_body(&layout));
+}
+
+#[test]
+fn a_key_that_is_turned_by_a_right_angle_is_straight() {
+    let design = Design::default();
+    // A key beside others, turned about its middle.
+    let beside = |degrees: f64| {
+        let key = turned(vec![key(4.0, 1.0, 1.0, 1.0)], [4.5, 1.5], degrees);
+        layout("a key turned", [block(0.0, 0.0, 3, 3), key].concat())
+    };
+    let straight = outlines(&beside(0.0), &design).unwrap();
+    for degrees in [90.0, 180.0, 270.0, -90.0, 360.0] {
+        let same = outlines(&beside(degrees), &design).unwrap();
+        assert_eq!(same, straight, "{degrees}");
+    }
+    for degrees in [12.0, -1.0, 45.0, 90.5] {
+        let other = outlines(&beside(degrees), &design).unwrap();
+        assert_ne!(other, straight, "{degrees}");
+    }
+}
+
+#[test]
+fn the_front_of_a_body_follows_turned_keys() {
+    let design = Design::default();
+    let layout = layout("like an Alice", alice());
+    let outlines = outlines(&layout, &design).unwrap();
+    let edge = &outlines[0].edge;
+    let (min, max) = edge
+        .iter()
+        .fold((DVec2::MAX, DVec2::MIN), |(min, max), corner| {
+            (min.min(corner.at), max.max(corner.at))
+        });
+    // The back is one straight wall, and so are the sides.
+    let same = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let at_the_back: Vec<_> = edge.iter().filter(|c| same(c.at.y, max.y)).collect();
+    let back: Vec<f64> = at_the_back.iter().map(|corner| corner.at.x).collect();
+    assert_eq!(back, [max.x, min.x]);
+    let of_side = |x: f64| edge.iter().filter(move |c| same(c.at.x, x));
+    assert_eq!((of_side(min.x).count(), of_side(max.x).count()), (2, 2));
+    // They end 8 mm in front of the keys there. The middle goes as far as the thumb keys.
+    let corner = |x: f64| of_side(x).map(|c| c.at.y).fold(f64::MAX, f64::min);
+    let front_of_keys = -5.4 * PITCH - 0.325;
+    for side in [min.x, max.x] {
+        let ahead = front_of_keys - corner(side);
+        assert!((7.0..9.0).contains(&ahead), "{ahead}");
+        assert!(corner(side) > min.y + 10.0);
+    }
+    // It has no hollow, and the same corners at both sides.
+    let n = edge.len();
+    for (i, corner) in edge.iter().enumerate() {
+        let [before, after] = [edge[(i + n - 1) % n].at, edge[(i + 1) % n].at];
+        assert!((corner.at - before).perp_dot(after - corner.at) > 0.0);
+        let mirrored = min.x + max.x - corner.at.x;
+        let is_there = edge
+            .iter()
+            .any(|c| c.at.abs_diff_eq(DVec2::new(mirrored, corner.at.y), 1e-6));
+        assert!(is_there, "{}", corner.at);
+    }
+}
+
+#[test]
+fn any_turned_blocks_have_a_sound_body_that_no_cap_touches() {
+    (0..200_u32).into_par_iter().for_each(|seed| {
+        let mut layout = scattered(seed.into());
+        let name = layout.name.clone();
+        let design = Design {
+            typing_angle_deg: [6.0, *ANGLES.start(), *ANGLES.end()][seed as usize % 3],
+            ..Design::default()
+        };
+        let (body, outlines) = body(&mut layout, &design);
+        body_checks::check(&name, &body, &outlines, &design);
+        stands_flat(&name, &body, &layout, &design);
+        feet_have_room(&layout, &body, &design);
+        // That is quick, and the caps themselves say the same.
+        if seed % 20 == 0 {
+            caps_have_room(&layout, &body, &design);
+        }
+    });
 }
 
 #[test]

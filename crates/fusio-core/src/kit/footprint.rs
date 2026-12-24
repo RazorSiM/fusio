@@ -8,8 +8,10 @@ use kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::profile::spec::CapSpec;
 
-/// How far caps may reach over each other, in units: what adding up decimals leaves.
-const TOLERANCE: f64 = 1e-6;
+/// How much of its place a cap does without on each side when others are close, in units. In a row,
+/// two feet are 0.95 mm apart. This leaves half a millimetre between them, as beside the turned keys
+/// of an Alice.
+const SPARE: f64 = 0.012;
 
 /// The rectangles a cap covers, one or an L's two, turned as the cap is.
 #[derive(Debug, Clone, PartialEq)]
@@ -61,7 +63,8 @@ impl Footprint {
         boxes.reduce(|a, b| a.union(b)).unwrap_or_default()
     }
 
-    /// Whether caps with these footprints would be in each other's way. Side by side they are not.
+    /// Whether caps with these footprints would be in each other's way. Side by side they are not,
+    /// nor if one reaches a little over the other's place, by less than what is between their feet.
     #[must_use]
     pub fn overlaps(&self, other: &Self) -> bool {
         let mut cells = self.0.iter();
@@ -70,18 +73,32 @@ impl Footprint {
 }
 
 impl Turned {
-    /// Two rectangles are apart if one of their sides has all of the other beyond it.
+    /// Two rectangles are apart if one of their sides has all of the other beyond it. Here both are
+    /// without what they can spare.
     fn overlaps(&self, other: &Self) -> bool {
-        let sides = |cell: &Self| {
-            let [a, b, _, d] = cell.0;
-            [b - a, d - a]
-        };
-        let sides = [sides(self), sides(other)].concat();
+        let (own, other) = (self.smaller(), other.smaller());
+        let sides = [own.sides(), other.sides()].concat();
         sides.into_iter().all(|side| {
-            let (own, others) = (self.along(side), other.along(side));
-            let reach = TOLERANCE * side.hypot();
-            own.start < others.end - reach && others.start < own.end - reach
+            let (own, others) = (own.along(side), other.along(side));
+            own.start < others.end && others.start < own.end
         })
+    }
+
+    fn sides(&self) -> [Vec2; 2] {
+        let [a, b, _, d] = self.0;
+        [b - a, d - a]
+    }
+
+    /// Without what a cap can spare of its place.
+    fn smaller(&self) -> Self {
+        let [across, down] = self.sides().map(|side| side.normalize() * SPARE);
+        let [a, b, c, d] = self.0;
+        Self([
+            a + across + down,
+            b - across + down,
+            c - across - down,
+            d + across - down,
+        ])
     }
 
     /// From where to where it reaches in a direction.

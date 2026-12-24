@@ -335,7 +335,44 @@ fn clip_ears(points: &[DVec3]) -> Vec<[u32; 3]> {
         }
     }
     triangles.push([ring[0], ring[1], ring[2]]);
-    triangles.into_iter().map(|t| t.map(|i| i as u32)).collect()
+    let mut triangles: Vec<_> = triangles.into_iter().map(|t| t.map(|i| i as u32)).collect();
+    open_out(&mut triangles, points);
+    triangles
+}
+
+/// Get rid of triangles whose corners are in line, which are left at times where many corners of a
+/// flat face are. The triangle beyond the long side of such a one is cut in two, at the corner that
+/// is on that side, and the two take the places of both.
+pub(crate) fn open_out(triangles: &mut [[u32; 3]], points: &[DVec3]) {
+    /// The least height of a triangle, in millimetres.
+    const THINNEST: f64 = 1e-5;
+    let from_each_corner = |[a, b, c]: [u32; 3]| [[a, b, c], [b, c, a], [c, a, b]].into_iter();
+    let side = |from: u32, to: u32| points[to as usize] - points[from as usize];
+    // The ends of its long side and the corner between them, if a triangle is in line.
+    let in_line = |triangle: [u32; 3]| {
+        let length = |[from, to, _]: &[u32; 3]| side(*from, *to).length();
+        let longest = |a: &_, b: &_| length(a).total_cmp(&length(b));
+        let [start, end, middle] = from_each_corner(triangle).max_by(longest)?;
+        let height = side(start, end).normalize().cross(side(start, middle));
+        (height.length() < THINNEST).then_some([start, end, middle])
+    };
+    // Each time there is one less of them.
+    for _ in 0..triangles.len() {
+        let next = (0..triangles.len()).find_map(|flat| {
+            let [start, end, middle] = in_line(triangles[flat])?;
+            let (beyond, top) = triangles.iter().enumerate().find_map(|(n, triangle)| {
+                let mut corners = from_each_corner(*triangle);
+                let [.., top] = corners.find(|[from, to, _]| [*from, *to] == [end, start])?;
+                in_line(*triangle).is_none().then_some((n, top))
+            })?;
+            let halves = [[middle, start, top], [end, middle, top]];
+            Some(([flat, beyond], halves))
+        });
+        let Some((places, halves)) = next else { break };
+        for (place, half) in places.into_iter().zip(halves) {
+            triangles[place] = half;
+        }
+    }
 }
 
 /// A vertex of the mesh with the normal that smooth faces have there.

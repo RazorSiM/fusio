@@ -523,7 +523,7 @@ fn schema_and_reader_refuse_the_same_keysets() {
             ),
             (
                 "/placements/Desk/layout",
-                json!("example:alice"),
+                json!("example:no-such-board"),
                 "placements.Desk.layout",
             ),
         ],

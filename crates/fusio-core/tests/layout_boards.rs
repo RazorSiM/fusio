@@ -7,16 +7,19 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::boards::LayoutBuilder;
+use fusio_core::layout::body::Well;
 use fusio_core::layout::coverage::{Coverage, Totals};
-use fusio_core::layout::model::Layout;
+use fusio_core::layout::model::{Layout, Seat};
 use fusio_core::layout::place::place;
-use fusio_core::profile::{ProfileId, SculptRow};
+use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{self, LayoutFile, SeatEntry};
+use glam::{DVec2, DVec3};
 use kurbo::{Point, Rect};
+use manifold3d::{CrossSection, FillRule, JoinType};
 use serde_json::{Value, json};
 
 /// Each board with its number of keys, its size in units, and starter kits that cover it.
-const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 8] = [
+const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 11] = [
     (ExampleBoard::Hhkb7u, 60, [15.0, 5.0], &[KitPreset::Hhkb]),
     (
         ExampleBoard::SixtyAnsi,
@@ -61,6 +64,31 @@ const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 8] = [
         [12.75, 4.0],
         &[KitPreset::FortyStaggered],
     ),
+    (
+        ExampleBoard::Alice,
+        65,
+        [18.0243, 6.0303],
+        &[KitPreset::TklBase, KitPreset::Alice],
+    ),
+    (
+        ExampleBoard::AliceArrows,
+        69,
+        [18.1315, 5.9783],
+        &[KitPreset::TklBase, KitPreset::Alice],
+    ),
+    (
+        ExampleBoard::AliceArrowsIso,
+        70,
+        [18.1315, 5.9783],
+        &[KitPreset::Iso, KitPreset::Alice],
+    ),
+];
+
+/// The three with turned keys.
+const ALICES: [ExampleBoard; 3] = [
+    ExampleBoard::Alice,
+    ExampleBoard::AliceArrows,
+    ExampleBoard::AliceArrowsIso,
 ];
 
 fn resolved(file: &LayoutFile) -> Layout {
@@ -75,8 +103,11 @@ fn every_board_has_its_keys_and_a_case() {
         let layout = resolved(&board.layout());
         assert_eq!(layout.seats.len(), keys, "{board}");
         let bounds = layout.bounds();
-        assert_eq!(bounds.origin(), Point::ZERO, "{board}");
-        assert_eq!([bounds.x1, bounds.y1], size, "{board}");
+        // The places of turned keys are rounded.
+        let corners = [bounds.x0, bounds.y0, bounds.x1, bounds.y1];
+        let expected = [0.0, 0.0, size[0], size[1]];
+        let mut off = corners.iter().zip(expected).map(|(at, to)| (at - to).abs());
+        assert!(off.all(|off| off < 1e-4), "{board}: {bounds}");
         assert!(layout.case.is_some() && layout.body().is_some(), "{board}");
         // Pictures of it are called as it is.
         let name = layout.name.to_lowercase().replace(' ', "-");
@@ -90,6 +121,7 @@ fn as_key(seat: &SeatEntry) -> PlacedKey {
     PlacedKey {
         rotation_deg: seat.rotation_deg,
         pivot: Point::new(seat.rx, seat.ry),
+        shape: seat.shape.unwrap_or(CapShape::Plain),
         ..PlacedKey::new(rect, Some(&seat.accepted_legends[0]))
     }
 }
@@ -106,6 +138,249 @@ fn boards_have_the_rows_and_legends_that_an_import_gives_them() {
     // The first is laid out as its kit is, and its seats take what that has.
     for board in &ExampleBoard::ALL[1..] {
         is_as_imported(&board.layout());
+    }
+}
+
+/// The seat of an Alice with this legend, in the block that is turned this way: 1 clockwise, 0 not
+/// at all.
+fn seat_of<'a>(layout: &'a Layout, legend: &str, turned: f64) -> &'a Seat {
+    let mut seats = layout.seats.iter();
+    let turn = |seat: &Seat| (seat.rotation_deg / 12.0 - turned).abs() < 1e-9;
+    let seat = seats.find(|seat| seat.legend() == legend && turn(seat));
+    seat.unwrap_or_else(|| panic!("{}: no {legend} in block {turned}", layout.name))
+}
+
+#[test]
+fn the_rows_of_an_alice_are_in_line_and_lean_by_twelve_degrees() {
+    let rows = [
+        (1.0, ["3456", "WERT", "SDFG", "XCVB"]),
+        (-1.0, ["7890", "YUIO", "HJKL", "BNM,"]),
+    ];
+    for board in ALICES {
+        let layout = resolved(&board.layout());
+        for (turned, rows) in rows {
+            let (sin, cos) = (12.0_f64 * turned).to_radians().sin_cos();
+            // The middles of the keys as they would lie without the turn.
+            let straight = |legend: char| {
+                let at = seat_of(&layout, &legend.to_string(), turned).rect.center();
+                Point::new(at.x * cos + at.y * sin, at.y * cos - at.x * sin)
+            };
+            let first = straight(rows[0].chars().next().unwrap());
+            for (row, n) in rows.iter().zip(0..) {
+                let ends: Vec<Point> = row.chars().map(straight).collect();
+                for (at, along) in ends.iter().zip(0..) {
+                    let expected = Point::new(ends[0].x + f64::from(along), first.y + f64::from(n));
+                    assert!((*at - expected).hypot() < 1e-3, "{board}: {row}: {at}");
+                }
+            }
+        }
+        // Those of the straight blocks are level.
+        for row in ["1", "QP[]", "A;'", "Z/"] {
+            let heights = row.chars().map(|legend| legend.to_string());
+            let heights = heights.filter_map(|legend| {
+                let mut seats = layout.seats.iter();
+                let is_it = |seat: &&Seat| seat.legend() == legend && seat.rotation_deg == 0.0;
+                seats
+                    .find(is_it)
+                    .map(|seat| (seat.rect.center().x > 9.0, seat.rect.y0))
+            });
+            let heights: Vec<(bool, f64)> = heights.collect();
+            for (side, y) in &heights {
+                let same = heights.iter().filter(|(other, _)| other == side);
+                assert!(
+                    same.into_iter().all(|(_, other)| (y - other).abs() < 1e-3),
+                    "{board}"
+                );
+            }
+        }
+    }
+}
+
+/// The outline of a cap's foot on the plate, in millimetres, as if its corners were sharp.
+fn foot(seat: &Seat) -> Vec<DVec2> {
+    let corners = seat.cap.footprint().into_iter();
+    let corners = corners.map(|at| seat.on_plate().transform_point3(at.extend(0.0)));
+    corners.map(DVec3::truncate).collect()
+}
+
+/// How far apart two outlines are that do not cross.
+fn apart(one: &[DVec2], other: &[DVec2]) -> f64 {
+    let from = |corners: &[DVec2], sides: &[DVec2]| {
+        let mut least = f64::INFINITY;
+        for corner in corners {
+            for (i, start) in sides.iter().enumerate() {
+                let side = sides[(i + 1) % sides.len()] - *start;
+                let share = (*corner - *start).dot(side) / side.length_squared();
+                least = least.min(corner.distance(*start + side * share.clamp(0.0, 1.0)));
+            }
+        }
+        least
+    };
+    from(one, other).min(from(other, one))
+}
+
+#[test]
+fn the_blocks_of_an_alice_are_as_close_as_the_caps_allow() {
+    for board in ALICES {
+        let layout = resolved(&board.layout());
+        let feet: Vec<_> = layout.seats.iter().map(foot).collect();
+        let mut least = f64::INFINITY;
+        for (n, one) in feet.iter().enumerate() {
+            for (other, seat) in feet[..n].iter().zip(&layout.seats) {
+                let air = apart(one, other);
+                assert!(
+                    air > 0.48,
+                    "{board}: {} and {}: {air}",
+                    layout.seats[n].id,
+                    seat.id
+                );
+                least = least.min(air);
+            }
+        }
+        assert!(least < 0.6, "{board}: {least}");
+
+        // From key to key over the wedges, in units.
+        let over = |straight: &str, slanted: &str, turned: f64| {
+            let [a, b] = [(straight, 0.0), (slanted, turned)]
+                .map(|(legend, turned)| seat_of(&layout, legend, turned).rect.center());
+            a.distance(b)
+        };
+        for (straight, slanted) in [("2", "3"), ("Q", "W"), ("A", "S"), ("Z", "X")] {
+            let units = over(straight, slanted, 1.0);
+            assert!(
+                (1.05..1.12).contains(&units),
+                "{board}: {straight}: {units}"
+            );
+        }
+        let (right, range) = if board == ExampleBoard::Alice {
+            ([("-", "0"), ("P", "O"), (";", "L"), (".", ",")], 1.05..1.12)
+        } else {
+            ([("-", "0"), ("[", "P"), (";", "L"), ("/", ".")], 1.05..1.27)
+        };
+        for (straight, slanted) in right {
+            let units = over(straight, slanted, -1.0);
+            assert!(range.contains(&units), "{board}: {straight}: {units}");
+        }
+        // The thumb rows are 0.45 units apart.
+        let [mut left, mut right] = [f64::NEG_INFINITY, f64::INFINITY];
+        let thumbs = |seat: &&Seat| ["Alt", "Space", "Fn"].contains(&seat.legend());
+        for seat in layout.seats.iter().filter(thumbs) {
+            for corner in seat.footprint().cells().flatten() {
+                if seat.rotation_deg > 0.0 {
+                    left = left.max(corner.x);
+                } else if seat.rotation_deg < 0.0 {
+                    right = right.min(corner.x);
+                }
+            }
+        }
+        assert!(
+            (right - left - 0.45).abs() < 1e-3,
+            "{board}: {left} to {right}"
+        );
+    }
+}
+
+/// Whether the middle of the gap between two keys is case, or open.
+fn is_case_between(board: ExampleBoard, one: &str, other: &str) -> bool {
+    let layout = resolved(&board.layout());
+    let find = |id: &str| layout.seats.iter().find(|seat| seat.id == id).unwrap();
+    let (one, other) = (find(one), find(other));
+    // The two places of their feet that are nearest to each other.
+    let mut nearest = [DVec2::ZERO, DVec2::INFINITY];
+    let places = |seat| {
+        let corners: Vec<DVec2> = foot(seat);
+        let n = corners.len();
+        let side = move |i: usize| {
+            let (start, end) = (corners[i], corners[(i + 1) % n]);
+            (0..=40).map(move |step| start.lerp(end, f64::from(step) / 40.0))
+        };
+        (0..n).flat_map(side).collect::<Vec<_>>()
+    };
+    for a in places(one) {
+        for b in places(other) {
+            if a.distance(b) < nearest[0].distance(nearest[1]) - 1e-9 {
+                nearest = [a, b];
+            }
+        }
+    }
+    let at = nearest[0].midpoint(nearest[1]);
+    let within = |ring: &[DVec2]| {
+        let sides = (0..ring.len()).map(|i| (ring[i], ring[(i + 1) % ring.len()]));
+        let crossed = sides.filter(|(a, b)| {
+            (a.y > at.y) != (b.y > at.y) && at.x < a.x + (at.y - a.y) * (b.x - a.x) / (b.y - a.y)
+        });
+        crossed.count() % 2 == 1
+    };
+    let wells = layout
+        .plan()
+        .unwrap()
+        .into_iter()
+        .flat_map(|plan| plan.wells);
+    let is_open =
+        |well: Well| within(&well.edge) && !well.islands.iter().any(|island| within(island));
+    !wells.into_iter().any(is_open)
+}
+
+#[test]
+fn gaps_of_an_alice_are_case_and_narrow_wedges_are_open() {
+    let [plain, arrows, iso] = ALICES;
+    for (board, one, other) in [
+        (plain, "Esc", "`"),
+        (plain, "Page Up", "Tab"),
+        (plain, "Page Down", "Caps Lock"),
+        (arrows, "Win", "Alt"),
+        (arrows, "Backspace", "Delete"),
+        (arrows, "\\", "Page Up"),
+        (arrows, "Enter", "Page Down"),
+        (iso, "Win", "Alt"),
+        (iso, "Enter", "Page Up"),
+        (iso, "Enter", "Page Down"),
+    ] {
+        assert!(
+            is_case_between(board, one, other),
+            "{board}: {one} and {other}"
+        );
+    }
+    for board in ALICES {
+        for (one, other) in [("Q", "W"), ("A", "S"), ("Z", "X"), ("0", "-"), ("L", ";")] {
+            assert!(
+                !is_case_between(board, one, other),
+                "{board}: {one} and {other}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nothing_wide_is_open_on_any_board_but_what_is_under_the_caps() {
+    let polygon = |ring: &[DVec2]| {
+        let corners: Vec<[f64; 2]> = ring.iter().map(DVec2::to_array).collect();
+        CrossSection::from_simple_polygon_with_fill_rule(&corners, FillRule::NonZero)
+    };
+    let union = |shapes: Vec<CrossSection>| CrossSection::batch_union(&shapes);
+    for board in ExampleBoard::ALL {
+        let layout = resolved(&board.layout());
+        let feet = union(
+            layout
+                .seats
+                .iter()
+                .map(|seat| polygon(&foot(seat)))
+                .collect(),
+        );
+        for well in layout
+            .plan()
+            .unwrap()
+            .into_iter()
+            .flat_map(|plan| plan.wells)
+        {
+            let islands = union(well.islands.iter().map(|island| polygon(island)).collect());
+            let open = polygon(&well.edge).difference(&islands).difference(&feet);
+            // A gap of a quarter unit between two keys leaves this much between their feet. A wedge
+            // may be a tenth of a unit wider.
+            let widest = if ALICES.contains(board) { 0.35 } else { 0.24 } * 19.05 + 0.95;
+            let wide = open.offset(-widest / 2.0, JoinType::Round, 2.0, 64);
+            assert!(wide.is_empty(), "{board}: {:?}", wide.bounds());
+        }
     }
 }
 

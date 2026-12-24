@@ -1,7 +1,10 @@
 //! The example boards that are laid out row by row, and the builder that does it.
 //!
 //! There is one for each common shape. All of them are standard layouts: which keys there are and
-//! where, and nothing of what a maker puts round them.
+//! where, and nothing of what a maker puts round them. The Alices have turned keys, whose places are
+//! worked out in `alice`.
+
+pub(super) mod alice;
 
 use super::body::Design;
 use crate::kit::import::{accepted, accepted_right_of_space};

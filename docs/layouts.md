@@ -1,7 +1,7 @@
 # Keyboards
 
 A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
-kits cover the keyboard and what it looks like. Fusio has eight [example boards](#the-example-boards)
+kits cover the keyboard and what it looks like. Fusio has eleven [example boards](#the-example-boards)
 of common shapes, such as `example:tkl-ansi`. Any other keyboard is a file, which Fusio can write if
 [QMK](#importing-from-qmk) knows the board or [KLE](#importing-from-kle) has a drawing of it.
 
@@ -28,8 +28,7 @@ of common shapes, such as `example:tkl-ansi`. Any other keyboard is a file, whic
 ![Five caps on a small keyboard, the last one turned by ten degrees](images/pad.webp)
 
 `typing_angle_deg` is how far the keyboard leans towards the typist, from -45 to 45, and 6 if left
-out. `case` says whether it has a [case](#cases), and in which colour. This one has none, because a
-key is turned. A seat is one switch:
+out. `case` says whether it has a [case](#cases), and in which colour. A seat is one switch:
 
 | Field | What it is | If left out |
 | --- | --- | --- |
@@ -65,7 +64,8 @@ QMK says where the keys are. The rest is worked out, and the answer lists what t
   A key that has no legend for what it does, such as one for the volume, is a Blank. Above the
   number row it is F1 to F12 if a later layer of the keymap has that there.
 - **Rows** go by where the keys are: three rows of letters are R2, R3 and R4, all above them R1.
-- **Angles** are lost if QMK draws the board straight, as it does with an Alice.
+- **Angles** are lost if QMK draws the board straight, as it does with an Alice. The [example
+  boards](#the-example-boards) have three Alices with their angles.
 - **Keys on each other:** some boards have a layout with all their options drawn at once. Fusio
   writes it, but does not load it, and names the board's other layouts that it does load.
 
@@ -172,9 +172,12 @@ stands on the desk, with a camera, see [the export](export.md).
 
 ## Cases
 
-Every keyboard gets a case that Fusio makes round its keys: what is no key is case. A gap between two
-blocks of keys is solid from a quarter unit up. Only a small one that keys surround on all sides
-stays open. `case` in the layout file is for keyboards that want something else:
+Every keyboard gets a case that Fusio makes round its keys: what is no key is case. A gap is solid
+from a quarter unit up, also if keys surround it on all sides. Only a crumb of less than half a unit
+each way stays open there. Between keys that are turned and those beside them there is a wedge, which
+is open where it is narrower than about half a unit. In the middle of an Alice, where two blocks lean
+away from each other, all of it is case. If keys are turned, the front of the case follows them.
+`case` in the layout file is for keyboards that want something else:
 
 | `case` | What the keyboard gets |
 | --- | --- |
@@ -183,10 +186,9 @@ stays open. `case` in the layout file is for keyboards that want something else:
 | `true` | one in the usual colour, or a problem if there can be none |
 | `false` | none. Its caps are in the air over the desk, as high as they would be on switches |
 
-There can be no case yet if keys are turned by anything but right angles, or if the keyboard leans by
-less than 0 or more than 15 degrees. If the file does not say anything about a case, such a keyboard
-just has none. If it asks for one, that is a [problem](problems.md#keyboards). Older files have
-`"case": "hhkb-7u"`, which means `true`.
+There can be no case if the keyboard leans by less than 0 or more than 15 degrees. If the file does
+not say anything about a case, such a keyboard just has none. If it asks for one, that is a
+[problem](problems.md#keyboards). Older files have `"case": "hhkb-7u"`, which means `true`.
 
 A case is always Fusio's own design, 8 mm wide round the keys. There is no way to bring another one.
 
@@ -213,6 +215,10 @@ scaffold`](cli.md#fusio-kit-scaffold) writes them.
 | `full-ansi` | 104 | `tkl-base` and `numpad` | ![A full-size board with a numpad](images/board-full-ansi.webp) |
 | `ortho-4x12` | 47 | `40` | ![A 40% board of twelve straight columns with a 2u spacebar](images/board-ortho-4x12.webp) |
 | `40-staggered` | 43 | `40-staggered` | ![A 40% board with staggered rows and a 6.25u spacebar](images/board-40-staggered.webp) |
+| `alice` | 65 | `tkl-base` and `alice` | ![An Alice, whose letters are in two blocks that lean away from each other, with a column at its left](images/board-alice.webp) |
+| `alice-arrows` | 69 | `tkl-base` and `alice` | ![An Alice with arrows and a column at its right](images/board-alice-arrows.webp) |
+| `alice-arrows-iso` | 70 | `iso` and `alice` | ![An Alice with arrows, an ISO Enter and a short left Shift](images/board-alice-arrows-iso.webp) |
 
 There is one for each shape. For its variants, such as ISO or another bottom row, [import a
-standard layout of QMK](#importing-from-qmk): `60_iso`, or `60_ansi_tsangan`.
+standard layout of QMK](#importing-from-qmk): `60_iso`, or `60_ansi_tsangan`. Only the Alice is here
+in ISO as well, because QMK does not have its angles.

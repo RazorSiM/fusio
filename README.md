@@ -21,7 +21,7 @@ it, draws it, tells which keyboards it covers, and makes the caps in 3D.
   them as labelled kit sheets.
 
 It comes with the Cherry profile, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
-legends, and eight example keyboards of common shapes, from 40% to full size.
+legends, and eleven example keyboards of common shapes, from 40% to full size and Alice.
 
 ![The kit sheet of the demo keyset, with the rows and sizes of its caps](docs/images/kit-sheet.webp)
 
@@ -83,8 +83,8 @@ Working on Fusio:
 - The caps are for pictures. They have no stem and no hollow, so you cannot print or mould them to
   fit a switch.
 - Cherry is the only profile so far.
-- Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. If
-  some keys are turned, there is none yet. You cannot bring a case of yours.
+- Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. You
+  cannot bring a case of yours.
 - There is no graphical interface.
 
 ## Licence

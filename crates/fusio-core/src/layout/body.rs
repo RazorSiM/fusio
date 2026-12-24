@@ -35,15 +35,12 @@ pub const ANGLES: RangeInclusive<f64> = 0.0..=15.0;
 const LEAST_FLOOR: f64 = 1.0;
 
 /// Why no body can be made round a layout's keys.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Obstacle {
     /// There are none.
     NoKeys,
     /// The layout leans by an angle that is not in [`ANGLES`].
     Angle,
-    /// Some are turned by anything but right angles: those on these seats, by their
-    /// [`index`](Seat::index).
-    TurnedKeys(Vec<usize>),
 }
 
 /// The first thing that keeps a layout from having a body, `None` if it can have one. Nothing is
@@ -51,17 +48,12 @@ pub enum Obstacle {
 #[must_use]
 pub fn obstacle(layout: &Layout) -> Option<Obstacle> {
     if layout.seats.is_empty() {
-        return Some(Obstacle::NoKeys);
+        Some(Obstacle::NoKeys)
+    } else if !ANGLES.contains(&layout.typing_angle_deg) {
+        Some(Obstacle::Angle)
+    } else {
+        None
     }
-    if !ANGLES.contains(&layout.typing_angle_deg) {
-        return Some(Obstacle::Angle);
-    }
-    let turned = layout
-        .seats
-        .iter()
-        .filter(|seat| !place(seat).is_straight());
-    let turned: Vec<usize> = turned.map(|seat| seat.index).collect();
-    (!turned.is_empty()).then_some(Obstacle::TurnedKeys(turned))
 }
 
 /// The outlines of the body round a layout's keys, in the [plate's frame](super::stand). There are
@@ -75,7 +67,8 @@ pub fn outlines(layout: &Layout, design: &Design) -> Option<Vec<Outline>> {
     let places: Vec<Place> = layout.seats.iter().map(place).collect();
     let gap = PITCH / 2.0 - profile.foot_half(1.0, 1.0).x;
     let openings = opening::openings(&places, gap, design);
-    let edge = outline::outer_edge(&openings, design);
+    let follows = !places.iter().all(Place::is_straight);
+    let edge = outline::outer_edge(&openings, follows, design);
     Some(vec![Outline { edge, openings }])
 }
 

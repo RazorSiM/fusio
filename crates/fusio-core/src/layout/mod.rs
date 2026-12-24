@@ -43,6 +43,8 @@ pub mod survey;
 
 mod assign;
 
+use boards::alice::{Kind, alice};
+
 use crate::registry::registry;
 use crate::schema::LayoutFile;
 
@@ -65,6 +67,12 @@ registry! {
         Ortho4x12 = "ortho-4x12",
         /// A 40% board with staggered rows and a 6.25u spacebar: 43 keys.
         FortyStaggered = "40-staggered",
+        /// An Alice: letters in two blocks turned by 12 degrees, and no arrows: 65 keys.
+        Alice = "alice",
+        /// An Alice with arrows and a column at the right, ANSI: 69 keys.
+        AliceArrows = "alice-arrows",
+        /// An Alice with arrows and a column at the right, ISO: 70 keys.
+        AliceArrowsIso = "alice-arrows-iso",
     }
 }
 
@@ -81,6 +89,9 @@ impl ExampleBoard {
             Self::FullAnsi => boards::full(),
             Self::Ortho4x12 => boards::ortho(),
             Self::FortyStaggered => boards::forty(),
+            Self::Alice => alice(Kind::Plain),
+            Self::AliceArrows => alice(Kind::Arrows),
+            Self::AliceArrowsIso => alice(Kind::IsoArrows),
         }
     }
 }
