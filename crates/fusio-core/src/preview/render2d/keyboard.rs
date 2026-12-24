@@ -7,7 +7,7 @@ use glam::DVec2;
 use kurbo::{Rect, RoundedRect, Vec2};
 
 use super::cap::{FOOT_CORNER, grown, shadow};
-use super::elements::{Elements, rounded};
+use super::elements::{Elements, OWN, rounded};
 use super::light::hex;
 use super::scene::{Group, Piece, Place, Scene, page_round};
 use crate::FusioError;
@@ -184,19 +184,24 @@ fn case_board(plans: &[Plan], corner: Vec2, paint: &Paint) -> String {
         let ring: Vec<DVec2> = ring.iter().map(|at| *at + to_page).collect();
         elements.area(&ring, &format!(r#"fill="{colour}""#));
     };
-    for plan in plans {
-        if let Some(frame) = frame(plan) {
+    for (n, plan) in plans.iter().enumerate() {
+        let shadow = if let Some(frame) = frame(plan) {
             let frame = frame - corner;
-            shadows += &board_shadow(frame.rect(), 0.0, frame.radii().top_left);
             frames += &rect(&frame, paint.rim);
+            board_shadow(frame.rect(), 0.0, frame.radii().top_left)
         } else {
             let corners: Vec<DVec2> = plan.frame.iter().map(|c| c.at + to_page).collect();
             let radii = plan.frame.iter().map(|corner| corner.radius);
-            shadows += &under(Vec2::ZERO, &corners, radii.fold(f64::MAX, f64::min));
             let mut edge = Elements::default();
             area(&mut edge, &plan.edge(), paint.rim);
             frames += &edge.into_svg();
-        }
+            under(Vec2::ZERO, &corners, radii.fold(f64::MAX, f64::min))
+        };
+        // Each shadow counts its gradients from 0, and on the page they need names of their own.
+        shadows += &match n {
+            0 => shadow,
+            _ => shadow.replace(OWN, &format!("{OWN}{n}-")),
+        };
         for well in &plan.wells {
             area(&mut wells, &well.edge, paint.well);
             for island in &well.islands {
@@ -299,6 +304,8 @@ fn legend(keyset: &Keyset, placed: &Placed, missing: &Missing, paint: &Paint) ->
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
     use crate::layout::body::{Opening, Outline, Ring};
 
@@ -349,6 +356,20 @@ mod tests {
         ];
         let (shadows, rest) = svg.split_once(&frames.concat()).unwrap();
         assert_eq!(shadows.matches("translate(").count(), 2);
+        // Every gradient has a name of its own, and those that take their stops from another one
+        // take them from their own shadow's.
+        let names = |before: &str| -> Vec<&str> {
+            let found = shadows.split(before).skip(1);
+            found.map(|rest| rest.split('"').next().unwrap()).collect()
+        };
+        let own = names(r#" id=""#);
+        assert_eq!(own.iter().collect::<BTreeSet<_>>().len(), own.len());
+        assert_eq!(own.len(), 2 * 8);
+        let (first, second) = shadows.split_at(shadows.rfind("<g transform").unwrap());
+        for (shadow, stops) in [(first, "#@0"), (second, "#@1-0")] {
+            assert_eq!(shadow.matches("xlink:href").count(), 7);
+            assert_eq!(shadow.matches(&format!(r#"href="{stops}""#)).count(), 7);
+        }
         // The island is over the well that it is in.
         let paths: Vec<_> = rest.split("<path ").skip(1).collect();
         let starts = |path: &str, start: &str, colour: HexColour| {

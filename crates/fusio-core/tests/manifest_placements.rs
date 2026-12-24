@@ -481,6 +481,26 @@ fn every_layout_that_can_have_a_case_has_one_of_its_own() {
 }
 
 #[test]
+fn the_cases_of_two_halves_are_one_part_of_the_file() {
+    let mut halves = two_keys();
+    merge(&mut halves["seats"][1], &json!({"x": 6, "y": 9}));
+    halves["case"] = json!({"split": true});
+    let export = export(&on_layouts(&[("halves", halves)]), Target::Layout);
+    let desk = &export.manifest.placements[0];
+    let case = desk.case.as_ref().unwrap();
+    assert_eq!(node_names(&gltf(&export, &case.file)), ["case"]);
+    let points = points_of(&export, &case.file, &case.node);
+    // Nothing is between the two, and both stand on the desk.
+    let middle = 5.0 * PITCH;
+    assert!(points.iter().all(|at| (at.x - middle).abs() > 10.0));
+    for side in [-1.0, 1.0] {
+        let half = points.iter().filter(|at| (at.x - middle) * side > 0.0);
+        let lowest = half.map(|at| stand(&case.matrix, *at).z);
+        assert!(lowest.fold(f64::MAX, f64::min).abs() < 1e-4);
+    }
+}
+
+#[test]
 fn a_target_has_only_what_it_needs() {
     let keyset = with_made_up_caps();
     let [kits, layout, all] =

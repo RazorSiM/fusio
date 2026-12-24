@@ -187,7 +187,11 @@ fn case(more: &Value) -> Option<Case> {
 }
 
 fn made(colour: HexColour, asked_for: bool) -> Case {
-    Case { colour, asked_for }
+    Case {
+        colour,
+        asked_for,
+        split: false,
+    }
 }
 
 #[test]
@@ -270,6 +274,38 @@ fn a_case_that_is_asked_for_leans_no_further_than_one_can() {
     let message = layout(&two(), &more).unwrap_err().to_string();
     let words = "from 0 to 15 degrees, not by 20";
     assert!(message.contains(words), "{message}");
+}
+
+/// Two keys with so many units between them.
+fn far(gap: f64) -> Value {
+    let key = |x: f64| json!({"x": x, "y": 0, "row": "R3", "accepted_legends": ["A"]});
+    json!([key(0.0), key(1.0 + gap)])
+}
+
+#[test]
+fn each_half_of_a_split_can_have_a_case() {
+    let split = json!({"case": {"split": true}});
+    let pieces = |more: &Value| layout(&far(2.0), more).unwrap().plan().unwrap().len();
+    assert_eq!(pieces(&split), 2);
+    assert_eq!(pieces(&json!({"case": {"split": false}})), 1);
+    // Nobody gets two without asking.
+    assert_eq!(pieces(&json!({})), 1);
+    let dark = json!({"case": {"colour": "#30343A", "split": true}});
+    let case = layout(&far(2.0), &dark).unwrap().case.unwrap();
+    assert!(case.split && case.asked_for && case.colour == DARK);
+
+    let expected = [("case.split".to_owned(), "halves-too-close".to_owned())];
+    assert_eq!(problems(&far(0.5), &split), expected);
+    // Two sides that are each 8.3 mm from the keys, and 2 mm: 0.98 units.
+    let message = layout(&far(0.5), &split).unwrap_err().to_string();
+    assert!(message.contains("by another 0.48u"), "{message}");
+    assert!(layout(&far(0.98), &split).is_ok());
+    let one = json!([{"x": 0, "y": 0, "row": "R3", "accepted_legends": ["A"]}]);
+    assert_eq!(problems(&one, &split), expected);
+    // It leans too far at first: that comes first.
+    let steep = json!({"typing_angle_deg": 20, "case": {"split": true}});
+    let expected = ("typing_angle_deg".to_owned(), "wrong-case-angle".to_owned());
+    assert_eq!(problems(&far(0.5), &steep), [expected]);
 }
 
 #[test]

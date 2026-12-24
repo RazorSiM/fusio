@@ -9,9 +9,9 @@
 use std::f64::consts::FRAC_PI_2;
 
 use glam::{DVec2, FloatExt};
-use manifold3d::CrossSection;
 
 use super::design::Design;
+use crate::layout::halves::hull;
 
 /// The least radius that a corner of the body keeps however far a profile goes in, in millimetres.
 pub(super) const LEAST_RADIUS: f64 = 0.2;
@@ -147,21 +147,30 @@ impl Rounding {
     }
 }
 
-/// The outer edge of a body: the box round its openings, of which there is at least one, wider by
-/// what the design has in front, behind and at the sides. It starts at the front left.
-///
-/// If some keys are turned, the front of the box follows them.
+/// How the outer edge of a body goes round what is open in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    /// As a box.
+    Box,
+    /// As a box whose front follows the keys.
+    FollowsInFront,
+    /// It follows the keys all round.
+    Follows,
+}
+
+/// The outer edge of a body, from the corners of all its openings: what the shape makes of them,
+/// wider by what the design has in front, behind and at the sides. It starts at the front left.
 #[must_use]
-pub fn outer_edge(openings: &[Opening], follows: bool, design: &Design) -> Ring {
-    let corners = openings.iter().flat_map(|opening| &opening.edge);
-    let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
+pub fn outer_edge(corners: &[DVec2], shape: Shape, design: &Design) -> Ring {
     let min = corners.iter().copied().fold(DVec2::INFINITY, DVec2::min);
     let max = corners
         .iter()
         .copied()
         .fold(DVec2::NEG_INFINITY, DVec2::max);
     let mut around = vec![min, DVec2::new(max.x, min.y), max, DVec2::new(min.x, max.y)];
-    if follows {
+    if shape == Shape::Follows {
+        around = hull(corners);
+    } else if shape == Shape::FollowsInFront {
         // How far the box goes to the front at either side, which is as far as the keys there do.
         let front = |beside: f64| {
             let near = corners
@@ -182,13 +191,6 @@ pub fn outer_edge(openings: &[Opening], follows: bool, design: &Design) -> Ring 
     };
     let around = clean(&around, &Rounding::NONE);
     rounded(&widened(&around, design), &rounding)
-}
-
-/// The corners of the smallest outline round these places that has no hollow.
-fn hull(places: &[DVec2]) -> Vec<DVec2> {
-    let places: Vec<[f64; 2]> = places.iter().map(DVec2::to_array).collect();
-    let hull = CrossSection::hull_simple_polygon(&places).to_polygons();
-    hull.concat().into_iter().map(DVec2::from).collect()
 }
 
 /// A ring round a body with its walls further out by what the design has for the way that each
@@ -582,6 +584,25 @@ mod tests {
             at: at.into(),
             radius: design.corner_radius,
         });
-        assert_eq!(outer_edge(&openings, false, &design), edge);
+        let corners = openings.iter().flat_map(|opening| &opening.edge);
+        let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
+        assert_eq!(outer_edge(&corners, Shape::Box, &design), edge);
+    }
+
+    #[test]
+    fn the_outer_edge_can_follow_the_openings_all_round() {
+        let corners = ring(&[(0.0, 0.0), (100.0, -20.0), (110.0, -70.0), (0.0, -50.0)]);
+        // Places within change nothing.
+        let more = [corners.clone(), ring(&[(50.0, -30.0), (5.0, -20.0)])].concat();
+        let design = Design::default();
+        let edge = outer_edge(&more, Shape::Follows, &design);
+        assert_eq!(edge.len(), 4);
+        for [a, b] in [[0, 1], [1, 2], [2, 3], [3, 0]].map(|side| side.map(|i| edge[i].at)) {
+            let out = -(b - a).normalize().perp();
+            let beyond = corners.iter().map(|at| (*at - a).dot(out));
+            let nearest = beyond.fold(f64::MIN, f64::max);
+            // The design has the same on all sides.
+            assert!((nearest + design.side).abs() < 1e-6, "{nearest}");
+        }
     }
 }

@@ -71,6 +71,10 @@ pub struct CaseOptions {
     /// Its colour (left out: `#CFCAC0`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub colour: Option<HexColour>,
+    /// Whether each half of a split keyboard has a case of its own, which follows its keys.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = false))]
+    pub split: bool,
 }
 
 /// What files say that were made when only the example board had a case. It is read as `true`, and

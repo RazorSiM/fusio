@@ -179,7 +179,12 @@ fn in_svg(preview: &Preview) -> impl Fn(Point) -> HexColour {
 fn a_board_has_the_colour_of_its_case() {
     let (_folder, keyset) = split();
     let dark = HexColour::new(0x30, 0x34, 0x3A);
-    let with = |colour| Some(CaseEntry::Made(CaseOptions { colour }));
+    let with = |colour| {
+        Some(CaseEntry::Made(CaseOptions {
+            colour,
+            split: false,
+        }))
+    };
     let usual = Design::default().colour;
     for (case, colour) in [(None, usual), (with(None), usual), (with(Some(dark)), dark)] {
         let (_, preview) = cased(&keyset, |file| file.case = case);
@@ -322,10 +327,33 @@ fn with_a_slanted_front(file: &mut LayoutFile) {
     file.seats.extend(block(8.0, -12.0, -3.0));
 }
 
+/// A block of keys and one that is turned, with a case round each.
+fn with_two_cases(file: &mut LayoutFile) {
+    with_a_slanted_front(file);
+    for seat in &mut file.seats[10..] {
+        (seat.x, seat.rx) = (seat.x + 2.0, seat.rx + 2.0);
+    }
+    file.case = Some(CaseEntry::Made(CaseOptions {
+        colour: None,
+        split: true,
+    }));
+}
+
 #[test]
 fn a_case_with_a_slanted_front_is_drawn_as_it_is() {
+    is_drawn_as_it_is(with_a_slanted_front, 1);
+}
+
+#[test]
+fn the_cases_of_two_halves_are_drawn_with_the_backdrop_between_them() {
+    is_drawn_as_it_is(with_two_cases, 2);
+}
+
+/// Check that a case of so many pieces, and what is open in it, has its colour wherever it is and
+/// nowhere else.
+fn is_drawn_as_it_is(change: Change, pieces: usize) {
     let (_folder, keyset) = split();
-    let (layout, preview) = cased(&keyset, with_a_slanted_front);
+    let (layout, preview) = cased(&keyset, change);
     let (image, svg) = (Image::of(&preview), in_svg(&preview));
     let plans = layout.plan().unwrap();
     let ring = |ring: &[DVec2]| {
@@ -341,12 +369,15 @@ fn a_case_with_a_slanted_front_is_drawn_as_it_is() {
         path.close_path();
         path
     };
-    let edge = ring(&plans[0].edge());
-    assert!(edge.segments().count() > 4 * 17);
-    let wells: Vec<BezPath> = plans[0].wells.iter().map(|well| ring(&well.edge)).collect();
+    assert_eq!(plans.len(), pieces);
+    let edges: Vec<BezPath> = plans.iter().map(|plan| ring(&plan.edge())).collect();
+    assert!(edges.iter().all(|edge| edge.segments().count() >= 4 * 17));
+    let wells = plans.iter().flat_map(|plan| &plan.wells);
+    let wells: Vec<BezPath> = wells.map(|well| ring(&well.edge)).collect();
     // The page's corner in the plate's frame, with y down: the frame is in its middle.
     let page = Vec2::from((preview.size_mm[0], preview.size_mm[1]));
-    let sharp: Vec<DVec2> = plans[0].frame.iter().map(|corner| corner.at).collect();
+    let sharp = plans.iter().flat_map(|plan| &plan.frame);
+    let sharp: Vec<DVec2> = sharp.map(|corner| corner.at).collect();
     let corner = ring(&sharp).bounding_box().center() - page / 2.0;
     let feet: Vec<_> = layout.seats.iter().map(Seat::footprint).collect();
     let feet = feet
@@ -367,7 +398,9 @@ fn a_case_with_a_slanted_front_is_drawn_as_it_is() {
                 let off = sides.map(|side| side.nearest(at, 1e-6).distance_sq.sqrt());
                 off.fold(f64::MAX, f64::min)
             };
-            let beside_frame = off(&edge) < if edge.contains(at) { 0.5 } else { 4.0 };
+            let in_frame = edges.iter().any(|edge| edge.contains(at));
+            let near = if in_frame { 0.5 } else { 4.0 };
+            let beside_frame = edges.iter().any(|edge| off(edge) < near);
             // In a well, a shadow is dark on dark.
             let in_well = wells.iter().any(|well| well.contains(at));
             let shade = if in_well { 0.3 } else { 3.0 };
@@ -378,12 +411,12 @@ fn a_case_with_a_slanted_front_is_drawn_as_it_is() {
             }
             for shown in [image.at(on_page), svg(on_page)] {
                 let is_case = delta_e2000(shown.to_lab(), colour.to_lab()) < 1.0;
-                assert_eq!(is_case, edge.contains(at) && !in_well, "{at}: {shown}");
+                assert_eq!(is_case, in_frame && !in_well, "{at}: {shown}");
             }
             found[if in_well {
                 0
             } else {
-                1 + usize::from(edge.contains(at))
+                1 + usize::from(in_frame)
             }] += 1;
         }
     }

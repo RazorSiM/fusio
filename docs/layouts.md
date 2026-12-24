@@ -1,7 +1,7 @@
 # Keyboards
 
 A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
-kits cover the keyboard and what it looks like. Fusio has eleven [example boards](#the-example-boards)
+kits cover the keyboard and what it looks like. Fusio has twelve [example boards](#the-example-boards)
 of common shapes, such as `example:tkl-ansi`. Any other keyboard is a file, which Fusio can write if
 [QMK](#importing-from-qmk) knows the board or [KLE](#importing-from-kle) has a drawing of it.
 
@@ -64,8 +64,10 @@ QMK says where the keys are. The rest is worked out, and the answer lists what t
   A key that has no legend for what it does, such as one for the volume, is a Blank. Above the
   number row it is F1 to F12 if a later layer of the keymap has that there.
 - **Rows** go by where the keys are: three rows of letters are R2, R3 and R4, all above them R1.
-- **Angles** are lost if QMK draws the board straight, as it does with an Alice. The [example
-  boards](#the-example-boards) have three Alices with their angles.
+- **Angles** are lost if QMK draws the board straight, as it does with an Alice and with the thumb
+  keys of most splits. The [example boards](#the-example-boards) have three Alices with their angles.
+- **Halves** of a split keyboard get a [case](#cases) each. QMK draws them at any distance, so they
+  move apart until there are two units between them.
 - **Keys on each other:** some boards have a layout with all their options drawn at once. Fusio
   writes it, but does not load it, and names the board's other layouts that it does load.
 
@@ -183,12 +185,18 @@ away from each other, all of it is case. If keys are turned, the front of the ca
 | --- | --- |
 | left out | a case in the usual colour, `#CFCAC0` |
 | `{"colour": "#30343A"}` | one in this colour |
+| `{"split": true}` | one round each half of a split keyboard. It can have a `colour` too |
 | `true` | one in the usual colour, or a problem if there can be none |
 | `false` | none. Its caps are in the air over the desk, as high as they would be on switches |
 
 There can be no case if the keyboard leans by less than 0 or more than 15 degrees. If the file does
 not say anything about a case, such a keyboard just has none. If it asks for one, that is a
 [problem](problems.md#keyboards). Older files have `"case": "hhkb-7u"`, which means `true`.
+
+With `split`, a keyboard parts near its middle, where that leaves the two halves furthest apart. The
+case of a half follows its keys all round. Between the halves, there has to be room for the frames of
+both: about one unit, and some more if the sides are slanted. If there is less, the
+[problem](problems.md#keyboards) says how much.
 
 A case is always Fusio's own design, 8 mm wide round the keys. There is no way to bring another one.
 
@@ -218,6 +226,9 @@ scaffold`](cli.md#fusio-kit-scaffold) writes them.
 | `alice` | 65 | `tkl-base` and `alice` | ![An Alice, whose letters are in two blocks that lean away from each other, with a column at its left](images/board-alice.webp) |
 | `alice-arrows` | 69 | `tkl-base` and `alice` | ![An Alice with arrows and a column at its right](images/board-alice-arrows.webp) |
 | `alice-arrows-iso` | 70 | `iso` and `alice` | ![An Alice with arrows, an ISO Enter and a short left Shift](images/board-alice-arrows-iso.webp) |
+| `split-3x6` | 42 | `40` and `split` | ![A split board with three rows of six keys and three thumb keys on each side, and a case round each half](images/board-split-3x6.webp) |
+
+Which row the caps on thumb keys have is a choice, as there is no usual one. The split has R4 there.
 
 There is one for each shape. For its variants, such as ISO or another bottom row, [import a
 standard layout of QMK](#importing-from-qmk): `60_iso`, or `60_ansi_tsangan`. Only the Alice is here

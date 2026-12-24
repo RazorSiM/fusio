@@ -12,13 +12,15 @@ mod shell;
 
 use std::ops::RangeInclusive;
 
-use glam::{DAffine3, DVec3, Vec3Swizzles};
+use glam::{DAffine3, DVec2, DVec3, Vec3Swizzles};
 
+use super::halves::{self, Halves};
 use super::model::{Layout, Seat};
 use super::stand::{PITCH, on_plate};
 use crate::mesh::CapMesh;
 use crate::mesh::export::gltf::{Document, Material, cap_triangles};
 use opening::Place;
+use outline::Shape;
 
 pub use design::{Design, Edge};
 pub use outline::{Corner, Opening, Outline, Ring};
@@ -34,13 +36,19 @@ pub const ANGLES: RangeInclusive<f64> = 0.0..=15.0;
 /// The least that is left of a body under the switches' pins, in millimetres.
 const LEAST_FLOOR: f64 = 1.0;
 
+/// How far the bodies of two halves are apart at least, in millimetres.
+const LEAST_APART: f64 = 2.0;
+
 /// Why no body can be made round a layout's keys.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Obstacle {
     /// There are none.
     NoKeys,
     /// The layout leans by an angle that is not in [`ANGLES`].
     Angle,
+    /// The layout wants a body for each half, and there is no room for two. The halves have to move
+    /// apart by so many units. `None` if no gap parts the keys into two halves.
+    HalvesTooClose(Option<f64>),
 }
 
 /// The first thing that keeps a layout from having a body, `None` if it can have one. Nothing is
@@ -51,9 +59,47 @@ pub fn obstacle(layout: &Layout) -> Option<Obstacle> {
         Some(Obstacle::NoKeys)
     } else if !ANGLES.contains(&layout.typing_angle_deg) {
         Some(Obstacle::Angle)
+    } else if is_split(layout) {
+        match halves(&places(layout)) {
+            Some(halves) => apart(layout, &halves).map(|by| Obstacle::HalvesTooClose(Some(by))),
+            None => Some(Obstacle::HalvesTooClose(None)),
+        }
     } else {
         None
     }
+}
+
+/// Whether a layout wants a body for each half.
+fn is_split(layout: &Layout) -> bool {
+    layout.case.is_some_and(|case| case.split)
+}
+
+/// The left half of these keys and the right one.
+fn halves(places: &[Place]) -> Option<[Vec<Place>; 2]> {
+    let corners: Vec<Vec<DVec2>> = places.iter().map(|place| place.cells.concat()).collect();
+    let halves = Halves::find(&corners)?;
+    let side = |keys: Vec<usize>| keys.into_iter().map(|key| places[key].clone()).collect();
+    Some(halves.sides.map(side))
+}
+
+/// How far two halves have to move apart to have room for a body each, in units: `None` if they
+/// have it. This goes by the design as it is.
+fn apart(layout: &Layout, halves: &[Vec<Place>; 2]) -> Option<f64> {
+    let design = Design::default();
+    let around = design.clearance - play(layout);
+    let [left, right] = halves.each_ref().map(|half| {
+        let edge = outline::outer_edge(&opening::corners(half, around), Shape::Follows, &design);
+        shell::rounded(&edge, shell::OUTER_SEGMENTS)
+    });
+    let missing = -halves::gap(&opening::grown_round(&left, LEAST_APART), &right)?;
+    // A step that is easy to type, and not a hair too small.
+    (missing > 0.0).then(|| (missing / PITCH * 100.0).ceil() / 100.0)
+}
+
+/// How far a cap's foot stays within its cell on each side, in millimetres.
+fn play(layout: &Layout) -> f64 {
+    let profile = layout.seats.first().map(|seat| seat.cap.profile());
+    PITCH / 2.0 - profile.unwrap_or_default().profile().foot_half(1.0, 1.0).x
 }
 
 /// The outlines of the body round a layout's keys, in the [plate's frame](super::stand). There are
@@ -63,13 +109,30 @@ pub fn outlines(layout: &Layout, design: &Design) -> Option<Vec<Outline>> {
     if obstacle(layout).is_some() {
         return None;
     }
-    let profile = layout.seats.first()?.cap.profile().profile();
-    let places: Vec<Place> = layout.seats.iter().map(place).collect();
-    let gap = PITCH / 2.0 - profile.foot_half(1.0, 1.0).x;
-    let openings = opening::openings(&places, gap, design);
-    let follows = !places.iter().all(Place::is_straight);
-    let edge = outline::outer_edge(&openings, follows, design);
-    Some(vec![Outline { edge, openings }])
+    let play = play(layout);
+    let piece = |places: &[Place], shape| {
+        let openings = opening::openings(places, play, design);
+        let corners = openings.iter().flat_map(|opening| &opening.edge);
+        let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
+        let edge = outline::outer_edge(&corners, shape, design);
+        Outline { edge, openings }
+    };
+    let places = places(layout);
+    if is_split(layout) {
+        let halves = halves(&places)?;
+        return Some(halves.map(|half| piece(&half, Shape::Follows)).into());
+    }
+    let is_straight = places.iter().all(Place::is_straight);
+    let shape = if is_straight {
+        Shape::Box
+    } else {
+        Shape::FollowsInFront
+    };
+    Some(vec![piece(&places, shape)])
+}
+
+fn places(layout: &Layout) -> Vec<Place> {
+    layout.seats.iter().map(place).collect()
 }
 
 /// What a seat covers of the plate.

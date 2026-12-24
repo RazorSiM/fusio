@@ -30,6 +30,7 @@ fn it_writes_every_preset() {
         "40-staggered",
         "tsangan",
         "alice",
+        "split",
     ];
     for preset in presets {
         let file = folder.path().join(preset).join("kit.json");

@@ -17,7 +17,12 @@
       "additionalProperties": false,
       "description": "What is special about a case.",
       "properties": {
-        "colour": {"$ref": "#/$defs/HexColour", "description": "Its colour (left out: `#CFCAC0`)."}
+        "colour": {"$ref": "#/$defs/HexColour", "description": "Its colour (left out: `#CFCAC0`)."},
+        "split": {
+          "default": false,
+          "description": "Whether each half of a split keyboard has a case of its own, which follows its keys.",
+          "type": "boolean"
+        }
       },
       "type": "object"
     },

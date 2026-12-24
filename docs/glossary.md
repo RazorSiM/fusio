@@ -60,6 +60,7 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 - **Seat:** One switch position in a keyboard layout waiting to receive a matching cap from a kit.
 - **Body:** The solid round a keyboard's keys, which holds their switches and stands on the desk. It
   is made from the layout: what is no key is body. The JSON files and the export call it `case`.
+- **Half:** One of the two parts of a split keyboard. Each can have a body of its own.
 - **Opening:** A place in a body that is open for keys, down to the plate.
 - **Wedge:** What is between keys that are turned and those beside them. Where it is narrow, it is
   part of an opening, and where it is wide, of the body.

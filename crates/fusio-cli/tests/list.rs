@@ -50,6 +50,7 @@ fn every_registry_lists_names_with_descriptions() {
                 "alice",
                 "alice-arrows",
                 "alice-arrows-iso",
+                "split-3x6",
             ],
         ),
         ("novelties", &["fusio/pour"]),
