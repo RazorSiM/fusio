@@ -13,7 +13,6 @@ use super::elements::rounded;
 use super::scene::{Piece, Scene};
 use crate::ValidationError;
 use crate::kit::keyset::KEYSET_FILE;
-use crate::layout::body::Corner;
 use crate::profile::spec::CapSpec;
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
@@ -82,9 +81,8 @@ impl Stock {
             caps: caps.map(|(name, look)| (name, look.draw())).collect(),
             shadows: shadows
                 .map(|(name, cap)| {
-                    let radius = FOOT_CORNER;
                     let foot = cap.footprint().into_iter();
-                    let foot: Vec<Corner> = foot.map(|at| Corner { at, radius }).collect();
+                    let foot: Vec<_> = foot.map(|at| (at, FOOT_CORNER)).collect();
                     (name, shadow(&foot))
                 })
                 .collect(),

@@ -60,14 +60,15 @@ pub(super) fn c(text: &str) -> Option<Keymap> {
             program.push('\n');
         }
     }
-    // One without layers is a declaration of the array before its definition, or uses it.
-    let mut statements = program.split(';').filter_map(keymaps);
-    let layers = statements.find(|statement| layouts(statement).next().is_some())?;
-    let mut calls = layouts(layers).take(MOST_LAYERS).peekable();
-    let layout = calls.peek().map(|(name, _)| *name);
     let code = |code| tapped(code, &names).to_owned();
-    let layers = calls.map(|(_, keys)| Some(arguments(keys)?.into_iter().map(code).collect()));
-    keymap(layout, layers)
+    let defined = |statement| {
+        let mut calls = layouts(statement).take(MOST_LAYERS).peekable();
+        let layout = calls.peek().map(|(name, _)| *name);
+        let layers = calls.map(|(_, keys)| Some(arguments(keys)?.into_iter().map(code).collect()));
+        keymap(layout, layers)
+    };
+    // A statement without layers declares the array before its definition, or uses it.
+    program.split(';').filter_map(keymaps).find_map(defined)
 }
 
 /// The keymap of these layers, `None` for one that cannot be read. There is none without a first

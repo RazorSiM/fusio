@@ -11,7 +11,7 @@ mod split;
 
 use super::body::Design;
 use crate::kit::import::{accepted, accepted_right_of_space};
-use crate::kit::templates::KitPreset;
+use crate::kit::templates::{KitPreset, sixty_five_board};
 use crate::profile::SculptRow::{self, R1, R2, R3, R4};
 use crate::schema::{KeyEntry, LayoutFile, SchemaVersion, SeatEntry};
 
@@ -190,11 +190,9 @@ pub(super) fn sixty() -> LayoutFile {
 
 /// Five rows of 16u, with a gap before the arrows.
 pub(super) fn sixty_five() -> LayoutFile {
-    let mut keys = KitPreset::SixtyFive.kit().keys;
-    // Below these rows, the kit has a few keys for other boards.
-    keys.retain(|key| key.y < 5.0);
     let mut board = LayoutBuilder::new("65 ANSI");
-    board.keys_of_kit(keys, [0.0, 0.0]);
+    // The starter kit has a few more keys, for other boards.
+    board.keys_of_kit(sixty_five_board().build().keys, [0.0, 0.0]);
     board.build()
 }
 

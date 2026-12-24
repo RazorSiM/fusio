@@ -23,6 +23,10 @@ const MOST_CAPS: usize = 6;
 /// nothing to do with each other: nine of ten.
 const APART: [usize; 2] = [9, 10];
 
+/// The place of a keyboard among those of the survey.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct KeyboardId(pub usize);
+
 /// The number of a cap that could be added.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct CapId(usize);
@@ -31,11 +35,11 @@ struct CapId(usize);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct FootAndLegend(usize);
 
-/// A step: the caps to add to all before, and the keyboards that this wins, by their places.
+/// A step: the caps to add to all before, and the keyboards that this wins.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
     pub caps: Vec<Added>,
-    pub wins: Vec<usize>,
+    pub wins: Vec<KeyboardId>,
 }
 
 /// What a layout lacks.
@@ -46,18 +50,17 @@ struct Lacks {
     after: usize,
 }
 
-/// The steps for keyboards that are not covered. They come as their places and the patterns of their
-/// layouts, and `missing` has the kinds of seats that each pattern has no cap for.
+/// The steps for keyboards that are not covered. They come with the patterns of their layouts, and `missing` has the kinds of seats that each pattern has no cap for.
 pub fn steps(
     keyset: &Keyset,
     patterns: &Patterns,
-    keyboards: &[(usize, Vec<PatternId>)],
+    keyboards: &[(KeyboardId, Vec<PatternId>)],
     missing: Vec<Vec<KindId>>,
 ) -> Vec<Step> {
     let wanted = Wanted::new(keyset, patterns);
     let lacks = missing.into_iter();
     let mut lacks: Vec<Lacks> = lacks.map(|kinds| Lacks { kinds, after: 0 }).collect();
-    let mut open: Vec<&(usize, Vec<PatternId>)> = keyboards.iter().collect();
+    let mut open: Vec<&(KeyboardId, Vec<PatternId>)> = keyboards.iter().collect();
     let mut added: Vec<Added> = Vec::new();
     let mut steps = Vec::new();
     while steps.len() < STEPS {
@@ -112,30 +115,34 @@ pub fn steps(
         open = rest;
         steps.push(Step {
             caps: added[before..].to_vec(),
-            wins: won.into_iter().map(|(place, _)| *place).collect(),
+            wins: won.into_iter().map(|(keyboard, _)| *keyboard).collect(),
         });
     }
     steps
 }
 
 /// The best set of caps to add. Those that come into question are what some layout lacks.
-fn best(wanted: &Wanted, open: &[&(usize, Vec<PatternId>)], lacks: &[Lacks]) -> Option<Vec<CapId>> {
+fn best(
+    wanted: &Wanted,
+    open: &[&(KeyboardId, Vec<PatternId>)],
+    lacks: &[Lacks],
+) -> Option<Vec<CapId>> {
     // The keyboards that lack no more than these kinds of seats.
-    let mut sets: BTreeMap<&[KindId], Vec<usize>> = BTreeMap::new();
-    for (place, patterns) in open {
+    let mut sets: BTreeMap<&[KindId], Vec<KeyboardId>> = BTreeMap::new();
+    for (keyboard, patterns) in open {
         for pattern in patterns {
             let kinds = lacks[pattern.0].kinds.as_slice();
             if kinds.len() <= MOST_CAPS {
-                sets.entry(kinds).or_default().push(*place);
+                sets.entry(kinds).or_default().push(*keyboard);
             }
         }
     }
     // The caps for them, each with the seat's first legend, and how often just these are lacking.
     let mut offers: BTreeMap<Vec<CapId>, usize> = BTreeMap::new();
-    for (kinds, places) in &sets {
+    for (kinds, keyboards) in &sets {
         let mut caps: Vec<CapId> = kinds.iter().map(|kind| wanted.kinds[kind.0].cap).collect();
         caps.sort_by(|a, b| wanted.caps[a.0].cmp(&wanted.caps[b.0]));
-        *offers.entry(caps).or_default() += places.len();
+        *offers.entry(caps).or_default() += keyboards.len();
     }
     let propose = |caps: Vec<CapId>| {
         let given = wanted.feet_and_legends(&caps);
@@ -143,7 +150,10 @@ fn best(wanted: &Wanted, open: &[&(usize, Vec<PatternId>)], lacks: &[Lacks]) -> 
             .iter()
             .filter(|(kinds, _)| wanted.serves(&given, kinds));
         Proposal {
-            wins: served.flat_map(|(_, places)| places).copied().collect(),
+            wins: served
+                .flat_map(|(_, keyboards)| keyboards)
+                .copied()
+                .collect(),
             asked: offers.get(&caps).copied().unwrap_or_default(),
             names: caps.iter().map(|cap| &wanted.caps[cap.0]).collect(),
             caps,
@@ -182,8 +192,8 @@ fn one_idea<'a>(
 
 /// Caps that could be added.
 struct Proposal<'a> {
-    /// The keyboards that lack nothing more with them, by their places.
-    wins: BTreeSet<usize>,
+    /// The keyboards that lack nothing more with them.
+    wins: BTreeSet<KeyboardId>,
     /// How many layouts lack just these, with their first legends.
     asked: usize,
     /// In the order of their names.

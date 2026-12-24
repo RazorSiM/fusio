@@ -58,34 +58,53 @@ pub fn obstacles(layout: &Layout, is_split: bool, design: &Design) -> Vec<Obstac
     pieces(layout, is_split, design).err().unwrap_or_default()
 }
 
-/// The keys of each body that a layout can have, or all that keeps it from having any.
-fn pieces(
-    layout: &Layout,
-    is_split: bool,
-    design: &Design,
-) -> Result<Vec<Vec<Place>>, Vec<Obstacle>> {
+/// What the bodies of a layout go round.
+enum Pieces {
+    /// All of its keys.
+    Whole(Vec<Place>),
+    /// Each half of them. Only their outlines say whether there is room for two.
+    Halves([Outline; 2]),
+}
+
+/// What the bodies go round that a layout can have, or all that keeps it from having any.
+fn pieces(layout: &Layout, is_split: bool, design: &Design) -> Result<Pieces, Vec<Obstacle>> {
     let mut obstacles = Vec::new();
     if !ANGLES.contains(&layout.typing_angle_deg) {
         obstacles.push(Obstacle::Angle);
     }
     let places: Vec<Place> = layout.seats.iter().map(place).collect();
-    let mut pieces = Vec::new();
-    if places.is_empty() {
-        obstacles.push(Obstacle::NoKeys);
-    } else if !is_split {
-        pieces.push(places);
-    } else if let Some(halves) = halves(&places) {
-        let too_close = apart(layout, &halves, design);
-        obstacles.extend(too_close.map(|by| Obstacle::HalvesTooClose(Some(by))));
-        pieces.extend(halves);
+    let pieces = if places.is_empty() {
+        Err(Obstacle::NoKeys)
+    } else if is_split {
+        let halves = halves(&places).ok_or(Obstacle::HalvesTooClose(None));
+        let outlines = halves.map(|halves| {
+            let play = play(layout);
+            halves.map(|half| outline(&half, Shape::Follows, play, design))
+        });
+        outlines.and_then(|outlines| match apart(layout, &outlines, design) {
+            Some(by) => Err(Obstacle::HalvesTooClose(Some(by))),
+            None => Ok(Pieces::Halves(outlines)),
+        })
     } else {
-        obstacles.push(Obstacle::HalvesTooClose(None));
+        Ok(Pieces::Whole(places))
+    };
+    match pieces {
+        Ok(pieces) if obstacles.is_empty() => Ok(pieces),
+        Ok(_) => Err(obstacles),
+        Err(obstacle) => {
+            obstacles.push(obstacle);
+            Err(obstacles)
+        }
     }
-    if obstacles.is_empty() {
-        Ok(pieces)
-    } else {
-        Err(obstacles)
-    }
+}
+
+/// The outline of the body round these keys, whose caps stay within their cells by `play`.
+fn outline(places: &[Place], shape: Shape, play: f64, design: &Design) -> Outline {
+    let openings = opening::openings(places, play, design);
+    let corners = openings.iter().flat_map(|opening| &opening.edge);
+    let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
+    let edge = outline::outer_edge(&corners, shape, design);
+    Outline { edge, openings }
 }
 
 /// The left half of these keys and the right one.
@@ -96,20 +115,17 @@ fn halves(places: &[Place]) -> Option<[Vec<Place>; 2]> {
     Some(halves.sides.map(side))
 }
 
-/// How far two halves have to move apart to have room for a body each, in units: `None` if they
+/// How far two bodies have to move apart to have room beside each other, in units: `None` if they
 /// have it.
 ///
-/// Walls are straight from their upper end to their lower one, so there is room between them if
-/// there is at both. That the keyboard leans takes both halves the same way and none nearer to the
+/// Walls are straight from one end to the other, so there is room between them if there is at their
+/// ends. That the keyboard leans takes both halves the same way and none nearer to the
 /// other, but a design can have walls that lean out.
-fn apart(layout: &Layout, halves: &[Vec<Place>; 2], design: &Design) -> Option<f64> {
-    let around = design.clearance - play(layout);
-    let edges = halves
-        .each_ref()
-        .map(|half| outline::outer_edge(&opening::corners(half, around), Shape::Follows, design));
-    let front = outline::front(&edges);
+fn apart(layout: &Layout, halves: &[Outline; 2], design: &Design) -> Option<f64> {
+    let edges = halves.each_ref().map(|half| &half.edge);
+    let front = outline::front(edges);
     let design = on_the_desk(layout, front, design);
-    let [left, right] = edges.map(|edge| shell::ends(&edge, front, &design));
+    let [left, right] = edges.map(|edge| shell::ends(edge, front, &design));
     let missing = left.iter().zip(&right).filter_map(|(left, right)| {
         let gap = halves::gap(&opening::grown_round(left, LEAST_APART), right)?;
         Some(-gap)
@@ -130,23 +146,17 @@ fn play(layout: &Layout) -> f64 {
 #[must_use]
 pub fn outlines(layout: &Layout, design: &Design) -> Option<Vec<Outline>> {
     let is_split = layout.case.is_some_and(|case| case.split);
-    let pieces = pieces(layout, is_split, design).ok()?;
-    let play = play(layout);
-    let outline = |places: &Vec<Place>| {
-        let shape = if is_split {
-            Shape::Follows
-        } else if places.iter().all(Place::is_straight) {
-            Shape::Box
-        } else {
-            Shape::FollowsInFront
-        };
-        let openings = opening::openings(places, play, design);
-        let corners = openings.iter().flat_map(|opening| &opening.edge);
-        let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
-        let edge = outline::outer_edge(&corners, shape, design);
-        Outline { edge, openings }
-    };
-    Some(pieces.iter().map(outline).collect())
+    Some(match pieces(layout, is_split, design).ok()? {
+        Pieces::Halves(halves) => halves.into(),
+        Pieces::Whole(places) => {
+            let shape = if places.iter().all(Place::is_straight) {
+                Shape::Box
+            } else {
+                Shape::FollowsInFront
+            };
+            vec![outline(&places, shape, play(layout), design)]
+        }
+    })
 }
 
 /// What a seat covers of the plate.

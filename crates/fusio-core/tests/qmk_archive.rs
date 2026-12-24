@@ -396,11 +396,11 @@ fi
         let problem = desk.fail(true);
         assert!(problem.message.ends_with("curl failed (exit status: 22)"));
 
-        // One that says more than a pipe can hold.
+        // One that says more than a pipe can hold, and than anybody reads: the start is enough.
         let words = "curl: (22) ".to_owned() + &"No. ".repeat(100_000);
         fs::write(desk.path("bin/error"), &words).unwrap();
         let problem = desk.fail(true);
-        assert!(problem.message.ends_with(words.trim()));
+        assert!(problem.message.ends_with(words[..10_000].trim()));
     }
 
     #[test]

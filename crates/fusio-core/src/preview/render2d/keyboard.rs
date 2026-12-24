@@ -190,11 +190,8 @@ fn case_board(plans: &[Plan], corner: Vec2, paint: &Paint) -> String {
             frames += &rect(&frame, paint.rim);
             board_shadow(frame.rect(), 0.0, frame.radii().top_left)
         } else {
-            let on_page = |corner: &Corner| Corner {
-                at: corner.at + to_page,
-                ..*corner
-            };
-            let corners: Vec<Corner> = plan.frame.iter().map(on_page).collect();
+            let on_page = |corner: &Corner| (corner.at + to_page, corner.radius);
+            let corners: Vec<_> = plan.frame.iter().map(on_page).collect();
             let mut edge = Elements::default();
             area(&mut edge, &plan.edge(), paint.rim);
             frames += &edge.into_svg();
@@ -223,16 +220,13 @@ fn board(shadow: &str, frame: &str, well: &str) -> String {
 fn board_shadow(area: Rect, by: f64, radius: f64) -> String {
     let half = DVec2::new(area.width(), area.height()) / 2.0 + by;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    let corners = corners.map(|corner| Corner {
-        at: half * DVec2::from(corner),
-        radius,
-    });
+    let corners = corners.map(|corner| (half * DVec2::from(corner), radius));
     shadow_round(area.center().to_vec2(), &corners)
 }
 
 /// The shadow of a board with these corners round a place on the page, which falls to the right and
 /// to the front.
-fn shadow_round(middle: Vec2, corners: &[Corner]) -> String {
+fn shadow_round(middle: Vec2, corners: &[(DVec2, f64)]) -> String {
     format!(
         r#"<g transform="translate({} {})">{}</g>"#,
         rounded(middle.x + 0.8),

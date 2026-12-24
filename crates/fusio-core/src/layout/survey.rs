@@ -20,6 +20,7 @@ use serde::Serialize;
 
 pub use self::family::Family;
 
+use self::advice::KeyboardId;
 use self::check::{Fit, PatternId, Patterns};
 use super::model::Layout;
 use crate::ValidationError;
@@ -194,15 +195,19 @@ impl Survey {
         let open = open.filter(|(_, report)| !report.lacks.is_empty());
         let open = open.map(|(place, _)| {
             let layouts = keyboards[place].layouts.iter();
-            (place, layouts.map(|layout| layout.pattern).collect())
+            let patterns = layouts.map(|layout| layout.pattern);
+            (KeyboardId(place), patterns.collect())
         });
-        let open: Vec<(usize, Vec<PatternId>)> = open.collect();
+        let open: Vec<(KeyboardId, Vec<PatternId>)> = open.collect();
         let missing = fits.iter().map(|fit| fit.missing.clone()).collect();
         let mut covered = covered + unknown_only;
         let steps = advice::steps(keyset, &patterns, &open, missing).into_iter();
         let advice = steps.map(|step| {
             covered += step.wins.len();
-            let wins = step.wins.iter().map(|place| reports[*place].name.clone());
+            let wins = step
+                .wins
+                .iter()
+                .map(|keyboard| reports[keyboard.0].name.clone());
             Step {
                 add: together(
                     step.caps

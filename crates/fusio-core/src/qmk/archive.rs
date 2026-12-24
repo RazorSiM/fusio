@@ -312,7 +312,7 @@ fn download(curl: &Path, file: &Path, most: u64) -> Result<(), FusioError> {
     let cannot_write = |error| FusioError::io(file, error);
     let mut kept = File::create(file).map_err(cannot_write)?;
     let (answer, output) = io::pipe().map_err(cannot_run)?;
-    let (mut errors, error_output) = io::pipe().map_err(cannot_run)?;
+    let (errors, error_output) = io::pipe().map_err(cannot_run)?;
     let child = Command::new(curl)
         .args(["--silent", "--show-error", "--fail", "--location"])
         .args(["--proto", "=https", "--max-filesize", &most.to_string()])
@@ -324,28 +324,41 @@ fn download(curl: &Path, file: &Path, most: u64) -> Result<(), FusioError> {
         .map_err(cannot_run)?;
     let mut curl = Running(child);
     // curl stands still while one of the pipes is full, so both are read at once.
-    let words = thread::spawn(move || {
-        let mut words = Vec::new();
-        let _ = errors.read_to_end(&mut words);
-        words
-    });
+    let words = thread::spawn(move || first_words(errors));
     // One byte more than there may be says that there are more.
-    let size = io::copy(&mut answer.take(most + 1), &mut kept).map_err(cannot_write)?;
-    if size > most {
+    let size = io::copy(&mut answer.take(most + 1), &mut kept);
+    let status = match size {
+        Ok(size) if size <= most => Some(curl.0.wait()),
+        _ => None,
+    };
+    // Whatever came of it, curl has ended after this, and so has what it says.
+    drop(curl);
+    let words = words.join().unwrap_or_default();
+    size.map_err(cannot_write)?;
+    let Some(status) = status else {
         let most = most / 1_000_000;
         return Err(failed(&format!(
             "more than {most} MB came, and it has about {MEGABYTES}"
         )));
-    }
-    let status = curl.0.wait().map_err(cannot_run)?;
+    };
+    let status = status.map_err(cannot_run)?;
     if status.success() {
         return Ok(());
     }
-    let words = words.join().unwrap_or_default();
     Err(match String::from_utf8_lossy(&words).trim() {
         "" => failed(&format!("curl failed ({status})")),
         words => failed(words),
     })
+}
+
+/// What a program says at first, which is all that anybody reads. The rest is only taken off its
+/// hands: it would stand still otherwise.
+fn first_words(mut errors: impl Read) -> Vec<u8> {
+    const MOST: u64 = 10_000;
+    let mut words = Vec::new();
+    let _ = errors.by_ref().take(MOST).read_to_end(&mut words);
+    let _ = io::copy(&mut errors, &mut io::sink());
+    words
 }
 
 /// curl while it runs. It does not outlive this.

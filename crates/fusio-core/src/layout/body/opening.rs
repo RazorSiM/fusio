@@ -105,13 +105,6 @@ pub fn openings(places: &[Place], gap: f64, design: &Design) -> Vec<Opening> {
     openings
 }
 
-/// The corners of what is open for each of these keys by itself.
-pub fn corners(places: &[Place], around: f64) -> Vec<DVec2> {
-    let cells = places.iter().flat_map(|place| &place.cells);
-    let open = cells.flat_map(|cell| grown(&polygon(cell), around).to_polygons().concat());
-    open.map(DVec2::from).collect()
-}
-
 /// A ring that goes further by this on all sides, with round corners.
 pub fn grown_round(ring: &[DVec2], by: f64) -> Vec<DVec2> {
     /// The corners of a whole circle.

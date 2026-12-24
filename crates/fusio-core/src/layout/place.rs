@@ -259,7 +259,7 @@ impl<'a> Offer<'a> {
     /// All kits of a keyset, and after them one more with these caps, which prints as the first does.
     pub(super) fn with(keyset: &'a Keyset, added: &'a [Added]) -> Self {
         let mut offer = Self::new(keyset, None);
-        if let Some(first) = keyset.kits.first() {
+        if let (Some(first), false) = (keyset.kits.first(), added.is_empty()) {
             let rank = offer.kits.len();
             offer.kits.push(first);
             offer.open += 1;

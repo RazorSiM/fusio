@@ -152,6 +152,11 @@ fn a_declaration_or_a_use_is_not_the_definition() {
         assert_eq!(keymap, Keymap::from_c(&defined), "{before}");
         assert_eq!(Keymap::from_c(before), None, "{before}");
     }
+    // Nor is one whose layers cannot be read.
+    for broken in ["LAYOUT()", "LAYOUT(KC_Z", "LAYOUT( , )"] {
+        let keymap = Keymap::from_c(&(layers(broken) + &defined));
+        assert_eq!(keymap, Keymap::from_c(&defined), "{broken}");
+    }
     // Of two for two cases of an `#if`, the first is read.
     let two = defined.clone() + &layers("LAYOUT(KC_C)");
     assert_eq!(Keymap::from_c(&two), Keymap::from_c(&defined));

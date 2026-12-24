@@ -821,8 +821,17 @@ fn any_split_has_two_sound_bodies_that_no_cap_touches() {
 #[test]
 fn halves_as_close_as_they_may_be_never_touch() {
     // The walls of the usual design lean in. Those of the others lean out, or are further away.
-    let designs: [(&str, Change); 4] = [
+    let designs: [(&str, Change); 5] = [
         ("the usual design", |_| {}),
+        ("a plinth that goes on with leaning walls", |d| {
+            (d.side_tuck_deg, d.front_tuck_deg, d.back_tuck_deg) = (-5.0, -6.0, -10.0);
+            (d.plinth_height, d.plinth_inset) = (6.0, 0.01);
+            d.lower_edge = Edge {
+                width: 0.2,
+                height: 0.2,
+                softness: 0.0,
+            };
+        }),
         ("walls that lean out", |d| {
             (d.side_tuck_deg, d.front_tuck_deg, d.back_tuck_deg) = (-5.0, -6.0, -10.0);
         }),
@@ -863,9 +872,9 @@ fn halves_as_close_as_they_may_be_never_touch() {
                     nearer -= by;
                 }
                 let apart = apart(&Body::new(&moved(nearer), &design).unwrap());
-                // Lengths to the back are a little shorter on the desk than on the plate, and
-                // outlines are tidied by a few hundredths.
-                let least = 2.0 * angle.to_radians().cos() - 0.03;
+                // Lengths to the back are a little shorter on the desk than on the plate, and a
+                // rounding is made of short straight pieces.
+                let least = 2.0 * angle.to_radians().cos() - 0.01;
                 assert!(apart > least, "{name}: {apart}");
             }
         }
