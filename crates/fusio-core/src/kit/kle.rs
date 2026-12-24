@@ -20,6 +20,7 @@ use kurbo::Rect;
 
 use self::read::Labelled;
 use self::styles::{Colours, Styles};
+use super::footprint::Spare;
 use super::import::labels::{LegendIndex, Lines, Printed, script_of};
 use super::import::{Cap, Key, accepted, caps, note_overlaps, seated, tidy};
 use super::kit::usual_homing;
@@ -74,6 +75,7 @@ impl Kle {
     /// Its keys as a kit.
     pub fn kit(&self, name: &str) -> Result<KitImport, ValidationError> {
         let (options, caps, mut notes) = self.caps()?;
+        note_overlaps(&caps, Spare::ON_SHEET, &mut notes);
         let colours: Vec<(Colours, &str)> = self
             .keys
             .iter()
@@ -142,7 +144,8 @@ impl Kle {
         name: &str,
         typing_angle_deg: f64,
     ) -> Result<LayoutImport, ValidationError> {
-        let (_, caps, notes) = self.caps()?;
+        let (_, caps, mut notes) = self.caps()?;
+        note_overlaps(&caps, Spare::ON_KEYBOARD, &mut notes);
         let accepted = |index: usize| accepted(caps[index].legend());
         Ok(seated(&caps, accepted, name, typing_angle_deg, notes))
     }
@@ -167,7 +170,6 @@ impl Kle {
         let (caps, inferred) = caps(keys, printed, &self.file, &mut notes)?;
         self.note_rows(inferred, &mut notes);
         note_labels(&caps, &mut notes);
-        note_overlaps(&caps, &mut notes);
         Ok((options, caps, notes))
     }
 

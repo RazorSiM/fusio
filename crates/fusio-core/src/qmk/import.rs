@@ -56,14 +56,15 @@ pub fn layout(
     let mut notes = Vec::new();
     let lost_angles = lost_angles(board, layout, &legends);
     let mut keys = Vec::with_capacity(layout.keys.len());
-    let mut circuit = Vec::with_capacity(layout.keys.len());
     for (key, legend) in layout.keys.iter().zip(legends) {
         if let Some(reason) = without_cap(key) {
             let message = format!("left out the key at x {}, y {}: {reason}", key.x, key.y);
             notes.push(Note::new(None, "", "no-cap-fits", message));
         } else {
-            keys.push(placed(key, legend));
-            circuit.push(key.matrix.map(|[row, _]| row));
+            keys.push(Drawn {
+                key: placed(key, legend),
+                row: key.matrix.map(|[row, _]| row),
+            });
         }
     }
     if keys.is_empty() {
@@ -77,15 +78,18 @@ pub fn layout(
         let message = format!("{reason}. The layout has them straight, as QMK does");
         notes.push(Note::new(None, "", "angles-lost", message));
     }
-    let is_split = board.is_split(layout) && halves_apart(board, &circuit, &mut keys, &mut notes);
+    // Without a case for each, the halves can stay as close as they are drawn.
+    let is_split = board.is_split(layout)
+        && ANGLES.contains(&typing_angle_deg)
+        && halves_apart(board, &mut keys, &mut notes);
+    let keys: Vec<PlacedKey> = keys.into_iter().map(|drawn| drawn.key).collect();
     let name = match board.layouts.len() {
         1 => board.name.clone(),
         _ => format!("{} {}", board.name, layout.name),
     };
     let mut import = import::layout(&keys, "", &name, typing_angle_deg)?;
     notes.append(&mut import.notes);
-    // Without `split` it would have a case or none by itself, and nothing would be wrong.
-    if is_split && ANGLES.contains(&typing_angle_deg) {
+    if is_split {
         import.layout.case = Some(CaseEntry::Made(CaseOptions {
             split: true,
             ..CaseOptions::default()
@@ -94,17 +98,22 @@ pub fn layout(
     Ok(LayoutImport { notes, ..import })
 }
 
-/// Move the right half of a split until it is far enough from the left one. `circuit` has the row of
-/// each key there. Returns whether the keys are in two halves that a layout finds by itself. If not,
-/// they stay where they are.
-fn halves_apart(
-    board: &Board,
-    circuit: &[Option<u32>],
-    keys: &mut Vec<PlacedKey>,
-    notes: &mut Vec<Note>,
-) -> bool {
-    let corners: Vec<Vec<DVec2>> = keys.iter().map(corners).collect();
-    let halves = match sides_of(board, circuit) {
+/// A key of the import.
+#[derive(Debug, Clone)]
+struct Drawn {
+    key: PlacedKey,
+    /// Its row in the circuit, if QMK says so.
+    row: Option<u32>,
+}
+
+/// Move the right half of a split until it is far enough from the left one. Returns whether the keys
+/// are in two halves that a layout finds by itself. If not, they stay where they are.
+fn halves_apart(board: &Board, keys: &mut Vec<Drawn>, notes: &mut Vec<Note>) -> bool {
+    let corners_of = |keys: &[Drawn]| -> Vec<Vec<DVec2>> {
+        keys.iter().map(|drawn| corners(&drawn.key)).collect()
+    };
+    let corners = corners_of(keys);
+    let halves = match sides_of(board, keys) {
         Some([left, right]) if left.is_empty() || right.is_empty() => return false,
         Some(sides) => Some(from_the_left(&corners, sides)).filter(|halves| halves.gap > -1.0),
         None => None,
@@ -116,17 +125,17 @@ fn halves_apart(
     let by = (((APART - gap) * 100.0 - 1e-6).ceil() / 100.0).max(0.0);
     let mut moved = keys.clone();
     for &key in &sides[1] {
-        moved[key].rect = moved[key].rect + Vec2::new(by, 0.0);
-        moved[key].pivot.x += by;
+        let PlacedKey { rect, pivot, .. } = &mut moved[key].key;
+        *rect = *rect + Vec2::new(by, 0.0);
+        pivot.x += by;
     }
-    let corners: Vec<Vec<DVec2>> = moved.iter().map(self::corners).collect();
     let is_same = |found: Halves| {
         let [mut left, mut own] = [found.sides[0].clone(), sides[0].clone()];
         left.sort_unstable();
         own.sort_unstable();
         left == own
     };
-    if !Halves::find(&corners).is_some_and(is_same) {
+    if !Halves::find(&corners_of(&moved)).is_some_and(is_same) {
         return false;
     }
     *keys = moved;
@@ -148,7 +157,7 @@ fn halves_apart(
 /// The keys of the two sides as the circuit has them: QMK gives the first half of all rows to one,
 /// and the others to the other. One is empty if a layout has only one half. `None` if a board does
 /// not say.
-fn sides_of(board: &Board, circuit: &[Option<u32>]) -> Option<[Vec<usize>; 2]> {
+fn sides_of(board: &Board, keys: &[Drawn]) -> Option<[Vec<usize>; 2]> {
     if !board.split {
         return None;
     }
@@ -159,8 +168,8 @@ fn sides_of(board: &Board, circuit: &[Option<u32>]) -> Option<[Vec<usize>; 2]> {
         return None;
     }
     let sides = [0, 1].map(|side| {
-        let keys = circuit.iter().enumerate();
-        let keys = keys.filter(|(_, row)| row.is_some_and(|row| row / (rows / 2) == side));
+        let keys = keys.iter().enumerate();
+        let keys = keys.filter(|(_, key)| key.row.is_some_and(|row| row / (rows / 2) == side));
         keys.map(|(key, _)| key).collect()
     });
     Some(sides)

@@ -17,7 +17,7 @@ use kurbo::{Affine, Point, Rect};
 use serde::Serialize;
 
 use self::labels::Printed;
-use super::footprint::{Footprint, each_overlap};
+use super::footprint::{Footprint, Spare, each_overlap};
 use super::kit::usual_shape;
 use crate::profile::spec::CapSpec;
 use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
@@ -170,7 +170,7 @@ pub fn layout(
         notes.push(Note::new(None, "", "rows-inferred", message));
     }
     note_unknown(keys, &caps, &mut notes);
-    note_overlaps(&caps, &mut notes);
+    note_overlaps(&caps, Spare::ON_KEYBOARD, &mut notes);
     let placed: Vec<(&Key, &str)> = caps.iter().map(|cap| (cap.key, cap.legend())).collect();
     let accepted = |index: usize| {
         if place::is_right_of_space(&placed, index) {
@@ -437,11 +437,11 @@ fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
 }
 
 /// Say which caps are in each other's way.
-pub(super) fn note_overlaps(caps: &[Cap], notes: &mut Vec<Note>) {
+pub(super) fn note_overlaps(caps: &[Cap], spare: Spare, notes: &mut Vec<Note>) {
     let footprints: Vec<Footprint> = caps.iter().map(Cap::footprint).collect();
     // By the later one: the first that it lies on.
     let mut found: BTreeMap<usize, usize> = BTreeMap::new();
-    each_overlap(&footprints, |earlier, later| {
+    each_overlap(&footprints, spare, |earlier, later| {
         let first = found.entry(later).or_insert(earlier);
         *first = earlier.min(*first);
     });

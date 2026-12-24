@@ -10,6 +10,7 @@ use super::elements::{Elements, OWN, Ramp, on_page, polygon, rounded};
 use super::light::Shading;
 use super::relief::Relief;
 use super::scene::Piece;
+use crate::layout::body::Corner;
 use crate::material::Finish;
 use crate::profile::params::{CapParams, Capsule, Part, ResolvedCap, Solid};
 use crate::profile::spec::CapSpec;
@@ -280,13 +281,13 @@ pub fn mark(cap: &CapSpec) -> String {
 /// The radius of a cap's corners where it touches what it lies on, as good as sharp.
 pub const FOOT_CORNER: f64 = 0.4;
 
-/// The shadow that something casts on what it lies on, as SVG elements like a cap's. The foot is
-/// given by its corners, counter-clockwise, and `corner` is their radius.
+/// The shadow that something casts on what it lies on, as SVG elements like a cap's. Its foot goes
+/// round counter-clockwise.
 ///
 /// It is made of a strip along each side and a piece round each corner that sticks out, from the way
 /// that one side looks to that of the next: a square at a right angle. They fade outwards, and are
 /// drawn with sharp edges: they lie side by side, so no pixel is in two of them or in none.
-pub fn shadow(foot: &[DVec2], corner: f64) -> String {
+pub fn shadow(foot: &[Corner]) -> String {
     /// How dark it is under the foot.
     const DARKEST: f64 = 0.36;
     /// Where it begins to fade and where it ends, from the foot outwards.
@@ -317,7 +318,7 @@ pub fn shadow(foot: &[DVec2], corner: f64) -> String {
         }
     };
     let n = foot.len();
-    let along = |i: usize| (foot[(i + 1) % n] - foot[i % n]).normalize();
+    let along = |i: usize| (foot[(i + 1) % n].at - foot[i % n].at).normalize();
     let sticks_out = |i: usize| along(i + n - 1).perp_dot(along(i)) > 0.0;
     // How far lines a millimetre in from both sides of a corner meet from it, along either side: 1
     // at a right angle, and next to nothing where a corner hardly turns.
@@ -326,7 +327,8 @@ pub fn shadow(foot: &[DVec2], corner: f64) -> String {
         arriving.perp_dot(leaving).abs() / (1.0 + arriving.dot(leaving))
     };
     for i in 0..n {
-        let (start, end) = (foot[i], foot[(i + 1) % n]);
+        let [first, last] = [foot[i], foot[(i + 1) % n]];
+        let (start, end) = (first.at, last.at);
         let way = along(i);
         // Outwards is on the right.
         let out = -way.perp();
@@ -340,21 +342,22 @@ pub fn shadow(foot: &[DVec2], corner: f64) -> String {
         );
         // Its ends are square beside a corner that sticks out, and everywhere else they meet those
         // of the next strips slantwise.
-        let cut = |i: usize, by: f64| {
-            let from_side = if sticks_out(i) { corner.max(-by) } else { by };
+        let cut = |i: usize, radius: f64, by: f64| {
+            let from_side = if sticks_out(i) { radius.max(-by) } else { by };
             from_side * reach_of(i)
         };
-        let first = |by: f64| start + out * by + way * cut(i, by);
-        let last = |by: f64| end + out * by - way * cut(i + 1, by);
-        let levels = [HIDDEN.min(-corner), -corner, FADE[1]];
-        let strip: Vec<_> = levels
-            .iter()
-            .map(|by| first(*by))
-            .chain(levels.iter().rev().map(|by| last(*by)))
-            .collect();
+        // From as far inside as either corner is round, and each end goes straight on from where its
+        // own rounding begins.
+        let inmost = HIDDEN.min(-first.radius).min(-last.radius);
+        let at_first = [inmost, -first.radius, FADE[1]]
+            .map(|by| start + out * by + way * cut(i, first.radius, by));
+        let at_last = [FADE[1], -last.radius, inmost]
+            .map(|by| end + out * by - way * cut(i + 1, last.radius, by));
+        let strip = [at_first, at_last].concat();
         elements.path(&joined(&strip), &format!(r#"fill="{paint}""#));
 
         if sticks_out(i) {
+            let corner = first.radius;
             let before = -along(i + n - 1).perp();
             // From the corner's middle to where lines a millimetre out from both sides meet.
             let outwards = (before + out) / (1.0 + before.dot(out));
@@ -366,7 +369,7 @@ pub fn shadow(foot: &[DVec2], corner: f64) -> String {
                 &format!(
                     r#"radialGradient cx="{x}" cy="{y}" r="{}" fr="{}""#,
                     rounded(reach),
-                    rounded(corner + FADE[0])
+                    rounded((corner + FADE[0]).max(0.0))
                 ),
             );
             let piece = [
@@ -441,42 +444,51 @@ mod tests {
         ];
         let pointed = [(0.0, 0.0), (90.0, 20.0), (0.0, 40.0)];
         for foot in [&straight[..], &slanted, &pointed] {
-            let foot: Vec<DVec2> = foot.iter().copied().map(DVec2::from).collect();
-            let drawn = shadow(&foot, CORNER);
-            let pieces: Vec<BezPath> = drawn
-                .split(r#"<path d=""#)
-                .skip(1)
-                .map(|rest| BezPath::from_svg(rest.split('"').next().unwrap()).unwrap())
-                .collect();
-            assert_eq!(pieces.len(), 2 * foot.len());
-            let sides = polygon(&foot);
-            let mut seen = 0;
-            for x in -20..960 {
-                for y in -440..180 {
-                    // Off the places where pieces meet.
-                    let at = Point::new(f64::from(x) / 10.0 + 0.031, f64::from(y) / 10.0 + 0.047);
-                    let off = sides
-                        .segments()
-                        .map(|side| side.nearest(at, 1e-6).distance_sq);
-                    let off = off.fold(f64::MAX, f64::min).sqrt();
-                    let inside = sides.contains(at);
-                    // Beside a corner, the shadow goes round it.
-                    let corners = foot.iter().map(|c| Point::new(c.x, -c.y).distance(at));
-                    let by_corner = corners.fold(f64::MAX, f64::min) < 3.0 * CORNER;
-                    let covered = if inside {
-                        off < CORNER - 0.01
-                    } else {
-                        off < 1.89 && !by_corner
-                    };
-                    let count = pieces.iter().filter(|piece| piece.contains(at)).count();
-                    assert!(count <= 1, "{at}: in {count}");
-                    if covered {
-                        assert_eq!(count, 1, "{at}");
-                        seen += 1;
+            // All corners alike, and then every other one less round.
+            for other in [CORNER, 3.0] {
+                let foot: Vec<DVec2> = foot.iter().copied().map(DVec2::from).collect();
+                let radii = [CORNER, other].into_iter().cycle();
+                let corners = foot.iter().zip(radii);
+                let corners: Vec<Corner> = corners
+                    .map(|(at, radius)| Corner { at: *at, radius })
+                    .collect();
+                let drawn = shadow(&corners);
+                let pieces: Vec<BezPath> = drawn
+                    .split(r#"<path d=""#)
+                    .skip(1)
+                    .map(|rest| BezPath::from_svg(rest.split('"').next().unwrap()).unwrap())
+                    .collect();
+                assert_eq!(pieces.len(), 2 * foot.len());
+                let sides = polygon(&foot);
+                let mut seen = 0;
+                for x in -20..960 {
+                    for y in -440..180 {
+                        // Off the places where pieces meet.
+                        let at =
+                            Point::new(f64::from(x) / 10.0 + 0.031, f64::from(y) / 10.0 + 0.047);
+                        let off = sides
+                            .segments()
+                            .map(|side| side.nearest(at, 1e-6).distance_sq);
+                        let off = off.fold(f64::MAX, f64::min).sqrt();
+                        let inside = sides.contains(at);
+                        // Beside a corner, the shadow goes round it.
+                        let corners = foot.iter().map(|c| Point::new(c.x, -c.y).distance(at));
+                        let by_corner = corners.fold(f64::MAX, f64::min) < 3.0 * CORNER;
+                        let covered = if inside {
+                            off < other - 0.01
+                        } else {
+                            off < 1.89 && !by_corner
+                        };
+                        let count = pieces.iter().filter(|piece| piece.contains(at)).count();
+                        assert!(count <= 1, "{at}: in {count}");
+                        if covered {
+                            assert_eq!(count, 1, "{at}");
+                            seen += 1;
+                        }
                     }
                 }
+                assert!(seen > 10_000, "{seen}");
             }
-            assert!(seen > 10_000, "{seen}");
         }
     }
 }

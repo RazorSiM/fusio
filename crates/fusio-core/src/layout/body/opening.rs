@@ -40,8 +40,8 @@ const TOUCH: f64 = 0.05;
 /// How far the tip of a sharp corner can be from where it was, in lengths of what a shape grows by.
 const SHARPEST: f64 = 4.0;
 
-/// How many angles a degree has that are told apart.
-const ANGLES: f64 = 1e6;
+/// The parts of a degree that angles are told apart by.
+const PARTS_OF_DEGREE: f64 = 1e6;
 
 /// How far a corner can be from the line between its neighbours and still be none, in millimetres.
 const FINEST: f64 = 1e-6;
@@ -57,11 +57,11 @@ pub struct Place {
 
 impl Place {
     /// How far its sides are from upright and level: from over -45 to 45 degrees, clockwise, as a
-    /// whole number of [`ANGLES`]. A key that is turned by a right angle is as straight as any
-    /// other.
+    /// whole number of [`PARTS_OF_DEGREE`]. A key that is turned by a right angle is as straight as
+    /// any other.
     fn slant(&self) -> i64 {
-        let [right, half] = [90.0, 45.0].map(|degrees: f64| (degrees * ANGLES) as i64);
-        let turned = ((self.rotation_deg * ANGLES).round() as i64).rem_euclid(right);
+        let [right, half] = [90.0, 45.0].map(|degrees: f64| (degrees * PARTS_OF_DEGREE) as i64);
+        let turned = ((self.rotation_deg * PARTS_OF_DEGREE).round() as i64).rem_euclid(right);
         if turned > half {
             turned - right
         } else {
@@ -307,8 +307,9 @@ fn without_crumbs(open: CrossSection, least: f64) -> CrossSection {
 
 /// How long a piece is: along its longest side or across that, whichever is more.
 fn length(piece: &CrossSection) -> f64 {
-    let corners = walls(piece).concat();
-    let sides = walls(piece).into_iter().flat_map(|ring| {
+    let rings = walls(piece);
+    let corners = rings.concat();
+    let sides = rings.into_iter().flat_map(|ring| {
         let n = ring.len();
         (0..n).map(move |i| ring[(i + 1) % n] - ring[i])
     });
@@ -692,7 +693,7 @@ mod tests {
             cells: Vec::new(),
             rotation_deg,
         };
-        let slant = |degrees: f64| slant(degrees).slant() as f64 / ANGLES;
+        let slant = |degrees: f64| slant(degrees).slant() as f64 / PARTS_OF_DEGREE;
         for (degrees, expected) in [
             (0.0, 0.0),
             (90.0, 0.0),

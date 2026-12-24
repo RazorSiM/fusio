@@ -15,7 +15,7 @@ use super::ExampleBoard;
 use super::body::{self, ANGLES, Body, Design, Obstacle, Plan};
 use super::names::Names;
 use crate::colour::HexColour;
-use crate::kit::footprint::{Footprint, each_overlap};
+use crate::kit::footprint::{Footprint, Spare, each_overlap};
 use crate::kit::keyset::PlacementLayout;
 use crate::kit::kit::{usual_homing, usual_shape};
 use crate::profile::ProfileId;
@@ -304,7 +304,7 @@ impl Checked<'_> {
         let footprints: Vec<Footprint> = seats.iter().map(Seat::footprint).collect();
         // By the later seat: those that it lies on.
         let mut overlaps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        each_overlap(&footprints, |earlier, later| {
+        each_overlap(&footprints, Spare::ON_KEYBOARD, |earlier, later| {
             overlaps.entry(later).or_default().push(earlier);
         });
         for (later, mut others) in overlaps {
@@ -332,17 +332,17 @@ impl Checked<'_> {
             Some(CaseEntry::Made(options)) => Some(options),
             None => None,
         };
-        let usual = Design::default().colour;
-        layout.case = Some(Case {
-            colour: options.and_then(|case| case.colour).unwrap_or(usual),
-            asked_for: options.is_some(),
-            split: options.is_some_and(|case| case.split),
-        });
-        let obstacles = body::obstacles(layout);
+        let design = Design::default();
+        let split = options.is_some_and(|case| case.split);
+        let obstacles = body::obstacles(layout, split, &design);
         if obstacles.is_empty() {
-            return;
+            let colour = options.and_then(|case| case.colour);
+            layout.case = Some(Case {
+                colour: colour.unwrap_or(design.colour),
+                asked_for: options.is_some(),
+                split,
+            });
         }
-        layout.case = None;
         let angle = layout.typing_angle_deg;
         for obstacle in obstacles {
             match obstacle {

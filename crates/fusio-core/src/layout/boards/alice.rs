@@ -42,25 +42,58 @@ pub(in crate::layout) enum Kind {
     IsoArrows,
 }
 
-/// A row of a block: where it starts, and the widths and legends of its keys.
-type Row = (f64, Vec<(f64, String)>);
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Plain => "Alice",
+            Self::Arrows => "Alice Arrows",
+            Self::IsoArrows => "Alice Arrows ISO",
+        }
+    }
+
+    fn has_arrows(self) -> bool {
+        self != Self::Plain
+    }
+
+    fn is_iso(self) -> bool {
+        self == Self::IsoArrows
+    }
+
+    /// How much higher the straight block at the right is than the turned one, in units. One that is
+    /// a little higher comes closer.
+    fn raised(self) -> f64 {
+        if self.has_arrows() { 0.195 } else { 0.08 }
+    }
+}
+
+/// A row of a block.
+struct Row {
+    /// Where it starts.
+    from: f64,
+    /// The widths and legends of its keys.
+    keys: Vec<(f64, String)>,
+}
+
+impl Row {
+    fn end(&self) -> f64 {
+        self.from + self.keys.iter().map(|(width, _)| width).sum::<f64>()
+    }
+}
 
 /// Keys of 1u.
 fn singles(from: f64, legends: &str) -> Row {
     let keys = legends.chars().map(|legend| (1.0, legend.to_string()));
-    (from, keys.collect())
+    let keys = keys.collect();
+    Row { from, keys }
 }
 
 fn wide<const N: usize>(from: f64, keys: [(f64, &str); N]) -> Row {
     let keys = keys.map(|(width, legend)| (width, legend.to_owned()));
-    (from, keys.into())
+    let keys = keys.into();
+    Row { from, keys }
 }
 
-fn width((_, keys): &Row) -> f64 {
-    keys.iter().map(|(width, _)| width).sum()
-}
-
-fn lay(board: &mut LayoutBuilder, [x, y]: [f64; 2], row: SculptRow, (from, keys): &Row) {
+fn lay(board: &mut LayoutBuilder, [x, y]: [f64; 2], row: SculptRow, Row { from, keys }: &Row) {
     let mut row = board.row(x + from, y, row);
     for (width, legend) in keys {
         row.wide(*width, legend);
@@ -68,7 +101,7 @@ fn lay(board: &mut LayoutBuilder, [x, y]: [f64; 2], row: SculptRow, (from, keys)
 }
 
 /// Keys that are right of a Space which another block has, so they accept what such keys do.
-fn lay_right_of_space(board: &mut LayoutBuilder, [x, y]: [f64; 2], (from, keys): &Row) {
+fn lay_right_of_space(board: &mut LayoutBuilder, [x, y]: [f64; 2], Row { from, keys }: &Row) {
     let mut row = board.row(x + from, y, R4);
     for (width, legend) in keys {
         row.add(legend, |seat| {
@@ -117,12 +150,10 @@ impl Turned {
             right.rows[4] = wide(-0.25, [(1.0, "Fn"), (2.75, "Space"), (1.0, "Alt")]);
         }
         // They are as high as each other: 3 and 0 begin and end at the same height.
-        let first = &right.rows[0];
-        right.corner.y = left.at(0.5, 0.0).y - right.at(first.0 + width(first), 0.0).y;
+        right.corner.y = left.at(0.5, 0.0).y - right.at(right.rows[0].end(), 0.0).y;
         // The back corners of the thumb rows are nearest to each other.
-        let thumbs = &left.rows[4];
-        let end = left.at(thumbs.0 + width(thumbs), 4.0).x;
-        right.corner.x = end + APART - right.at(right.rows[4].0, 4.0).x;
+        let end = left.at(left.rows[4].end(), 4.0).x;
+        right.corner.x = end + APART - right.at(right.rows[4].from, 4.0).x;
         [left, right]
     }
 
@@ -136,7 +167,7 @@ impl Turned {
     fn outlines(&self, rows: Range<usize>, smaller: f64) -> Vec<[Point; 4]> {
         let mut outlines = Vec::new();
         for row in rows {
-            let (from, keys) = &self.rows[row];
+            let Row { from, keys } = &self.rows[row];
             let (back, front) = (row as f64 + smaller, row as f64 + 1.0 - smaller);
             let mut left = *from;
             for (width, _) in keys {
@@ -188,19 +219,18 @@ fn leftmost(outlines: &[[Point; 4]], [from, to]: [f64; 2]) -> f64 {
 /// The straight blocks: the rows of the letters and the one of the digits, from the first row's left
 /// end. Each row stands one step further out than the one before, as those of the turned blocks do.
 fn straight(kind: Kind) -> [[Row; 4]; 2] {
-    let is_plain = kind == Kind::Plain;
     let left = [
         wide(
             0.0,
             [
-                (1.0, if is_plain { "`" } else { "Esc" }),
+                (1.0, if kind.has_arrows() { "Esc" } else { "`" }),
                 (1.0, "1"),
                 (1.0, "2"),
             ],
         ),
         wide(0.0, [(1.5, "Tab"), (1.0, "Q")]),
         wide(0.0, [(1.75, "Caps Lock"), (1.0, "A")]),
-        if kind == Kind::IsoArrows {
+        if kind.is_iso() {
             wide(0.0, [(1.25, "Shift"), (1.0, "ISO \\"), (1.0, "Z")])
         } else {
             wide(0.0, [(2.25, "Shift"), (1.0, "Z")])
@@ -238,7 +268,7 @@ fn straight(kind: Kind) -> [[Row; 4]; 2] {
 
 /// How long the first row of the right block is. The others end where it does, one step further out
 /// each.
-const LENGTH: f64 = 4.0;
+const RIGHT_ROW: f64 = 4.0;
 
 /// Where the straight blocks are: the left ends of their first rows.
 struct Sides {
@@ -250,11 +280,9 @@ impl Sides {
     /// As close to the turned blocks as the caps allow. `smaller` is what is between two feet that
     /// are as close as they may be, half of it for each.
     fn beside([left, right]: &[Turned; 2], rows: &[[Row; 4]; 2], kind: Kind, smaller: f64) -> Self {
-        // On the right, a block that is a little higher comes closer.
-        let raised = if kind == Kind::Plain { 0.08 } else { 0.195 };
         // The home rows are level: A with S, and ; with L.
         let left_y = left.at(0.75, 2.5).y - 2.5;
-        let right_y = right.at(3.75, 2.5).y - 2.5 - raised;
+        let right_y = right.at(3.75, 2.5).y - 2.5 - kind.raised();
         let left_keys = left.outlines(0..5, smaller);
         let right_keys = right.outlines(0..5, smaller).into_iter();
         // The same from the other side.
@@ -269,9 +297,9 @@ impl Sides {
             let heights = |y: f64| [y + n + smaller, y + n + 1.0 - smaller];
             // Not by the key next to the turned ones in the row of the digits: it moves back.
             let moves = if n < 1.0 { 1.0 } else { 0.0 };
-            let end = width(of_left) - moves - step() * n - smaller;
+            let end = of_left.end() - moves - step() * n - smaller;
             left_x = left_x.min(leftmost(&left_keys, heights(left_y)) - end);
-            let start = of_right.0 + moves + step() * n + smaller;
+            let start = of_right.from + moves + step() * n + smaller;
             right_x = right_x.max(-leftmost(&right_keys, heights(right_y)) - start);
         }
         Self {
@@ -296,12 +324,8 @@ fn step() -> f64 {
 }
 
 pub(in crate::layout) fn alice(kind: Kind) -> LayoutFile {
-    let mut board = LayoutBuilder::new(match kind {
-        Kind::Plain => "Alice",
-        Kind::Arrows => "Alice Arrows",
-        Kind::IsoArrows => "Alice Arrows ISO",
-    });
-    let turned = Turned::both(kind != Kind::Plain);
+    let mut board = LayoutBuilder::new(kind.name());
+    let turned = Turned::both(kind.has_arrows());
     for block in &turned {
         block.lay(&mut board);
     }
@@ -328,7 +352,7 @@ pub(in crate::layout) fn alice(kind: Kind) -> LayoutFile {
 /// Everything round the straight blocks: the keys in front of them, the column and the arrows. And
 /// the ISO Enter, which is in two rows.
 fn lay_the_rest(board: &mut LayoutBuilder, sides: &Sides, kind: Kind) {
-    let is_plain = kind == Kind::Plain;
+    let is_plain = !kind.has_arrows();
     let (left, right) = (sides.left(3.0), sides.right(3.0));
     let in_front = |[x, y]: [f64; 2], down: f64| [x, y + down];
     let bottom = if is_plain {
@@ -338,33 +362,33 @@ fn lay_the_rest(board: &mut LayoutBuilder, sides: &Sides, kind: Kind) {
     };
     lay(board, in_front(left, 1.0), R4, &bottom);
     if is_plain {
-        let ctrl = wide(LENGTH - 1.5, [(1.5, "Ctrl")]);
+        let ctrl = wide(RIGHT_ROW - 1.5, [(1.5, "Ctrl")]);
         lay_right_of_space(board, in_front(right, 1.0), &ctrl);
     } else {
-        let up = wide(LENGTH - 1.0 + BESIDE, [(1.0, "Up")]);
+        let up = wide(RIGHT_ROW - 1.0 + BESIDE, [(1.0, "Up")]);
         lay(board, in_front(right, BESIDE), R4, &up);
         let others = ARROWS.map(|legend| (1.0, legend));
-        let others = wide(LENGTH - 2.0 + BESIDE, others);
+        let others = wide(RIGHT_ROW - 2.0 + BESIDE, others);
         lay(board, in_front(right, 1.0 + BESIDE), R4, &others);
     }
 
     let first = if is_plain { "Esc" } else { "Delete" };
     let column = [first, "Page Up", "Page Down"].into_iter();
     // The ISO Enter is a step further out than its first row, and there is a gap beside it too.
-    let enter = if kind == Kind::IsoArrows { step() } else { 0.0 };
+    let enter = if kind.is_iso() { step() } else { 0.0 };
     for ((legend, sculpt), n) in column.zip([R1, R2, R3]).zip(0..) {
         let (at, from) = if is_plain {
             (sides.left(f64::from(n)), -1.0 - BESIDE)
         } else {
-            (sides.right(f64::from(n)), LENGTH + BESIDE + enter)
+            (sides.right(f64::from(n)), RIGHT_ROW + BESIDE + enter)
         };
         lay(board, at, sculpt, &wide(from, [(1.0, legend)]));
     }
 
-    if kind == Kind::IsoArrows {
+    if kind.is_iso() {
         // It ends with the home row, which its lower part is in.
         let [x, y] = sides.right(2.0);
-        let mut row = board.row(x + LENGTH - 1.5, y - 1.0, R3);
+        let mut row = board.row(x + RIGHT_ROW - 1.5, y - 1.0, R3);
         row.add("Enter", |seat| {
             (seat.w, seat.h, seat.shape) = (1.5, 2.0, Some(CapShape::Iso));
         });

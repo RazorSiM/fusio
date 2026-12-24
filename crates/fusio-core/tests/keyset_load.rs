@@ -414,7 +414,7 @@ fn small_mistakes_are_told_where_they_are() {
             json!({}),
             json!([
                 key(0.0, "A"),
-                key_with("B", json!({"x": 1.1, "rotation_deg": 45}))
+                key_with("B", json!({"x": 1.2, "rotation_deg": 45}))
             ]),
             "kits/base.json",
             "keys[1]",

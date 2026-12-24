@@ -51,28 +51,41 @@ pub enum Obstacle {
     HalvesTooClose(Option<f64>),
 }
 
-/// All that keeps a layout from having a body, and nothing if it can have one. No body is made to
-/// find that out.
+/// All that keeps a layout from having a body of this design, or one for each half if it `is_split`.
+/// Nothing if it can have that. No body is made to find it out.
 #[must_use]
-pub fn obstacles(layout: &Layout) -> Vec<Obstacle> {
-    let leans_too_far = !ANGLES.contains(&layout.typing_angle_deg);
-    let angle = leans_too_far.then_some(Obstacle::Angle);
-    let keys = if layout.seats.is_empty() {
-        Some(Obstacle::NoKeys)
-    } else if is_split(layout) {
-        match halves(&places(layout)) {
-            Some(halves) => apart(layout, &halves).map(|by| Obstacle::HalvesTooClose(Some(by))),
-            None => Some(Obstacle::HalvesTooClose(None)),
-        }
-    } else {
-        None
-    };
-    angle.into_iter().chain(keys).collect()
+pub fn obstacles(layout: &Layout, is_split: bool, design: &Design) -> Vec<Obstacle> {
+    pieces(layout, is_split, design).err().unwrap_or_default()
 }
 
-/// Whether a layout wants a body for each half.
-fn is_split(layout: &Layout) -> bool {
-    layout.case.is_some_and(|case| case.split)
+/// The keys of each body that a layout can have, or all that keeps it from having any.
+fn pieces(
+    layout: &Layout,
+    is_split: bool,
+    design: &Design,
+) -> Result<Vec<Vec<Place>>, Vec<Obstacle>> {
+    let mut obstacles = Vec::new();
+    if !ANGLES.contains(&layout.typing_angle_deg) {
+        obstacles.push(Obstacle::Angle);
+    }
+    let places: Vec<Place> = layout.seats.iter().map(place).collect();
+    let mut pieces = Vec::new();
+    if places.is_empty() {
+        obstacles.push(Obstacle::NoKeys);
+    } else if !is_split {
+        pieces.push(places);
+    } else if let Some(halves) = halves(&places) {
+        let too_close = apart(layout, &halves, design);
+        obstacles.extend(too_close.map(|by| Obstacle::HalvesTooClose(Some(by))));
+        pieces.extend(halves);
+    } else {
+        obstacles.push(Obstacle::HalvesTooClose(None));
+    }
+    if obstacles.is_empty() {
+        Ok(pieces)
+    } else {
+        Err(obstacles)
+    }
 }
 
 /// The left half of these keys and the right one.
@@ -84,15 +97,24 @@ fn halves(places: &[Place]) -> Option<[Vec<Place>; 2]> {
 }
 
 /// How far two halves have to move apart to have room for a body each, in units: `None` if they
-/// have it. This goes by the design as it is.
-fn apart(layout: &Layout, halves: &[Vec<Place>; 2]) -> Option<f64> {
-    let design = Design::default();
+/// have it.
+///
+/// Walls are straight from their upper end to their lower one, so there is room between them if
+/// there is at both. That the keyboard leans takes both halves the same way and none nearer to the
+/// other, but a design can have walls that lean out.
+fn apart(layout: &Layout, halves: &[Vec<Place>; 2], design: &Design) -> Option<f64> {
     let around = design.clearance - play(layout);
-    let [left, right] = halves.each_ref().map(|half| {
-        let edge = outline::outer_edge(&opening::corners(half, around), Shape::Follows, &design);
-        shell::rounded(&edge, shell::OUTER_SEGMENTS)
+    let edges = halves
+        .each_ref()
+        .map(|half| outline::outer_edge(&opening::corners(half, around), Shape::Follows, design));
+    let front = outline::front(&edges);
+    let design = on_the_desk(layout, front, design);
+    let [left, right] = edges.map(|edge| shell::ends(&edge, front, &design));
+    let missing = left.iter().zip(&right).filter_map(|(left, right)| {
+        let gap = halves::gap(&opening::grown_round(left, LEAST_APART), right)?;
+        Some(-gap)
     });
-    let missing = -halves::gap(&opening::grown_round(&left, LEAST_APART), &right)?;
+    let missing = missing.reduce(f64::max)?;
     // A step that is easy to type, and not a hair too small.
     (missing > 0.0).then(|| (missing / PITCH * 100.0).ceil() / 100.0)
 }
@@ -107,33 +129,24 @@ fn play(layout: &Layout) -> f64 {
 /// none if there are [`obstacles`].
 #[must_use]
 pub fn outlines(layout: &Layout, design: &Design) -> Option<Vec<Outline>> {
-    if !obstacles(layout).is_empty() {
-        return None;
-    }
+    let is_split = layout.case.is_some_and(|case| case.split);
+    let pieces = pieces(layout, is_split, design).ok()?;
     let play = play(layout);
-    let piece = |places: &[Place], shape| {
+    let outline = |places: &Vec<Place>| {
+        let shape = if is_split {
+            Shape::Follows
+        } else if places.iter().all(Place::is_straight) {
+            Shape::Box
+        } else {
+            Shape::FollowsInFront
+        };
         let openings = opening::openings(places, play, design);
         let corners = openings.iter().flat_map(|opening| &opening.edge);
         let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
         let edge = outline::outer_edge(&corners, shape, design);
         Outline { edge, openings }
     };
-    let places = places(layout);
-    if is_split(layout) {
-        let halves = halves(&places)?;
-        return Some(halves.map(|half| piece(&half, Shape::Follows)).into());
-    }
-    let is_straight = places.iter().all(Place::is_straight);
-    let shape = if is_straight {
-        Shape::Box
-    } else {
-        Shape::FollowsInFront
-    };
-    Some(vec![piece(&places, shape)])
-}
-
-fn places(layout: &Layout) -> Vec<Place> {
-    layout.seats.iter().map(place).collect()
+    Some(pieces.iter().map(outline).collect())
 }
 
 /// What a seat covers of the plate.
@@ -148,12 +161,22 @@ fn place(seat: &Seat) -> Place {
     }
 }
 
+/// A design for bodies round this layout that go to the front as far as `front`: they lean as the
+/// layout does, and are higher if the switches need that. A body leans by no more than [`ANGLES`].
+fn on_the_desk(layout: &Layout, front: f64, design: &Design) -> Design {
+    let (least, most) = (*ANGLES.start(), *ANGLES.end());
+    let mut design = *design;
+    design.typing_angle_deg = layout.typing_angle_deg.clamp(least, most);
+    let least = least_front_height(layout, front, &design);
+    design.front_height = design.front_height.max(least);
+    design
+}
+
 /// How high the upper front edge has to be over the desk, so that the switches' pins end in the
 /// body.
-fn least_front_height(layout: &Layout, outlines: &[Outline], design: &Design) -> f64 {
+fn least_front_height(layout: &Layout, front: f64, design: &Design) -> f64 {
     let lean = DAffine3::from_rotation_x(design.typing_angle_deg.to_radians());
     let height = |at: DVec3| lean.transform_point3(at).z;
-    let front = outline::front(outlines);
     let lowest = layout
         .pins()
         .map(height)
@@ -181,11 +204,8 @@ impl Body {
     #[must_use]
     pub fn new(layout: &Layout, design: &Design) -> Option<Self> {
         let outlines = outlines(layout, design)?;
-        let mut design = *design;
-        design.typing_angle_deg = layout.typing_angle_deg;
-        let least = least_front_height(layout, &outlines, &design);
-        design.front_height = design.front_height.max(least);
-        Some(Self::of(&outlines, &design))
+        let front = outline::front(outlines.iter().map(|outline| &outline.edge));
+        Some(Self::of(&outlines, &on_the_desk(layout, front, design)))
     }
 
     /// The body with these outlines. If there are several, they share the plate and stand on the

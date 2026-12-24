@@ -432,10 +432,24 @@ pub(super) fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
     track.row(&wall).map(|point| point.at.xy()).collect()
 }
 
+/// The outer walls of a body from above, at their upper end and at their lower one, as if its edges
+/// had no bevels. `front` is how far all bodies of the keyboard go to the front.
+pub(super) fn ends(edge: &[Corner], front: f64, design: &Design) -> [Vec<DVec2>; 2] {
+    let track = Track::new(edge, OUTER_SEGMENTS, design.rim, |out| lean(out, design));
+    [Datum::level(design.rim), underside(front, design)].map(|over| {
+        let wall = Stop {
+            inset: 0.0,
+            height: 0.0,
+            over,
+            facing: FRAC_PI_2,
+        };
+        track.row(&wall).map(|point| point.at.xy()).collect()
+    })
+}
+
 /// The underside of all the bodies of a keyboard, which is parallel to the desk. The desk is as far
-/// below the frontmost edge of their level top as the design says.
-fn underside(outlines: &[Outline], design: &Design) -> Datum {
-    let front = front(outlines);
+/// below the frontmost edge of their level top, at `front`, as the design says.
+fn underside(front: f64, design: &Design) -> Datum {
     let typing_angle = design.typing_angle_deg.to_radians();
     let (sin, cos) = typing_angle.sin_cos();
     Datum {
@@ -446,7 +460,8 @@ fn underside(outlines: &[Outline], design: &Design) -> Datum {
 
 /// The surface of bodies with these outlines: a closed one for each.
 pub(super) fn build(outlines: &[Outline], design: &Design) -> CapMesh {
-    let underside = underside(outlines, design);
+    let front = front(outlines.iter().map(|outline| &outline.edge));
+    let underside = underside(front, design);
     let mut builder = Builder::default();
     for outline in outlines {
         let rim = builder.outside(&outline.edge, underside, design);

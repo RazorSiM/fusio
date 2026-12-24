@@ -79,9 +79,9 @@ pub struct Outline {
     pub openings: Vec<Opening>,
 }
 
-/// How far these bodies go to the front.
-pub(super) fn front(outlines: &[Outline]) -> f64 {
-    let corners = outlines.iter().flat_map(|outline| &outline.edge);
+/// How far bodies with these outer edges go to the front.
+pub(super) fn front<'a>(edges: impl IntoIterator<Item = &'a Ring>) -> f64 {
+    let corners = edges.into_iter().flatten();
     corners.map(|corner| corner.at.y).fold(f64::MAX, f64::min)
 }
 

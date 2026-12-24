@@ -13,6 +13,7 @@ use super::elements::rounded;
 use super::scene::{Piece, Scene};
 use crate::ValidationError;
 use crate::kit::keyset::KEYSET_FILE;
+use crate::layout::body::Corner;
 use crate::profile::spec::CapSpec;
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
@@ -80,7 +81,12 @@ impl Stock {
         problems.into_result(Self {
             caps: caps.map(|(name, look)| (name, look.draw())).collect(),
             shadows: shadows
-                .map(|(name, cap)| (name, shadow(&cap.footprint(), FOOT_CORNER)))
+                .map(|(name, cap)| {
+                    let radius = FOOT_CORNER;
+                    let foot = cap.footprint().into_iter();
+                    let foot: Vec<Corner> = foot.map(|at| Corner { at, radius }).collect();
+                    (name, shadow(&foot))
+                })
                 .collect(),
             legends: drawn,
             scenes: parts,
