@@ -12,13 +12,15 @@ use std::path::Path;
 use kurbo::{Affine, Point, Rect};
 
 use super::ExampleBoard;
+use super::body::{self, ANGLES, Body, Design, Obstacle, Plan};
 use super::names::Names;
+use crate::colour::HexColour;
 use crate::kit::footprint::{Footprint, each_overlap};
 use crate::kit::keyset::PlacementLayout;
 use crate::kit::kit::{usual_homing, usual_shape};
 use crate::profile::ProfileId;
 use crate::profile::spec::{CapSpec, SpecError};
-use crate::schema::{self, LayoutFile, LayoutRef, LegendOptions, SeatEntry};
+use crate::schema::{self, CaseEntry, LayoutFile, LayoutRef, LegendOptions, SeatEntry};
 use crate::{Diagnostic, FusioError, JsonPath, ValidationError};
 
 /// How far a keyboard can lean towards the typist, in degrees. A negative one leans away.
@@ -26,22 +28,34 @@ pub const TYPING_ANGLES: RangeInclusive<f64> = -45.0..=45.0;
 /// How far a seat can be turned, in degrees.
 const ROTATIONS: RangeInclusive<f64> = -360.0..=360.0;
 
-/// How far places can be apart that are the same, in units.
-const SAME_PLACE: f64 = 1e-6;
-
-/// How far angles can be apart that are the same, in degrees.
-const SAME_ANGLE: f64 = 1e-6;
-
 /// A keyboard: its seats, and how it leans. There is only one that has no problems.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
     pub name: String,
     /// How far the plate leans towards the typist, in degrees.
     pub typing_angle_deg: f64,
-    /// The example board whose case is under the caps.
-    pub case: Option<ExampleBoard>,
+    /// The case round the keys. There is none if the file wants none, or if it says nothing and
+    /// something is [in the way](body::obstacle). Then the caps are over the desk by themselves.
+    pub case: Option<Case>,
     /// In the file's order.
     pub seats: Vec<Seat>,
+}
+
+/// What is known of a keyboard's case before it is made. [`Layout::body`] makes it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Case {
+    pub colour: HexColour,
+    /// Whether the file asks for it. Otherwise it is there because every layout has one that can.
+    pub asked_for: bool,
+}
+
+impl Case {
+    fn design(self) -> Design {
+        Design {
+            colour: self.colour,
+            ..Design::default()
+        }
+    }
 }
 
 /// A switch position, and the cap that belongs there.
@@ -67,7 +81,8 @@ impl Layout {
     /// names it in problems.
     ///
     /// Their codes are `empty-list`, `angle-out-of-range`, `duplicate-seat`, `overlapping-seats`,
-    /// `wrong-case-angle`, `seats-off-case` and those of [`SpecError`] for a seat that no cap fits.
+    /// `wrong-case-angle`, `no-case-for-turned-keys` and those of [`SpecError`] for a seat that no
+    /// cap fits.
     pub fn new(
         layout: &LayoutFile,
         file: &str,
@@ -90,15 +105,14 @@ impl Layout {
             .filter_map(|(index, (seat, id))| checked.seat(index, seat, id, profile))
             .collect();
         checked.overlaps(&seats);
-        if let Some(board) = layout.case {
-            checked.case(board, layout);
-        }
-        checked.problems.into_result(Self {
+        let mut resolved = Self {
             name: layout.name.clone(),
             typing_angle_deg: angle,
-            case: layout.case,
+            case: None,
             seats,
-        })
+        };
+        resolved.case = checked.case(layout.case, &resolved);
+        checked.problems.into_result(resolved)
     }
 
     /// The layout of a keyset's placement.
@@ -136,6 +150,19 @@ impl Layout {
     fn example(board: ExampleBoard, profile: ProfileId) -> Result<Self, ValidationError> {
         let name = LayoutRef::Example(board).to_string();
         Self::new(&board.layout(), &name, profile)
+    }
+
+    /// Its case as a solid, in the [plate's frame](super::stand). This takes some milliseconds, so
+    /// make it once.
+    #[must_use]
+    pub fn body(&self) -> Option<Body> {
+        Body::new(self, &self.case?.design())
+    }
+
+    /// Its case from straight above, in the [plate's frame](super::stand): a plan for each piece.
+    #[must_use]
+    pub fn plan(&self) -> Option<Vec<Plan>> {
+        Plan::new(self, &self.case?.design())
     }
 
     /// The box round its seats.
@@ -181,6 +208,15 @@ impl Seat {
 
 fn path_of(seat: usize) -> JsonPath {
     JsonPath::root().key("seats").index(seat)
+}
+
+/// The first of some seats, and how many more there are, for a message.
+fn first_of(seats: &[usize]) -> (usize, String) {
+    let more = match seats.len() - 1 {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    (seats[0], more)
 }
 
 /// The problems of a file, as they are found.
@@ -280,11 +316,8 @@ impl Checked<'_> {
         });
         for (later, mut others) in overlaps {
             others.sort_unstable();
-            let (seat, other) = (&seats[later], &seats[others[0]]);
-            let more = match others.len() - 1 {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
+            let (first, more) = first_of(&others);
+            let (seat, other) = (&seats[later], &seats[first]);
             let message = format!(
                 "'{}' lies on '{}' ({}){more}",
                 seat.id,
@@ -295,37 +328,50 @@ impl Checked<'_> {
         }
     }
 
-    /// Check that the layout leans as the board's case does, which is flat on the desk only so, and
-    /// that every seat is over one of the board's switches.
-    fn case(&mut self, board: ExampleBoard, layout: &LayoutFile) {
-        let own = board.layout();
-        let (leans, angle) = (own.typing_angle_deg, layout.typing_angle_deg);
-        if (leans - angle).abs() > SAME_ANGLE {
-            let message = format!("the case of {board} stands at {leans} degrees, not at {angle}");
-            let path = JsonPath::root().key("typing_angle_deg");
-            self.report(path, "wrong-case-angle", message);
-        }
-        let switches = own.seats;
-        let on_switch = |seat: &SeatEntry| {
-            let place = |s: &SeatEntry| [s.x, s.y, s.w, s.h, s.rotation_deg];
-            switches.iter().any(|switch| {
-                let mut apart = place(switch).into_iter().zip(place(seat));
-                apart.all(|(a, b)| (a - b).abs() < SAME_PLACE)
-            })
+    /// The case that a layout has. If its file asks for one that cannot be made, that is a problem.
+    /// If it says nothing, it just has none.
+    fn case(&mut self, entry: Option<CaseEntry>, layout: &Layout) -> Option<Case> {
+        let options = match entry {
+            Some(CaseEntry::None) => return None,
+            Some(CaseEntry::Made(options)) => Some(options),
+            None => None,
         };
-        let seats = layout.seats.iter();
-        let mut off = seats.enumerate().filter(|(_, seat)| !on_switch(seat));
-        if let Some((first, _)) = off.next() {
-            let more = match off.count() {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
-            let message = format!(
-                "{} is not over a switch of {board}{more}: its case takes that board's own seats, \
-                 from the same origin",
-                path_of(first)
-            );
-            self.report(JsonPath::root().key("case"), "seats-off-case", message);
+        let usual = Design::default().colour;
+        let case = Case {
+            colour: options.and_then(|case| case.colour).unwrap_or(usual),
+            asked_for: options.is_some(),
+        };
+        let obstacle = body::obstacle(layout);
+        if case.asked_for {
+            match &obstacle {
+                Some(Obstacle::Angle) => {
+                    let (least, most) = (ANGLES.start(), ANGLES.end());
+                    let angle = layout.typing_angle_deg;
+                    let message = format!(
+                        "a case leans from {least} to {most} degrees, not by {angle}: change the \
+                         angle, or leave out `case`"
+                    );
+                    let path = JsonPath::root().key("typing_angle_deg");
+                    self.report(path, "wrong-case-angle", message);
+                }
+                Some(Obstacle::TurnedKeys(turned)) => {
+                    let (first, more) = first_of(turned);
+                    let are = if turned.len() == 1 { "is" } else { "are" };
+                    let message = format!(
+                        "{}{more} {are} turned, and there is no case for turned keys yet: leave \
+                         out `case`",
+                        path_of(first)
+                    );
+                    self.report(
+                        JsonPath::root().key("case"),
+                        "no-case-for-turned-keys",
+                        message,
+                    );
+                }
+                // That there are no seats has its own code.
+                Some(Obstacle::NoKeys) | None => {}
+            }
         }
+        obstacle.is_none().then_some(case)
     }
 }

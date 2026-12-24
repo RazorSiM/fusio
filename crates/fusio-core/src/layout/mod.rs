@@ -6,6 +6,7 @@
 //! - [`stand`]: where seats are in space, and how a keyboard stands on the desk.
 //! - [`scene`]: the caps on their seats as a `.glb`.
 //! - [`names`]: names for caps and seats that no two share.
+//! - [`body`]: the solid round the keys.
 //! - [`hhkb`]: the example board.
 //!
 //! ```no_run
@@ -27,6 +28,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod body;
 pub mod coverage;
 pub mod hhkb;
 pub mod model;
@@ -37,7 +39,6 @@ pub mod stand;
 
 mod assign;
 
-use crate::colour::HexColour;
 use crate::registry::registry;
 use crate::schema::LayoutFile;
 
@@ -55,30 +56,6 @@ impl ExampleBoard {
     pub fn layout(self) -> LayoutFile {
         match self {
             Self::Hhkb7u => hhkb::layout(),
-        }
-    }
-
-    /// Its case, in the [plate's frame](stand).
-    #[must_use]
-    pub fn case(self) -> hhkb::Case {
-        match self {
-            Self::Hhkb7u => hhkb::Case::new(&hhkb::Design::default()),
-        }
-    }
-
-    /// The outlines of its case from above, in the [plate's frame](stand).
-    #[must_use]
-    pub fn plan(self) -> hhkb::Plan {
-        match self {
-            Self::Hhkb7u => hhkb::Plan::new(&hhkb::Design::default()),
-        }
-    }
-
-    /// The colour of its case.
-    #[must_use]
-    pub fn colour(self) -> HexColour {
-        match self {
-            Self::Hhkb7u => hhkb::Design::default().colour,
         }
     }
 }

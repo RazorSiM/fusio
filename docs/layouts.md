@@ -27,7 +27,8 @@ keyboard is a file of yours.
 ![Five caps on a small keyboard, the last one turned by ten degrees](images/pad.webp)
 
 `typing_angle_deg` is how far the keyboard leans towards the typist, from -45 to 45, and 6 if left
-out. `case` puts a [case](#the-example-board-and-cases) under the caps. A seat is one switch:
+out. `case` says whether it has a [case](#cases), and in which colour. This one has none, because a
+key is turned. A seat is one switch:
 
 | Field | What it is | If left out |
 | --- | --- | --- |
@@ -108,16 +109,31 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
 `fusio preview` draws every placement as `layout_<placement>.png`. `fusio export` writes each as it
 stands on the desk, with a camera, see [the export](export.md).
 
-## The example board and cases
+## Cases
 
-`example:hhkb-7u` is an original one-piece 60% board with 60 seats and a 7u spacebar. Its case is
-made from a list of measures in the code, at 6 degrees.
+Every keyboard gets a case that Fusio makes round its keys: what is no key is case. A gap between two
+blocks of keys is solid from a quarter unit up. Only a small one that keys surround on all sides
+stays open. `case` in the layout file is for keyboards that want something else:
 
-A layout file can use that case too, with `"case": "hhkb-7u"`. Its seats then have to be on that
-board's switches, from the same origin, and its angle has to be 6 degrees. Other legends and fewer
-seats are fine. There is no way to bring a case of another keyboard: a layout without a `case` is
-caps in the air above the desk, as high as they would be on switches.
+| `case` | What the keyboard gets |
+| --- | --- |
+| left out | a case in the usual colour, `#CFCAC0` |
+| `{"colour": "#30343A"}` | one in this colour |
+| `true` | one in the usual colour, or a problem if there can be none |
+| `false` | none. Its caps are in the air over the desk, as high as they would be on switches |
+
+There can be no case yet if keys are turned by anything but right angles, or if the keyboard leans by
+less than 0 or more than 15 degrees. If the file does not say anything about a case, such a keyboard
+just has none. If it asks for one, that is a [problem](problems.md#keyboards). Older files have
+`"case": "hhkb-7u"`, which means `true`.
+
+A case is always Fusio's own design, 8 mm wide round the keys. There is no way to bring another one.
 
 On the desk, the keyboard leans by its typing angle and stands on its lowest point: that of the
 case, or without one that of the switches' pins, 8.3 mm below the plate. A cap's foot is 6.6 mm
 above the plate.
+
+## The example board
+
+`example:hhkb-7u` is an original 60% keyboard with 60 seats and a 7u spacebar, at 6 degrees. It is a
+layout like any other, but built into Fusio.

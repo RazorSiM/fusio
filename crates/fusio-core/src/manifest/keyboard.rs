@@ -1,6 +1,6 @@
 //! The keyboards of a keyset's placements, on a desk and wearing the kits' caps.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use glam::{DAffine3, DVec3};
 use rayon::prelude::*;
@@ -8,9 +8,8 @@ use rayon::prelude::*;
 use super::caps::Cap;
 use super::{ExportFile, view};
 use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
-use crate::layout::ExampleBoard;
+use crate::layout::body::Body;
 use crate::layout::coverage::{Coverage, Lacking};
-use crate::layout::hhkb::Case;
 use crate::layout::model::Layout;
 use crate::layout::place::{Placed, Worn, place};
 use crate::layout::scene;
@@ -74,11 +73,23 @@ fn no_cap(lacking: &Lacking) -> String {
     format!("its kits have no '{legend}' ({cap}) for {seats}: {help}")
 }
 
-/// The cases of the boards under these caps, each built once.
-pub fn cases(placed: &[Placed]) -> BTreeMap<ExampleBoard, Case> {
-    let boards: BTreeSet<_> = placed.iter().filter_map(|p| p.layout.case).collect();
-    let cases = boards.into_par_iter().map(|board| (board, board.case()));
-    cases.collect()
+/// The body round the keys of each keyboard, if it has one. Those on the same layout share it.
+pub fn cases(placed: &[Placed]) -> Vec<Option<Arc<Body>>> {
+    let mut different: Vec<&Layout> = Vec::new();
+    for Placed { layout, .. } in placed {
+        if !different.contains(layout) {
+            different.push(layout);
+        }
+    }
+    let made = different.par_iter().map(|layout| layout.body());
+    let made: Vec<_> = made.map(|body| body.map(Arc::new)).collect();
+    let case = |keyboard: &Placed| {
+        let own = different
+            .iter()
+            .position(|other| *other == keyboard.layout)?;
+        made[own].clone()
+    };
+    placed.iter().map(case).collect()
 }
 
 /// A keyboard on the desk.
@@ -86,20 +97,15 @@ pub struct Keyboard<'a> {
     /// Its placement's name.
     name: &'a str,
     placed: &'a Placed<'a>,
-    case: Option<&'a Case>,
+    case: Option<Arc<Body>>,
     /// From its plate's frame to the desk's, for the case and the caps alike.
     stand: DAffine3,
 }
 
 impl<'a> Keyboard<'a> {
-    pub fn new(
-        name: &'a str,
-        placed: &'a Placed<'a>,
-        cases: &'a BTreeMap<ExampleBoard, Case>,
-    ) -> Self {
+    pub fn new(name: &'a str, placed: &'a Placed<'a>, case: Option<Arc<Body>>) -> Self {
         let layout = placed.layout;
-        let case = layout.case.and_then(|board| cases.get(&board));
-        let stand = case.map_or_else(
+        let stand = case.as_ref().map_or_else(
             || layout.stand(layout.pins()),
             |case| layout.stand(case.points()),
         );
@@ -113,7 +119,7 @@ impl<'a> Keyboard<'a> {
 
     /// The keyboard as the manifest has it, with where the legend of each of its caps is.
     pub fn resolve(&self, meshes: &[Cap], legends: &[Option<LegendUv>]) -> PlacedLayout {
-        let case = self.case.into_iter().flat_map(Case::points);
+        let case = self.case.iter().flat_map(|case| case.points());
         let mut points: Vec<DVec3> = case.map(|at| self.stand.transform_point3(at)).collect();
         let caps = self.placed.caps.iter().zip(legends);
         let caps = caps.map(|(worn, legend_uv)| {
@@ -128,7 +134,7 @@ impl<'a> Keyboard<'a> {
             layout: self.placed.layout.name.clone(),
             typing_angle_deg: self.placed.layout.typing_angle_deg,
             caps: caps.collect(),
-            case: self.case.map(|_| CaseMesh {
+            case: self.case.as_ref().map(|_| CaseMesh {
                 file: self.case_file(),
                 node: CASE_NODE.to_owned(),
                 matrix: rows(self.stand),
@@ -142,7 +148,7 @@ impl<'a> Keyboard<'a> {
         let mut scene = Document::default();
         scene::add_caps(&mut scene, self.placed, self.stand, Detail::Normal)?;
         let mut files = Vec::new();
-        if let Some(case) = self.case {
+        if let Some(case) = &self.case {
             case.add_to(&mut scene, CASE_NODE, self.stand);
             let mut own = Document::default();
             case.add_to(&mut own, CASE_NODE, DAffine3::IDENTITY);
@@ -176,5 +182,40 @@ fn instance(worn: &Worn, matrix: DAffine3, legend_uv: Option<LegendUv>) -> CapIn
         inks: worn.art.map(|art| art.inks.clone()),
         matrix: rows(matrix),
         unit_rect: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::layout::ExampleBoard;
+    use crate::schema::{CaseEntry, LayoutFile};
+
+    #[test]
+    fn a_case_is_made_once_for_all_keyboards_on_a_layout() {
+        let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+        let keyset = Keyset::load(&demo).unwrap();
+        let layout = |change: fn(&mut LayoutFile)| {
+            let mut file = ExampleBoard::Hhkb7u.layout();
+            change(&mut file);
+            Layout::new(&file, "layout.json", keyset.profile).unwrap()
+        };
+        let layouts = [
+            layout(|_| {}),
+            layout(|file| file.typing_angle_deg = 4.0),
+            layout(|_| {}),
+            layout(|file| file.case = Some(CaseEntry::None)),
+        ];
+        let placed = layouts
+            .each_ref()
+            .map(|layout| place(&keyset, layout, None));
+        let cases = cases(&placed);
+        let [Some(first), Some(other), Some(same), None] = cases.as_slice() else {
+            panic!("three of four have a case")
+        };
+        assert!(Arc::ptr_eq(first, same) && !Arc::ptr_eq(first, other));
+        assert_ne!(first.mesh(), other.mesh());
     }
 }

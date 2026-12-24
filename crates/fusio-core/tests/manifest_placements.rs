@@ -45,9 +45,46 @@ fn keyset(placements: &Value, without: &[&str]) -> Keyset {
 
 fn on_example(more: &Value) -> Value {
     let mut placement = json!({"layout": "example:hhkb-7u", "kits": ["base"]});
-    let more = more.as_object().unwrap().clone();
-    placement.as_object_mut().unwrap().extend(more);
+    merge(&mut placement, more);
     placement
+}
+
+fn merge(object: &mut Value, more: &Value) {
+    let more = more.as_object().unwrap().clone();
+    object.as_object_mut().unwrap().extend(more);
+}
+
+/// A layout file with two keys, one in front of the other, that says nothing about a case.
+fn two_keys() -> Value {
+    json!({"schema_version": 1, "name": "Two", "typing_angle_deg": 0,
+        "seats": [{"x": 3, "y": 9, "row": "R4", "accepted_legends": ["A"]},
+                  {"x": 3, "y": 10, "row": "R4", "accepted_legends": ["B"]}]})
+}
+
+/// A keyset with a placement on each of these layout files, with a cap for every seat.
+fn on_layouts(layouts: &[(&str, Value)]) -> Keyset {
+    let file = |name: &str| format!("{name}.json");
+    let placements = layouts.iter().map(|(name, _)| {
+        let placement = json!({"layout": file(name), "kits": ["base"], "fill": "alpha"});
+        ((*name).to_owned(), placement)
+    });
+    let placements = Value::Object(placements.collect());
+    let base = json!([keyset_project::key(0.0, "A")]);
+    let mut files = vec![
+        (
+            "keyset.json".to_owned(),
+            keyset_project::keyset(json!({"placements": placements})),
+        ),
+        (
+            "kits/base.json".to_owned(),
+            keyset_project::kit("Base", &base),
+        ),
+    ];
+    let layouts = layouts.iter();
+    files.extend(layouts.map(|(name, layout)| (file(name), layout.to_string())));
+    let files: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    let folder = project(&files);
+    Keyset::load(folder.path()).unwrap_or_else(|problems| panic!("{problems}"))
 }
 
 /// A keyboard for which the kit lacks a letter that nothing else prints and the only spacebar.
@@ -282,7 +319,7 @@ fn the_case_stands_on_the_desk_with_the_caps_in_it() {
     let case = desk.case.as_ref().unwrap();
     assert_eq!(case.file, "case_desk.glb");
     assert_eq!(node_names(&gltf(&export, &case.file)), [case.node.as_str()]);
-    // Another keyboard on the same board has the same case, in a file of its own.
+    // Another keyboard on the same layout has the same case, in a file of its own.
     let other = away.case.as_ref().unwrap();
     assert_eq!(other.file, "case_away.glb");
     assert_eq!(other.matrix, case.matrix);
@@ -327,23 +364,16 @@ fn the_case_stands_on_the_desk_with_the_caps_in_it() {
 fn the_camera_has_the_whole_keyboard_with_air_round_it() {
     /// The least air on each side, as a share of the picture.
     const AIR: f64 = 0.08;
-    let small = json!({"schema_version": 1, "name": "Two", "typing_angle_deg": 0,
-        "seats": [{"x": 3, "y": 9, "row": "R4", "accepted_legends": ["A"]},
-                  {"x": 3, "y": 10, "row": "R4", "accepted_legends": ["B"]}]});
-    let two = project(&[
-        (
-            "keyset.json",
-            keyset_project::keyset(json!({"placements": {"two": {"layout": "two.json",
-                "kits": ["base"], "fill": "alpha"}}})),
-        ),
-        (
-            "kits/base.json",
-            keyset_project::kit("Base", &json!([keyset_project::key(0.0, "A")])),
-        ),
-        ("two.json", small.to_string()),
-    ]);
-    let two = Keyset::load(two.path()).unwrap_or_else(|problems| panic!("{problems}"));
-    for (keyset, has_case) in [(with_made_up_caps(), true), (two, false)] {
+    let two = |more: &Value| {
+        let mut board = two_keys();
+        merge(&mut board, more);
+        on_layouts(&[("two", board)])
+    };
+    for (keyset, has_case) in [
+        (with_made_up_caps(), true),
+        (two(&json!({})), true),
+        (two(&json!({"case": false})), false),
+    ] {
         let export = export(&keyset, Target::Layout);
         let desk = &export.manifest.placements[0];
         assert_eq!(desk.case.is_some(), has_case);
@@ -382,6 +412,67 @@ fn the_camera_has_the_whole_keyboard_with_air_round_it() {
         let filter = Grain::default().filter(pixel_um);
         let mut layers = filter.bump_scale.iter().zip(camera.grain_filter.bump_scale);
         assert!(layers.all(|(want, got)| (want - got).abs() < 0.005));
+    }
+}
+
+#[test]
+fn every_layout_that_can_have_a_case_has_one_of_its_own() {
+    let with = |more: Value| {
+        let mut board = two_keys();
+        merge(&mut board, &more);
+        board
+    };
+    let mut turned = two_keys();
+    merge(
+        &mut turned["seats"][1],
+        &json!({"rotation_deg": 12, "rx": 3, "ry": 10}),
+    );
+    let export = export(
+        &on_layouts(&[
+            ("plain", two_keys()),
+            ("same", two_keys()),
+            ("dark", with(json!({"case": {"colour": "#30343A"}}))),
+            ("leaning", with(json!({"typing_angle_deg": 8}))),
+            ("none", with(json!({"case": false}))),
+            ("steep", with(json!({"typing_angle_deg": 30}))),
+            ("turned", turned),
+        ]),
+        Target::Layout,
+    );
+    let cased = export.manifest.placements.iter();
+    let cased: Vec<_> = cased.filter(|placed| placed.case.is_some()).collect();
+    let names: Vec<_> = cased.iter().map(|placed| placed.name.as_str()).collect();
+    assert_eq!(names, ["dark", "leaning", "plain", "same"]);
+    let files = file_names(&export).into_iter();
+    let files: Vec<_> = files.filter(|name| name.starts_with("case_")).collect();
+    let of_cased: Vec<_> = names
+        .iter()
+        .map(|name| format!("case_{name}.glb"))
+        .collect();
+    assert_eq!(files, of_cased);
+
+    let case = |name: &str| bytes(&export, &format!("case_{name}.glb"));
+    assert_eq!(case("plain"), case("same"));
+    let look = |name: &str| parts(case(name)).0["materials"][0].clone();
+    assert_ne!(look("plain"), look("dark"));
+    // Only the colour is another one.
+    assert_eq!(parts(case("plain")).1, parts(case("dark")).1);
+    assert_ne!(parts(case("plain")).1, parts(case("leaning")).1);
+
+    for placed in cased {
+        let points = on_desk(&export, placed);
+        let lowest = points.iter().map(|point| point.z).fold(f64::MAX, f64::min);
+        assert!(lowest.abs() < 1e-4, "{}: {lowest}", placed.name);
+        let case = placed.case.as_ref().unwrap();
+        let points = points_of(&export, &case.file, &case.node).into_iter();
+        let points = points.map(|point| stand(&case.matrix, point).truncate());
+        let (low, high) = points.fold((DVec2::MAX, DVec2::MIN), |(low, high), at| {
+            (low.min(at), high.max(at))
+        });
+        // 8 mm of frame round a key and two, less what the walls lean in.
+        let size = high - low;
+        assert!((34.0..36.0).contains(&size.x), "{}: {size}", placed.name);
+        assert!((53.0..55.5).contains(&size.y), "{}: {size}", placed.name);
     }
 }
 

@@ -104,6 +104,24 @@ fn main() -> Result<(), FusioError> {
 `None` takes caps from all kits. With one of the keyset's placements, `place` follows its kits,
 `swap` and `fill`.
 
+A layout knows whether it has a [case](layouts.md#cases), and in which colour. `body` makes it, in
+some milliseconds, and nothing of the above needs it:
+
+```rust,no_run
+use fusio_core::FusioError;
+use fusio_core::layout::model::Layout;
+use fusio_core::profile::ProfileId;
+
+fn main() -> Result<(), FusioError> {
+    let layout = Layout::load(&"layouts/board.json".parse().unwrap(), ProfileId::Cherry)?;
+    match layout.body() {
+        Some(body) => println!("the case has {} faces", body.mesh().faces.len()),
+        None => println!("the caps are over the desk by themselves"),
+    }
+    Ok(())
+}
+```
+
 ## Export
 
 ```rust,no_run

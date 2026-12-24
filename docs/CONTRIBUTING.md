@@ -43,9 +43,9 @@ devenv shell -- cargo run -- schema --write schema
 | `crates/fusio-cli/tests/docs.rs` | these documents |
 | `crates/fusio-core/tests/golden/` | numbers that must not change by accident |
 
-Golden files hold the measures of every standard cap, legend and icon. If a test says that one has
-changed, find out why first. Change the file only if the new number is what you wanted, and say so
-in the change. A test never does that by itself.
+Golden files hold the measures of every standard cap, legend and icon, and of the example board's
+body. If a test says that one has changed, find out why first. Change the file only if the new number
+is what you wanted, and say so in the change. A test never does that by itself.
 
 No test needs Blender: those of `fusio blender` put a small stand-in on the `PATH`.
 

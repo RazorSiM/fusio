@@ -136,9 +136,9 @@ impl Export {
             let has_kits = target != Target::Layout;
             has_kits.then(|| kit_sheet::resolve(keyset, on_sheet, &atlas))
         };
-        let keyboards = placed.iter().zip(&layouts);
+        let keyboards = placed.iter().zip(&layouts).zip(cases);
         let keyboards: Vec<Keyboard> = keyboards
-            .map(|(placed, (placement, _))| Keyboard::new(&placement.name, placed, &cases))
+            .map(|((placed, (placement, _)), case)| Keyboard::new(&placement.name, placed, case))
             .collect();
         let placements = keyboards.iter().zip(&placed).map(|(keyboard, placed)| {
             let (own, others) = legends.split_at(placed.caps.len());

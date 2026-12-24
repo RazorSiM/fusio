@@ -90,9 +90,13 @@ version of its interface.
 
 ## Bring your own keyboard
 
-Keyboards are files of yours or imports. The repository has one example with a case, which is an
-original design made from numbers in the code. Models of other people's keyboards would bring their
-licences and mistakes with them.
+Keyboards are files of yours or imports, and the repository has one example. All that a file has to
+say is where the keys are, and every keyboard gets a case made round them. People judge a keyset on a
+keyboard, and caps that hang in the air look like none. Nobody should have to draw a case for that,
+so there is one without asking, and `"case": false` for those who want none.
+
+The case is an original design made from numbers in the code. Models of other people's keyboards
+would bring their licences and mistakes with them.
 
 ## Neutral words
 

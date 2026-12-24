@@ -12,7 +12,7 @@ fusio export my-keyset -o build
 | `manifest.json` | colours, materials, where every cap stands, cameras, placements |
 | `legends.png` | the [legend atlas](#the-legend-atlas) |
 | `caps.glb` | the mesh of each different cap, named like `cherry R3 1u bar` |
-| `case_<placement>.glb` | the keyboard's case, if its layout has one |
+| `case_<placement>.glb` | the keyboard's [case](layouts.md#cases), if it has one |
 | `layout_<placement>.glb` | the keyboard as it stands, to look at: no renderer needs it |
 
 If you only want a keyboard to turn around in a 3D viewer, `layout_<placement>.glb` is all you need.

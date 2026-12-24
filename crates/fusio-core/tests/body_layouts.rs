@@ -1,0 +1,543 @@
+//! Bodies round layouts, the example board's and made-up ones: a sound solid that no cap touches
+//! and that stands flat on the desk, whatever its designer does to its numbers.
+
+use std::collections::BTreeSet;
+
+use fusio_core::layout::body::{ANGLES, Body, Design, Edge, Outline, Plan, outlines};
+use fusio_core::layout::model::Layout;
+use fusio_core::layout::stand::SEAT;
+use fusio_core::mesh::export::gltf::Document;
+use fusio_core::mesh::{self, CapMesh, Detail};
+use fusio_core::profile::{CapShape, ProfileId, SculptRow};
+use fusio_core::schema::{LayoutFile, SchemaVersion, SeatEntry};
+use glam::{DAffine3, DVec3};
+use manifold3d::Manifold;
+use rayon::prelude::*;
+use serde_json::Value;
+
+mod body_checks;
+
+/// How far a switch lets its cap down, in mm.
+const TRAVEL: f64 = 4.0;
+
+fn hhkb() -> Layout {
+    Layout::load(&"example:hhkb-7u".parse().unwrap(), ProfileId::Cherry).unwrap()
+}
+
+/// A key by its place and size.
+fn key(x: f64, y: f64, w: f64, h: f64) -> SeatEntry {
+    let row = [SculptRow::R1, SculptRow::R2, SculptRow::R3, SculptRow::R4];
+    let mut seat = SeatEntry::new(x, y, row[(y as usize).min(3)], "A");
+    (seat.w, seat.h) = (w, h);
+    seat
+}
+
+/// Keys side by side from a place on, by their widths. A negative one is a gap.
+fn row(x: f64, y: f64, widths: &[f64]) -> Vec<SeatEntry> {
+    let mut x = x;
+    let mut keys = Vec::new();
+    for width in widths {
+        if *width > 0.0 {
+            keys.push(key(x, y, *width, 1.0));
+        }
+        x += width.abs();
+    }
+    keys
+}
+
+/// Rows of single keys.
+fn block(x: f64, y: f64, across: usize, down: usize) -> Vec<SeatEntry> {
+    let rows = (0..down).flat_map(|n| row(x, y + n as f64, &vec![1.0; across]));
+    rows.collect()
+}
+
+/// So many single keys between two others.
+fn between(first: f64, singles: usize, last: f64) -> Vec<f64> {
+    [vec![first], vec![1.0; singles], vec![last]].concat()
+}
+
+const ANSI: [f64; 8] = [1.25, 1.25, 1.25, 6.25, 1.25, 1.25, 1.25, 1.25];
+const WINKEYLESS: [f64; 7] = [1.5, -1.0, 1.5, 7.0, 1.5, -1.0, 1.5];
+
+/// The five rows of a 60% keyboard, from a height on.
+fn sixty(y: f64, last: &[f64]) -> Vec<SeatEntry> {
+    let rows = [
+        between(1.0, 12, 2.0),
+        between(1.5, 12, 1.5),
+        between(1.75, 11, 2.25),
+        between(2.25, 10, 2.75),
+        last.to_vec(),
+    ];
+    let rows = rows.iter().zip(0..);
+    rows.flat_map(|(widths, n)| row(0.0, y + f64::from(n), widths))
+        .collect()
+}
+
+/// The same with an ISO Enter, which reaches over two rows, and one more key at its left.
+fn iso(y: f64) -> Vec<SeatEntry> {
+    let rows = [
+        between(1.0, 12, 2.0),
+        between(1.5, 11, 1.0),
+        between(1.75, 11, 1.0),
+        [vec![1.25], vec![1.0; 11], vec![2.75]].concat(),
+        ANSI.to_vec(),
+    ];
+    let rows = rows.iter().zip(0..);
+    let mut keys: Vec<_> = rows
+        .flat_map(|(widths, n)| row(0.0, y + f64::from(n), widths))
+        .collect();
+    let mut enter = key(13.5, y + 1.0, 1.5, 2.0);
+    enter.shape = Some(CapShape::Iso);
+    keys.push(enter);
+    keys
+}
+
+/// What a tenkeyless keyboard has round its 60% block: the F row, and the keys at the right.
+fn tenkeyless(mut keys: Vec<SeatEntry>) -> Vec<SeatEntry> {
+    let four = [1.0; 4];
+    keys.extend(row(0.0, 0.0, &[1.0]));
+    for x in [2.0, 6.5, 11.0] {
+        keys.extend(row(x, 0.0, &four));
+    }
+    keys.extend(block(15.25, 0.0, 3, 1));
+    keys.extend(block(15.25, 1.25, 3, 2));
+    keys.extend(row(16.25, 4.25, &[1.0]));
+    keys.extend(block(15.25, 5.25, 3, 1));
+    keys
+}
+
+fn layout(name: &str, seats: Vec<SeatEntry>) -> Layout {
+    let file = LayoutFile {
+        schema: None,
+        schema_version: SchemaVersion,
+        name: name.to_owned(),
+        typing_angle_deg: Design::default().typing_angle_deg,
+        case: None,
+        seats,
+    };
+    Layout::new(&file, name, ProfileId::Cherry).unwrap()
+}
+
+/// The example board and one made-up layout of each kind, with how many openings and islands the
+/// body round it has.
+fn layouts() -> Vec<(Layout, usize, usize)> {
+    let mut gapped = sixty(0.0, &ANSI);
+    gapped.extend(block(15.25, 0.0, 1, 5));
+    let mut full = tenkeyless(sixty(1.25, &ANSI));
+    full.extend(block(18.5, 1.25, 4, 1));
+    full.extend(block(18.5, 2.25, 3, 3));
+    full.extend(row(18.5, 5.25, &[2.0, 1.0]));
+    full.extend([key(21.5, 2.25, 1.0, 2.0), key(21.5, 4.25, 1.0, 2.0)]);
+    // A quarter unit of body between keys, which goes, and a whole unit, which stays.
+    let pieces = [
+        row(0.0, 0.0, &[1.0; 7]),
+        row(0.0, 1.0, &[1.0, -0.25, 1.0, 1.0, -1.0, 1.0, 1.0, 0.75]),
+        row(0.0, 2.0, &[1.0; 7]),
+    ];
+    // A whole unit of body round a key, which goes too: an island has no key within.
+    let mut nested = [row(0.0, 0.0, &[1.0; 5]), row(0.0, 4.0, &[1.0; 5])].concat();
+    nested.extend(block(0.0, 1.0, 1, 3));
+    nested.extend(block(4.0, 1.0, 1, 3));
+    nested.push(key(2.0, 2.0, 1.0, 1.0));
+    // Corners of three openings in line, where cutting the level top into triangles is hard.
+    let mut in_line = row(1.0, 0.0, &[1.0]);
+    in_line.extend(row(1.0, 1.25, &[1.0]));
+    in_line.extend(block(1.0, 2.5, 1, 3));
+    in_line.push(key(1.0, 5.5, 1.0, 2.0));
+    in_line.push(key(0.0, 6.5, 1.0, 1.0));
+    // Columns that are a little further up or down, by less and by more than what gets a step.
+    let stagger = [0.1, 0.05, 0.0, 0.02, 0.15, 0.125];
+    let columns = stagger.iter().zip(0..);
+    let columns = columns.flat_map(|(y, x)| block(f64::from(x), *y, 1, 3));
+
+    let made_up = [
+        ("60", sixty(0.0, &ANSI), 1, 0),
+        ("winkeyless 60", sixty(0.0, &WINKEYLESS), 1, 0),
+        ("65 with a gap", gapped, 2, 0),
+        ("tenkeyless", tenkeyless(sixty(1.25, &ANSI)), 8, 0),
+        ("ISO tenkeyless", tenkeyless(iso(1.25)), 8, 0),
+        ("full size", full, 9, 0),
+        ("ortho 4x12", block(0.0, 0.0, 12, 4), 1, 0),
+        ("body between keys", pieces.concat(), 1, 1),
+        ("a key within body", nested, 1, 0),
+        ("openings in line", in_line, 3, 0),
+        ("staggered columns", columns.collect(), 1, 0),
+        ("one key", block(0.0, 0.0, 1, 1), 1, 0),
+        ("2x2", block(0.0, 0.0, 2, 2), 1, 0),
+    ];
+    let made_up = made_up
+        .into_iter()
+        .map(|(name, seats, openings, islands)| (layout(name, seats), openings, islands));
+    [(hhkb(), 1, 0)].into_iter().chain(made_up).collect()
+}
+
+fn solid(mesh: &CapMesh, matrix: DAffine3) -> Manifold {
+    let points = mesh.positions.iter();
+    let points: Vec<f64> = points
+        .flat_map(|p| matrix.transform_point3(*p).to_array())
+        .collect();
+    let triangles = mesh.triangles().into_iter();
+    let triangles: Vec<u64> = triangles
+        .flat_map(|t| t.corners.map(|c| mesh.corners[c as usize].vertex.into()))
+        .collect();
+    let solid = Manifold::from_mesh_f64(&points, 3, &triangles).unwrap();
+    solid.status().unwrap();
+    solid
+}
+
+/// Every cap of a layout on its seat, in the plate's frame, let down by `pressed`.
+fn caps(layout: &Layout, pressed: f64) -> Vec<(String, Manifold)> {
+    let caps: Vec<_> = layout.seats.iter().map(|seat| seat.cap.resolve()).collect();
+    let meshes = mesh::build_all(&caps, Detail::Normal);
+    let down = DAffine3::from_translation(DVec3::NEG_Z * pressed);
+    let caps = layout.seats.iter().zip(meshes);
+    caps.map(|(seat, mesh)| {
+        let cap = solid(&mesh.unwrap(), down * seat.on_plate());
+        assert!(cap.volume() > 100.0);
+        (seat.id.clone(), cap)
+    })
+    .collect()
+}
+
+/// A layout's body and its outlines, with the layout at the design's angle.
+fn body(layout: &mut Layout, design: &Design) -> (Body, Vec<Outline>) {
+    layout.typing_angle_deg = design.typing_angle_deg;
+    let body = Body::new(layout, design).unwrap();
+    (body, outlines(layout, design).unwrap())
+}
+
+/// Check that a body stands on the whole of its base, and holds the switches: their pins end within
+/// it, over at least a millimetre of floor.
+fn stands_flat(name: &str, body: &Body, layout: &Layout, design: &Design) {
+    let stand = layout.stand(body.points());
+    let points: Vec<DVec3> = body.points().map(|p| stand.transform_point3(p)).collect();
+    let box_of = |points: &mut dyn Iterator<Item = &DVec3>| {
+        points.fold([DVec3::INFINITY, DVec3::NEG_INFINITY], |[min, max], p| {
+            [min.min(*p), max.max(*p)]
+        })
+    };
+    let [least, most] = box_of(&mut points.iter());
+    assert!(least.z.abs() < 1e-9, "{name}");
+    let [front, back] = box_of(&mut points.iter().filter(|p| p.z < 1e-9));
+    let (base, all) = (back - front, most - least);
+    // The walls and the plinth's inset take more of a small body.
+    let narrower = 2.0 * (design.plinth_inset + 12.5);
+    let least = |share: f64, of: f64| (share * of).min(of - narrower);
+    assert!(
+        base.x > least(0.8, all.x) && base.y > least(0.6, all.y),
+        "{name}: {base} of {all}"
+    );
+    let floor = design.plinth_height + 1.0 - 1e-9;
+    for pin in layout.pins() {
+        let height = stand.transform_point3(pin).z;
+        assert!(height > floor, "{name}: a pin ends at {height}");
+    }
+}
+
+#[test]
+fn every_layout_has_a_sound_body() {
+    for (mut layout, openings, islands) in layouts() {
+        let name = layout.name.clone();
+        for angle in [6.0, *ANGLES.start(), 2.5, 11.0, *ANGLES.end()] {
+            let design = Design {
+                typing_angle_deg: angle,
+                ..Design::default()
+            };
+            let (body, outlines) = body(&mut layout, &design);
+            let [outline] = &outlines[..] else {
+                panic!("{name} has one piece")
+            };
+            let pieces = outline.openings.iter().map(|opening| opening.islands.len());
+            assert_eq!(pieces.clone().count(), openings, "{name}");
+            assert_eq!(pieces.sum::<usize>(), islands, "{name}");
+
+            body_checks::check(&name, &body, &outlines, &design);
+            stands_flat(&name, &body, &layout, &design);
+            assert!(body.mesh().triangles().len() < 40_000, "{name}");
+            // It hides the feet of the caps.
+            let [_, highest] = body.mesh().bounds();
+            assert!(highest.z > SEAT + 1.0, "{name}: it is {highest} high");
+            // A drawing of it has the same edges.
+            let plan = Plan::new(&layout, &design).unwrap();
+            assert_eq!(plan, [Plan::of(outline)], "{name}");
+        }
+    }
+}
+
+#[test]
+fn no_cap_touches_its_body_pressed_or_not() {
+    let design = Design::default();
+    for (mut layout, _, _) in layouts() {
+        let (body, _) = body(&mut layout, &design);
+        let body = solid(body.mesh(), DAffine3::IDENTITY);
+        for pressed in [0.0, TRAVEL] {
+            let gaps = caps(&layout, pressed).into_par_iter().map(|(cap, solid)| {
+                let name = format!("{cap} of {}", layout.name);
+                let shared = body.intersection(&solid);
+                assert!(shared.is_empty() && shared.volume() == 0.0, "{name}");
+                let gap = body.min_gap(&solid, 3.0);
+                assert!(gap > design.clearance - 0.02, "{name}: {gap}");
+                gap
+            });
+            let gaps: Vec<f64> = gaps.collect();
+            let at_a_wall = gaps.iter().filter(|gap| **gap < design.clearance + 1e-3);
+            let at_a_wall = at_a_wall.count();
+            assert!(at_a_wall > 0, "{}", layout.name);
+            if layout.name == "HHKB 7u" {
+                assert_eq!(gaps.len(), 60);
+                // All of the first and the last row, the ends of the others, and the right Shift,
+                // which is partly behind a block.
+                assert_eq!(at_a_wall, 15 + 5 + 3 * 2 + 1, "at {pressed}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_example_board_has_caps_of_all_rows_and_is_as_fine_as_ever() {
+    let mut layout = hhkb();
+    let rows: BTreeSet<SculptRow> = layout.seats.iter().map(|seat| seat.cap.row()).collect();
+    let rows = rows.iter().map(ToString::to_string);
+    assert!(rows.eq(["R1", "R2", "R3", "R4"]));
+
+    let design = Design::default();
+    let (body, _) = body(&mut layout, &design);
+    let mesh = body.mesh();
+    assert!(mesh.triangles().len() < 10_000);
+    let stand = layout.stand(body.points());
+    let mut folds = [0; 3];
+    for edge in mesh.sharp_edges() {
+        let on_plate = edge.map(|vertex| mesh.positions[vertex as usize]);
+        let height = stand.transform_point3(on_plate[0]).z;
+        let at = if on_plate[0].z == 0.0 {
+            0
+        } else if (height - design.plinth_height).abs() < 1e-9 {
+            1
+        } else {
+            2
+        };
+        folds[at] += 1;
+    }
+    let round_field = 8 * (8 + 1);
+    let round_body = 4 * (16 + 1);
+    assert_eq!(folds, [round_field, round_body, round_body]);
+}
+
+/// How high the desk leaves the upper front edge of a body, less what the bevel takes.
+fn front_height(layout: &Layout, body: &Body) -> f64 {
+    let stand = layout.stand(body.points());
+    let front = body.points().map(|p| stand.transform_point3(p));
+    let front = front.filter(|p| p.z > 1.0);
+    front.min_by(|a, b| a.y.total_cmp(&b.y)).unwrap().z
+}
+
+#[test]
+fn the_front_is_as_high_as_the_design_says_or_as_the_switches_need() {
+    let design = Design::default();
+    let mut layout = hhkb();
+    let (usual, _) = body(&mut layout, &design);
+    let below = design.front_height - front_height(&layout, &usual);
+    assert!(
+        below > 0.0 && below < design.top_edge.height + design.top_edge.softness,
+        "{below}"
+    );
+    // Lower it by half a millimetre, and a pin has a millimetre of floor left. No design gets the
+    // front lower than that.
+    let lowest = [17.5, 10.0].map(|front_height| {
+        let design = Design {
+            front_height,
+            ..design
+        };
+        let (body, _) = body(&mut layout, &design);
+        let stand = layout.stand(body.points());
+        let pins = layout.pins().map(|pin| stand.transform_point3(pin).z);
+        let least = pins.into_iter().fold(f64::MAX, f64::min);
+        assert!((least - design.plinth_height - 1.0).abs() < 1e-9, "{least}");
+        self::front_height(&layout, &body)
+    });
+    assert!((lowest[0] - lowest[1]).abs() < 1e-9);
+}
+
+#[test]
+fn a_layout_has_a_body_unless_it_leans_too_far_or_keys_are_turned() {
+    let design = Design::default();
+    let has_body = |layout: &Layout| {
+        let body = Body::new(layout, &design).is_some();
+        assert_eq!(outlines(layout, &design).is_some(), body);
+        assert_eq!(Plan::new(layout, &design).is_some(), body);
+        body
+    };
+    let mut layout = hhkb();
+    for (angle, expected) in [
+        (*ANGLES.start(), true),
+        (*ANGLES.end(), true),
+        (ANGLES.start() - 0.1, false),
+        (ANGLES.end() + 0.1, false),
+    ] {
+        layout.typing_angle_deg = angle;
+        assert_eq!(has_body(&layout), expected, "{angle}");
+    }
+
+    // A key beside others, turned about its middle.
+    let turned = |degrees: f64| {
+        let mut turned = key(4.0, 1.0, 1.0, 1.0);
+        (turned.rx, turned.ry, turned.rotation_deg) = (4.5, 1.5, degrees);
+        let seats = [block(0.0, 0.0, 3, 3), vec![turned]].concat();
+        self::layout("a key turned", seats)
+    };
+    let straight = outlines(&turned(0.0), &design);
+    assert!(straight.is_some());
+    for degrees in [90.0, 180.0, 270.0, -90.0, 360.0] {
+        assert_eq!(outlines(&turned(degrees), &design), straight, "{degrees}");
+    }
+    for degrees in [12.0, -1.0, 45.0, 90.5] {
+        assert!(!has_body(&turned(degrees)), "{degrees}");
+    }
+
+    layout.typing_angle_deg = 6.0;
+    layout.seats.clear();
+    assert!(!has_body(&layout));
+}
+
+#[test]
+fn a_small_body_is_only_as_round_as_its_leaning_walls_have_room_for() {
+    let mut layout = layout("one key", block(0.0, 0.0, 1, 1));
+    for typing_angle_deg in [*ANGLES.start(), 6.0, *ANGLES.end()] {
+        let design = Design {
+            typing_angle_deg,
+            corner_radius: 40.0,
+            ..Design::default()
+        };
+        let (body, outlines) = body(&mut layout, &design);
+        body_checks::check("a round one", &body, &outlines, &design);
+        let edge = &outlines[0].edge;
+        let side = edge[0].at.distance(edge[1].at);
+        for corner in edge {
+            // As good as all of it: the rest is what the walls lose on their way down.
+            assert!((0.35 * side..0.45 * side).contains(&corner.radius));
+        }
+    }
+}
+
+/// A change to one number of the design.
+type Change = fn(&mut Design);
+
+#[test]
+fn any_number_can_be_tuned() {
+    let changes: [(&str, Change); 34] = [
+        ("typing angle 0", |d| d.typing_angle_deg = 0.0),
+        ("typing angle 11", |d| d.typing_angle_deg = 11.0),
+        ("front 5", |d| d.front = 5.0),
+        ("front 25", |d| d.front = 25.0),
+        ("back 5", |d| d.back = 5.0),
+        ("back 30", |d| d.back = 30.0),
+        ("side 5", |d| d.side = 5.0),
+        ("side 20", |d| d.side = 20.0),
+        ("corner radius 1", |d| d.corner_radius = 1.0),
+        ("corner radius 14", |d| d.corner_radius = 14.0),
+        ("front height 16", |d| d.front_height = 16.0),
+        ("front height 30", |d| d.front_height = 30.0),
+        ("rim 4", |d| d.rim = 4.0),
+        ("rim 10", |d| d.rim = 10.0),
+        ("front tuck -6", |d| d.front_tuck_deg = -6.0),
+        ("front tuck 30", |d| d.front_tuck_deg = 30.0),
+        ("back tuck -10", |d| d.back_tuck_deg = -10.0),
+        ("back tuck 20", |d| d.back_tuck_deg = 20.0),
+        ("side tuck -5", |d| d.side_tuck_deg = -5.0),
+        ("side tuck 20", |d| d.side_tuck_deg = 20.0),
+        ("no bevels to speak of", |d| {
+            let fine = Edge {
+                width: 0.2,
+                height: 0.2,
+                softness: 0.0,
+            };
+            (d.top_edge, d.lower_edge, d.field_edge) = (fine, fine, fine);
+        }),
+        ("a wide top edge", |d| {
+            d.top_edge = Edge {
+                width: 5.0,
+                height: 1.0,
+                softness: 2.0,
+            }
+        }),
+        ("a round top edge", |d| {
+            d.top_edge = Edge {
+                width: 3.0,
+                height: 3.0,
+                softness: 99.0,
+            }
+        }),
+        ("a tall lower edge", |d| {
+            d.lower_edge = Edge {
+                width: 2.0,
+                height: 8.0,
+                softness: 5.0,
+            }
+        }),
+        ("a round lower edge", |d| {
+            d.lower_edge = Edge {
+                width: 4.0,
+                height: 4.0,
+                softness: 99.0,
+            }
+        }),
+        ("a wide field edge", |d| {
+            d.field_edge = Edge {
+                width: 0.9,
+                height: 1.5,
+                softness: 0.3,
+            }
+        }),
+        ("clearance 0.3", |d| d.clearance = 0.3),
+        ("clearance 1.5", |d| d.clearance = 1.5),
+        ("field radius 0.3", |d| d.field_radius = 0.3),
+        ("block radius 4", |d| d.block_radius = 4.0),
+        ("plinth height 0.3", |d| d.plinth_height = 0.3),
+        ("plinth height 4", |d| d.plinth_height = 4.0),
+        ("plinth inset 0.5", |d| d.plinth_inset = 0.5),
+        ("plinth inset 12", |d| d.plinth_inset = 12.0),
+    ];
+    layouts().into_par_iter().for_each(|(mut layout, _, _)| {
+        let caps: Vec<Manifold> = caps(&layout, 0.0).into_iter().map(|(_, cap)| cap).collect();
+        let caps = Manifold::batch_union(&caps);
+        for (change, apply) in changes {
+            let mut design = Design::default();
+            apply(&mut design);
+            let name = format!("{} with {change}", layout.name);
+            // There is nothing left of so narrow a plinth.
+            if name == "one key with plinth inset 12" {
+                continue;
+            }
+            let (body, _) = body(&mut layout, &design);
+            assert_eq!(body.mesh().flaws(), [], "{name}");
+            let solid = solid(body.mesh(), DAffine3::IDENTITY);
+            assert_eq!((solid.genus(), solid.decompose().len()), (0, 1), "{name}");
+            assert!(solid.intersection(&caps).is_empty(), "{name}");
+            stands_flat(&name, &body, &layout, &design);
+        }
+    });
+}
+
+#[test]
+fn a_file_has_it_with_its_material() {
+    let case = hhkb().body().unwrap();
+    let mut document = Document::default();
+    case.add_to(&mut document, "case", hhkb().stand(case.points()));
+    let file = document.finish();
+    let length = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+    let json: Value = serde_json::from_slice(&file[20..20 + length]).unwrap();
+    assert_eq!(json["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(json["nodes"][0]["name"], "case");
+    assert_eq!(json["nodes"][0]["matrix"].as_array().unwrap().len(), 16);
+    let surfaces = json["meshes"][0]["primitives"].as_array().unwrap();
+    assert_eq!(
+        (surfaces.len(), &surfaces[0]["material"]),
+        (1, &Value::from(0))
+    );
+    let look = &json["materials"][0]["pbrMetallicRoughness"];
+    let design = Design::default();
+    assert_eq!(json["materials"][0]["name"], "case");
+    assert_eq!(look["roughnessFactor"], design.roughness);
+    let [red, _, _] = design.colour.to_linear();
+    assert_eq!(look["baseColorFactor"][0], red);
+}

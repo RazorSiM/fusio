@@ -4,13 +4,15 @@ use std::fmt::Debug;
 use std::path::Path;
 
 use fusio_core::ValidationError;
+use fusio_core::colour::HexColour;
 use fusio_core::material::{Finish, GrainFilter, InkProcess, KeycapMaterials};
 use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
 use fusio_core::schema::{
-    self, Art, Atlas, CapInstance, CapMesh, CaseMesh, ColourRef, FileKind, Glyph, Inks, KeyEntry,
-    KeyHoming, KeysetFile, KitCamera, KitFile, KitSheet, LayoutFile, LayoutRef, LegendContent,
-    LegendEntry, LegendUv, Manifest, MaterialSlot, NameMap, PlacedCamera, PlacedLayout, Probe,
-    ResolvedColour, ResolvedInk, ResolvedStyle, SchemaVersion, SeatEntry, Tool,
+    self, Art, Atlas, CapInstance, CapMesh, CaseEntry, CaseMesh, CaseOptions, ColourRef, FileKind,
+    Glyph, Inks, KeyEntry, KeyHoming, KeysetFile, KitCamera, KitFile, KitSheet, LayoutFile,
+    LayoutRef, LegendContent, LegendEntry, LegendUv, Manifest, MaterialSlot, NameMap, PlacedCamera,
+    PlacedLayout, Probe, ResolvedColour, ResolvedInk, ResolvedStyle, SchemaVersion, SeatEntry,
+    Tool,
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::surface::{Anchor, InkChannel};
@@ -81,11 +83,11 @@ const KIT: &str = r#"{
 }
 "#;
 
-const LAYOUT: &str = r#"{
+const LAYOUT: &str = r##"{
   "schema_version": 1,
   "name": "Split thing",
   "typing_angle_deg": 7.5,
-  "case": "hhkb-7u",
+  "case": {"colour": "#30343A"},
   "seats": [
     {"x": 0, "y": 0, "row": "R1", "accepted_legends": ["Esc"]},
     {"id": "left space", "x": 3, "y": 4, "w": 2.75, "row": "R4", "accepted_legends": ["Space"], "shape": "convex", "rotation_deg": 12, "rx": 3, "ry": 4.5},
@@ -93,7 +95,7 @@ const LAYOUT: &str = r#"{
     {"x": 1, "y": 4, "w": 1.5, "row": "R4", "accepted_legends": ["Win", "Super"]}
   ]
 }
-"#;
+"##;
 
 fn read<T: DeserializeOwned>(text: &str) -> T {
     let mut problems = ValidationError::new();
@@ -175,7 +177,6 @@ fn registries_are_closed_enums() {
         (&kit, "ModifierForm", json!(ModifierForm::ALL)),
         (&kit, "Script", json!(Script::ALL)),
         (&layout, "Homing", json!(Homing::ALL)),
-        (&layout, "ExampleBoard", json!(["hhkb-7u"])),
         (&manifest, "MaterialSlot", json!(MaterialSlot::ALL)),
     ] {
         assert_eq!(schema["$defs"][name]["enum"], all, "{name}");
@@ -558,8 +559,37 @@ fn schema_and_reader_refuse_the_same_layouts() {
             ),
             ("/seats/2/homing", json!("none"), "seats[2].homing"),
             ("/case", json!("alice"), "case"),
+            ("/case", json!(1), "case"),
+            ("/case", json!({"colour": "grey"}), "case.colour"),
+            ("/case", json!({"split": true}), "case.split"),
         ],
     );
+}
+
+#[test]
+fn a_case_is_written_as_short_as_it_can_be() {
+    const OWN: &str = r##"  "case": {"colour": "#30343A"},
+"##;
+    let with = |case: &str| LAYOUT.replace(OWN, &format!("  \"case\": {case},\n"));
+    let made = |colour| Some(CaseEntry::Made(CaseOptions { colour }));
+    let dark = HexColour::new(0x30, 0x34, 0x3A);
+    for (text, case) in [
+        (LAYOUT.replace(OWN, ""), None),
+        (with("false"), Some(CaseEntry::None)),
+        (with("true"), made(None)),
+        (LAYOUT.to_owned(), made(Some(dark))),
+    ] {
+        let layout: LayoutFile = assert_round_trip(FileKind::Layout, &text);
+        assert_eq!(layout.case, case);
+    }
+    // Older files name the example board. They are read, and written anew.
+    for other in [r#""hhkb-7u""#, "{}"] {
+        let text = with(other);
+        assert_valid(FileKind::Layout, &serde_json::from_str(&text).unwrap());
+        let layout: LayoutFile = read(&text);
+        assert_eq!(layout.case, made(None), "{other}");
+        assert_eq!(schema::write(&layout).unwrap(), with("true"));
+    }
 }
 
 /// The pointer of every value in a document.

@@ -5,9 +5,25 @@
       "enum": ["plain", "convex", "stepped", "iso", "big-enter", "releg"],
       "type": "string"
     },
-    "ExampleBoard": {
-      "description": "A keyboard built into Fusio, named `example:<name>` wherever a layout file can go.\n\n- `hhkb-7u`: An original unibody HHKB 60% with a 7u spacebar.",
-      "enum": ["hhkb-7u"],
+    "Case": {
+      "anyOf": [
+        {"description": "Whether there is one.", "type": "boolean"},
+        {"$ref": "#/$defs/CaseOptions"},
+        {"const": "hhkb-7u", "description": "The same as `true`, from older files."}
+      ],
+      "description": "A keyboard's case, which is made round its keys."
+    },
+    "CaseOptions": {
+      "additionalProperties": false,
+      "description": "What is special about a case.",
+      "properties": {
+        "colour": {"$ref": "#/$defs/HexColour", "description": "Its colour (left out: `#CFCAC0`)."}
+      },
+      "type": "object"
+    },
+    "HexColour": {
+      "description": "An sRGB colour as `#RRGGBB`.",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
       "type": "string"
     },
     "Homing": {
@@ -84,8 +100,8 @@
   "properties": {
     "$schema": {"description": "Where this file's JSON Schema is, for editors.", "type": "string"},
     "case": {
-      "$ref": "#/$defs/ExampleBoard",
-      "description": "The built-in example board whose case goes under the caps. Its seats must be that board's, from the same origin."
+      "$ref": "#/$defs/Case",
+      "description": "The case round its keys (left out: one in the usual colour, if one can be made)."
     },
     "name": {"description": "The layout's name.", "type": "string"},
     "schema_version": {

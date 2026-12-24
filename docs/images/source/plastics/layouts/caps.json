@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "name": "Caps",
+  "case": false,
   "seats": [
     {"id": "1", "x": 0, "y": 0, "w": 1.25, "row": "R3", "accepted_legends": ["text:Solid"]},
     {"id": "2", "x": 1.25, "y": 0, "w": 1.5, "row": "R3", "accepted_legends": ["text:Metallic"]},
