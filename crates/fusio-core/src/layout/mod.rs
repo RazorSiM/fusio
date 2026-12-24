@@ -1,4 +1,4 @@
-//! Keyboard layouts: seats, cap placement, coverage and the example board.
+//! Keyboard layouts: seats, cap placement, coverage and the example boards.
 //!
 //! - [`model`]: a [`Layout`](model::Layout) and its seats, checked.
 //! - [`place`](mod@place): which cap of a keyset's kits each seat takes.
@@ -7,7 +7,8 @@
 //! - [`scene`]: the caps on their seats as a `.glb`.
 //! - [`names`]: names for caps and seats that no two share.
 //! - [`body`]: the solid round the keys.
-//! - [`hhkb`]: the example board.
+//! - [`boards`]: the example boards, and laying out a board from Rust.
+//! - [`hhkb`]: the example board that is laid out as its kit is.
 //!
 //! ```no_run
 //! use std::path::Path;
@@ -28,6 +29,7 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+pub mod boards;
 pub mod body;
 pub mod coverage;
 pub mod hhkb;
@@ -47,6 +49,20 @@ registry! {
     pub enum ExampleBoard ("example board") {
         /// An original unibody HHKB 60% with a 7u spacebar.
         Hhkb7u = "hhkb-7u",
+        /// A 60% board, ANSI: 61 keys.
+        SixtyAnsi = "60-ansi",
+        /// A 65% board with a gap before the arrows, ANSI: 67 keys.
+        SixtyFiveAnsi = "65-ansi",
+        /// A 75% board with a function row and the arrows set apart, ANSI: 83 keys.
+        SeventyFiveAnsi = "75-ansi",
+        /// A tenkeyless board, ANSI: 87 keys.
+        TklAnsi = "tkl-ansi",
+        /// A full-size board, ANSI: 104 keys.
+        FullAnsi = "full-ansi",
+        /// A 40% board of 12 by 4 with a 2u spacebar: 47 keys.
+        Ortho4x12 = "ortho-4x12",
+        /// A 40% board with staggered rows and a 6.25u spacebar: 43 keys.
+        FortyStaggered = "40-staggered",
     }
 }
 
@@ -56,6 +72,13 @@ impl ExampleBoard {
     pub fn layout(self) -> LayoutFile {
         match self {
             Self::Hhkb7u => hhkb::layout(),
+            Self::SixtyAnsi => boards::sixty(),
+            Self::SixtyFiveAnsi => boards::sixty_five(),
+            Self::SeventyFiveAnsi => boards::seventy_five(),
+            Self::TklAnsi => boards::tenkeyless(),
+            Self::FullAnsi => boards::full(),
+            Self::Ortho4x12 => boards::ortho(),
+            Self::FortyStaggered => boards::forty(),
         }
     }
 }

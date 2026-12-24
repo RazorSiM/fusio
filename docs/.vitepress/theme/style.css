@@ -59,6 +59,11 @@ h3 {
   text-wrap: pretty;
 }
 
+/* A picture in a table stays large enough to show something. Narrow screens scroll the table. */
+.vp-doc td img {
+  min-width: 17.5rem;
+}
+
 .VPNavBarTitle .logo {
   height: 1.375rem;
 }

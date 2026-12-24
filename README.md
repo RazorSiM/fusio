@@ -21,7 +21,7 @@ it, draws it, tells which keyboards it covers, and makes the caps in 3D.
   them as labelled kit sheets.
 
 It comes with the Cherry profile, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
-legends, and one original HHKB-style example keyboard.
+legends, and eight example keyboards of common shapes, from 40% to full size.
 
 ![The kit sheet of the demo keyset, with the rows and sizes of its caps](docs/images/kit-sheet.webp)
 
@@ -59,7 +59,7 @@ Designing a keyset:
 - [Materials and colour](docs/materials.md): plastics, inks, and what each output shows of them.
 - [Profiles, caps and meshes](docs/profiles.md): rows, sizes, shapes, homing marks, mesh files.
 - [Keyboards](docs/layouts.md): layouts, imports from QMK and KLE, coverage, placements, cases, the
-  example board.
+  example boards.
 
 Using Fusio from other programs:
 

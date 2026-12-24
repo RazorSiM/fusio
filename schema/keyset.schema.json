@@ -158,7 +158,7 @@
     },
     "LayoutRef": {
       "anyOf": [
-        {"enum": ["example:hhkb-7u"], "type": "string"},
+        {"enum": ["example:hhkb-7u", "example:60-ansi", "example:65-ansi", "example:75-ansi", "example:tkl-ansi", "example:full-ansi", "example:ortho-4x12", "example:40-staggered"], "type": "string"},
         {"pattern": "[^/]\\.json$", "type": "string"}
       ],
       "description": "A layout: one built into Fusio, or a file such as `layouts/65.json`."

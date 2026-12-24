@@ -684,5 +684,5 @@ fn layouts_are_examples_or_files() {
         "example:hhkb-7u"
     );
     let error = "hhkb-7u".parse::<LayoutRef>().unwrap_err();
-    assert!(error.contains("(example:hhkb-7u)"), "{error}");
+    assert!(error.contains("(example:hhkb-7u, example:"), "{error}");
 }

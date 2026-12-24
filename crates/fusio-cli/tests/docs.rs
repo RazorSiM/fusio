@@ -1,6 +1,6 @@
 //! The documents are true: their links lead somewhere, their JSON is a valid project, `fusio` takes
-//! their commands, and those of the tutorials work. They are also complete: each command, option and
-//! field is in one.
+//! their commands, and those of the tutorials work. They are also complete: each command, option,
+//! field, example board and starter kit is in one.
 //!
 //! A code block that shows a file names it after its language, as in `json kits/base.json`. The
 //! files of `docs/format.md` are a whole project. Those of any other document are added to it, the
@@ -11,7 +11,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use serde_json::Value;
+use fusio_core::kit::templates::KitPreset;
+use fusio_core::layout::ExampleBoard;
+use serde_json::{Value, json};
 
 /// The document whose files the others add to.
 const PROJECT: &str = "docs/format.md";
@@ -388,4 +390,55 @@ fn every_field_is_described() {
         missing.is_empty(),
         "fields that no document names: {missing:?}"
     );
+}
+
+/// What stands in backticks.
+fn quoted(text: &str) -> Vec<&str> {
+    text.split('`').skip(1).step_by(2).collect()
+}
+
+#[test]
+fn every_starter_kit_is_described() {
+    let command = fs::read_to_string(repository().join("docs/cli.md")).unwrap();
+    let (_, command) = command.split_once("\n## `fusio kit scaffold`\n").unwrap();
+    let (command, _) = command.split_once("\n## ").unwrap();
+    for preset in KitPreset::ALL {
+        assert!(command.contains(&format!("`{preset}`")), "{preset}");
+    }
+}
+
+#[test]
+fn every_example_board_is_described_with_kits_that_cover_it() {
+    let text = fs::read_to_string(repository().join("docs/layouts.md")).unwrap();
+    for board in ExampleBoard::ALL {
+        let seats = board.layout().seats.len();
+        let row = format!("\n| `{board}` | {seats} | ");
+        let (_, row) = text.split_once(&row).expect("a row of the table");
+        let kits = quoted(row.split_once(" | ").unwrap().0);
+
+        let folder = tempfile::tempdir().unwrap();
+        let fusio = |line: &str| {
+            let words: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            run(folder.path(), &words)
+        };
+        fusio("init keys");
+        fs::remove_dir_all(folder.path().join("keys/kits")).unwrap();
+        for kit in &kits {
+            let out = fusio(&format!("kit scaffold {kit} -o keys/kits/{kit}.json"));
+            assert!(out.status.success(), "{board}: {kit}");
+        }
+        let keyset = folder.path().join("keys/keyset.json");
+        let mut file: Value = serde_json::from_str(&fs::read_to_string(&keyset).unwrap()).unwrap();
+        let listed = kits.iter().zip(0..);
+        let listed = listed.map(|(kit, n)| json!({"kit": kit, "at": [0, 7 * n]}));
+        file["kits"] = listed.collect();
+        fs::write(&keyset, file.to_string()).unwrap();
+
+        let out = fusio(&format!("coverage keys --layout example:{board} --json"));
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let all = json!({
+            "seats": seats, "covered": seats, "wrong_row": 0, "filled": 0, "missing": 0,
+        });
+        assert_eq!(report["reports"][0]["totals"], all, "{board} with {kits:?}");
+    }
 }

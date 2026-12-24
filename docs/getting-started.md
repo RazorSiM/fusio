@@ -115,8 +115,9 @@ fusio coverage my-keyset --layout example:hhkb-7u
 HHKB 7u: all 60 seats have a cap.
 ```
 
-`example:hhkb-7u` is built into Fusio. Your own keyboard needs a layout file. If QMK knows the
-board, `fusio import qmk` writes one by its name, and [Keyboards](layouts.md) has the other ways.
+`example:hhkb-7u` is one of the [boards built into Fusio](layouts.md#the-example-boards). Any other
+keyboard needs a layout file. If QMK knows the board, `fusio import qmk` writes one by its name, and
+[Keyboards](layouts.md) has the other ways.
 
 A placement makes a keyboard part of the keyset, so that previews and exports have it too:
 

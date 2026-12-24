@@ -1,9 +1,9 @@
 # Keyboards
 
 A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
-kits cover the keyboard and what it looks like. Fusio has one example, `example:hhkb-7u`. Any other
-keyboard is a file, which Fusio can write if [QMK](#importing-from-qmk) knows the board or
-[KLE](#importing-from-kle) has a drawing of it.
+kits cover the keyboard and what it looks like. Fusio has eight [example boards](#the-example-boards)
+of common shapes, such as `example:tkl-ansi`. Any other keyboard is a file, which Fusio can write if
+[QMK](#importing-from-qmk) knows the board or [KLE](#importing-from-kle) has a drawing of it.
 
 ## A layout file
 
@@ -160,7 +160,25 @@ On the desk, the keyboard leans by its typing angle and stands on its lowest poi
 case, or without one that of the switches' pins, 8.3 mm below the plate. A cap's foot is 6.6 mm
 above the plate.
 
-## The example board
+## The example boards
 
-`example:hhkb-7u` is an original 60% keyboard with 60 seats and a 7u spacebar, at 6 degrees. It is a
-layout like any other, but built into Fusio.
+These boards are built into Fusio, and need no file and no network. `example:60-ansi` can go wherever
+a layout file can: after `--layout`, and as the `layout` of a placement. They are layouts like any
+other, and lean by 6 degrees.
+
+The starter kits are those that cover the board together, each cap in the right row. [`fusio kit
+scaffold`](cli.md#fusio-kit-scaffold) writes them.
+
+| Name | Keys | Starter kits | With their caps |
+| --- | --- | --- | --- |
+| `hhkb-7u` | 60 | `hhkb` | ![A 60% board without its two front corners, and a 7u spacebar](images/board-hhkb-7u.webp) |
+| `60-ansi` | 61 | `tkl-base` | ![A 60% board of five full rows](images/board-60-ansi.webp) |
+| `65-ansi` | 67 | `65` | ![A 65% board with a column at its right and a gap before the arrows](images/board-65-ansi.webp) |
+| `75-ansi` | 83 | `tkl-base`, `65` and `40` | ![A 75% board with a function row, a column at its right and the arrows a little lower](images/board-75-ansi.webp) |
+| `tkl-ansi` | 87 | `tkl-base` | ![A tenkeyless board with the navigation keys and the arrows at its right](images/board-tkl-ansi.webp) |
+| `full-ansi` | 104 | `tkl-base` and `numpad` | ![A full-size board with a numpad](images/board-full-ansi.webp) |
+| `ortho-4x12` | 47 | `40` | ![A 40% board of twelve straight columns with a 2u spacebar](images/board-ortho-4x12.webp) |
+| `40-staggered` | 43 | `40-staggered` | ![A 40% board with staggered rows and a 6.25u spacebar](images/board-40-staggered.webp) |
+
+There is one for each shape. For its variants, such as ISO or another bottom row, [import a
+standard layout of QMK](#importing-from-qmk): `60_iso`, or `60_ansi_tsangan`.

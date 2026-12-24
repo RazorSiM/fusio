@@ -1,4 +1,4 @@
-//! The example board, an HHKB 60% with a 7u spacebar.
+//! An example board: an HHKB 60% with a 7u spacebar.
 
 use super::body::Design;
 use crate::kit::templates::KitPreset;

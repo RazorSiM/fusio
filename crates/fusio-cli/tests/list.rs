@@ -36,7 +36,19 @@ fn every_registry_lists_names_with_descriptions() {
         ),
         ("finishes", &["solid", "metallic"]),
         ("processes", &["doubleshot", "uv-print"]),
-        ("examples", &["hhkb-7u"]),
+        (
+            "examples",
+            &[
+                "hhkb-7u",
+                "60-ansi",
+                "65-ansi",
+                "75-ansi",
+                "tkl-ansi",
+                "full-ansi",
+                "ortho-4x12",
+                "40-staggered",
+            ],
+        ),
         ("novelties", &["fusio/pour"]),
     ] {
         let (code, json) = list(registry);
