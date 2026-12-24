@@ -88,7 +88,7 @@ fn a_board_becomes_a_layout() {
     assert_eq!(enter.shape, Some(CapShape::Iso));
     assert_eq!([enter.x, enter.w, enter.h], [3.0, 1.5, 2.0]);
     // What the keymap says is not always what the cap does.
-    let right = ["Alt", "Win", "Fn", "Menu", "Ctrl"];
+    let right = ["Alt", "AltGr", "Win", "Fn", "Menu", "Ctrl"];
     assert_eq!(layout.seats[11].accepted_legends, right);
     let turned = &layout.seats[12];
     assert_eq!(

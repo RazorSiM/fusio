@@ -60,7 +60,8 @@ QMK says where the keys are. The rest is worked out, and the answer lists what t
 [the notes](problems.md#qmk-import):
 
 - **Legends** are what the keys do in the board's default keymap. That is not always what is printed
-  on them, above all right of the spacebar, so Alt, Win, Fn, Menu and Ctrl accept each other there.
+  on them, above all right of the spacebar, so Alt, Win, Fn, Menu and Ctrl accept each other there,
+  and an Alt also AltGr.
   A key that has no legend for what it does, such as one for the volume, is a Blank. Above the
   number row it is F1 to F12 if a later layer of the keymap has that there.
 - **Rows** go by where the keys are: three rows of letters are R2, R3 and R4, all above them R1.

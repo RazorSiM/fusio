@@ -227,12 +227,15 @@ pub fn accepted(legend: &str) -> Vec<String> {
 /// The legends that a seat right of the spacebar accepts whose key has this one.
 ///
 /// Boards and kits differ in which modifiers are there and in which order. So Alt, Win, Fn, Menu and
-/// Ctrl accept each other, after all that they [accept anywhere](accepted). Other keys are as
-/// anywhere.
+/// Ctrl accept each other, after all that they [accept anywhere](accepted). An Alt there is `AltGr`
+/// on many ISO boards, so that is next after its own. Other keys are as anywhere.
 #[must_use]
 pub fn accepted_right_of_space(legend: &str) -> Vec<String> {
     const MODIFIERS: [&str; 5] = ["Alt", "Win", "Fn", "Menu", "Ctrl"];
     let mut all = accepted(legend);
+    if legend == "Alt" {
+        all.push("AltGr".to_owned());
+    }
     if all
         .iter()
         .any(|legend| MODIFIERS.contains(&legend.as_str()))
