@@ -35,6 +35,8 @@ fusio preview lantern -o lantern/previews
 3. **Add the keyboard as a [placement](layouts.md#placements)** early. From then on `fusio validate`
    also lists the caps that it lacks, and `fusio preview` draws it. If the kits are to fit several
    keyboards, make a placement for each. What it lacks is then the list of keys for an extra kit.
+   If they are to fit as many as possible, `fusio coverage lantern --qmk` says [which caps win the
+   most](layouts.md#all-keyboards-of-qmk).
    Read the `notes` of an import: they say which legends and rows are a guess.
 4. **Validate** until there are no problems. All are listed at once, so fix all before you run it
    again. If a message is not enough, look up its code in `fusio guide problems`.
@@ -71,7 +73,8 @@ A project can be valid and still be wrong. Look for
 - `fusio import qmk` with a board that has several layouts lists them. Take the one that the
   keyboard has, and not `LAYOUT_all`, which has all options at once. If `loads` is `false` in the
   answer, take one of its `layouts_that_load`.
-- `fusio coverage` without `--json` lists only what is missing. With it, every seat is listed.
+- `fusio coverage` without `--json` lists only what is missing. With it, every seat is listed. With
+  `--qmk --json` it is over a megabyte, with every keyboard: take the fields that you need.
 - `fusio list legends` has some 200 lines. Search it for the key that you need.
 - `fusio cap template` writes an SVG that explains in a comment how to draw on it.
 

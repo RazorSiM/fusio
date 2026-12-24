@@ -25,12 +25,12 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `registry` | closed sets of names (rows, shapes, icons) that are enums in Rust, JSON and the command line |
 | `error` | `Diagnostic`: file, path, code and message of a problem, and lists of them |
 | `kit` | loads a project (`Keyset::load`) and finds all problems, ready-made kits, KLE import, and what every import has to find out |
-| `qmk` | QMK's repository: fetching and reading its archive, its boards, their legends, and all that as a layout |
+| `qmk` | QMK's repository: fetching and reading its archive, its boards, their legends, all that as a layout, and all boards for a survey |
 | `profile` | a cap's name (`CapSpec`), a profile's design numbers, and the rules that make a cap from them |
 | `mesh` | cap meshes, booleans for caps of several parts, `.glb`, `.obj` and `.stl` |
 | `surface` | fonts, icons, legends, novelties, and the legend atlas |
 | `material`, `colour` | what plastics and inks look like, and colour maths |
-| `layout` | seats, which cap each takes, coverage, how a keyboard stands, the body round its keys, the example boards |
+| `layout` | seats, which cap each takes, coverage of one keyboard or of many, how a keyboard stands, the body round its keys, the example boards |
 | `manifest` | [the export](export.md) |
 | `preview` | 2D previews, kit sheet labels, finished kit sheets, WebP and AVIF |
 | `blender` | runs the Cycles script in Blender for what is out of date, and keeps track of that |
@@ -79,8 +79,9 @@ table but for the scale from metres.
   `fingerprint` is a hash of the Fusio version, the target and the files that are used.
 - **`f64` inside**, `f32` only in mesh files.
 - **No system fonts.**
-- **No network**, but for one command: `fusio import qmk` has curl fetch QMK's repository, the first
-  time and with `--refresh`. Everything else, also a second import, works without one.
+- **No network**, but for one file: `fusio import qmk` and `fusio coverage --qmk` have curl fetch
+  QMK's repository, the first time and with `--refresh`. Everything else, also a second import,
+  works without one.
 
 ## Adding things
 

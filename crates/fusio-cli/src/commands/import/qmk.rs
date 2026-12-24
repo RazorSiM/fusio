@@ -6,17 +6,15 @@ use std::path::Path;
 use fusio_core::kit::import::LayoutImport;
 use fusio_core::layout::model::Layout;
 use fusio_core::profile::ProfileId;
-use fusio_core::qmk::archive::{Archive, Cache, Event};
+use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::board::{Board, BoardLayout, Boards};
 use fusio_core::qmk::import;
 use fusio_core::{ValidationError, files, schema};
 use serde_json::json;
 
 use super::{coverage_hint, told};
-use crate::output::{CommandResult, Outcome, say};
-
-/// How much of a commit's name people need to find it.
-const SHORT_COMMIT: usize = 12;
+use crate::commands::qmk;
+use crate::output::{CommandResult, Outcome};
 
 /// Write a layout of the board of this name. A `refresh` fetches QMK's repository again first.
 pub fn run(
@@ -26,13 +24,7 @@ pub fn run(
     angle: f64,
     refresh: bool,
 ) -> CommandResult {
-    let archive = Cache::of_this_system()?.open(refresh, &mut |event| match event {
-        Event::Fetching { address, megabytes } => {
-            say(&format!(
-                "Fetching QMK's repository, about {megabytes} MB, from {address}"
-            ));
-        }
-    })?;
+    let archive = qmk::open(refresh)?;
     let board = Boards::new(&archive).find(board)?;
     let chosen = board.layout(layout)?;
     let import = import::layout(&archive, &board, chosen, angle)?;
@@ -40,14 +32,11 @@ pub fn run(
 
     let LayoutImport { layout, notes } = &import;
     let (name, seats) = (&layout.name, layout.seats.len());
-    let commit = Some(archive.commit()).filter(|commit| !commit.is_empty());
-    let short = commit.map(|commit| commit.get(..SHORT_COMMIT).unwrap_or(commit));
     let mut text = format!(
         "Wrote {}: the layout {name} with {seats} seats, at {angle} degrees.\n\
-         It is from QMK's repository of {}{}.\n{}\n",
+         It is from QMK's repository of {}.\n{}\n",
         out.display(),
-        archive.date(),
-        short.map_or_else(String::new, |commit| format!(", commit {commit}")),
+        qmk::state(&archive),
         told(notes),
     );
     let mut report = json!({
@@ -59,7 +48,7 @@ pub fn run(
         "source": {
             "board": board.name,
             "layout": chosen.name,
-            "commit": commit,
+            "commit": qmk::commit(&archive),
             "date": archive.date(),
         },
         "loads": true,

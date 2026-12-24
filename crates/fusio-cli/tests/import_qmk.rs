@@ -2,48 +2,16 @@
 //! and whether Fusio can use it. The repository here is a small archive of made-up keyboards.
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Output};
 
-use flate2::Compression;
-use flate2::write::GzEncoder;
 use fusio_core::ValidationError;
 use fusio_core::schema::{self, LayoutFile};
 use serde_json::{Value, json};
-use tar::{Builder, EntryType, Header};
-use tempfile::TempDir;
 
-const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-/// The last second of 21 December 2026.
-const TIME: u64 = 1_797_897_599;
+use qmk_desk::{COMMIT, Desk, archive};
 
-/// An archive as GitHub makes them, of these files. Without a commit it has none in front.
-fn archive(commit: Option<&str>, files: &[(&str, String)]) -> Vec<u8> {
-    let mut packer = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
-    let mut add = |kind: EntryType, name: &str, bytes: &[u8]| {
-        let mut header = Header::new_ustar();
-        header.set_entry_type(kind);
-        header.set_size(bytes.len() as u64);
-        header.set_mode(0o664);
-        header.set_mtime(TIME);
-        packer.append_data(&mut header, name, bytes).unwrap();
-    };
-    if let Some(commit) = commit {
-        // The number at the start counts itself.
-        let field = format!(" comment={commit}\n");
-        let field = format!("{}{field}", field.len() + 2);
-        add(
-            EntryType::XGlobalHeader,
-            "pax_global_header",
-            field.as_bytes(),
-        );
-    }
-    for (path, text) in files {
-        let name = format!("qmk_firmware-master/{path}");
-        add(EntryType::Regular, &name, text.as_bytes());
-    }
-    packer.into_inner().unwrap().finish().unwrap()
-}
+mod qmk_desk;
 
 /// 1u keys at these places in a row.
 fn keys(places: &[f64]) -> Value {
@@ -86,49 +54,16 @@ fn repository(commit: Option<&str>) -> Vec<u8> {
     )
 }
 
-/// A folder to work in, with a cache of its own and a `bin` that may have a curl.
-struct Desk(TempDir);
-
+/// Commands that write `board.json`.
 impl Desk {
-    fn new() -> Self {
-        let desk = Self(tempfile::tempdir().unwrap());
-        fs::create_dir(desk.path("bin")).unwrap();
-        desk
-    }
-
-    /// One whose cache has this archive already.
-    fn with(archive: &[u8]) -> Self {
-        let desk = Self::new();
-        // All variables for caches lead to this folder. A Mac has two more in it.
-        let above = if cfg!(target_os = "macos") {
-            "Library/Caches/fusio"
-        } else {
-            "fusio"
-        };
-        fs::create_dir_all(desk.path(above)).unwrap();
-        let file = format!("{above}/qmk_firmware.tar.gz");
-        fs::write(desk.path(&file), archive).unwrap();
-        desk
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
-    }
-
     /// Run `fusio import qmk`, which writes `board.json`.
     fn import(&self, args: &[&str]) -> Output {
         self.command(args).output().expect("fusio runs")
     }
 
     fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fusio"));
-        command
-            .args(["import", "qmk", "-o", "board.json"])
-            .args(args);
-        command.current_dir(&self.0).env("PATH", self.path("bin"));
-        for variable in ["HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"] {
-            command.env(variable, self.0.path());
-        }
+        let mut command = self.fusio(&["import", "qmk", "-o", "board.json"]);
+        command.args(args);
         command
     }
 
