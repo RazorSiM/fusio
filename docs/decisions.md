@@ -111,9 +111,10 @@ layouts of some 3,000 boards, and default keymaps that tell what the keys are.
   also changes every week. So whoever wants a board gets it from QMK, and the answer says of which
   day it is.
 - **The whole archive is fetched, once.** It is one file of about 15 MB. What a board is stands in
-  several files in several folders, and close names can only be found among all of them. With the
-  archive that takes no more requests, works without a network, and does not hang on a service that
-  may change or go away. It is kept as it came, and is never unpacked to disk.
+  several files in several folders, close names can only be found among all of them, and `fusio
+  coverage --qmk` looks at all boards at once. With the archive that takes no more requests, works
+  without a network, and does not hang on a service that may change or go away. It is kept as it
+  came, and is never unpacked to disk.
 - **curl fetches it.** Fusio needs the network for this one file only. A client of its own would
   bring a TLS library, certificates and proxies into a program that otherwise never speaks to
   anybody. curl is there on nearly every system and knows its proxies, and without it the file can

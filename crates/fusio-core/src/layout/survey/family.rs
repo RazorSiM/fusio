@@ -1,0 +1,118 @@
+//! What kind of keyboard a layout is, by the shape of it.
+
+use kurbo::Rect;
+
+use crate::layout::model::Layout;
+use crate::registry::registry;
+
+registry! {
+    /// What kind of keyboard a layout is for.
+    pub enum Family ("family") {
+        /// Five rows, up to 15.3u wide.
+        Sixty = "60",
+        /// Five rows, up to 17.4u wide.
+        SixtyFive = "65",
+        /// As wide as a 65, with a function row.
+        SeventyFive = "75",
+        /// Up to 19.7u wide with at most 93 keys, so without a numpad.
+        Tkl = "tkl",
+        /// A numpad close to the other keys: up to 21.6u wide.
+        NinetySix = "96",
+        /// Wider than all others.
+        FullSize = "full-size",
+        /// Four rows, up to 14.3u wide.
+        Forty = "40",
+        /// Keys in straight columns: only 1u keys above the last row.
+        Ortho = "ortho",
+        /// A bottom row in two parts, each with a spacebar.
+        Alice = "alice",
+        /// Two halves.
+        Split = "split",
+        /// None of these.
+        Other = "other",
+    }
+}
+
+/// How far apart keys of one row can be, in units.
+const IN_LINE: f64 = 0.12;
+
+/// The kind of keyboard that a layout is for.
+///
+/// Rows that are shorter than 8u, or than 55 % of a narrow board, do not count: they are arrows or
+/// keys of their own.
+pub fn family(layout: &Layout, is_split: bool) -> Family {
+    if is_split {
+        return Family::Split;
+    }
+    // Turned keys have no rows that could be counted.
+    if layout.seats.iter().any(|seat| seat.rotation_deg != 0.0) {
+        return Family::Other;
+    }
+    let mut keys: Vec<Rect> = layout.seats.iter().map(|seat| seat.rect).collect();
+    keys.sort_by(|a, b| a.y0.total_cmp(&b.y0).then(a.x0.total_cmp(&b.x0)));
+    let left = keys.iter().map(|key| key.x0).fold(f64::INFINITY, f64::min);
+    let right = keys.iter().map(|key| key.x1).fold(left, f64::max);
+    let width = right - left;
+    if is_alice(&keys, width) {
+        return Family::Alice;
+    }
+
+    let mut rows: Vec<Vec<Rect>> = Vec::new();
+    for key in keys {
+        match rows.last_mut() {
+            Some(row) if key.y0 - row[0].y0 < IN_LINE => row.push(key),
+            _ => rows.push(vec![key]),
+        }
+    }
+    let least = (width * 0.55).min(8.0);
+    rows.retain(|row| row.iter().map(Rect::width).sum::<f64>() >= least);
+    let [above @ .., _] = rows.as_slice() else {
+        return Family::Other;
+    };
+    if above.len() < 2 {
+        return Family::Other;
+    }
+    let in_columns = |key: &Rect| {
+        let column = key.x0 - left;
+        (key.width() - 1.0).abs() < 0.1 && (column - column.round()).abs() < 0.05
+    };
+    if above.iter().flatten().all(in_columns) {
+        return Family::Ortho;
+    }
+    let has_function_row = rows.len() >= 6 || rows[1][0].y0 - rows[0][0].y0 > 1.1;
+    match width {
+        _ if rows.len() <= 4 && width <= 14.3 => Family::Forty,
+        ..=15.3 => Family::Sixty,
+        ..=17.4 if has_function_row => Family::SeventyFive,
+        ..=17.4 => Family::SixtyFive,
+        ..=19.7 if layout.seats.len() <= 93 => Family::Tkl,
+        ..=21.6 => Family::NinetySix,
+        _ => Family::FullSize,
+    }
+}
+
+/// Whether these keys are those of an Alice, also if they are drawn straight: in the row of its
+/// spacebars there are two, and a gap to the left of the first.
+fn is_alice(keys: &[Rect], width: f64) -> bool {
+    if !(58..=95).contains(&keys.len()) || !(16.0..=21.5).contains(&width) {
+        return false;
+    }
+    let bars = keys.iter().filter(|key| key.width() >= 1.9);
+    let Some(low) = bars.map(|key| key.y0).max_by(f64::total_cmp) else {
+        return false;
+    };
+    let is_in_row = |key: &&Rect| (key.y0 - low).abs() < 0.45 && key.height() < 1.4;
+    let mut row: Vec<&Rect> = keys.iter().filter(is_in_row).collect();
+    row.sort_by(|a, b| a.x0.total_cmp(&b.x0));
+    let bars: Vec<&&Rect> = row.iter().filter(|key| key.width() >= 1.9).collect();
+    let [first, second] = bars.as_slice() else {
+        return false;
+    };
+    let is_bar = |key: &Rect| key.width() <= 3.1;
+    let to_first = row.iter().take_while(|key| key.x0 <= first.x0);
+    let to_first: Vec<&&Rect> = to_first.collect();
+    let has_gap = to_first
+        .windows(2)
+        .any(|pair| pair[1].x0 - pair[0].x1 >= 0.4);
+    is_bar(first) && is_bar(second) && has_gap
+}

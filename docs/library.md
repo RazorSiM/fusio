@@ -169,6 +169,7 @@ fn main() -> Result<(), FusioError> {
 | what the plastics and inks look like | `material` |
 | importing KLE files | `kit::kle::Kle` |
 | keyboards of QMK as layouts | `qmk::archive::Cache`, `qmk::board::Boards`, `qmk::import::layout` |
+| what kits cover of many keyboards | `layout::survey::Survey`, `qmk::survey::Keyboards` |
 | finished kit sheets, WebP and AVIF | `preview::kitsheet::KitSheets` |
 | rendering with Blender | `blender::Backend` |
 

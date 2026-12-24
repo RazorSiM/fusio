@@ -96,15 +96,36 @@ and `keys` each.
 
 ```sh
 fusio coverage my-keyset --layout example:hhkb-7u
+fusio coverage my-keyset --qmk
 ```
 
-Says which seats of a keyboard have no cap in the kits. The exit code is 2 if there are any.
+Says which seats of a keyboard have no cap in the kits, or which of QMK's keyboards the kits cover.
+One of these has to be there:
 
 - `--layout` is a layout file, from the working folder, or a built-in example. Placements on that
   layout are checked one by one, as they are. If there are none, all kits are used in their order.
+  The exit code is 2 if a seat has no cap.
+- `--qmk` looks at [all keyboards of QMK](layouts.md#all-keyboards-of-qmk) with 30 keys or more,
+  with all kits. The exit code is 0, however few the kits cover.
 
-`--json`: `ok`, and `reports` with `ok`, `layout`, `placement`, `totals`, `missing`, `filled`,
-`kits` and `seats` each. [Coverage](layouts.md#coverage) explains the words.
+With `--qmk`, `--refresh` fetches QMK's repository again, to have its newest boards.
+
+`--json` with `--layout`: `ok`, and `reports` with `ok`, `layout`, `placement`, `totals`, `missing`,
+`filled`, `kits` and `seats` each. [Coverage](layouts.md#coverage) explains the words.
+
+`--json` with `--qmk`:
+
+- `source`: the `commit` and `date` of QMK's repository, and `least_keys`, the 30.
+- `totals`: how many `keyboards` were checked, are `covered`, and are covered with a cap of the
+  `wrong_row`. `unknown_only` are covered but for keys whose legend nobody knows, `guessed` have
+  legends by where the keys are, and `unchecked` count nowhere.
+- `families`: the same by kind of keyboard.
+- `near_misses`: what keyboards lack that lack one to three caps, with the names of the `keyboards`.
+- `advice`: the steps, each with the caps to `add`, the names of the keyboards that it `wins`, and
+  how many are `covered` then, those of `unknown_only` included.
+- `keyboards`: each with its `name`, its `family`, the `layout` that the kits fit best, what it
+  `lacks`, and how many seats are `unknown`. `standard` has QMK's standard layouts in the same way.
+- `unchecked`: the names of the others, with the `reason`.
 
 ## `fusio preview`
 

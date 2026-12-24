@@ -141,7 +141,9 @@ pub fn place<'a>(
     placement: Option<&'a Placement>,
 ) -> Placed<'a> {
     let offer = Offer::new(keyset, placement);
-    let taken = offer.take(&layout.seats);
+    let seats = layout.seats.iter();
+    let choices = seats.map(|seat| choices_at(seat.index, offer.choices(seat)));
+    let taken = offer.take(&choices.collect::<Vec<_>>());
 
     let mut names = Names::default();
     let (mut caps, mut missing) = (Vec::new(), Vec::new());
@@ -190,8 +192,11 @@ const PARTS: usize = 10;
 /// What a seat without a cap costs.
 const MISSING: Cost<PARTS> = Cost([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 
+/// A cap that a seat can have, by its place in the offer.
+pub(super) type SeatChoice = Choice<PARTS>;
+
 /// The caps that seats can choose from.
-struct Offer<'a> {
+pub(super) struct Offer<'a> {
     keyset: &'a Keyset,
     /// The first choice first. Those that only `swap` names are at the end.
     kits: Vec<&'a Kit>,
@@ -202,7 +207,7 @@ struct Offer<'a> {
     keys: Vec<Offered<'a>>,
 }
 
-struct Offered<'a> {
+pub(super) struct Offered<'a> {
     kit: &'a Kit,
     /// The kit's place in the offer.
     rank: usize,
@@ -214,7 +219,7 @@ struct Offered<'a> {
 }
 
 impl<'a> Offer<'a> {
-    fn new(keyset: &'a Keyset, placement: Option<&Placement>) -> Self {
+    pub(super) fn new(keyset: &'a Keyset, placement: Option<&Placement>) -> Self {
         let mut kits: Vec<usize> = match placement {
             Some(placement) => placement.kits.clone(),
             None => (0..keyset.kits.len()).collect(),
@@ -249,14 +254,19 @@ impl<'a> Offer<'a> {
         }
     }
 
-    /// The place in `keys` of the cap that each seat takes.
-    fn take(&self, seats: &[Seat]) -> Vec<Option<usize>> {
-        let choices: Vec<_> = seats.iter().map(|seat| self.choices(seat)).collect();
-        assign(&choices, self.keys.len(), MISSING)
+    /// The place in `keys` of the cap that each seat takes, if these are what they can choose from.
+    pub(super) fn take(&self, choices: &[Vec<SeatChoice>]) -> Vec<Option<usize>> {
+        assign(choices, self.keys.len(), MISSING)
     }
 
-    /// The caps that can go on a seat.
-    fn choices(&self, seat: &Seat) -> Vec<Choice<PARTS>> {
+    /// The key at a place in the offer.
+    pub(super) fn key(&self, place: usize) -> &'a Key {
+        self.keys[place].key
+    }
+
+    /// The caps that can go on a seat, the best first. That depends on the cap that it is made for
+    /// and the legends that it accepts, and not on where it is: [`choices_at`] adds that.
+    pub(super) fn choices(&self, seat: &Seat) -> Vec<SeatChoice> {
         let cells = seat.cap.cells();
         let first = seat.legends.iter().find_map(|legend| self.swap.get(legend));
         // By kit: the homing that it would give the seat's cap, and what the seat's legends print.
@@ -294,22 +304,18 @@ impl<'a> Offer<'a> {
                 isize::from(key.cap.shape() != seat.cap.shape()),
                 isize::from(key.cap.homing() != *homing),
                 item.cast_signed(),
-                seat.index.cast_signed(),
+                0,
                 0,
             ]);
             Some(Choice { item, cost })
         });
         let mut choices: Vec<_> = choices.collect();
         choices.sort_by_key(|choice| choice.cost);
-        for (place, choice) in choices.iter_mut().enumerate() {
-            // The sum of these is the least if earlier seats have what they like better.
-            choice.cost.0[PARTS - 1] = -(seat.index * place).cast_signed();
-        }
         choices
     }
 
     /// The cap that a kit would need for a seat. The first kit says what is usual.
-    fn wanted(&self, seat: &Seat) -> CapSpec {
+    pub(super) fn wanted(&self, seat: &Seat) -> CapSpec {
         let kit = self.kits.first();
         kit.map_or(seat.cap, |kit| seat.cap_from(&kit.options))
     }
@@ -353,6 +359,16 @@ impl<'a> Offer<'a> {
         }
         wrong.map(Err)
     }
+}
+
+/// The choices of the seat at this place in its layout, from those that any seat like it has.
+pub(super) fn choices_at(seat: usize, mut choices: Vec<SeatChoice>) -> Vec<SeatChoice> {
+    for (place, choice) in choices.iter_mut().enumerate() {
+        choice.cost.0[PARTS - 2] = seat.cast_signed();
+        // The sum of these is the least if earlier seats have what they like better.
+        choice.cost.0[PARTS - 1] = -(seat * place).cast_signed();
+    }
+    choices
 }
 
 /// What a kit prints for a legend, `None` if it is nothing or the kit does not have it. Legends

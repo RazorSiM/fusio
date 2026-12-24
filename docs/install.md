@@ -106,8 +106,8 @@ without one, set `MANIFOLD3D_LIB_DIR` to a folder that has the library already.
 Fusio finds them on the `PATH`. Everything else works without them.
 
 What curl fetches is QMK's repository as one file of about 15 MB, `qmk_firmware.tar.gz`. Fusio keeps
-it in its cache folder and reads it from there the next time. `fusio import qmk` with `--refresh`
-fetches a newer one. You can delete it at any time.
+it in its cache folder and reads it from there the next time. `fusio import qmk` and `fusio coverage
+--qmk` fetch a newer one with `--refresh`. You can delete it at any time.
 
 | System | Cache folder |
 | --- | --- |

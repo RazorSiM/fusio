@@ -3,6 +3,7 @@
 //! - [`model`]: a [`Layout`](model::Layout) and its seats, checked.
 //! - [`place`](mod@place): which cap of a keyset's kits each seat takes.
 //! - [`coverage`]: what that says about the kits, for people and programs.
+//! - [`survey`]: how many of many keyboards the kits cover, and which caps would win the most.
 //! - [`stand`]: where seats are in space, and how a keyboard stands on the desk.
 //! - [`scene`]: the caps on their seats as a `.glb`.
 //! - [`names`]: names for caps and seats that no two share.
@@ -38,6 +39,7 @@ pub mod names;
 pub mod place;
 pub mod scene;
 pub mod stand;
+pub mod survey;
 
 mod assign;
 
