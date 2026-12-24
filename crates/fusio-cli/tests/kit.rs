@@ -29,6 +29,7 @@ fn it_writes_every_preset() {
         "40",
         "40-staggered",
         "tsangan",
+        "alice",
     ];
     for preset in presets {
         let file = folder.path().join(preset).join("kit.json");
@@ -42,7 +43,7 @@ fn it_writes_every_preset() {
         let report: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["keys"], kit.keys.len());
         let styles: &[&str] = match preset {
-            "tsangan" => &["alpha", "mod"],
+            "tsangan" | "alice" => &["alpha", "mod"],
             _ => &["accent", "alpha", "mod"],
         };
         assert_eq!(report["styles"], json!(styles));

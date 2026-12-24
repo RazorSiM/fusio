@@ -1,8 +1,15 @@
 //! The openings of a body, from the keys of its layout: what is no key is body.
 //!
-//! Each key is open as far as the clearance round its cap goes. Where that leaves a strip of body
-//! too thin to be made, or a small piece that keys surround on all sides, there is none. The same
-//! goes for a piece with keys within, as the shell makes no island with an opening of its own.
+//! Each key is open as far as the clearance round its cap goes, and a gap from a quarter unit up is
+//! body. If keys surround it on all sides, it is an island on the plate. Where a gap leaves a strip
+//! too thin to be made, or no more than a crumb, there is no body. The same goes for a piece with
+//! keys within, as the shell makes no island with an opening of its own.
+//!
+//! Between two blocks of keys that stand at different angles there is a wedge. Where it is narrow it
+//! is open, and from about half a unit up it is body as any other gap. Between blocks that lean away
+//! from each other it is body everywhere, as in the middle of an Alice.
+
+use std::collections::BTreeMap;
 
 use glam::DVec2;
 use manifold3d::{CrossSection, FillRule, JoinType};
@@ -15,15 +22,26 @@ use crate::layout::stand::PITCH;
 /// between two blocks of keys leaves 4.1.
 const LEAST_STRIP: f64 = 3.0;
 
-/// A piece of body that stands free among the keys needs a gap that is wider, in units. Half a unit
-/// is enough, a quarter is not.
+/// A piece of body that stands free among the keys needs a gap that is longer, in units. Half a unit
+/// is enough. What is shorter is a crumb, such as where two gaps cross.
 const LEAST_ISLAND: f64 = 0.45;
+
+/// A neck of body between two corners of openings that is narrower is open instead, in millimetres.
+/// It can be narrower than a strip, because the roundings of both corners make it wider.
+const LEAST_NECK: f64 = 2.0;
+
+/// Where a wedge between two blocks of keys is wider, it is body, in units. A gap between keys that
+/// stand alike is body from a quarter unit up, but a wedge would have a long thin point there.
+const WEDGE: f64 = 0.45;
+
+/// How near shapes are that touch, in millimetres.
+const TOUCH: f64 = 0.05;
 
 /// How far the tip of a sharp corner can be from where it was, in lengths of what a shape grows by.
 const SHARPEST: f64 = 4.0;
 
-/// How far angles can be apart that are the same, in degrees.
-const SAME_ANGLE: f64 = 1e-6;
+/// How many angles a degree has that are told apart.
+const ANGLES: f64 = 1e6;
 
 /// How far a corner can be from the line between its neighbours and still be none, in millimetres.
 const FINEST: f64 = 1e-6;
@@ -38,11 +56,21 @@ pub struct Place {
 }
 
 impl Place {
-    /// Whether its sides are upright and level from above. A key that has been turned by a right
-    /// angle is as straight as any other.
+    /// How far its sides are from upright and level: from over -45 to 45 degrees, clockwise, as a
+    /// whole number of [`ANGLES`]. A key that is turned by a right angle is as straight as any
+    /// other.
+    fn slant(&self) -> i64 {
+        let [right, half] = [90.0, 45.0].map(|degrees: f64| (degrees * ANGLES) as i64);
+        let turned = ((self.rotation_deg * ANGLES).round() as i64).rem_euclid(right);
+        if turned > half {
+            turned - right
+        } else {
+            turned
+        }
+    }
+
     pub fn is_straight(&self) -> bool {
-        let quarters = self.rotation_deg / 90.0;
-        (quarters - quarters.round()).abs() * 90.0 < SAME_ANGLE
+        self.slant() == 0
     }
 }
 
@@ -57,9 +85,16 @@ pub fn openings(places: &[Place], gap: f64, design: &Design) -> Vec<Opening> {
         depth: design.field_edge.reach(),
         spare: 0.0,
     };
-    let cells = places.iter().flat_map(|place| &place.cells);
-    let open: Vec<CrossSection> = cells.map(|cell| grown(&polygon(cell), around)).collect();
-    let open = closed(&CrossSection::batch_union(&open), LEAST_STRIP);
+    let blocks = blocks(places, around);
+    let pairs = blocks.iter().enumerate();
+    let pairs = pairs.flat_map(|(n, one)| blocks[n + 1..].iter().map(move |other| (one, other)));
+    let wedges = pairs
+        .filter(|((slant, _), (other, _))| slant.signum() * other.signum() >= 0)
+        .flat_map(|((_, one), (_, other))| wedges(one, other, WEDGE * PITCH - 2.0 * around));
+    let wedges: Vec<CrossSection> = wedges.collect();
+    let blocks = blocks.into_iter().map(|(_, block)| block);
+    let open = CrossSection::batch_union(&blocks.chain(wedges).collect::<Vec<_>>());
+    let open = without_necks(closed(&open, LEAST_STRIP));
     let open = without_crumbs(open, LEAST_ISLAND * PITCH - 2.0 * around);
     let pieces = open.simplify(FINEST).decompose();
     let mut openings: Vec<Opening> = pieces
@@ -70,14 +105,10 @@ pub fn openings(places: &[Place], gap: f64, design: &Design) -> Vec<Opening> {
     openings
 }
 
-/// One opening from its shape, whose rings have the opening on the left hand and not the body.
+/// One opening from its shape.
 fn opening(piece: &CrossSection, rounding: &Rounding) -> Option<Opening> {
-    let rings = piece.to_polygons();
-    let rings = rings.iter().map(|ring| {
-        let corners: Vec<DVec2> = ring.iter().rev().copied().map(DVec2::from).collect();
-        rounded(&corners, rounding)
-    });
-    let mut rings: Vec<Ring> = rings.collect();
+    let rings = walls(piece);
+    let mut rings: Vec<Ring> = rings.iter().map(|ring| rounded(ring, rounding)).collect();
     rings.sort_by(by_start);
     // The islands are within its edge, so that is the one that starts first.
     let mut rings = rings.into_iter();
@@ -87,13 +118,160 @@ fn opening(piece: &CrossSection, rounding: &Rounding) -> Option<Opening> {
     })
 }
 
-/// The openings without the pieces of body among them that are narrower than this or have an
-/// opening of their own.
-fn without_crumbs(open: CrossSection, least: f64) -> CrossSection {
+/// What is open for the keys of each slant by themselves, so that a gap between keys that stand
+/// alike is body, whatever is beside them.
+fn blocks(places: &[Place], around: f64) -> Vec<(i64, CrossSection)> {
+    let mut by_slant: BTreeMap<i64, Vec<CrossSection>> = BTreeMap::new();
+    for place in places {
+        let cells = place.cells.iter();
+        let cells = cells.map(|cell| grown(&polygon(cell), around));
+        by_slant.entry(place.slant()).or_default().extend(cells);
+    }
+    let blocks = by_slant.into_iter();
+    blocks
+        .map(|(slant, cells)| {
+            let block = closed(&CrossSection::batch_union(&cells), LEAST_STRIP);
+            (slant, block)
+        })
+        .collect()
+}
+
+/// The wedges between two blocks: what is between the two of them where that is narrower than this.
+fn wedges(one: &CrossSection, other: &CrossSection, widest: f64) -> Vec<CrossSection> {
+    let both = one.union(other);
+    // A gap within one of them is not between the two.
+    let alone = closed(one, widest).union(&closed(other, widest));
+    let between = closed(&both, widest).difference(&alone);
+    let touches = |piece: &CrossSection, block| !grown(piece, TOUCH).intersection(block).is_empty();
+    let pieces = between.decompose().into_iter();
+    pieces
+        .filter(|piece| touches(piece, one) && touches(piece, other))
+        .collect()
+}
+
+/// The openings with a way through each neck of body that is too narrow.
+fn without_necks(mut open: CrossSection) -> CrossSection {
+    /// More than it takes until a way brings about no new neck.
+    const ROUNDS: usize = 8;
+    for _ in 0..ROUNDS {
+        let ways: Vec<CrossSection> = necks(&open).iter().map(way_through).collect();
+        if ways.is_empty() {
+            break;
+        }
+        let ways = CrossSection::batch_union(&ways);
+        open = closed(&open.union(&ways), LEAST_STRIP);
+    }
+    open
+}
+
+/// Where a corner of an opening is so close to another wall that there is only a neck of body
+/// between the two.
+struct Neck {
+    corner: DVec2,
+    /// The nearest place on the wall.
+    wall: DVec2,
+    /// The way out of the opening at the corner.
+    out: DVec2,
+}
+
+fn necks(open: &CrossSection) -> Vec<Neck> {
+    /// What a neck has to connect to be one, in square millimetres. Less is only the tip of a
+    /// corner of the body.
+    const LEAST_AREA: f64 = 4.0;
+    let rings = walls(open);
+    let mut necks = Vec::new();
+    for (r, ring) in rings.iter().enumerate() {
+        let n = ring.len();
+        for (i, &corner) in ring.iter().enumerate() {
+            let arriving = corner - ring[(i + n - 1) % n];
+            let leaving = ring[(i + 1) % n] - corner;
+            if arriving.perp_dot(leaving) >= 0.0 {
+                // The body is within this corner, and not round it.
+                continue;
+            }
+            let sides = rings.iter().enumerate().flat_map(|(other, ring)| {
+                let ends = (0..ring.len()).map(|k| [ring[k], ring[(k + 1) % ring.len()]]);
+                ends.enumerate().map(move |(k, ends)| (other, k, ends))
+            });
+            let near = sides
+                .map(|(other, k, ends)| (other, k, nearest(corner, ends)))
+                .filter(|(_, _, wall)| corner.distance(*wall) < LEAST_NECK)
+                .filter(|&(other, k, wall)| other != r || cut_off(ring, i, k, wall) > LEAST_AREA)
+                .map(|(_, _, wall)| wall)
+                .filter(|wall| {
+                    let middle = corner.midpoint(*wall);
+                    open.winding_number(middle.x, middle.y) == 0
+                });
+            let out = arriving.normalize() - leaving.normalize();
+            necks.extend(near.map(|wall| Neck { corner, wall, out }));
+        }
+    }
+    necks
+}
+
+/// The area of body that is cut off by a line from a corner of a ring to a place on one of its
+/// sides: the smaller one of the two parts, if both are body.
+fn cut_off(ring: &[DVec2], corner: usize, side: usize, place: DVec2) -> f64 {
+    let n = ring.len();
+    let part = |from: usize, to: usize| {
+        let steps = (to + n - from) % n;
+        let corners = (from..=from + steps).map(|i| ring[i % n]);
+        area(&corners.chain([place]).collect::<Vec<_>>())
+    };
+    let parts = [part(corner, side), part((side + 1) % n, corner)];
+    let body = parts.into_iter().filter(|part| *part >= 0.0);
+    body.fold(f64::MAX, f64::min)
+}
+
+/// A way through a neck, as wide as the least strip.
+fn way_through(neck: &Neck) -> CrossSection {
+    let along = (neck.wall - neck.corner).try_normalize();
+    let along = along.unwrap_or(neck.out.normalize()) * LEAST_STRIP / 2.0;
+    let across = along.perp();
+    polygon(&[
+        neck.corner - along - across,
+        neck.wall + along - across,
+        neck.wall + along + across,
+        neck.corner - along + across,
+    ])
+}
+
+/// The place on a wall that is nearest to another one.
+fn nearest(to: DVec2, [start, end]: [DVec2; 2]) -> DVec2 {
+    let wall = end - start;
+    let share = (to - start).dot(wall) / wall.length_squared();
+    start + wall * share.clamp(0.0, 1.0)
+}
+
+/// The area within a ring, which is positive if that is on the left hand.
+fn area(ring: &[DVec2]) -> f64 {
+    let next = ring.iter().cycle().skip(1);
+    ring.iter()
+        .zip(next)
+        .map(|(a, b)| a.perp_dot(*b))
+        .sum::<f64>()
+        / 2.0
+}
+
+/// The rings round a shape of openings, with the body on the left hand.
+fn walls(open: &CrossSection) -> Vec<Vec<DVec2>> {
+    let rings = open.to_polygons();
+    let turned_round = |ring: &Vec<[f64; 2]>| ring.iter().rev().copied().map(DVec2::from).collect();
+    rings.iter().map(turned_round).collect()
+}
+
+/// A box round the openings, with some room.
+fn frame(open: &CrossSection) -> CrossSection {
     let bounds = open.bounds();
     let ([left, front], [width, depth]) = (bounds.min(), bounds.dimensions());
-    let frame =
-        CrossSection::square(width + 2.0, depth + 2.0, false).translate(left - 1.0, front - 1.0);
+    CrossSection::square(width + 2.0, depth + 2.0, false).translate(left - 1.0, front - 1.0)
+}
+
+/// The openings without the pieces of body among them that are shorter than this or have an opening
+/// of their own.
+fn without_crumbs(open: CrossSection, least: f64) -> CrossSection {
+    let left = open.bounds().min()[0];
+    let frame = frame(&open);
     // Within the frame there is one piece round everything, and those that keys surround.
     let body = frame.difference(&open).decompose();
     let pieces = body.len();
@@ -101,8 +279,7 @@ fn without_crumbs(open: CrossSection, least: f64) -> CrossSection {
         .into_iter()
         .filter(|piece| {
             let round_everything = piece.bounds().min()[0] < left;
-            let island = || piece.num_contour() == 1 && !grown(piece, -least / 2.0).is_empty();
-            round_everything || island()
+            round_everything || (piece.num_contour() == 1 && length(piece) > least)
         })
         .collect();
     if kept.len() == pieces {
@@ -112,9 +289,27 @@ fn without_crumbs(open: CrossSection, least: f64) -> CrossSection {
     }
 }
 
+/// How long a piece is: along its longest side or across that, whichever is more.
+fn length(piece: &CrossSection) -> f64 {
+    let corners = walls(piece).concat();
+    let sides = walls(piece).into_iter().flat_map(|ring| {
+        let n = ring.len();
+        (0..n).map(move |i| ring[(i + 1) % n] - ring[i])
+    });
+    let longest = sides.max_by(|a, b| a.length().total_cmp(&b.length()));
+    let along = longest.unwrap_or_default().normalize_or_zero();
+    let extent = |way: DVec2| {
+        let reach = corners.iter().map(|corner| corner.dot(way));
+        let least = reach.clone().fold(f64::INFINITY, f64::min);
+        reach.fold(f64::NEG_INFINITY, f64::max) - least
+    };
+    extent(along).max(extent(along.perp()))
+}
+
 /// A shape without gaps that are narrower than this.
 fn closed(shape: &CrossSection, least: f64) -> CrossSection {
-    grown(&grown(shape, least / 2.0), -least / 2.0)
+    // Between walls that slant, a gap that is wide enough can come back longer than it was.
+    grown(&grown(shape, least / 2.0), -least / 2.0).union(shape)
 }
 
 /// A shape that goes further by this on all sides, with its corners as they are.
@@ -140,6 +335,7 @@ fn by_start(a: &Ring, b: &Ring) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::layout::body::outline::LEAST_BEND;
 
     /// How far a cap's foot stays within its cell.
     const GAP: f64 = 0.475;
@@ -344,13 +540,22 @@ mod tests {
     }
 
     #[test]
-    fn a_small_piece_among_the_keys_is_open_and_a_larger_one_an_island() {
-        for (w, h) in [(0.25, 1.0), (1.0, 0.25), (0.4, 0.4), (0.4, 3.0)] {
+    fn a_crumb_among_the_keys_is_open_and_any_other_piece_an_island() {
+        // Too short, and too thin.
+        for (w, h) in [(0.25, 0.25), (0.4, 0.4), (0.15, 3.0)] {
             let openings = open(&round_a_gap(w, h));
             assert_eq!(openings.len(), 1);
             assert!(openings[0].islands.is_empty(), "{w} x {h}");
         }
-        for (w, h) in [(0.5, 1.0), (1.0, 0.5), (0.5, 0.5), (1.0, 1.0)] {
+        let islands = [
+            (0.25, 1.0),
+            (1.0, 0.25),
+            (0.25, 0.5),
+            (0.4, 3.0),
+            (0.5, 0.5),
+            (1.0, 1.0),
+        ];
+        for (w, h) in islands {
             let openings = open(&round_a_gap(w, h));
             assert_eq!(openings.len(), 1);
             let [island] = &openings[0].islands[..] else {
@@ -363,6 +568,27 @@ mod tests {
             let (right, front) = (2.0 + w, 2.0 + h);
             let corners = [(0.0, 0.0), (right, 0.0), (right, front), (0.0, front)];
             assert_eq!(in_units(&openings[0].edge), corners);
+        }
+    }
+
+    #[test]
+    fn a_gap_between_rows_in_steps_is_an_island_for_each_row() {
+        // A column a quarter unit beside rows that each begin a little further left, as on an Alice.
+        let rows = (0..4).flat_map(|n| {
+            let (x, y) = (1.0 - 0.208 * f64::from(n), f64::from(n));
+            [key(x, y, 1.0, 1.0), key(x + 1.25, y, 3.0, 1.0)]
+        });
+        let openings = open(&rows.collect::<Vec<_>>());
+        assert_eq!(openings.len(), 1);
+        // The first is part of the body behind it, and the last of that in front.
+        let islands: Vec<_> = openings[0].islands.iter().map(in_units).collect();
+        assert_eq!(islands.len(), 2);
+        for island in islands {
+            let [front_left, _, back_right, _] = island[..] else {
+                panic!("{island:?}")
+            };
+            let size = (back_right.0 - front_left.0, front_left.1 - back_right.1);
+            assert!((size.0 - 0.25).abs() < 1e-6 && (size.1 - 1.0).abs() < 1e-6);
         }
     }
 
@@ -418,40 +644,192 @@ mod tests {
         keys
     }
 
+    /// Turn keys about a place, by degrees clockwise.
+    fn turned(keys: Vec<Place>, about: (f64, f64), degrees: f64) -> Vec<Place> {
+        let about = DVec2::new(about.0, -about.1) * PITCH;
+        let turn = DVec2::from_angle(-degrees.to_radians());
+        let place = |key: Place| Place {
+            cells: key
+                .cells
+                .into_iter()
+                .map(|cell| cell.map(|at| about + turn.rotate(at - about)))
+                .collect(),
+            rotation_deg: key.rotation_deg + degrees,
+        };
+        keys.into_iter().map(place).collect()
+    }
+
+    /// Whether a place in units, y down, is open.
+    fn is_open(openings: &[Opening], x: f64, y: f64) -> bool {
+        let at = DVec2::new(x, -y) * PITCH;
+        let within = |ring: &Ring| {
+            let corners: Vec<DVec2> = ring.iter().map(|corner| corner.at).collect();
+            polygon(&corners).winding_number(at.x, at.y) != 0
+        };
+        let mut openings = openings.iter();
+        openings.any(|o| within(&o.edge) && !o.islands.iter().any(within))
+    }
+
+    #[test]
+    fn a_right_angle_is_no_slant() {
+        let slant = |rotation_deg: f64| Place {
+            cells: Vec::new(),
+            rotation_deg,
+        };
+        let slant = |degrees: f64| slant(degrees).slant() as f64 / ANGLES;
+        for (degrees, expected) in [
+            (0.0, 0.0),
+            (90.0, 0.0),
+            (-270.0, 0.0),
+            (12.0, 12.0),
+            (-12.0, -12.0),
+            (102.0, 12.0),
+            (348.0, -12.0),
+            (45.0, 45.0),
+            (-45.0, 45.0),
+        ] {
+            assert_eq!(slant(degrees), expected, "{degrees}");
+        }
+    }
+
+    #[test]
+    fn a_wedge_is_open_where_it_is_narrow_and_body_where_it_is_wide() {
+        // A straight block, and two that lean away from each other. Within the first of those there
+        // is half a unit between two columns.
+        let foot = (3.15, 3.0);
+        let columns = [block(3.15, 0.0, [1, 3]), block(4.65, 0.0, [2, 3])].concat();
+        let right = turned(columns, foot, 12.0);
+        let left = turned(block(8.5, 0.0, [3, 3]), (11.5, 3.0), -12.0);
+        let open = open(&[block(0.0, 0.0, [3, 3]), right, left].concat());
+        // The columns are one opening with the straight block, but for the second one.
+        assert_eq!(open.len(), 3);
+        for y in [0.2, 0.9, 1.4, 2.0, 2.5] {
+            let wedge = 0.15 + (3.0 - y) * 12.0_f64.to_radians().tan();
+            // The body in it has a blunt end, which is 0.4 units wide.
+            let narrow = wedge < 0.4;
+            assert_eq!(is_open(&open, 3.0 + wedge / 2.0, y), narrow, "{y}: {wedge}");
+            let gap = turned(vec![key(4.4, y, 0.0, 0.0)], foot, 12.0);
+            let gap = gap[0].cells[0][0] / PITCH;
+            assert!(!is_open(&open, gap.x, -gap.y), "{y}");
+        }
+        // The middle is narrowest at the front.
+        assert!(!is_open(&open, 7.4, 2.9));
+    }
+
+    #[test]
+    fn a_neck_between_two_corners_is_open_if_it_is_too_narrow() {
+        // Two keys that stand cornerwise, further and further apart. First they overlap.
+        for (apart, pieces) in [
+            (0.0, 1),
+            (0.03, 1),
+            (0.04, 1),
+            (0.07, 1),
+            (0.1, 1),
+            (0.115, 2),
+            (0.25, 2),
+        ] {
+            let keys = [
+                key(0.0, 0.0, 1.0, 1.0),
+                key(1.0 + apart, 1.0 + apart, 1.0, 1.0),
+            ];
+            let openings = open(&keys);
+            assert_eq!(openings.len(), pieces, "{apart}");
+            let narrowest = (openings[0].edge.iter())
+                .flat_map(|one| openings[0].edge.iter().map(move |other| (one, other)))
+                .filter(|(one, other)| one.at != other.at)
+                .map(|(one, other)| one.at.distance(other.at))
+                .fold(f64::MAX, f64::min);
+            // The way through is as wide as a strip of body has to be.
+            if (0.04..0.115).contains(&apart) {
+                assert!(
+                    (narrowest - LEAST_STRIP).abs() < 1e-6,
+                    "{apart}: {narrowest}"
+                );
+            }
+        }
+    }
+
+    /// Whether a wall gets nearer to a cell than this.
+    fn is_near([from, to]: [DVec2; 2], cell: [DVec2; 4], least: f64) -> bool {
+        let middle = cell[0].midpoint(cell[2]);
+        // The part of the wall that is on the inner side of all four, as shares of its length.
+        let mut inside = [0.0_f64, 1.0_f64];
+        for i in 0..4 {
+            let start = cell[i];
+            let mut out = (cell[(i + 1) % 4] - start).normalize().perp();
+            if out.dot(middle - start) > 0.0 {
+                out = -out;
+            }
+            let [at_start, at_end] = [from, to].map(|at| (at - start).dot(out) - least);
+            if at_start >= 0.0 && at_end >= 0.0 {
+                return false;
+            }
+            let crossing = at_start / (at_start - at_end);
+            if at_start >= 0.0 {
+                inside[0] = inside[0].max(crossing);
+            } else if at_end >= 0.0 {
+                inside[1] = inside[1].min(crossing);
+            }
+        }
+        inside[0] < inside[1]
+    }
+
+    /// Check that no wall is nearer to a key than `least`, and that all roundings fit. Returns
+    /// whether any wall is slanted.
+    fn has_room(name: &str, keys: &[Place], openings: &[Opening], least: f64) -> bool {
+        let rings = openings
+            .iter()
+            .flat_map(|opening| std::iter::once(&opening.edge).chain(&opening.islands));
+        let mut slanted = false;
+        for ring in rings {
+            let n = ring.len();
+            let takes = |i: usize| {
+                let [before, at, after] = [i + n - 1, i, i + 1].map(|i| ring[i % n].at);
+                let turn = (at - before).angle_to(after - at).abs();
+                ring[i % n].radius * (turn / 2.0).tan()
+            };
+            for i in 0..n {
+                let wall = [ring[i].at, ring[(i + 1) % n].at];
+                let side = wall[1] - wall[0];
+                slanted |= side.x != 0.0 && side.y != 0.0;
+                let both = takes(i) + takes(i + 1);
+                assert!(both < side.length(), "{name}: {both} of {}", side.length());
+                let mut cells = keys.iter().flat_map(|key| &key.cells);
+                let near = cells.any(|cell| is_near(wall, *cell, least));
+                assert!(!near, "{name}: from {} to {}", wall[0], wall[1]);
+            }
+        }
+        slanted
+    }
+
     #[test]
     fn no_wall_comes_near_a_key_and_all_roundings_fit() {
+        let mut slanted = 0;
         for seed in 0..300 {
             let keys = scattered(seed);
             let openings = open(&keys);
-            let rings = openings
-                .iter()
-                .flat_map(|opening| std::iter::once(&opening.edge).chain(&opening.islands));
-            for ring in rings {
-                for (i, corner) in ring.iter().enumerate() {
-                    let next = &ring[(i + 1) % ring.len()];
-                    let side = next.at - corner.at;
-                    assert!(side.x == 0.0 || side.y == 0.0, "{seed}: {side}");
-                    // All corners are right angles, so each takes its radius of the side.
-                    let room = side.length();
-                    assert!(corner.radius + next.radius < room, "{seed}: {room}");
-                    // The wall is as far from all cells as it has to be.
-                    let (min, max) = (corner.at.min(next.at), corner.at.max(next.at));
-                    let near = keys.iter().any(|key| {
-                        let [back_left, _, front_right, _] = key.cells[0];
-                        let reach = DVec2::splat(AROUND - 1e-6);
-                        let low = DVec2::new(back_left.x, front_right.y) - reach;
-                        let high = DVec2::new(front_right.x, back_left.y) + reach;
-                        min.cmplt(high).all() && max.cmpgt(low).all()
-                    });
-                    assert!(!near, "{seed}: {} to {}", corner.at, next.at);
-                }
-            }
+            let name = seed.to_string();
+            slanted += usize::from(has_room(&name, &keys, &openings, AROUND - 1e-6));
             let mut turned_round = keys;
             turned_round.reverse();
             for key in &mut turned_round {
                 key.cells[0].reverse();
             }
             assert_eq!(open(&turned_round), openings, "{seed}");
+        }
+        // Only ways through necks slant, and they are rare.
+        assert!((1..15).contains(&slanted), "{slanted}");
+    }
+
+    #[test]
+    fn turned_keys_have_as_much_room() {
+        for seed in 0_u8..100 {
+            // Up to 20 degrees, beside a straight block.
+            let angle = f64::from(seed) / 5.0;
+            let slanted = turned(scattered(1000 + u64::from(seed)), (0.0, 0.0), angle);
+            let keys = [block(-4.0, 0.0, [2, 5]), slanted].concat();
+            // Corners that hardly turn are none, which can cost a little.
+            has_room(&angle.to_string(), &keys, &open(&keys), AROUND - LEAST_BEND);
         }
     }
 }

@@ -17,7 +17,7 @@ use manifold3d::triangulate_polygons;
 use super::design::{Design, Edge};
 use super::outline::{Corner, LEAST_RADIUS, Opening, Outline, Ring};
 use crate::layout::model::Layout;
-use crate::mesh::quad::UNPRINTED;
+use crate::mesh::quad::{UNPRINTED, open_out};
 use crate::mesh::shape::SurfacePoint;
 use crate::mesh::{self, CapMesh, Face, Slot};
 
@@ -294,7 +294,10 @@ impl Builder {
         let triangles = triangulate_polygons(&rings, STRAIGHT);
         let mut triangles = triangles.expect("an edge has three vertices or more");
         let vertices = edges.concat();
-        let points: Vec<DVec2> = vertices.iter().map(from_above).collect();
+        let points = vertices.iter();
+        let points: Vec<DVec3> = points
+            .map(|vertex| self.mesh.positions[vertex.index as usize])
+            .collect();
         open_out(&mut triangles, &points);
         for triangle in triangles {
             self.flat(triangle.map(|i| vertices[i as usize]), DVec3::Z);
@@ -304,41 +307,6 @@ impl Builder {
     fn position(&mut self, at: DVec3) -> u32 {
         self.mesh.positions.push(at);
         self.mesh.positions.len() as u32 - 1
-    }
-}
-
-/// Get rid of triangles whose corners are in line, which Manifold makes at times where corners of
-/// several edges are. The triangle beyond the long side of such a one is cut in two, at the corner
-/// that is on that side, and the two take the places of both.
-fn open_out(triangles: &mut [[u32; 3]], points: &[DVec2]) {
-    /// The least height of a triangle, in millimetres.
-    const THINNEST: f64 = 1e-5;
-    let from_each_corner = |[a, b, c]: [u32; 3]| [[a, b, c], [b, c, a], [c, a, b]].into_iter();
-    let side = |from: u32, to: u32| points[to as usize] - points[from as usize];
-    // The ends of its long side and the corner between them, if a triangle is in line.
-    let in_line = |triangle: [u32; 3]| {
-        let length = |[from, to, _]: &[u32; 3]| side(*from, *to).length();
-        let longest = |a: &_, b: &_| length(a).total_cmp(&length(b));
-        let [start, end, middle] = from_each_corner(triangle).max_by(longest)?;
-        let height = side(start, end).normalize().perp_dot(side(start, middle));
-        (height < THINNEST).then_some([start, end, middle])
-    };
-    // Each time there is one less of them.
-    for _ in 0..triangles.len() {
-        let next = (0..triangles.len()).find_map(|flat| {
-            let [start, end, middle] = in_line(triangles[flat])?;
-            let (beyond, top) = triangles.iter().enumerate().find_map(|(n, triangle)| {
-                let mut corners = from_each_corner(*triangle);
-                let [.., top] = corners.find(|[from, to, _]| [*from, *to] == [end, start])?;
-                in_line(*triangle).is_none().then_some((n, top))
-            })?;
-            let halves = [[middle, start, top], [end, middle, top]];
-            Some(([flat, beyond], halves))
-        });
-        let Some((places, halves)) = next else { break };
-        for (place, half) in places.into_iter().zip(halves) {
-            triangles[place] = half;
-        }
     }
 }
 
@@ -420,6 +388,12 @@ pub struct Well {
 }
 
 impl Plan {
+    /// Its outer edge with rounded corners that are as fine as the solid's.
+    #[must_use]
+    pub fn edge(&self) -> Vec<DVec2> {
+        rounded(&self.frame, OUTER_SEGMENTS)
+    }
+
     /// Those of the body round a layout's keys, a plan for each of its pieces. Some layouts have
     /// none, see [`outlines`](super::outlines).
     #[must_use]
@@ -432,8 +406,12 @@ impl Plan {
     #[must_use]
     pub fn of(outline: &Outline) -> Self {
         let wells = outline.openings.iter().map(|opening| Well {
-            edge: rounded(&opening.edge),
-            islands: opening.islands.iter().map(|ring| rounded(ring)).collect(),
+            edge: rounded(&opening.edge, FIELD_SEGMENTS),
+            islands: opening
+                .islands
+                .iter()
+                .map(|ring| rounded(ring, FIELD_SEGMENTS))
+                .collect(),
         });
         Self {
             frame: outline.edge.clone(),
@@ -442,15 +420,15 @@ impl Plan {
     }
 }
 
-/// A ring of upright walls from above.
-fn rounded(ring: &[Corner]) -> Vec<DVec2> {
+/// A ring of upright walls from above, with so many segments to a right angle.
+fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
     let wall = Stop {
         inset: 0.0,
         height: 0.0,
         over: Datum::level(0.0),
         facing: FRAC_PI_2,
     };
-    let track = Track::new(ring, FIELD_SEGMENTS, 0.0, |_| 0.0);
+    let track = Track::new(ring, segments, 0.0, |_| 0.0);
     track.row(&wall).map(|point| point.at.xy()).collect()
 }
 

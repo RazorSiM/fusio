@@ -13,7 +13,7 @@ use super::scene::{Group, Piece, Place, Scene, page_round};
 use crate::FusioError;
 use crate::colour::HexColour;
 use crate::kit::keyset::Keyset;
-use crate::layout::body::Plan;
+use crate::layout::body::{Corner, Plan};
 use crate::layout::model::Seat;
 use crate::layout::place::{Missing, Placed, Worn};
 use crate::layout::stand::PITCH;
@@ -81,7 +81,7 @@ impl<'a> Scene<'a> {
         let seats = placed.layout.bounds().scale_from_origin(PITCH);
         let margin = keyset.margin * PITCH;
         let plans = placed.layout.plan();
-        let frames = plans.iter().flatten().map(|plan| frame(plan).rect());
+        let frames = plans.iter().flatten().map(|plan| bounds(&plan.frame));
         let area = match frames.reduce(|all, frame| all.union(frame)) {
             // All of the body is there, also where the layout leaves out seats.
             Some(frames) => page_round(frames, (margin - RIM).max(ROOM)),
@@ -146,14 +146,25 @@ fn piece<'a>(worn: &'a Worn<'a>, place: Place) -> Piece<'a> {
     }
 }
 
-/// The outer edge of a body in the picture, where y runs down. It is a box with corners that are all
-/// round alike: no body has another shape yet.
-fn frame(plan: &Plan) -> RoundedRect {
-    let corners = plan.frame.iter().map(|corner| corner.at);
+/// The box round a ring in the picture, where y runs down.
+fn bounds(ring: &[Corner]) -> Rect {
+    let corners = ring.iter().map(|corner| corner.at);
     let least = corners.clone().fold(DVec2::MAX, DVec2::min);
     let most = corners.fold(DVec2::MIN, DVec2::max);
-    let area = Rect::new(least.x, -most.y, most.x, -least.y);
-    area.to_rounded_rect(plan.frame[0].radius)
+    Rect::new(least.x, -most.y, most.x, -least.y)
+}
+
+/// The outer edge of a body in the picture, if it is a box with corners that are all round alike.
+fn frame(plan: &Plan) -> Option<RoundedRect> {
+    let ring = &plan.frame;
+    let area = bounds(ring);
+    let of_box = |corner: &Corner| {
+        let on = |at: f64, ends: [f64; 2]| ends.contains(&at);
+        let is_corner = on(corner.at.x, [area.x0, area.x1]) && on(-corner.at.y, [area.y0, area.y1]);
+        is_corner && corner.radius.total_cmp(&ring[0].radius).is_eq()
+    };
+    let is_box = ring.len() == 4 && ring.iter().all(of_box);
+    is_box.then(|| area.to_rounded_rect(ring[0].radius))
 }
 
 /// A plain board under the seats, with a well that they are in.
@@ -169,18 +180,27 @@ fn case_board(plans: &[Plan], corner: Vec2, paint: &Paint) -> String {
     let to_page = DVec2::new(-corner.x, corner.y);
     let (mut shadows, mut frames) = (String::new(), String::new());
     let mut wells = Elements::default();
-    let mut area = |ring: &[DVec2], colour: HexColour| {
+    let area = |elements: &mut Elements, ring: &[DVec2], colour: HexColour| {
         let ring: Vec<DVec2> = ring.iter().map(|at| *at + to_page).collect();
-        wells.area(&ring, &format!(r#"fill="{colour}""#));
+        elements.area(&ring, &format!(r#"fill="{colour}""#));
     };
     for plan in plans {
-        let frame = frame(plan) - corner;
-        shadows += &board_shadow(frame.rect(), 0.0, frame.radii().top_left);
-        frames += &rect(&frame, paint.rim);
+        if let Some(frame) = frame(plan) {
+            let frame = frame - corner;
+            shadows += &board_shadow(frame.rect(), 0.0, frame.radii().top_left);
+            frames += &rect(&frame, paint.rim);
+        } else {
+            let corners: Vec<DVec2> = plan.frame.iter().map(|c| c.at + to_page).collect();
+            let radii = plan.frame.iter().map(|corner| corner.radius);
+            shadows += &under(Vec2::ZERO, &corners, radii.fold(f64::MAX, f64::min));
+            let mut edge = Elements::default();
+            area(&mut edge, &plan.edge(), paint.rim);
+            frames += &edge.into_svg();
+        }
         for well in &plan.wells {
-            area(&well.edge, paint.well);
+            area(&mut wells, &well.edge, paint.well);
             for island in &well.islands {
-                area(island, paint.rim);
+                area(&mut wells, island, paint.rim);
             }
         }
     }
@@ -196,12 +216,17 @@ fn board_shadow(area: Rect, by: f64, radius: f64) -> String {
     let half = DVec2::new(area.width(), area.height()) / 2.0 + by;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
     let corners = corners.map(|corner| half * DVec2::from(corner));
-    let middle = area.center();
+    under(area.center().to_vec2(), &corners, radius)
+}
+
+/// The shadow of a board with these corners round a place on the page, which falls to the right and
+/// to the front.
+fn under(middle: Vec2, corners: &[DVec2], radius: f64) -> String {
     format!(
         r#"<g transform="translate({} {})">{}</g>"#,
         rounded(middle.x + 0.8),
         rounded(middle.y + 1.4),
-        shadow(&corners, radius),
+        shadow(corners, radius),
     )
 }
 
@@ -275,7 +300,7 @@ fn legend(keyset: &Keyset, placed: &Placed, missing: &Missing, paint: &Paint) ->
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::layout::body::{Corner, Opening, Outline, Ring};
+    use crate::layout::body::{Opening, Outline, Ring};
 
     #[test]
     fn an_empty_seat_shows_in_a_case_of_any_colour() {

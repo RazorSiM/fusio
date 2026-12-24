@@ -73,6 +73,9 @@ fn caps_lie_on_each_other_only_if_they_share_some_area() {
         "corner to corner"
     );
     assert!(overlaps("cherry R3 1u", (0.9, 0.9), 0.0));
+    // Their feet are smaller than their places, so there is some to spare: half a millimetre.
+    assert!(!overlaps("cherry R3 1u", (0.98, 0.0), 0.0));
+    assert!(overlaps("cherry R3 1u", (0.97, 0.0), 0.0));
     // The box round it is in the way, but it is not.
     assert!(!overlaps("cherry R3 1u", (0.9, 0.9), 45.0));
     assert!(
@@ -135,7 +138,7 @@ fn rows(kit: &KitFile) -> Vec<Row> {
 
 #[test]
 fn presets_are_the_usual_boards() {
-    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 8] = [
+    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 9] = [
         (
             KitPreset::TklBase,
             87,
@@ -200,6 +203,12 @@ fn presets_are_the_usual_boards() {
             &[(12.75, 12), (12.75, 12), (12.75, 12), (12.75, 7)],
         ),
         (KitPreset::Tsangan, 7, [15.0, 1.0], &[(15.0, 7)]),
+        (
+            KitPreset::Alice,
+            15,
+            [9.5, 3.0],
+            &[(9.5, 8), (6.0, 4), (7.0, 3)],
+        ),
     ];
     assert_eq!(expected.len(), KitPreset::ALL.len());
     for (preset, count, [width, height], row_widths) in expected {
@@ -243,7 +252,7 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
             .collect();
         let expected: &[&str] = match preset {
             KitPreset::Numpad => &["Num 5"],
-            KitPreset::Tsangan => &[],
+            KitPreset::Tsangan | KitPreset::Alice => &[],
             _ => &["F", "J"],
         };
         assert_eq!(homing, expected, "{preset}");
@@ -261,9 +270,13 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
 
 #[test]
 fn presets_have_every_legend_once_but_modifiers() {
-    let twice = ["Shift", "Ctrl", "Alt", "Win", "Fn"];
     for preset in KitPreset::ALL {
         let kit = preset.kit();
+        // An Alice has a spacebar for each thumb, in several sizes.
+        let twice: &[&str] = match preset {
+            KitPreset::Alice => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Space"],
+            _ => &["Shift", "Ctrl", "Alt", "Win", "Fn"],
+        };
         let mut legends: Vec<&str> = kit.keys.iter().map(|key| key.legend.as_str()).collect();
         legends.retain(|legend| !twice.contains(legend));
         let count = legends.len();

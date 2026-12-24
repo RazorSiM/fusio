@@ -273,31 +273,16 @@ fn a_case_that_is_asked_for_leans_no_further_than_one_can() {
 }
 
 #[test]
-fn a_case_that_is_asked_for_has_no_turned_keys() {
-    let turned = |degrees: [f64; 3]| {
-        let seats = degrees.iter().enumerate().map(|(n, degrees)| {
-            json!({"x": 2 * n, "y": 0, "row": "R3", "accepted_legends": ["A"],
-                "rotation_deg": degrees, "rx": 2 * n, "ry": 0})
-        });
-        Value::Array(seats.collect())
-    };
-    let straight = turned([0.0, 180.0, 0.0]);
-    let layout_of = |seats: &Value, case: &Value| layout(seats, &json!({"case": case}));
-    assert!(layout_of(&straight, &json!(true)).unwrap().case.is_some());
-
-    let some = turned([0.0, 12.0, -30.0]);
-    assert_eq!(layout(&some, &json!({})).unwrap().case, None);
-    assert_eq!(layout_of(&some, &json!(false)).unwrap().case, None);
+fn turned_keys_have_a_case_like_any_others() {
+    let seats = [0.0, 12.0, -30.0].iter().enumerate().map(|(n, degrees)| {
+        json!({"x": 2 * n, "y": 0, "row": "R3", "accepted_legends": ["A"],
+            "rotation_deg": degrees, "rx": 2 * n, "ry": 0})
+    });
+    let seats = Value::Array(seats.collect());
+    assert!(layout(&seats, &json!({})).unwrap().case.is_some());
     for asked in asking() {
-        let expected = ("case".to_owned(), "no-case-for-turned-keys".to_owned());
-        assert_eq!(problems(&some, &json!({"case": asked})), [expected]);
-    }
-    for (seats, words) in [
-        (some, "seats[1] and 1 more are turned"),
-        (turned([0.0, 0.0, 12.0]), "seats[2] is turned"),
-    ] {
-        let problems = layout_of(&seats, &json!(true)).unwrap_err().to_string();
-        assert!(problems.contains(words), "{problems}");
+        let layout = layout(&seats, &json!({"case": asked})).unwrap();
+        assert!(layout.case.is_some() && layout.body().is_some(), "{asked}");
     }
 }
 

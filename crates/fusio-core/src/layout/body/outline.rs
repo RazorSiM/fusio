@@ -6,7 +6,10 @@
 //! takes away the sides that are too short for the roundings at their ends, and makes the roundings
 //! smaller where a side has too little room for both.
 
-use glam::DVec2;
+use std::f64::consts::FRAC_PI_2;
+
+use glam::{DVec2, FloatExt};
+use manifold3d::CrossSection;
 
 use super::design::Design;
 
@@ -21,14 +24,22 @@ const LEAST_HOLLOW: f64 = 0.05;
 /// in, so its sides get shorter on their way down.
 const LEANING: f64 = 3.5;
 
+/// How near to a side of the keyboard the keys are that say how far its body goes to the front
+/// there, in millimetres. That is two units.
+const AT_THE_SIDE: f64 = 40.0;
+
 /// How much of a side the roundings at its ends can take. Some of it always stays straight.
 const MOST_ROUNDED: f64 = 0.98;
 
 /// The least length of a side, in millimetres, however little its corners turn.
 const LEAST_SIDE: f64 = 0.3;
 
-/// A corner that turns by less is none, in degrees.
+/// A corner of the body that turns by less is none, in degrees.
 const LEAST_TURN: f64 = 0.5;
+
+/// A corner that is nearer to the line between its neighbours is none, in millimetres. For one that
+/// the body goes round this is all that counts: without it, the wall is nearer to the keys.
+pub(super) const LEAST_BEND: f64 = 0.02;
 
 /// How far a corner can move to take a short side away, in lengths of that side.
 const FURTHEST: f64 = 4.0;
@@ -48,8 +59,7 @@ pub struct Corner {
 /// A closed outline of straight sides, walked with the body on the left hand: counter-clockwise
 /// round a body and round an island, clockwise round an opening.
 ///
-/// It turns at each corner, to either hand and by half a degree or more, but not right back. Each
-/// side is longer than what the roundings at its two ends take of it, and those of an outer edge
+/// It turns at each corner, to either hand, but not right back. Each side is longer than what the roundings at its two ends take of it, and those of an outer edge
 /// have some room to spare, because walls that lean in get shorter on their way down.
 pub type Ring = Vec<Corner>;
 
@@ -83,14 +93,39 @@ pub(super) struct Rounding {
 }
 
 impl Rounding {
+    /// None to speak of: it only needs corners that turn and sides that are more than specks.
+    const NONE: Self = Self {
+        corner: 0.0,
+        hollow: 0.0,
+        depth: 0.0,
+        spare: 0.0,
+    };
+
+    /// The radius that is meant at a turn.
+    ///
+    /// A rounding that goes round a cap comes nearer to it than the walls do. In a corner that is
+    /// sharper than a right angle it would come nearer still, so its radius is smaller there.
+    fn meant(&self, turn: f64) -> f64 {
+        /// Of right angles that are not quite right for the noise of the numbers.
+        const NOISE: f64 = 1e-6;
+        let cut_off = |turn: f64| 1.0 / (turn / 2.0).cos() - 1.0;
+        if turn > 0.0 {
+            self.corner
+        } else if -turn < FRAC_PI_2 + NOISE {
+            self.hollow
+        } else {
+            self.hollow * cut_off(FRAC_PI_2) / cut_off(turn)
+        }
+    }
+
     /// The least radius at a turn and the one that is meant, as the sides next to it feel them.
     fn radii(&self, turn: f64) -> [f64; 2] {
-        let (least, meant) = if turn > 0.0 {
-            (self.depth + LEAST_RADIUS, self.corner)
+        let least = if turn > 0.0 {
+            self.depth + LEAST_RADIUS
         } else {
-            (LEAST_HOLLOW, self.hollow)
+            LEAST_HOLLOW
         };
-        [least, meant.max(least)]
+        [least, self.meant(turn).max(least)]
     }
 
     /// What the least rounding of a turn takes of the sides next to it, and what the one that is
@@ -102,7 +137,7 @@ impl Rounding {
 
     /// The radius at a turn that has this share of what is between the least and the one meant.
     fn radius(&self, turn: f64, share: f64) -> f64 {
-        let meant = if turn > 0.0 { self.corner } else { self.hollow };
+        let meant = self.meant(turn);
         let [least, most] = self.radii(turn);
         if share < 1.0 {
             meant.min(least + (most - least) * share)
@@ -114,22 +149,68 @@ impl Rounding {
 
 /// The outer edge of a body: the box round its openings, of which there is at least one, wider by
 /// what the design has in front, behind and at the sides. It starts at the front left.
+///
+/// If some keys are turned, the front of the box follows them.
 #[must_use]
-pub fn outer_edge(openings: &[Opening], design: &Design) -> Ring {
+pub fn outer_edge(openings: &[Opening], follows: bool, design: &Design) -> Ring {
     let corners = openings.iter().flat_map(|opening| &opening.edge);
-    let (min, max) = corners.fold((DVec2::INFINITY, DVec2::NEG_INFINITY), |(min, max), c| {
-        (min.min(c.at), max.max(c.at))
-    });
-    let min = min - DVec2::new(design.side, design.front);
-    let max = max + DVec2::new(design.side, design.back);
-    let corners = [min, DVec2::new(max.x, min.y), max, DVec2::new(min.x, max.y)];
+    let corners: Vec<DVec2> = corners.map(|corner| corner.at).collect();
+    let min = corners.iter().copied().fold(DVec2::INFINITY, DVec2::min);
+    let max = corners
+        .iter()
+        .copied()
+        .fold(DVec2::NEG_INFINITY, DVec2::max);
+    let mut around = vec![min, DVec2::new(max.x, min.y), max, DVec2::new(min.x, max.y)];
+    if follows {
+        // How far the box goes to the front at either side, which is as far as the keys there do.
+        let front = |beside: f64| {
+            let near = corners
+                .iter()
+                .filter(|at| (at.x - beside).abs() <= AT_THE_SIDE);
+            near.map(|at| at.y).fold(max.y, f64::min)
+        };
+        around[0].y = front(min.x);
+        around[1].y = front(max.x);
+        around.extend(corners);
+        around = hull(&around);
+    }
     let rounding = Rounding {
         corner: design.corner_radius,
         hollow: design.corner_radius,
         depth: (design.lower_edge.reach() + design.plinth_inset).max(design.top_edge.reach()),
         spare: LEANING,
     };
-    rounded(&corners, &rounding)
+    let around = clean(&around, &Rounding::NONE);
+    rounded(&widened(&around, design), &rounding)
+}
+
+/// The corners of the smallest outline round these places that has no hollow.
+fn hull(places: &[DVec2]) -> Vec<DVec2> {
+    let places: Vec<[f64; 2]> = places.iter().map(DVec2::to_array).collect();
+    let hull = CrossSection::hull_simple_polygon(&places).to_polygons();
+    hull.concat().into_iter().map(DVec2::from).collect()
+}
+
+/// A ring round a body with its walls further out by what the design has for the way that each
+/// looks. A slanted one has something between what is meant for the sides and what for the front or
+/// the back.
+fn widened(ring: &[DVec2], design: &Design) -> Vec<DVec2> {
+    let n = ring.len();
+    let out = |i: usize| {
+        let out = -(ring[(i + 1) % n] - ring[i % n]).normalize().perp();
+        let ahead = if out.y < 0.0 {
+            design.front
+        } else {
+            design.back
+        };
+        (out, design.side.lerp(ahead, out.y * out.y))
+    };
+    let corner = |i: usize| {
+        let ((before, by), (after, other)) = (out(i + n - 1), out(i));
+        // As far out as either wall wants it, at a right angle to that wall.
+        ring[i] + (before.perp() * other - after.perp() * by) / before.perp_dot(after)
+    };
+    (0..n).map(corner).collect()
 }
 
 /// A ring through these corners, clean and with a radius at each. They are in order with the body
@@ -166,19 +247,31 @@ fn clean(corners: &[DVec2], rounding: &Rounding) -> Vec<DVec2> {
     while ring.len() > 3 {
         let n = ring.len();
         let turns = turns(&ring);
-        let flattest = (0..n).min_by(|&a, &b| turns[a].abs().total_cmp(&turns[b].abs()));
-        let shortest = (0..n)
-            .map(|i| (ring[i].distance(ring[(i + 1) % n]), i))
-            .filter(|&(length, i)| {
+        let bends: Vec<f64> = (0..n)
+            .map(|i| bend(ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]))
+            .collect();
+        let flattest = |is_flat: &dyn Fn(usize) -> bool| {
+            let flat = (0..n).filter(|&i| is_flat(i));
+            flat.min_by(|&a, &b| bends[a].total_cmp(&bends[b]))
+        };
+        let shortest = || {
+            let sides = (0..n).map(|i| (ring[i].distance(ring[(i + 1) % n]), i));
+            let short = sides.filter(|&(length, i)| {
                 let [least, _] = both(rounding.takes(turns[i]), rounding.takes(turns[(i + 1) % n]));
                 length < LEAST_SIDE || length * MOST_ROUNDED < least
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0));
-        if let Some(i) = flattest.filter(|&i| turns[i].abs() < LEAST_TURN.to_radians()) {
+            });
+            short.min_by(|a, b| a.0.total_cmp(&b.0))
+        };
+        // First what is no corner at all, so that both ends of a short side are some.
+        if let Some(i) = flattest(&|i| bends[i] < 1.0 / DECIMALS) {
             ring.remove(i);
-        } else if let Some((_, i)) = shortest {
+        } else if let Some((_, i)) = shortest() {
             ring.rotate_left(i);
             ring = without_first_side(&ring, [turns[i], turns[(i + 1) % n]]);
+        } else if let Some(i) = flattest(&|i| {
+            bends[i] < LEAST_BEND || (0.0..LEAST_TURN.to_radians()).contains(&turns[i])
+        }) {
+            ring.remove(i);
         } else {
             break;
         }
@@ -196,8 +289,15 @@ fn without_first_side(ring: &[DVec2], [first, second]: [f64; 2]) -> Vec<DVec2> {
     let furthest = FURTHEST * a.distance(b);
     let near = |from: DVec2, to: DVec2| from.distance(to) <= furthest;
 
-    if first.signum() == second.signum() {
-        // The end of something: the sides next to it go on until they meet.
+    if first > 0.0 && second > 0.0 {
+        // The end of some body: the corner goes that takes less with it.
+        let mut ring = ring.to_vec();
+        let of_first = bend(ring[n - 1], a, b) < bend(a, b, ring[2]);
+        ring.remove(usize::from(!of_first));
+        return ring;
+    }
+    if first < 0.0 && second < 0.0 {
+        // The end of an opening: the sides next to it go on until they meet.
         let meet = crossing(a, before, b, after)
             .filter(|&at| near(a, at) && (at - a).dot(before) >= 0.0)
             .filter(|&at| near(b, at) && (at - b).dot(after) <= 0.0);
@@ -227,6 +327,12 @@ fn without_first_side(ring: &[DVec2], [first, second]: [f64; 2]) -> Vec<DVec2> {
     ring[2] = moved.unwrap_or(end);
     ring.remove(1);
     ring
+}
+
+/// How far a corner is from the line between its neighbours.
+fn bend(before: DVec2, corner: DVec2, after: DVec2) -> f64 {
+    let line = (after - before).normalize_or_zero();
+    line.perp_dot(corner - before).abs()
 }
 
 /// Where two lines cross, each by a place on it and a direction.
@@ -374,7 +480,7 @@ mod tests {
 
     #[test]
     fn a_short_side_goes_where_its_neighbours_meet() {
-        // A corner of an opening that is cut off by next to nothing, and one of a body.
+        // A corner of an opening that is cut off by next to nothing.
         let cut = [
             (0.0, 20.0),
             (39.9, 20.0),
@@ -384,10 +490,13 @@ mod tests {
         ];
         let whole = [(0.0, 20.0), (40.0, 20.0), (40.0, 0.0), (0.0, 0.0)];
         assert_eq!(cleaned(&cut), whole);
-        let [mut cut, mut whole] = [cut.to_vec(), whole.to_vec()];
+        // Of a body, the other way round, there is not more than before: one of the two corners is
+        // left.
+        let mut cut = cut.to_vec();
         cut.reverse();
-        whole.reverse();
-        assert_eq!(cleaned(&cut), whole);
+        let left = cleaned(&cut);
+        assert_eq!(left.len(), 4);
+        assert!(left.iter().all(|corner| cut.contains(corner)));
     }
 
     #[test]
@@ -401,8 +510,8 @@ mod tests {
                 (0.0, 0.0),
             ]
         };
-        assert_eq!(cleaned(&bent(0.05)).len(), 4);
-        assert_eq!(cleaned(&bent(0.5)).len(), 5);
+        assert_eq!(cleaned(&bent(0.01)).len(), 4);
+        assert_eq!(cleaned(&bent(0.05)).len(), 5);
     }
 
     #[test]
@@ -431,17 +540,25 @@ mod tests {
     }
 
     #[test]
-    fn a_sharper_corner_takes_more_of_its_sides() {
-        // A wedge whose point turns by nearly half a circle, so its rounding takes 8 times its
-        // radius.
-        let point = |length: f64| {
-            let wedge = ring(&[(0.0, 0.0), (0.0, length / 4.0), (length, length / 8.0)]);
-            let wedge = rounded(&wedge, &ROUNDING);
+    fn a_sharp_corner_is_rounded_as_its_sides_and_the_caps_allow() {
+        // A wedge whose point turns by 166 degrees, so its rounding takes 8 times its radius.
+        let wedge = |length: f64| {
+            let point = (length, length / 8.0);
+            ring(&[(0.0, length / 4.0), (0.0, 0.0), point])
+        };
+        let radius = |corners: &[DVec2]| {
+            let wedge = rounded(corners, &ROUNDING);
             let point = wedge.iter().find(|corner| corner.at.x > 0.0);
             point.unwrap().radius
         };
-        assert_eq!(point(30.0), 1.2);
-        assert!(point(4.0) < 0.5);
+        assert_eq!(radius(&wedge(30.0)), 1.2);
+        assert!(radius(&wedge(8.0)) < 1.0);
+        // As the end of an opening, it is cut off by no more than a right angle is.
+        let mut opening = wedge(30.0);
+        opening.reverse();
+        let half = (1.0_f64 / 8.0).atan();
+        let cut_off = radius(&opening) * (1.0 / half.sin() - 1.0);
+        assert!((cut_off - 1.2 * (2.0_f64.sqrt() - 1.0)).abs() < 1e-9);
     }
 
     #[test]
@@ -465,6 +582,6 @@ mod tests {
             at: at.into(),
             radius: design.corner_radius,
         });
-        assert_eq!(outer_edge(&openings, &design), edge);
+        assert_eq!(outer_edge(&openings, false, &design), edge);
     }
 }

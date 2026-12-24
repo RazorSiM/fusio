@@ -11,7 +11,8 @@ use fusio_core::layout::place::{Placed, place};
 use fusio_core::preview::render2d::{Preview, Subject, draw};
 use fusio_core::profile::SculptRow;
 use fusio_core::schema::{CaseEntry, CaseOptions, LayoutFile, SeatEntry};
-use kurbo::{BezPath, ParamCurve, ParamCurveNearest, Point, Vec2};
+use glam::DVec2;
+use kurbo::{BezPath, ParamCurve, ParamCurveNearest, Point, Shape as _, Vec2};
 use resvg::tiny_skia::{Pixmap, Transform};
 use roxmltree::{Document, Node};
 use serde_json::{Value, json};
@@ -34,7 +35,8 @@ fn seat(x: f64, legend: &str, more: Value) -> Value {
     seat
 }
 
-/// A keyset, and a layout with a turned half that it does not cover all of.
+/// A keyset, and a layout with a turned half that it does not cover all of. It has no case, so it is
+/// in the middle of its page.
 fn split() -> (TempDir, Keyset) {
     let keys = json!([
         key_with("A", json!({})),
@@ -63,7 +65,7 @@ fn split() -> (TempDir, Keyset) {
         seat(9.25, "B", with_half(json!({}))),
         seat(0.0, "Space", json!({"y": 3, "w": 6.25, "row": "R4"})),
     ]);
-    let layout = json!({"schema_version": 1, "name": "Split / 8", "seats": seats});
+    let layout = json!({"schema_version": 1, "name": "Split / 8", "case": false, "seats": seats});
     let placements = json!({
         "desk": {"layout": "layouts/split.json", "kits": ["base"]},
         "filled": {"layout": "layouts/split.json", "kits": ["base"], "fill": "mod"},
@@ -302,6 +304,91 @@ fn the_wells_are_the_openings_of_the_case() {
             assert!(near.fold(f64::MAX, f64::min) < 4e-3, "{name}: {side:?}");
         }
     }
+}
+
+/// Two blocks of keys that lean away from each other, and one key beside them.
+fn with_a_slanted_front(file: &mut LayoutFile) {
+    let block = |corner: f64, degrees: f64, first: f64| {
+        (0..9).map(move |n| {
+            let (across, down) = (f64::from(n % 3), f64::from(n / 3));
+            let mut seat = SeatEntry::new(corner + first + across, down, SculptRow::R3, "A");
+            (seat.rx, seat.rotation_deg) = (corner, degrees);
+            seat
+        })
+    };
+    let key = SeatEntry::new(-0.6, 0.8, SculptRow::R3, "A");
+    file.seats = [key].into_iter().collect();
+    file.seats.extend(block(1.0, 12.0, 0.0));
+    file.seats.extend(block(8.0, -12.0, -3.0));
+}
+
+#[test]
+fn a_case_with_a_slanted_front_is_drawn_as_it_is() {
+    let (_folder, keyset) = split();
+    let (layout, preview) = cased(&keyset, with_a_slanted_front);
+    let (image, svg) = (Image::of(&preview), in_svg(&preview));
+    let plans = layout.plan().unwrap();
+    let ring = |ring: &[DVec2]| {
+        let mut path = BezPath::new();
+        for (n, at) in ring.iter().enumerate() {
+            let at = Point::new(at.x, -at.y);
+            if n == 0 {
+                path.move_to(at);
+            } else {
+                path.line_to(at);
+            }
+        }
+        path.close_path();
+        path
+    };
+    let edge = ring(&plans[0].edge());
+    assert!(edge.segments().count() > 4 * 17);
+    let wells: Vec<BezPath> = plans[0].wells.iter().map(|well| ring(&well.edge)).collect();
+    // The page's corner in the plate's frame, with y down: the frame is in its middle.
+    let page = Vec2::from((preview.size_mm[0], preview.size_mm[1]));
+    let sharp: Vec<DVec2> = plans[0].frame.iter().map(|corner| corner.at).collect();
+    let corner = ring(&sharp).bounding_box().center() - page / 2.0;
+    let feet: Vec<_> = layout.seats.iter().map(Seat::footprint).collect();
+    let feet = feet
+        .iter()
+        .flat_map(|foot| foot.cells().collect::<Vec<_>>());
+    let feet = feet.map(|cell| ring(&cell.map(|at| DVec2::new(at.x * UNIT, -at.y * UNIT))));
+    let feet: Vec<BezPath> = feet.collect();
+
+    let colour = layout.case.unwrap().colour;
+    let mut found = [0; 3];
+    for x in 0..page.x as usize / 2 {
+        for y in 0..page.y as usize / 2 {
+            let on_page = Point::new(2.0 * x as f64 + 1.0, 2.0 * y as f64 + 1.0);
+            let at = on_page + corner.to_vec2();
+            // The caps are painted on top, and shadows fall next to them and to the frame.
+            let off = |path: &BezPath| {
+                let sides = path.segments();
+                let off = sides.map(|side| side.nearest(at, 1e-6).distance_sq.sqrt());
+                off.fold(f64::MAX, f64::min)
+            };
+            let beside_frame = off(&edge) < if edge.contains(at) { 0.5 } else { 4.0 };
+            // In a well, a shadow is dark on dark.
+            let in_well = wells.iter().any(|well| well.contains(at));
+            let shade = if in_well { 0.3 } else { 3.0 };
+            let under_cap = |foot: &BezPath| foot.contains(at) || off(foot) < shade;
+            let on_wall = wells.iter().any(|well| off(well) < 0.5);
+            if beside_frame || on_wall || feet.iter().any(under_cap) {
+                continue;
+            }
+            for shown in [image.at(on_page), svg(on_page)] {
+                let is_case = delta_e2000(shown.to_lab(), colour.to_lab()) < 1.0;
+                assert_eq!(is_case, edge.contains(at) && !in_well, "{at}: {shown}");
+            }
+            found[if in_well {
+                0
+            } else {
+                1 + usize::from(edge.contains(at))
+            }] += 1;
+        }
+    }
+    let [of_well, beside, of_case] = found;
+    assert!(of_well > 2 && beside > 200 && of_case > 200, "{found:?}");
 }
 
 #[test]

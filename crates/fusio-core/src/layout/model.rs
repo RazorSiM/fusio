@@ -81,8 +81,7 @@ impl Layout {
     /// names it in problems.
     ///
     /// Their codes are `empty-list`, `angle-out-of-range`, `duplicate-seat`, `overlapping-seats`,
-    /// `wrong-case-angle`, `no-case-for-turned-keys` and those of [`SpecError`] for a seat that no
-    /// cap fits.
+    /// `wrong-case-angle` and those of [`SpecError`] for a seat that no cap fits.
     pub fn new(
         layout: &LayoutFile,
         file: &str,
@@ -210,15 +209,6 @@ fn path_of(seat: usize) -> JsonPath {
     JsonPath::root().key("seats").index(seat)
 }
 
-/// The first of some seats, and how many more there are, for a message.
-fn first_of(seats: &[usize]) -> (usize, String) {
-    let more = match seats.len() - 1 {
-        0 => String::new(),
-        more => format!(" and {more} more"),
-    };
-    (seats[0], more)
-}
-
 /// The problems of a file, as they are found.
 struct Checked<'a> {
     file: &'a str,
@@ -316,8 +306,11 @@ impl Checked<'_> {
         });
         for (later, mut others) in overlaps {
             others.sort_unstable();
-            let (first, more) = first_of(&others);
-            let (seat, other) = (&seats[later], &seats[first]);
+            let (seat, other) = (&seats[later], &seats[others[0]]);
+            let more = match others.len() - 1 {
+                0 => String::new(),
+                more => format!(" and {more} more"),
+            };
             let message = format!(
                 "'{}' lies on '{}' ({}){more}",
                 seat.id,
@@ -342,35 +335,16 @@ impl Checked<'_> {
             asked_for: options.is_some(),
         };
         let obstacle = body::obstacle(layout);
-        if case.asked_for {
-            match &obstacle {
-                Some(Obstacle::Angle) => {
-                    let (least, most) = (ANGLES.start(), ANGLES.end());
-                    let angle = layout.typing_angle_deg;
-                    let message = format!(
-                        "a case leans from {least} to {most} degrees, not by {angle}: change the \
-                         angle, or leave out `case`"
-                    );
-                    let path = JsonPath::root().key("typing_angle_deg");
-                    self.report(path, "wrong-case-angle", message);
-                }
-                Some(Obstacle::TurnedKeys(turned)) => {
-                    let (first, more) = first_of(turned);
-                    let are = if turned.len() == 1 { "is" } else { "are" };
-                    let message = format!(
-                        "{}{more} {are} turned, and there is no case for turned keys yet: leave \
-                         out `case`",
-                        path_of(first)
-                    );
-                    self.report(
-                        JsonPath::root().key("case"),
-                        "no-case-for-turned-keys",
-                        message,
-                    );
-                }
-                // That there are no seats has its own code.
-                Some(Obstacle::NoKeys) | None => {}
-            }
+        // That there are no seats has its own code.
+        if case.asked_for && obstacle == Some(Obstacle::Angle) {
+            let (least, most) = (ANGLES.start(), ANGLES.end());
+            let angle = layout.typing_angle_deg;
+            let message = format!(
+                "a case leans from {least} to {most} degrees, not by {angle}: change the angle, or \
+                 leave out `case`"
+            );
+            let path = JsonPath::root().key("typing_angle_deg");
+            self.report(path, "wrong-case-angle", message);
         }
         obstacle.is_none().then_some(case)
     }

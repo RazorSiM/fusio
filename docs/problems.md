@@ -144,9 +144,8 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | --- | --- |
 | `angle-out-of-range` | A keyboard leans from -45 to 45 degrees |
 | `duplicate-seat` | Two seats have the same `id` |
-| `overlapping-seats` | Two seats lie on each other |
+| `overlapping-seats` | Two seats lie on each other, so that less than half a millimetre would be between their caps |
 | `wrong-case-angle` | The file asks for a [case](layouts.md#cases), and a case leans from 0 to 15 degrees. Change the angle, or leave out `case` |
-| `no-case-for-turned-keys` | The file asks for a case, and there is none yet round turned keys. Leave out `case` |
 | `missing-cap` | No kit of a placement has a cap for a seat. Add one, or set `fill` |
 
 ## QMK import
@@ -169,7 +168,7 @@ These come with a finished import, as `notes`. They say what to look at:
 | `rows-inferred` | QMK has no sculpt rows, so they go by where the keys are |
 | `legend-by-place` | Neither the default keymap nor a label has a legend for these keys. They became blanks, or a Space if they are wide and in the last row. Write the right ones into `accepted_legends` |
 | `guessed-space` | One of those Spaces is short, so it may be another key |
-| `angles-lost` | The board is an Alice, or has its rows drawn in steps, so its keys are probably turned. QMK draws them straight, and so has the layout. Set `rotation_deg` yourself, or see whether KLE has the board |
+| `angles-lost` | The board is an Alice, or has its rows drawn in steps, so its keys are probably turned. QMK draws them straight, and so has the layout. Take one of the Alices among the [example boards](layouts.md#the-example-boards), set `rotation_deg` yourself, or see whether KLE has the board |
 | `no-cap-fits` | A key is smaller or larger than any cap, and was left out |
 | `overlapping-keys` | Two keys lie on each other. Fusio does not load such a file: choose another layout of the board, or move or delete one of the two |
 

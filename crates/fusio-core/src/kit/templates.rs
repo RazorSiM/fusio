@@ -42,6 +42,8 @@ registry! {
         FortyStaggered = "40-staggered",
         /// The bottom row of a tsangan board, with a 7u spacebar between keys of 1.5u and 1u: 7 keys.
         Tsangan = "tsangan",
+        /// What an Alice has besides `tkl-base`, or `iso` for one with ISO keys: 15 keys.
+        Alice = "alice",
     }
 }
 
@@ -57,6 +59,7 @@ impl KitPreset {
             Self::Forty => forty(),
             Self::FortyStaggered => forty_staggered(),
             Self::Tsangan => tsangan(),
+            Self::Alice => alice(),
         }
     }
 }
@@ -319,6 +322,34 @@ fn tsangan() -> KitFile {
         .wide(1.5, "Alt")
         .keys(["Win"])
         .wide(1.5, "Ctrl");
+    kit.build()
+}
+
+/// The keys of every common Alice that no straight board has, or not in that size or row.
+fn alice() -> KitFile {
+    let mut kit = KitBuilder::new("Alice");
+    // A column beside the digits and the first letters. Those of a tenkeyless board are a row
+    // further back.
+    kit.row(0.0, 0.0, R1, MOD).keys(["Delete"]);
+    kit.row(1.0, 0.0, R2, MOD).keys(["Page Up"]);
+    kit.row(2.0, 0.0, R3, MOD).keys(["Page Down"]);
+    kit.row(3.25, 0.0, R4, ALPHA)
+        // There is one on each half.
+        .keys(["B"])
+        .gap(0.25)
+        .style(MOD)
+        .wide(1.75, "Shift")
+        .gap(0.25)
+        .keys(["Fn", "Fn", "Alt"]);
+    kit.row(0.0, 1.0, R4, MOD)
+        .wide(1.5, "Ctrl")
+        .wide(1.5, "Alt")
+        .wide(1.5, "Alt")
+        .wide(1.5, "Ctrl");
+    kit.row(0.0, 2.0, R4, ALPHA)
+        .wide(2.0, "Space")
+        .wide(2.25, "Space")
+        .wide(2.75, "Space");
     kit.build()
 }
 
