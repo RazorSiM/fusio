@@ -11,10 +11,11 @@ markdownStyles: false
 
 ## It says what is missing
 
-Give Fusio the layout of a keyboard, and it tells which caps your kits lack, by row and size. Layouts
-come from QMK by the board's name, from KLE downloads or a short file of your own.
+Give Fusio the layout of a keyboard, and it tells which caps your kits lack, by row and size. Boards
+of eight common shapes are built in. Others come from QMK by their name, from KLE downloads or a
+short file of your own.
 
-[How coverage works](layouts.md#coverage)
+[How coverage works](layouts.md#coverage) and [the boards that are built in](layouts.md#the-example-boards)
 
 </div>
 <div class="pictures">

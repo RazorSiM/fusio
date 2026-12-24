@@ -1,8 +1,9 @@
-//! Bodies round layouts, the example board's and made-up ones: a sound solid that no cap touches
+//! Bodies round layouts, the example boards' and made-up ones: a sound solid that no cap touches
 //! and that stands flat on the desk, whatever its designer does to its numbers.
 
 use std::collections::BTreeSet;
 
+use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::{ANGLES, Body, Design, Edge, Outline, Plan, outlines};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::stand::SEAT;
@@ -118,7 +119,7 @@ fn layout(name: &str, seats: Vec<SeatEntry>) -> Layout {
     Layout::new(&file, name, ProfileId::Cherry).unwrap()
 }
 
-/// The example board and one made-up layout of each kind, with how many openings and islands the
+/// The example boards and one made-up layout of each kind, with how many openings and islands the
 /// body round it has.
 fn layouts() -> Vec<(Layout, usize, usize)> {
     let mut gapped = sixty(0.0, &ANSI);
@@ -168,7 +169,16 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
     let made_up = made_up
         .into_iter()
         .map(|(name, seats, openings, islands)| (layout(name, seats), openings, islands));
-    [(hhkb(), 1, 0)].into_iter().chain(made_up).collect()
+    let openings = |board: ExampleBoard| match board {
+        ExampleBoard::SeventyFiveAnsi | ExampleBoard::FullAnsi => 9,
+        ExampleBoard::TklAnsi => 8,
+        _ => 1,
+    };
+    let examples = ExampleBoard::ALL.iter().map(|&board| {
+        let layout = Layout::new(&board.layout(), "example", ProfileId::Cherry);
+        (layout.unwrap(), openings(board), 0)
+    });
+    examples.chain(made_up).collect()
 }
 
 fn solid(mesh: &CapMesh, matrix: DAffine3) -> Manifold {

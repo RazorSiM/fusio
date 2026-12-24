@@ -258,6 +258,25 @@ const pictures = {
     publish(preview(folder, '--layout', 'example:hhkb-7u')('layout_hhkb-7u'), 'coverage')
   },
 
+  /** The example boards in the colours of the demo, with the starter kits that layouts.md names. */
+  boards() {
+    const table = readFileSync(join(docs, 'layouts.md'), 'utf8')
+    const rows = [...table.matchAll(/^\| `([^`]+)` \| \d+ \| ([^|]+) \| !\[/gm)]
+    const boards = rows.map(([, name, kits]) => ({ name, kits: [...kits.matchAll(/`([^`]+)`/g)].map(([, kit]) => kit) }))
+    const folder = project(join(root, 'examples/demo'), 'boards')
+    rmSync(join(folder, 'kits'), { recursive: true })
+    const kits = [...new Set(boards.flatMap(({ kits }) => kits))]
+    for (const kit of kits) fusio('kit', 'scaffold', kit, '-o', join(folder, 'kits', `${kit}.json`))
+    const file = join(folder, 'keyset.json')
+    const keyset = json(file)
+    delete keyset.cameras
+    keyset.kits = kits.map((kit, n) => ({ kit, at: [0, 7 * n] }))
+    keyset.placements = Object.fromEntries(boards.map(({ name, kits }) => [name, { layout: `example:${name}`, kits }]))
+    save(file, keyset)
+    const picture = preview(folder)
+    for (const { name } of boards) publish(picture(`layout_${name}`), `board-${name}`, { width: 900 })
+  },
+
   /** Part of a legend atlas. */
   atlas() {
     const folder = project(join(root, 'examples/demo'), 'atlas')

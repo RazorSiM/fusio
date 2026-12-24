@@ -28,7 +28,7 @@ registry! {
     pub enum KitPreset ("kit preset") {
         /// A tenkeyless board, ANSI: 87 keys.
         TklBase = "tkl-base",
-        /// A 65% board with a full bottom row, ANSI: 68 keys.
+        /// A 65% board with a gap before the arrows, ANSI: 67 keys.
         SixtyFive = "65",
         /// An HHKB-style 60% board with a 7u spacebar: 60 keys.
         Hhkb = "hhkb",
@@ -38,6 +38,10 @@ registry! {
         Iso = "iso",
         /// A 40% board of 12 by 4 with a 2u spacebar: 47 keys.
         Forty = "40",
+        /// A 40% board with staggered rows and a 6.25u spacebar: 43 keys.
+        FortyStaggered = "40-staggered",
+        /// The bottom row of a tsangan board, with a 7u spacebar between keys of 1.5u and 1u: 7 keys.
+        Tsangan = "tsangan",
     }
 }
 
@@ -51,6 +55,8 @@ impl KitPreset {
             Self::Numpad => numpad(),
             Self::Iso => tenkeyless("ISO Base", true),
             Self::Forty => forty(),
+            Self::FortyStaggered => forty_staggered(),
+            Self::Tsangan => tsangan(),
         }
     }
 }
@@ -132,7 +138,7 @@ fn tenkeyless(name: &str, iso: bool) -> KitFile {
     kit.build()
 }
 
-/// Five rows of 16u without a gap.
+/// Five rows of 16u, with a gap before the arrows.
 fn sixty_five() -> KitFile {
     let mut kit = KitBuilder::new("65");
     kit.row(0.0, 0.0, R1, ACCENT)
@@ -171,7 +177,9 @@ fn sixty_five() -> KitFile {
         .style(ALPHA)
         .wide(6.25, "Space")
         .style(MOD)
-        .keys(["Alt", "Fn", "Ctrl"])
+        .wide(1.25, "Alt")
+        .wide(1.25, "Fn")
+        .gap(0.5)
         .keys(ARROWS);
     kit.build()
 }
@@ -260,6 +268,54 @@ fn forty() -> KitFile {
         .wide(2.0, "Space")
         .style(MOD)
         .keys(["Raise", "Left", "Down", "Up", "Right"]);
+    kit.build()
+}
+
+/// Four rows of 12.75u.
+fn forty_staggered() -> KitFile {
+    let mut kit = KitBuilder::new("40 Staggered");
+    kit.row(0.0, 0.0, R2, ACCENT)
+        .keys(["Esc"])
+        .style(ALPHA)
+        .keys("QWERTYUIOP".chars())
+        .style(MOD)
+        .wide(1.75, "Backspace");
+    kit.row(0.0, 1.0, R3, MOD)
+        .wide(1.25, "Tab")
+        .style(ALPHA)
+        .keys("ASDFGHJKL;".chars())
+        .style(ACCENT)
+        .wide(1.5, "Enter");
+    kit.row(0.0, 2.0, R4, MOD)
+        .wide(1.75, "Shift")
+        .style(ALPHA)
+        .keys("ZXCVBNM,./".chars())
+        .style(MOD)
+        .keys(["Shift"]);
+    kit.row(0.0, 3.0, R4, MOD)
+        .wide(1.25, "Ctrl")
+        .keys(["Win"])
+        .wide(1.25, "Alt")
+        .style(ALPHA)
+        .wide(6.25, "Space")
+        .style(MOD)
+        .keys(["Alt", "Fn", "Ctrl"]);
+    kit.build()
+}
+
+/// One row of 15u.
+fn tsangan() -> KitFile {
+    let mut kit = KitBuilder::new("Tsangan");
+    kit.row(0.0, 0.0, R4, MOD)
+        .wide(1.5, "Ctrl")
+        .keys(["Win"])
+        .wide(1.5, "Alt")
+        .style(ALPHA)
+        .wide(7.0, "Space")
+        .style(MOD)
+        .wide(1.5, "Alt")
+        .keys(["Win"])
+        .wide(1.5, "Ctrl");
     kit.build()
 }
 

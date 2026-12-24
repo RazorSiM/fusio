@@ -201,9 +201,12 @@ Files that are newer than their kit sheet stay as they are.
 fusio kit scaffold iso -o my-keyset/kits/iso.json
 ```
 
-Writes a ready-made kit to start from: `tkl-base`, `65`, `hhkb`, `numpad`, `iso` or `40`. Its keys
-use the styles `alpha`, `mod` and `accent`, which every project of `fusio init` has. List the kit
-under `kits` in `keyset.json` to use it.
+Writes a ready-made kit to start from: `tkl-base`, `65`, `hhkb`, `numpad`, `iso`, `40`,
+`40-staggered` or `tsangan`. The last one is only a bottom row with a 7u spacebar, to go with
+`tkl-base`. [The example boards](layouts.md#the-example-boards) shows which kits cover which board.
+
+The keys use the styles `alpha`, `mod` and `accent`, which every project of `fusio init` has. List
+the kit under `kits` in `keyset.json` to use it.
 
 - `--out` (`-o`) is the file to write.
 

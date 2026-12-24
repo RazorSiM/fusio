@@ -30,7 +30,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `mesh` | cap meshes, booleans for caps of several parts, `.glb`, `.obj` and `.stl` |
 | `surface` | fonts, icons, legends, novelties, and the legend atlas |
 | `material`, `colour` | what plastics and inks look like, and colour maths |
-| `layout` | seats, which cap each takes, coverage, how a keyboard stands, the body round its keys, the example board |
+| `layout` | seats, which cap each takes, coverage, how a keyboard stands, the body round its keys, the example boards |
 | `manifest` | [the export](export.md) |
 | `preview` | 2D previews, kit sheet labels, finished kit sheets, WebP and AVIF |
 | `blender` | runs the Cycles script in Blender for what is out of date, and keeps track of that |
@@ -102,6 +102,8 @@ messages, and the compiler points at the places that have to handle it. Afterwar
 - **A standard legend:** the module of its kind in `surface/legends/standard/`, its description in
   `names.rs` there, and lines in `tests/golden/legends_standard.tsv`.
 - **A ready-made kit:** a variant of `KitPreset` in `kit/templates.rs`.
-- **An example board:** a variant of `ExampleBoard` in `layout/mod.rs` with a layout, as in
-  `layout/hhkb.rs`. `layout/body.rs` makes the solid round its keys, and what previews draw. Only
-  original designs go into the repository.
+- **An example board:** a variant of `ExampleBoard` in `layout/mod.rs`, its rows in
+  `layout/boards.rs`, and a line in `tests/layout_boards.rs` with starter kits that cover it. It gets
+  its case by itself. Only standard layouts go into the repository, written from their measures. In
+  [the documents](layouts.md#the-example-boards) it has a row with a picture, which `node
+  docs/images/make.mjs boards` draws.

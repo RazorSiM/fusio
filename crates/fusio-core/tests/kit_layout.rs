@@ -135,7 +135,7 @@ fn rows(kit: &KitFile) -> Vec<Row> {
 
 #[test]
 fn presets_are_the_usual_boards() {
-    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 6] = [
+    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 8] = [
         (
             KitPreset::TklBase,
             87,
@@ -151,9 +151,9 @@ fn presets_are_the_usual_boards() {
         ),
         (
             KitPreset::SixtyFive,
-            68,
+            67,
             [16.0, 5.0],
-            &[(16.0, 15), (16.0, 15), (16.0, 14), (16.0, 14), (16.0, 10)],
+            &[(16.0, 15), (16.0, 15), (16.0, 14), (16.0, 14), (16.0, 9)],
         ),
         (
             KitPreset::Hhkb,
@@ -186,6 +186,13 @@ fn presets_are_the_usual_boards() {
             [12.0, 4.0],
             &[(12.0, 12), (12.0, 12), (12.0, 12), (12.0, 11)],
         ),
+        (
+            KitPreset::FortyStaggered,
+            43,
+            [12.75, 4.0],
+            &[(12.75, 12), (12.75, 12), (12.75, 12), (12.75, 7)],
+        ),
+        (KitPreset::Tsangan, 7, [15.0, 1.0], &[(15.0, 7)]),
     ];
     assert_eq!(expected.len(), KitPreset::ALL.len());
     for (preset, count, [width, height], row_widths) in expected {
@@ -227,10 +234,10 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
             .filter(|key| key.cap.homing() == Some(Homing::Bar))
             .map(|key| key.legend.as_str())
             .collect();
-        let expected: &[&str] = if *preset == KitPreset::Numpad {
-            &["Num 5"]
-        } else {
-            &["F", "J"]
+        let expected: &[&str] = match preset {
+            KitPreset::Numpad => &["Num 5"],
+            KitPreset::Tsangan => &[],
+            _ => &["F", "J"],
         };
         assert_eq!(homing, expected, "{preset}");
         for key in &kit.keys {

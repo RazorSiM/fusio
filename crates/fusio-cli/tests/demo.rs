@@ -1,4 +1,4 @@
-//! `examples/demo` is a sound keyset that covers the example board.
+//! `examples/demo` is a sound keyset that covers an example board.
 
 use std::fs;
 use std::process::Command;

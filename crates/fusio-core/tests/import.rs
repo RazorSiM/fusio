@@ -227,6 +227,9 @@ fn modifiers_right_of_the_spacebar_accept_each_other() {
         &["Fn"],
     ];
     assert_eq!(accepted(&below_letters(keys)), expected);
+    // Many ISO boards call the right one Alt, and ISO kits have AltGr for it.
+    let right_alt = import::accepted_right_of_space("Alt");
+    assert_eq!(right_alt, ["Alt", "AltGr", "Win", "Fn", "Menu", "Ctrl"]);
 }
 
 #[test]

@@ -20,7 +20,17 @@ fn scaffold(preset: &str, out: &Path) -> Output {
 #[test]
 fn it_writes_every_preset() {
     let folder = tempfile::tempdir().unwrap();
-    for preset in ["tkl-base", "65", "hhkb", "numpad", "iso", "40"] {
+    let presets = [
+        "tkl-base",
+        "65",
+        "hhkb",
+        "numpad",
+        "iso",
+        "40",
+        "40-staggered",
+        "tsangan",
+    ];
+    for preset in presets {
         let file = folder.path().join(preset).join("kit.json");
         let out = scaffold(preset, &file);
         assert_eq!(out.status.code(), Some(0), "{preset}");
@@ -31,9 +41,13 @@ fn it_writes_every_preset() {
 
         let report: Value = serde_json::from_slice(&out.stdout).unwrap();
         assert_eq!(report["keys"], kit.keys.len());
-        assert_eq!(report["styles"], json!(["accent", "alpha", "mod"]));
+        let styles: &[&str] = match preset {
+            "tsangan" => &["alpha", "mod"],
+            _ => &["accent", "alpha", "mod"],
+        };
+        assert_eq!(report["styles"], json!(styles));
     }
-    assert_eq!(KitPreset::ALL.len(), 6);
+    assert_eq!(KitPreset::ALL.len(), presets.len());
 }
 
 #[test]
