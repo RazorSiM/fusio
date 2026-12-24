@@ -49,7 +49,9 @@ tempfile = "3"
 
 # Rasterising, booleans and font parsing are unusably slow unoptimised: optimise the dependencies
 # fully (built once) and Fusio's own code lightly, so `cargo test` stays quick.
-# Without the data for debuggers, test programs are a third as large. Errors still name file and line.
+# Without the data for debuggers, programs are a third as large, and errors still name file and line.
+# That goes for all of `dev` and not only for `test`, so that `cargo build` and `cargo test` share what
+# they have built. Whoever needs a debugger sets CARGO_PROFILE_DEV_DEBUG=full.
 [profile.dev]
 opt-level = 1
 debug = "line-tables-only"

@@ -15,7 +15,7 @@ use glam::{DVec2, DVec3, FloatExt, Vec3Swizzles};
 use manifold3d::triangulate_polygons;
 
 use super::design::{Design, Edge};
-use super::outline::{Corner, LEAST_RADIUS, Opening, Outline, Ring};
+use super::outline::{Corner, LEAST_RADIUS, Opening, Outline, Ring, front};
 use crate::layout::model::Layout;
 use crate::mesh::quad::{UNPRINTED, open_out};
 use crate::mesh::shape::SurfacePoint;
@@ -435,8 +435,7 @@ pub(super) fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
 /// The underside of all the bodies of a keyboard, which is parallel to the desk. The desk is as far
 /// below the frontmost edge of their level top as the design says.
 fn underside(outlines: &[Outline], design: &Design) -> Datum {
-    let corners = outlines.iter().flat_map(|outline| &outline.edge);
-    let front = corners.map(|corner| corner.at.y).fold(f64::MAX, f64::min);
+    let front = front(outlines);
     let typing_angle = design.typing_angle_deg.to_radians();
     let (sin, cos) = typing_angle.sin_cos();
     Datum {

@@ -270,6 +270,13 @@ fn a_case_that_is_asked_for_leans_no_further_than_one_can() {
             assert!(case(&more).is_some(), "{more}");
         }
     }
+    // No keyboard leans that far, whatever its case, so that is said once.
+    let more = json!({"typing_angle_deg": 90, "case": true});
+    let expected = (
+        "typing_angle_deg".to_owned(),
+        "angle-out-of-range".to_owned(),
+    );
+    assert_eq!(problems(&two(), &more), [expected]);
     let more = json!({"typing_angle_deg": 20, "case": true});
     let message = layout(&two(), &more).unwrap_err().to_string();
     let words = "from 0 to 15 degrees, not by 20";
@@ -302,10 +309,11 @@ fn each_half_of_a_split_can_have_a_case() {
     assert!(layout(&far(0.98), &split).is_ok());
     let one = json!([{"x": 0, "y": 0, "row": "R3", "accepted_legends": ["A"]}]);
     assert_eq!(problems(&one, &split), expected);
-    // It leans too far at first: that comes first.
+    // It also leans too far, and both are said at once.
     let steep = json!({"typing_angle_deg": 20, "case": {"split": true}});
-    let expected = ("typing_angle_deg".to_owned(), "wrong-case-angle".to_owned());
-    assert_eq!(problems(&far(0.5), &steep), [expected]);
+    let leans = ("typing_angle_deg".to_owned(), "wrong-case-angle".to_owned());
+    let [too_close] = expected;
+    assert_eq!(problems(&far(0.5), &steep), [leans, too_close]);
 }
 
 #[test]

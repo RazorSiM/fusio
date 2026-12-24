@@ -60,11 +60,10 @@ pub(super) fn c(text: &str) -> Option<Keymap> {
             program.push('\n');
         }
     }
-    let layers = program.split(';').find_map(keymaps)?;
-    let mut calls = words(layers, "LAYOUT")
-        .filter_map(|(name, rest)| Some((name, rest.trim_start().strip_prefix('(')?)))
-        .take(MOST_LAYERS)
-        .peekable();
+    // One without layers is a declaration of the array before its definition, or uses it.
+    let mut statements = program.split(';').filter_map(keymaps);
+    let layers = statements.find(|statement| layouts(statement).next().is_some())?;
+    let mut calls = layouts(layers).take(MOST_LAYERS).peekable();
     let layout = calls.peek().map(|(name, _)| *name);
     let code = |code| tapped(code, &names).to_owned();
     let layers = calls.map(|(_, keys)| Some(arguments(keys)?.into_iter().map(code).collect()));
@@ -148,11 +147,17 @@ fn is_of_word(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '_'
 }
 
-/// What is after the name, if this statement is the one that defines `keymaps[]`.
+/// What is after the name, if there is a `keymaps[]` in this statement.
 fn keymaps(statement: &str) -> Option<&str> {
     words(statement, "keymaps").find_map(|(name, rest)| {
         (name == "keymaps" && rest.trim_start().starts_with('[')).then_some(rest)
     })
+}
+
+/// The name of each `LAYOUT...( ... )` in a text, and what is after its first bracket.
+fn layouts(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    words(text, "LAYOUT")
+        .filter_map(|(name, rest)| Some((name, rest.trim_start().strip_prefix('(')?)))
 }
 
 /// The names in a text that start with `start`, each with what is after it.

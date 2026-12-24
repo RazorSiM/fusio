@@ -338,34 +338,40 @@ impl Checked<'_> {
             asked_for: options.is_some(),
             split: options.is_some_and(|case| case.split),
         });
-        let Some(obstacle) = body::obstacle(layout) else {
+        let obstacles = body::obstacles(layout);
+        if obstacles.is_empty() {
             return;
-        };
+        }
         layout.case = None;
-        match obstacle {
-            Obstacle::Angle if options.is_some() => {
-                let (least, most) = (ANGLES.start(), ANGLES.end());
-                let angle = layout.typing_angle_deg;
-                let message = format!(
-                    "a case leans from {least} to {most} degrees, not by {angle}: change the \
-                     angle, or leave out `case`"
-                );
-                let path = JsonPath::root().key("typing_angle_deg");
-                self.report(path, "wrong-case-angle", message);
+        let angle = layout.typing_angle_deg;
+        for obstacle in obstacles {
+            match obstacle {
+                // One that no keyboard can have is a problem already.
+                Obstacle::Angle if options.is_some() && TYPING_ANGLES.contains(&angle) => {
+                    let (least, most) = (ANGLES.start(), ANGLES.end());
+                    let message = format!(
+                        "a case leans from {least} to {most} degrees, not by {angle}: change the \
+                         angle, or leave out `case`"
+                    );
+                    let path = JsonPath::root().key("typing_angle_deg");
+                    self.report(path, "wrong-case-angle", message);
+                }
+                Obstacle::HalvesTooClose(by) => {
+                    let message = match by {
+                        Some(by) => format!(
+                            "there is no room for a case round each half: move them apart by \
+                             another {by}u"
+                        ),
+                        None => {
+                            "there are no two halves: no gap near the middle parts the keys".into()
+                        }
+                    };
+                    let path = JsonPath::root().key("case").key("split");
+                    self.report(path, "halves-too-close", message);
+                }
+                // That there are no seats has its own code.
+                Obstacle::Angle | Obstacle::NoKeys => {}
             }
-            Obstacle::HalvesTooClose(by) => {
-                let message = match by {
-                    Some(by) => format!(
-                        "there is no room for a case round each half: move them apart by \
-                         another {by}u"
-                    ),
-                    None => "there are no two halves: no gap near the middle parts the keys".into(),
-                };
-                let path = JsonPath::root().key("case").key("split");
-                self.report(path, "halves-too-close", message);
-            }
-            // That there are no seats has its own code.
-            Obstacle::Angle | Obstacle::NoKeys => {}
         }
     }
 }

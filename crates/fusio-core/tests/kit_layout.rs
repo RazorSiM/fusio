@@ -274,12 +274,12 @@ fn presets_have_every_legend_once_but_modifiers() {
     for preset in KitPreset::ALL {
         let kit = preset.kit();
         // An Alice has a spacebar for each thumb, in several sizes.
-        let twice: &[&str] = match preset {
+        let repeated: &[&str] = match preset {
             KitPreset::Alice => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Space"],
             _ => &["Shift", "Ctrl", "Alt", "Win", "Fn"],
         };
         let mut legends: Vec<&str> = kit.keys.iter().map(|key| key.legend.as_str()).collect();
-        legends.retain(|legend| !twice.contains(legend));
+        legends.retain(|legend| !repeated.contains(legend));
         let count = legends.len();
         legends.sort_unstable();
         legends.dedup();

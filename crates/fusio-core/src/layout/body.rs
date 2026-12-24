@@ -51,14 +51,14 @@ pub enum Obstacle {
     HalvesTooClose(Option<f64>),
 }
 
-/// The first thing that keeps a layout from having a body, `None` if it can have one. Nothing is
-/// made to find that out.
+/// All that keeps a layout from having a body, and nothing if it can have one. No body is made to
+/// find that out.
 #[must_use]
-pub fn obstacle(layout: &Layout) -> Option<Obstacle> {
-    if layout.seats.is_empty() {
+pub fn obstacles(layout: &Layout) -> Vec<Obstacle> {
+    let leans_too_far = !ANGLES.contains(&layout.typing_angle_deg);
+    let angle = leans_too_far.then_some(Obstacle::Angle);
+    let keys = if layout.seats.is_empty() {
         Some(Obstacle::NoKeys)
-    } else if !ANGLES.contains(&layout.typing_angle_deg) {
-        Some(Obstacle::Angle)
     } else if is_split(layout) {
         match halves(&places(layout)) {
             Some(halves) => apart(layout, &halves).map(|by| Obstacle::HalvesTooClose(Some(by))),
@@ -66,7 +66,8 @@ pub fn obstacle(layout: &Layout) -> Option<Obstacle> {
         }
     } else {
         None
-    }
+    };
+    angle.into_iter().chain(keys).collect()
 }
 
 /// Whether a layout wants a body for each half.
@@ -103,10 +104,10 @@ fn play(layout: &Layout) -> f64 {
 }
 
 /// The outlines of the body round a layout's keys, in the [plate's frame](super::stand). There are
-/// none if an [`obstacle`] is in the way.
+/// none if there are [`obstacles`].
 #[must_use]
 pub fn outlines(layout: &Layout, design: &Design) -> Option<Vec<Outline>> {
-    if obstacle(layout).is_some() {
+    if !obstacles(layout).is_empty() {
         return None;
     }
     let play = play(layout);
@@ -152,8 +153,7 @@ fn place(seat: &Seat) -> Place {
 fn least_front_height(layout: &Layout, outlines: &[Outline], design: &Design) -> f64 {
     let lean = DAffine3::from_rotation_x(design.typing_angle_deg.to_radians());
     let height = |at: DVec3| lean.transform_point3(at).z;
-    let corners = outlines.iter().flat_map(|outline| &outline.edge);
-    let front = corners.map(|corner| corner.at.y).fold(f64::MAX, f64::min);
+    let front = outline::front(outlines);
     let lowest = layout
         .pins()
         .map(height)

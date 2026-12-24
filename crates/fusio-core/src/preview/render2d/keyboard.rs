@@ -306,6 +306,8 @@ fn legend(keyset: &Keyset, placed: &Placed, missing: &Missing, paint: &Paint) ->
 mod tests {
     use std::collections::BTreeSet;
 
+    use kurbo::{BezPath, PathEl, Point};
+
     use super::*;
     use crate::layout::body::{Opening, Outline, Ring};
 
@@ -328,6 +330,48 @@ mod tests {
             radius,
         };
         corners.map(corner).into()
+    }
+
+    #[test]
+    fn a_frame_that_is_no_box_with_equal_corners_is_drawn_as_it_is() {
+        let paint = Paint::of(HexColour::new(0xCF, 0xCA, 0xC0));
+        let fill = format!(r#"fill="{}"/>"#, paint.rim);
+        let drawn = |plan: Plan| {
+            let svg = case_board(&[plan], Vec2::ZERO, &paint);
+            let frame = svg.split('<').find(|element| element.contains(&fill));
+            frame.unwrap().to_owned()
+        };
+        let plan = |edge: Ring| {
+            Plan::of(&Outline {
+                edge,
+                openings: Vec::new(),
+            })
+        };
+        let usual = ring([0.0, -60.0], [100.0, 0.0], 7.0);
+        assert!(drawn(plan(usual.clone())).starts_with("rect "));
+
+        // One corner is rounder than the others.
+        let mut rounder = usual.clone();
+        rounder[1].radius = 20.0;
+        // The front goes down to the right, as beside turned keys.
+        let mut slanted = usual;
+        slanted[1].at.y = -70.0;
+        for edge in [rounder, slanted] {
+            let of_shell = plan(edge.clone()).edge();
+            let frame = drawn(plan(edge));
+            let path = frame.split(r#" d=""#).nth(1).unwrap();
+            let path = BezPath::from_svg(path.split('"').next().unwrap()).unwrap();
+            let corners: Vec<Point> = path
+                .elements()
+                .iter()
+                .filter_map(PathEl::end_point)
+                .collect();
+            assert_eq!(corners.len(), of_shell.len());
+            for (at, expected) in corners.iter().zip(of_shell) {
+                let off = (at.x - expected.x).hypot(at.y + expected.y);
+                assert!(off < 1e-3, "{at} and {expected}");
+            }
+        }
     }
 
     #[test]

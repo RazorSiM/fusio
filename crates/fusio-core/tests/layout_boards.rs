@@ -417,6 +417,25 @@ fn tsangan() -> LayoutFile {
     file
 }
 
+/// A 65% board without a gap before the arrows, and with a Home where the example has a Delete.
+fn sixty_five_without_a_gap() -> LayoutFile {
+    let mut board = LayoutBuilder::new("65 without a gap");
+    let bottom = 4.0;
+    board.row(15.0, 0.0, SculptRow::R1).keys(["Home"]);
+    board
+        .row(0.0, bottom, SculptRow::R4)
+        .wide(1.25, "Ctrl")
+        .wide(1.25, "Win")
+        .wide(1.25, "Alt")
+        .wide(6.25, "Space")
+        .keys(["Alt", "Fn", "Ctrl", "Left", "Down", "Right"]);
+    let mut file = board.build();
+    let example = ExampleBoard::SixtyFiveAnsi.layout().seats;
+    let is_same = |seat: &SeatEntry| seat.y < bottom && seat.accepted_legends[0] != "Delete";
+    file.seats.extend(example.into_iter().filter(is_same));
+    file
+}
+
 #[test]
 fn a_builder_lays_out_rows_that_are_turned() {
     let mut board = LayoutBuilder::new("Turned");
@@ -474,8 +493,12 @@ fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
         tsangan(),
         &[KitPreset::TklBase, KitPreset::Tsangan] as &[KitPreset],
     );
+    let without_a_gap = (
+        sixty_five_without_a_gap(),
+        &[KitPreset::SixtyFive] as &[KitPreset],
+    );
     let boards = BOARDS.map(|(board, _, _, kits)| (board.layout(), kits));
-    for (board, kits) in boards.into_iter().chain([tsangan]) {
+    for (board, kits) in boards.into_iter().chain([tsangan, without_a_gap]) {
         let seats = board.seats.len();
         let all = Totals {
             seats,

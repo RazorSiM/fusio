@@ -85,18 +85,23 @@ const fn one() -> f64 {
 
 /// A place or an angle.
 fn place<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
-    let place = f64::deserialize(deserializer)?;
+    within_reach(f64::deserialize(deserializer)?)
+}
+
+/// A place that need not be given. `null` says no more than a field that is not there.
+fn pivot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
+    let place = Option::deserialize(deserializer)?;
+    place.map(within_reach).transpose()
+}
+
+fn within_reach<E: Error>(place: f64) -> Result<f64, E> {
     if place.abs() <= FURTHEST {
         Ok(place)
     } else {
-        Err(D::Error::custom(format!(
+        Err(E::custom(format!(
             "{place} is not from -{FURTHEST} to {FURTHEST}"
         )))
     }
-}
-
-fn pivot<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<f64>, D::Error> {
-    place(deserializer).map(Some)
 }
 
 fn size<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {

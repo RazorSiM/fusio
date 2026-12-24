@@ -221,7 +221,7 @@ fn without_curl_and_without_an_archive_there_is_no_layout() {
     assert_eq!(Desk::new().failure(&["maker/pad"], 1), "missing-curl");
 }
 
-/// The curl here is a shell script that copies the file `answer`.
+/// The curl here is a shell script that sends the file `answer`.
 #[cfg(unix)]
 #[test]
 fn the_repository_is_fetched_once_and_again_when_asked() {
@@ -230,8 +230,7 @@ fn the_repository_is_fetched_once_and_again_when_asked() {
     const FAKE_CURL: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo run >> "$here/calls"
-while [ "$1" != -o ]; do shift; done
-cp "$here/answer" "$2"
+cat "$here/answer"
 "#;
     let desk = Desk::new();
     fs::write(desk.path("bin/answer"), repository(Some(COMMIT))).unwrap();

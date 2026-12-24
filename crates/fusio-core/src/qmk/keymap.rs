@@ -199,12 +199,12 @@ fn by_keymap(archive: &Archive, board: &Board, layout: &BoardLayout) -> Vec<Opti
     {
         return standard.legends_on(layout);
     }
-    let mut known: HashMap<Same, Option<String>> = HashMap::new();
+    let mut known: HashMap<SwitchKey, Option<String>> = HashMap::new();
     for (key, legend) in keymap
         .iter()
         .flat_map(|(own, legends)| own.keys.iter().zip(legends))
     {
-        if let Some(key) = same(key) {
+        if let Some(key) = SwitchKey::of(key) {
             let other = known.entry(key).or_insert_with(|| legend.clone());
             // Two keys on one switch, with two legends.
             if other != legend {
@@ -212,19 +212,30 @@ fn by_keymap(archive: &Archive, board: &Board, layout: &BoardLayout) -> Vec<Opti
             }
         }
     }
-    let legend = |key: &BoardKey| known.get(&same(key)?)?.clone();
+    let legend = |key: &BoardKey| known.get(&SwitchKey::of(key)?)?.clone();
     layout.keys.iter().map(legend).collect()
 }
-
-/// A key's place in the matrix, and its width and height.
-type Same = ([u32; 2], [u64; 2]);
 
 /// What two keys have in common that are the same key in two layouts of a board.
 ///
 /// The switch alone is not enough: that of a 2u Backspace is often that of the first of the two
 /// keys that another layout has there.
-fn same(key: &BoardKey) -> Option<Same> {
-    Some((key.matrix?, [key.w, key.h].map(f64::to_bits)))
+#[derive(PartialEq, Eq, Hash)]
+struct SwitchKey {
+    /// The switch's place in the matrix.
+    matrix: [u32; 2],
+    /// The key's width and height as bits, which a map can look up.
+    size_bits: [u64; 2],
+}
+
+impl SwitchKey {
+    /// `None` for a key whose switch is not known.
+    fn of(key: &BoardKey) -> Option<Self> {
+        Some(Self {
+            matrix: key.matrix?,
+            size_bits: [key.w, key.h].map(f64::to_bits),
+        })
+    }
 }
 
 /// What the labels of a layout's keys say, if they are legends.
