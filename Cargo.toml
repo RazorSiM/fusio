@@ -41,6 +41,9 @@ roxmltree = "0.21"
 png = "0.18"
 image-webp = "0.2"
 sha2 = "0.11"
+# Reading a `.tar.gz`. flate2 is all Rust by default, and tar needs its features only to unpack.
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"
 

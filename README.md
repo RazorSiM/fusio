@@ -13,7 +13,8 @@ it, draws it, tells which keyboards it covers, and makes the caps in 3D.
 
 - **Checks** the whole project and reports every problem at once, for people and for programs.
 - **Draws** kits and keyboards as SVG and PNG in less than a second.
-- **Compares** kits with keyboards, lists the caps that are missing, and imports layouts from KLE.
+- **Compares** kits with keyboards, lists the caps that are missing, and imports layouts from QMK,
+  by the board's name, and from KLE.
 - **Models** every cap and exports meshes (`.glb`, `.obj`, `.stl`), a legend texture and a manifest
   for any renderer.
 - **Renders** pictures with measured colours in Blender's Cycles, if you have Blender, and finishes
@@ -57,7 +58,8 @@ Designing a keyset:
 - [Legends, icons and novelties](docs/surface.md): what a cap prints, fonts, your own artwork.
 - [Materials and colour](docs/materials.md): plastics, inks, and what each output shows of them.
 - [Profiles, caps and meshes](docs/profiles.md): rows, sizes, shapes, homing marks, mesh files.
-- [Keyboards](docs/layouts.md): layouts, KLE import, coverage, placements, cases, the example board.
+- [Keyboards](docs/layouts.md): layouts, imports from QMK and KLE, coverage, placements, cases, the
+  example board.
 
 Using Fusio from other programs:
 

@@ -1,6 +1,6 @@
 ---
 name: fusio
-description: Design mechanical keycap sets (keysets) with the fusio command line program. Use to create or change keycap colours, legends, kits or novelties, to check which keyboards a keyset covers, to import a keyboard-layout-editor (KLE) file, to draw or render keycaps, or when a folder has a keyset.json.
+description: Design mechanical keycap sets (keysets) with the fusio command line program. Use to create or change keycap colours, legends, kits or novelties, to check which keyboards a keyset covers, to import a keyboard from QMK by its name or from a keyboard-layout-editor (KLE) file, to draw or render keycaps, or when a folder has a keyset.json.
 license: Apache-2.0
 compatibility: Needs the fusio program, version 0.2.0 or newer, for Linux, macOS or Windows.
 ---

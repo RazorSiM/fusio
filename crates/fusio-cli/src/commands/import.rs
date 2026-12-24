@@ -1,5 +1,7 @@
 //! `fusio import`: bring other formats in as native Fusio files.
 
+mod qmk;
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -62,6 +64,34 @@ pub enum Command {
         #[arg(long, value_parser = angle, allow_negative_numbers = true)]
         angle: Option<f64>,
     },
+    /// Write a keyboard of the QMK firmware as a layout.
+    ///
+    /// QMK's repository has the layouts of some 3,000 keyboards, and its standard layouts. The
+    /// first time, curl fetches it, about 15 MB, and Fusio keeps it. What it does not say is found
+    /// out and listed in the result, and so is what is left out:
+    ///
+    /// - Legends are what the keys do in the board's default keymap. Its keycaps may say something
+    ///   else, above all right of the spacebar, so the modifiers there accept each other.
+    ///
+    /// - Sculpt rows go by where the keys are.
+    #[command(verbatim_doc_comment)]
+    Qmk {
+        /// Its folder in QMK, such as `maker/board/rev1`, or a standard layout such as
+        /// `60_ansi_tsangan`.
+        board: String,
+        /// Which of its layouts, if it has several. A wrong name lists them.
+        #[arg(long)]
+        layout: Option<String>,
+        /// The file to write. One that is there already is left as it is.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// How far the keyboard leans towards the typist, in degrees.
+        #[arg(long, value_parser = angle, allow_negative_numbers = true, default_value_t = USUAL_ANGLE)]
+        angle: f64,
+        /// Fetch QMK's repository again, to have its newest boards.
+        #[arg(long)]
+        refresh: bool,
+    },
 }
 
 fn angle(text: &str) -> Result<f64, String> {
@@ -97,6 +127,13 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
             out,
             angle,
         } => layout(file, out, angle.unwrap_or(USUAL_ANGLE)),
+        Command::Qmk {
+            board,
+            layout,
+            out,
+            angle,
+            refresh,
+        } => qmk::run(board, layout.as_deref(), out, *angle, *refresh),
     }
 }
 
@@ -199,12 +236,19 @@ fn layout(file: &Path, out: &Path, angle: f64) -> CommandResult {
             "notes": notes,
         }),
         format!(
-            "Wrote {file}: the layout {name} with {seats} seats, at {angle} degrees.\n{}\n\
-             To see which of them a keyset has caps for:\n  \
-             fusio coverage <project> --layout {file}",
+            "Wrote {}: the layout {name} with {seats} seats, at {angle} degrees.\n{}\n{}",
+            out.display(),
             told(&notes),
-            file = out.display(),
+            coverage_hint(out),
         ),
+    )
+}
+
+/// What to do next with a layout.
+fn coverage_hint(file: &Path) -> String {
+    format!(
+        "To see which of them a keyset has caps for:\n  fusio coverage <project> --layout {}",
+        file.display()
     )
 }
 

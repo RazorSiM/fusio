@@ -1,0 +1,502 @@
+//! What every import has to find out about keys, whatever it reads them from.
+//!
+//! A keyboard's file says where its keys are, but seldom their sculpt rows. [`layout`] makes a
+//! layout of such keys, if their legends are known already. [`kle`](super::kle) reads the legends
+//! from labels first. Both go through the same steps, so the same keys are the same seats. What was
+//! guessed or left out is a [`Note`].
+//!
+//! - `labels`: labels as standard legends, and sublegends as a script.
+//! - `place`: sculpt rows and the legends that depend on where a key is.
+
+pub(crate) mod labels;
+mod place;
+
+use std::collections::BTreeMap;
+
+use kurbo::{Affine, Point, Rect};
+use serde::Serialize;
+
+use self::labels::Printed;
+use super::footprint::{Footprint, each_overlap};
+use super::kit::usual_shape;
+use crate::profile::spec::CapSpec;
+use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
+use crate::schema::{LayoutFile, SchemaVersion, SeatEntry};
+use crate::{Diagnostic, JsonPath, ValidationError};
+
+/// Something that an import guessed or left out.
+///
+/// | Code | What |
+/// | --- | --- |
+/// | `decal`, `ghost-key` | It is no key, and is left out. |
+/// | `guessed-step` | A stepped key without its raised part has the usual one. |
+/// | `rows-inferred` | The sculpt rows are from where the keys are. |
+/// | `other-profile` | `p` names a profile that Fusio does not have. |
+/// | `literal-label` | The labels are no standard legend, and are the key's own text. |
+/// | `label-dropped` | A label that the key's legend does not print. |
+/// | `script-dropped` | Sublegends that are not in one script. |
+/// | `no-label` | The key has no label, and prints nothing. |
+/// | `legend-by-place` | Keys whose legends are not known: they are a Space or blank, by where they are. |
+/// | `guessed-space` | A short key without a label is taken to be a spacebar. |
+/// | `homing-dropped` | A homing key whose cap cannot have a homing feature. |
+/// | `unknown-colour` | A colour that is not `#rrggbb`. |
+/// | `overlapping-keys` | Two keys lie on each other, which a keyset does not allow. |
+///
+/// A keyboard of QMK can have [two more](crate::qmk::import::layout).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Note {
+    /// The key or the seat in the written file, by its place there.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<usize>,
+    /// Where it is: a JSON path into the KLE file, such as `[2][5]`, or to the seat in the written
+    /// file if the keys are from [`layout`], such as `seats[12]`. Empty for the whole file.
+    pub path: String,
+    /// A stable kebab-case code.
+    pub code: &'static str,
+    /// What was done, for people.
+    pub message: String,
+}
+
+impl Note {
+    pub(crate) fn new(
+        key: Option<usize>,
+        path: impl Into<String>,
+        code: &'static str,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            key,
+            path: path.into(),
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// Keys as a layout.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutImport {
+    pub layout: LayoutFile,
+    pub notes: Vec<Note>,
+}
+
+// ----------------------------------------------------------------- keys whose legends are known
+
+/// A key of a keyboard: where it is, and its legend if that is known.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlacedKey {
+    /// The box round it before it is turned, in units (y down).
+    pub rect: Rect,
+    /// How far it is turned about `pivot`, in degrees clockwise from above.
+    pub rotation_deg: f64,
+    pub pivot: Point,
+    /// The outline of its cap: `Plain`, also for a spacebar, or an L such as `Iso`, whose box is
+    /// 1.5 x 2 units.
+    pub shape: CapShape,
+    /// The id of its standard legend. `None`: where it is says whether it is a Space, and otherwise
+    /// it is a Blank.
+    pub legend: Option<String>,
+}
+
+impl PlacedKey {
+    /// A plain key that is not turned.
+    #[must_use]
+    pub fn new(rect: Rect, legend: Option<&str>) -> Self {
+        Self {
+            rect,
+            rotation_deg: 0.0,
+            pivot: Point::ZERO,
+            shape: CapShape::Plain,
+            legend: legend.map(str::to_owned),
+        }
+    }
+}
+
+/// Keys as the seats of a keyboard that leans towards the typist by this angle, in their order.
+/// `file` is where they are from, for problems.
+///
+/// Legends go by the key's place where that says more: a digit on a numpad is the numpad's. They are
+/// what a key does, which is not always what is printed on it, so modifiers right of the spacebar
+/// [accept each other](accepted_right_of_space).
+///
+/// A problem is a key that no cap fits, with the codes of
+/// [`SpecError`](crate::profile::spec::SpecError).
+///
+/// ```
+/// use fusio_core::kit::import::{self, PlacedKey};
+/// use kurbo::Rect;
+///
+/// let key = |x: f64, y: f64, w: f64, legend| PlacedKey::new(Rect::new(x, y, x + w, y + 1.0), legend);
+/// let keys = [
+///     key(0.0, 0.0, 1.0, Some("Q")),
+///     key(0.0, 1.0, 1.0, Some("A")),
+///     key(0.0, 2.0, 1.0, Some("Z")),
+///     key(0.0, 3.0, 6.25, None),
+///     key(6.25, 3.0, 1.25, Some("Fn")),
+/// ];
+/// let import = import::layout(&keys, "board.json", "Board", 6.0)?;
+/// let seats = &import.layout.seats;
+/// assert_eq!(seats[3].accepted_legends, ["Space"]);
+/// assert_eq!(seats[4].accepted_legends, ["Fn", "Alt", "Win", "Menu", "Ctrl"]);
+/// # Ok::<(), fusio_core::ValidationError>(())
+/// ```
+pub fn layout(
+    keys: &[PlacedKey],
+    file: &str,
+    name: &str,
+    typing_angle_deg: f64,
+) -> Result<LayoutImport, ValidationError> {
+    let mut notes = Vec::new();
+    let known = keys.iter().map(|key| key.legend.as_deref());
+    let printed = known.map(|legend| Printed::only(legend.unwrap_or("Blank")));
+    let printed = printed.collect();
+    let seats = JsonPath::root().key("seats");
+    let own: Vec<Key> = keys
+        .iter()
+        .enumerate()
+        .map(|(index, key)| Key {
+            path: seats.index(index),
+            profile: None,
+            row: None,
+            shape: key.shape,
+            rect: key.rect,
+            turn: Turn::new(key.rotation_deg, key.pivot),
+            homing: false,
+        })
+        .collect();
+    let (caps, inferred) = caps(own.iter().collect(), printed, file, &mut notes)?;
+    if inferred > 0 {
+        let message = "the keys come without sculpt rows: they go by the places of the keys";
+        notes.push(Note::new(None, "", "rows-inferred", message));
+    }
+    note_unknown(keys, &caps, &mut notes);
+    note_overlaps(&caps, &mut notes);
+    let placed: Vec<(&Key, &str)> = caps.iter().map(|cap| (cap.key, cap.legend())).collect();
+    let accepted = |index: usize| {
+        if place::is_right_of_space(&placed, index) {
+            accepted_right_of_space(placed[index].1)
+        } else {
+            accepted(placed[index].1)
+        }
+    };
+    Ok(seated(&caps, accepted, name, typing_angle_deg, notes))
+}
+
+/// Say how many keys have no known legend, and what they are now.
+fn note_unknown(keys: &[PlacedKey], caps: &[Cap], notes: &mut Vec<Note>) {
+    let mut found: BTreeMap<&str, usize> = BTreeMap::new();
+    let unknown = keys
+        .iter()
+        .zip(caps)
+        .filter(|(key, _)| key.legend.is_none());
+    for (_, cap) in unknown {
+        *found.entry(cap.legend()).or_default() += 1;
+    }
+    if found.is_empty() {
+        return;
+    }
+    let count: usize = found.values().sum();
+    let legends = found
+        .iter()
+        .map(|(legend, count)| format!("{legend} ({count})"));
+    let message = format!(
+        "no legend is known for {count} of {} keys: they go by their places, as {}",
+        keys.len(),
+        legends.collect::<Vec<_>>().join(" and ")
+    );
+    notes.push(Note::new(None, "", "legend-by-place", message));
+}
+
+// ------------------------------------------------------------------------- what a seat accepts
+
+/// The legends that a seat accepts whose key has this one: first its own, then other names for what
+/// the key does.
+#[must_use]
+pub fn accepted(legend: &str) -> Vec<String> {
+    let others: &[&str] = match legend {
+        "Win" => &["Super"],
+        "Super" => &["Win"],
+        "AltGr" => &["Alt"],
+        "ISO \\" => &["\\"],
+        _ => &[],
+    };
+    let all = [legend].into_iter().chain(others.iter().copied());
+    all.map(str::to_owned).collect()
+}
+
+/// The legends that a seat right of the spacebar accepts whose key has this one.
+///
+/// Boards and kits differ in which modifiers are there and in which order. So Alt, Win, Fn, Menu and
+/// Ctrl accept each other, after all that they [accept anywhere](accepted). Other keys are as
+/// anywhere.
+#[must_use]
+pub fn accepted_right_of_space(legend: &str) -> Vec<String> {
+    const MODIFIERS: [&str; 5] = ["Alt", "Win", "Fn", "Menu", "Ctrl"];
+    let mut all = accepted(legend);
+    if all
+        .iter()
+        .any(|legend| MODIFIERS.contains(&legend.as_str()))
+    {
+        for other in MODIFIERS {
+            if !all.iter().any(|legend| legend == other) {
+                all.push(other.to_owned());
+            }
+        }
+    }
+    all
+}
+
+// ----------------------------------------------------------------------- what all imports share
+
+/// A key that can be a cap.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Key {
+    /// Where it is, for notes and problems.
+    pub path: JsonPath,
+    /// Its profile and its sculpt row, if they are said.
+    pub profile: Option<ProfileId>,
+    pub row: Option<SculptRow>,
+    /// The shape it is drawn in.
+    pub shape: CapShape,
+    /// The box round it before it is turned, in units.
+    pub rect: Rect,
+    pub turn: Turn,
+    /// Whether it is a homing key.
+    pub homing: bool,
+}
+
+/// A rotation about a point, in degrees clockwise as seen from above.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(super) struct Turn {
+    pub degrees: f64,
+    pub pivot: Point,
+}
+
+impl Turn {
+    /// No rotation is the same about any point.
+    pub fn new(degrees: f64, pivot: Point) -> Self {
+        if degrees == 0.0 {
+            Self::default()
+        } else {
+            Self { degrees, pivot }
+        }
+    }
+
+    /// As it moves a place in units, y down.
+    pub fn affine(self) -> Affine {
+        Affine::rotate_about(self.degrees.to_radians(), self.pivot)
+    }
+}
+
+/// A key with everything found out about it.
+pub(super) struct Cap<'a> {
+    pub key: &'a Key,
+    pub spec: CapSpec,
+    pub printed: Printed,
+}
+
+impl Cap<'_> {
+    /// The id of its legend.
+    pub fn legend(&self) -> &str {
+        &self.printed.legend
+    }
+
+    /// Its shape, if a file has to say it.
+    pub fn own_shape(&self) -> Option<CapShape> {
+        let shape = self.spec.shape();
+        (shape != usual_shape(self.legend())).then_some(shape)
+    }
+
+    /// A homing feature, if the cap can have it. `index` is its place among the caps.
+    pub fn homing(&self, index: usize, homing: Homing, notes: &mut Vec<Note>) -> Option<Homing> {
+        let spec = &self.spec;
+        let size = [spec.width(), spec.height()];
+        let with = CapSpec::new(
+            spec.profile(),
+            spec.row(),
+            size,
+            spec.shape(),
+            Some(homing),
+            false,
+        );
+        if let Err(error) = with {
+            let message = format!("'{}' has no homing: {error}", self.legend());
+            let path = self.key.path.clone();
+            notes.push(Note::new(Some(index), path, "homing-dropped", message));
+            return None;
+        }
+        Some(homing)
+    }
+
+    fn footprint(&self) -> Footprint {
+        let Key { rect, turn, .. } = self.key;
+        Footprint::new(&self.spec, rect.origin(), turn.degrees, turn.pivot)
+    }
+}
+
+/// Find out what is not said about keys that print this, and how many of their sculpt rows go by
+/// where they are.
+pub(super) fn caps<'a>(
+    keys: Vec<&'a Key>,
+    printed: Vec<Printed>,
+    file: &str,
+    notes: &mut Vec<Note>,
+) -> Result<(Vec<Cap<'a>>, usize), ValidationError> {
+    let printed = by_place(&keys, printed, notes);
+    let (rows, inferred) = rows(&keys, &printed);
+    let mut problems = ValidationError::new();
+    let mut caps = Vec::with_capacity(keys.len());
+    for ((key, printed), row) in keys.into_iter().zip(printed).zip(rows) {
+        let size = [key.rect.width(), key.rect.height()];
+        let profile = key.profile.unwrap_or_default();
+        let cap = |shape| CapSpec::new(profile, row, size, shape, None, false);
+        // A Space has its usual shape if there is one of its size.
+        let usual = usual_shape(&printed.legend);
+        let is_plain = key.shape == CapShape::Plain && usual != CapShape::Plain;
+        let spec = if is_plain { cap(usual) } else { cap(key.shape) };
+        match spec.or_else(|_| cap(key.shape)) {
+            Ok(spec) => caps.push(Cap { key, spec, printed }),
+            Err(error) => problems.push(Diagnostic::new(
+                file,
+                key.path.clone(),
+                error.code(),
+                format!("'{}': {error}", printed.legend),
+            )),
+        }
+    }
+    problems.into_result((caps, inferred))
+}
+
+/// Change the legends that depend on where a key is.
+fn by_place(keys: &[&Key], mut printed: Vec<Printed>, notes: &mut Vec<Note>) -> Vec<Printed> {
+    let numpads = place::on_numpads(&placed(keys, &printed));
+    for (printed, legend) in printed.iter_mut().zip(numpads) {
+        printed.legend = legend.unwrap_or_else(|| std::mem::take(&mut printed.legend));
+    }
+    let placed = placed(keys, &printed);
+    let changed: Vec<Option<&str>> = placed
+        .iter()
+        .enumerate()
+        .map(|(index, (key, legend))| match *legend {
+            "\\" if place::is_before_letter(&placed, index) => Some("ISO \\"),
+            "Blank" if key.shape == CapShape::Convex => Some("Space"),
+            "Blank" if place::is_spacebar(&placed, index) => {
+                let width = key.rect.width();
+                if width < 3.0 {
+                    let message = format!(
+                        "a {width}u key without a label in the bottom row is taken to be a Space"
+                    );
+                    let path = key.path.clone();
+                    notes.push(Note::new(Some(index), path, "guessed-space", message));
+                }
+                Some("Space")
+            }
+            _ => None,
+        })
+        .collect();
+    for (printed, legend) in printed.iter_mut().zip(changed) {
+        if let Some(legend) = legend {
+            legend.clone_into(&mut printed.legend);
+        }
+    }
+    printed
+}
+
+/// The keys with their legends.
+fn placed<'a>(keys: &[&'a Key], printed: &'a [Printed]) -> Vec<(&'a Key, &'a str)> {
+    let legends = printed.iter().map(|printed| printed.legend.as_str());
+    keys.iter().copied().zip(legends).collect()
+}
+
+/// Every key's sculpt row: the one it is said to have, else by where it is. And how many are the
+/// latter.
+fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
+    let placed = placed(keys, printed);
+    let by_place = place::rows(&placed);
+    let mut inferred = 0;
+    let rows = placed.into_iter().zip(by_place);
+    let rows = rows.map(|((key, legend), by_place)| {
+        let numbers = key.profile.unwrap_or_default().profile();
+        let is_space = key.shape == CapShape::Convex || legend == "Space";
+        if let Some(l_shape) = numbers.l_shape(key.shape) {
+            l_shape.row
+        } else if let Some(row) = key.row {
+            row
+        } else if is_space {
+            SculptRow::R4
+        } else {
+            inferred += 1;
+            by_place
+        }
+    });
+    let rows = rows.collect();
+    (rows, inferred)
+}
+
+/// Say which caps are in each other's way.
+pub(super) fn note_overlaps(caps: &[Cap], notes: &mut Vec<Note>) {
+    let footprints: Vec<Footprint> = caps.iter().map(Cap::footprint).collect();
+    // By the later one: the first that it lies on.
+    let mut found: BTreeMap<usize, usize> = BTreeMap::new();
+    each_overlap(&footprints, |earlier, later| {
+        let first = found.entry(later).or_insert(earlier);
+        *first = earlier.min(*first);
+    });
+    for (later, earlier) in found {
+        let [on, under] = [later, earlier].map(|index| &caps[index]);
+        let message = format!(
+            "'{}' lies on '{}' ({})",
+            on.legend(),
+            under.legend(),
+            under.key.path
+        );
+        let path = on.key.path.clone();
+        notes.push(Note::new(Some(later), path, "overlapping-keys", message));
+    }
+}
+
+/// Caps as the seats of a keyboard that leans by this angle. `accepted` has the legends that a seat
+/// takes, by its place.
+pub(super) fn seated(
+    caps: &[Cap],
+    accepted: impl Fn(usize) -> Vec<String>,
+    name: &str,
+    typing_angle_deg: f64,
+    mut notes: Vec<Note>,
+) -> LayoutImport {
+    let seats = caps.iter().enumerate().map(|(index, cap)| {
+        let Key { rect, turn, .. } = cap.key;
+        let homing = cap.key.homing.then_some(Homing::Bar);
+        SeatEntry {
+            w: tidy(rect.width()),
+            h: tidy(rect.height()),
+            accepted_legends: accepted(index),
+            shape: cap.own_shape(),
+            homing: homing.and_then(|homing| cap.homing(index, homing, &mut notes)),
+            rotation_deg: turn.degrees,
+            rx: turn.pivot.x,
+            ry: turn.pivot.y,
+            ..SeatEntry::new(tidy(rect.x0), tidy(rect.y0), cap.spec.row(), cap.legend())
+        }
+    });
+    let seats = seats.collect();
+    LayoutImport {
+        layout: LayoutFile {
+            schema: None,
+            schema_version: SchemaVersion,
+            name: name.to_owned(),
+            typing_angle_deg,
+            case: None,
+            seats,
+        },
+        notes,
+    }
+}
+
+/// A place or a size without the noise of the sums it comes from. What is left is far smaller than
+/// what caps may reach over each other.
+pub(super) fn tidy(units: f64) -> f64 {
+    const PER_UNIT: f64 = 1e7;
+    // Adding 0 makes -0 a 0.
+    (units * PER_UNIT).round() / PER_UNIT + 0.0
+}

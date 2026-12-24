@@ -159,10 +159,14 @@ fn words(line: &str) -> Vec<String> {
     words
 }
 
-/// Run `fusio` where it finds no other program: a document that makes a project and then renders it
-/// must not start a real Blender.
+/// Run `fusio` where it finds no other program and no cache: a document that makes a project and
+/// then renders it must not start a real Blender, and one that imports a keyboard fetches nothing.
 fn run(folder: &Path, words: &[String]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_fusio"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fusio"));
+    for variable in ["HOME", "XDG_CACHE_HOME", "LOCALAPPDATA"] {
+        command.env(variable, folder);
+    }
+    command
         .args(words)
         .env("PATH", "")
         .current_dir(folder)

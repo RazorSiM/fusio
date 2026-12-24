@@ -4,20 +4,19 @@
 //! between them, which change what comes after. The size and what is special about a key are for the
 //! next key only; its colours, profile, alignment and rotation stay until they are changed again.
 
-use kurbo::{Affine, Point, Rect, Size};
+use kurbo::{Point, Rect, Size};
 use serde_json::{Map, Value};
 
 use super::shape::{Drawn, drawn};
 use super::text::{NotRows, rows};
 use super::{Kle, Named, Note};
+use crate::kit::import::{Key, Turn};
 use crate::profile::spec::CapSpec;
 use crate::profile::{CapShape, SculptRow};
 use crate::{Diagnostic, JsonPath, ValidationError};
 
 /// How many labels a key has: three rows of three on its top, and three on its front.
 pub const SLOTS: usize = 12;
-/// The first of those on the front.
-pub const FRONT: usize = 9;
 
 /// The slots that the lines of a key's text go to, by its alignment (`a`). `None`: such a label is
 /// not shown.
@@ -53,49 +52,19 @@ const USUAL_ALIGNMENT: usize = 4;
 /// sums of such numbers are still exact enough.
 const LARGEST: f64 = 1000.0;
 
-/// A key that can be a cap.
+/// A key that can be a cap, with what only this kind of file says of one.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Key {
-    /// Its text, in the file.
-    pub path: JsonPath,
-    /// What `p` says.
-    pub named: Named,
-    /// The shape it is drawn in.
-    pub shape: CapShape,
-    /// The box round it before it is turned, in units.
-    pub rect: Rect,
-    pub turn: Turn,
+pub struct Labelled {
+    /// Its path is that of its text in the file.
+    pub key: Key,
+    /// The profile that `p` names, if Fusio does not have it.
+    pub other_profile: Option<String>,
     /// By slot, from the top left to the bottom right, then the front.
     pub labels: [String; SLOTS],
     /// The colour of the cap, as the file has it.
     pub cap: String,
     /// The colours of its labels.
     pub text: [String; SLOTS],
-    /// Whether it is a homing key.
-    pub homing: bool,
-}
-
-/// A rotation about a point, in degrees clockwise as seen from above.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Turn {
-    pub degrees: f64,
-    pub pivot: Point,
-}
-
-impl Turn {
-    /// No rotation is the same about any point.
-    fn new(degrees: f64, pivot: Point) -> Self {
-        if degrees == 0.0 {
-            Self::default()
-        } else {
-            Self { degrees, pivot }
-        }
-    }
-
-    /// As it moves a place in units, y down.
-    pub fn affine(self) -> Affine {
-        Affine::rotate_about(self.degrees.to_radians(), self.pivot)
-    }
 }
 
 /// What the file says so far, for the next key.
@@ -432,16 +401,20 @@ impl Reader<'_> {
         for colour in colours.iter_mut().filter(|colour| colour.is_empty()) {
             colour.clone_from(&state.usual_text);
         }
-        self.kle.keys.push(Key {
-            path,
-            named,
-            shape,
-            rect,
-            turn: Turn::new(state.degrees, state.pivot),
+        self.kle.keys.push(Labelled {
+            key: Key {
+                path,
+                profile: named.profile,
+                row: named.row,
+                shape,
+                rect,
+                turn: Turn::new(state.degrees, state.pivot),
+                homing: state.marks.homing,
+            },
+            other_profile: named.other,
             labels,
             cap: state.cap.clone(),
             text: colours,
-            homing: state.marks.homing,
         });
     }
 }

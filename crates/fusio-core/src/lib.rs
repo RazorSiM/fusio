@@ -12,6 +12,7 @@ pub mod material;
 pub mod mesh;
 pub mod preview;
 pub mod profile;
+pub mod qmk;
 pub mod registry;
 pub mod schema;
 pub mod surface;
