@@ -159,7 +159,7 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `no-keys` | No cap fits any of its keys |
 | `unreadable-board` | QMK's own file about this board is broken, or has no layout in it. Nothing is wrong with what you typed, so the exit code is 1. Try another revision |
 | `missing-curl` | There is no `curl` on the `PATH` to fetch QMK's repository with. Install it, or download the file yourself: the message has the address and where to save it |
-| `download-failed` | curl could not fetch the repository. The message has its reason. An older file stays as it was |
+| `download-failed` | curl could not fetch the repository, or sent more than 100 MB. The message has the reason. An older file stays as it was |
 | `bad-archive` | The file in the [cache folder](install.md#optional-programs) is not whole, is something else, or has more in it than it should. With `--refresh` it is fetched again |
 
 These come with a finished import, as `notes`. They say what to look at:

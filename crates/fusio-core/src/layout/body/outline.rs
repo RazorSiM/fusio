@@ -7,6 +7,7 @@
 //! smaller where a side has too little room for both.
 
 use std::f64::consts::FRAC_PI_2;
+use std::ops::Add;
 
 use glam::{DVec2, FloatExt};
 
@@ -78,6 +79,39 @@ pub struct Outline {
     pub openings: Vec<Opening>,
 }
 
+/// How far bodies with these outer edges go to the front.
+pub(super) fn front<'a>(edges: impl IntoIterator<Item = &'a Ring>) -> f64 {
+    let corners = edges.into_iter().flatten();
+    corners.map(|corner| corner.at.y).fold(f64::MAX, f64::min)
+}
+
+/// What there is of something with the least radius at a corner, and with the one that is meant.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Limits {
+    least: f64,
+    meant: f64,
+}
+
+impl Limits {
+    fn map(self, change: impl Fn(f64) -> f64) -> Self {
+        Self {
+            least: change(self.least),
+            meant: change(self.meant),
+        }
+    }
+}
+
+impl Add for Limits {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            least: self.least + other.least,
+            meant: self.meant + other.meant,
+        }
+    }
+}
+
 /// How the corners of a ring are meant to be rounded.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Rounding {
@@ -119,18 +153,21 @@ impl Rounding {
     }
 
     /// The least radius at a turn and the one that is meant, as the sides next to it feel them.
-    fn radii(&self, turn: f64) -> [f64; 2] {
+    fn radii(&self, turn: f64) -> Limits {
         let least = if turn > 0.0 {
             self.depth + LEAST_RADIUS
         } else {
             LEAST_HOLLOW
         };
-        [least, self.meant(turn).max(least)]
+        Limits {
+            least,
+            meant: self.meant(turn).max(least),
+        }
     }
 
     /// What the least rounding of a turn takes of the sides next to it, and what the one that is
     /// meant takes.
-    fn takes(&self, turn: f64) -> [f64; 2] {
+    fn takes(&self, turn: f64) -> Limits {
         let reach = (turn.abs() / 2.0).tan();
         self.radii(turn).map(|radius| (radius + self.spare) * reach)
     }
@@ -138,9 +175,9 @@ impl Rounding {
     /// The radius at a turn that has this share of what is between the least and the one meant.
     fn radius(&self, turn: f64, share: f64) -> f64 {
         let meant = self.meant(turn);
-        let [least, most] = self.radii(turn);
+        let radii = self.radii(turn);
         if share < 1.0 {
-            meant.min(least + (most - least) * share)
+            meant.min(radii.least + (radii.meant - radii.least) * share)
         } else {
             meant
         }
@@ -225,7 +262,7 @@ pub(super) fn rounded(corners: &[DVec2], rounding: &Rounding) -> Ring {
     // How much of what the roundings want beyond the least each side can give them.
     let share = |i: usize| {
         let j = (i + 1) % n;
-        let [least, meant] = both(rounding.takes(turns[i]), rounding.takes(turns[j]));
+        let Limits { least, meant } = rounding.takes(turns[i]) + rounding.takes(turns[j]);
         let room = corners[i].distance(corners[j]) * MOST_ROUNDED;
         if meant <= room {
             1.0
@@ -259,8 +296,8 @@ fn clean(corners: &[DVec2], rounding: &Rounding) -> Vec<DVec2> {
         let shortest = || {
             let sides = (0..n).map(|i| (ring[i].distance(ring[(i + 1) % n]), i));
             let short = sides.filter(|&(length, i)| {
-                let [least, _] = both(rounding.takes(turns[i]), rounding.takes(turns[(i + 1) % n]));
-                length < LEAST_SIDE || length * MOST_ROUNDED < least
+                let both = rounding.takes(turns[i]) + rounding.takes(turns[(i + 1) % n]);
+                length < LEAST_SIDE || length * MOST_ROUNDED < both.least
             });
             short.min_by(|a, b| a.0.total_cmp(&b.0))
         };
@@ -353,11 +390,6 @@ fn turns(ring: &[DVec2]) -> Vec<f64> {
         arriving.angle_to(leaving)
     };
     (0..n).map(turn).collect()
-}
-
-/// Two pairs added up.
-fn both(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
-    [a[0] + b[0], a[1] + b[1]]
 }
 
 /// A ring with tidy numbers and no corner twice, from a corner that depends on nothing but its

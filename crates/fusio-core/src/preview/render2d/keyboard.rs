@@ -190,12 +190,12 @@ fn case_board(plans: &[Plan], corner: Vec2, paint: &Paint) -> String {
             frames += &rect(&frame, paint.rim);
             board_shadow(frame.rect(), 0.0, frame.radii().top_left)
         } else {
-            let corners: Vec<DVec2> = plan.frame.iter().map(|c| c.at + to_page).collect();
-            let radii = plan.frame.iter().map(|corner| corner.radius);
+            let on_page = |corner: &Corner| (corner.at + to_page, corner.radius);
+            let corners: Vec<_> = plan.frame.iter().map(on_page).collect();
             let mut edge = Elements::default();
             area(&mut edge, &plan.edge(), paint.rim);
             frames += &edge.into_svg();
-            under(Vec2::ZERO, &corners, radii.fold(f64::MAX, f64::min))
+            shadow_round(Vec2::ZERO, &corners)
         };
         // Each shadow counts its gradients from 0, and on the page they need names of their own.
         shadows += &match n {
@@ -220,18 +220,18 @@ fn board(shadow: &str, frame: &str, well: &str) -> String {
 fn board_shadow(area: Rect, by: f64, radius: f64) -> String {
     let half = DVec2::new(area.width(), area.height()) / 2.0 + by;
     let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
-    let corners = corners.map(|corner| half * DVec2::from(corner));
-    under(area.center().to_vec2(), &corners, radius)
+    let corners = corners.map(|corner| (half * DVec2::from(corner), radius));
+    shadow_round(area.center().to_vec2(), &corners)
 }
 
 /// The shadow of a board with these corners round a place on the page, which falls to the right and
 /// to the front.
-fn under(middle: Vec2, corners: &[DVec2], radius: f64) -> String {
+fn shadow_round(middle: Vec2, corners: &[(DVec2, f64)]) -> String {
     format!(
         r#"<g transform="translate({} {})">{}</g>"#,
         rounded(middle.x + 0.8),
         rounded(middle.y + 1.4),
-        shadow(corners, radius),
+        shadow(corners),
     )
 }
 
@@ -306,6 +306,8 @@ fn legend(keyset: &Keyset, placed: &Placed, missing: &Missing, paint: &Paint) ->
 mod tests {
     use std::collections::BTreeSet;
 
+    use kurbo::{BezPath, PathEl, Point};
+
     use super::*;
     use crate::layout::body::{Opening, Outline, Ring};
 
@@ -328,6 +330,48 @@ mod tests {
             radius,
         };
         corners.map(corner).into()
+    }
+
+    #[test]
+    fn a_frame_that_is_no_box_with_equal_corners_is_drawn_as_it_is() {
+        let paint = Paint::of(HexColour::new(0xCF, 0xCA, 0xC0));
+        let fill = format!(r#"fill="{}"/>"#, paint.rim);
+        let drawn = |plan: Plan| {
+            let svg = case_board(&[plan], Vec2::ZERO, &paint);
+            let frame = svg.split('<').find(|element| element.contains(&fill));
+            frame.unwrap().to_owned()
+        };
+        let plan = |edge: Ring| {
+            Plan::of(&Outline {
+                edge,
+                openings: Vec::new(),
+            })
+        };
+        let usual = ring([0.0, -60.0], [100.0, 0.0], 7.0);
+        assert!(drawn(plan(usual.clone())).starts_with("rect "));
+
+        // One corner is rounder than the others.
+        let mut rounder = usual.clone();
+        rounder[1].radius = 20.0;
+        // The front goes down to the right, as beside turned keys.
+        let mut slanted = usual;
+        slanted[1].at.y = -70.0;
+        for edge in [rounder, slanted] {
+            let of_shell = plan(edge.clone()).edge();
+            let frame = drawn(plan(edge));
+            let path = frame.split(r#" d=""#).nth(1).unwrap();
+            let path = BezPath::from_svg(path.split('"').next().unwrap()).unwrap();
+            let corners: Vec<Point> = path
+                .elements()
+                .iter()
+                .filter_map(PathEl::end_point)
+                .collect();
+            assert_eq!(corners.len(), of_shell.len());
+            for (at, expected) in corners.iter().zip(of_shell) {
+                let off = (at.x - expected.x).hypot(at.y + expected.y);
+                assert!(off < 1e-3, "{at} and {expected}");
+            }
+        }
     }
 
     #[test]

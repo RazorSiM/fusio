@@ -228,8 +228,8 @@ bottom row with a 7u spacebar for `tkl-base`, `alice` has what an Alice needs be
 `iso`, and `split` has high thumb keys for `40`. [The example
 boards](layouts.md#the-example-boards) shows which kits cover which board.
 
-The keys use the styles `alpha`, `mod` and `accent`, which every project of `fusio init` has. List
-the kit under `kits` in `keyset.json` to use it.
+The keys use the styles `alpha`, `mod` and `accent`, or two of them. Every project of `fusio init`
+has all three. List the kit under `kits` in `keyset.json` to use it.
 
 - `--out` (`-o`) is the file to write.
 

@@ -80,7 +80,11 @@ impl Stock {
         problems.into_result(Self {
             caps: caps.map(|(name, look)| (name, look.draw())).collect(),
             shadows: shadows
-                .map(|(name, cap)| (name, shadow(&cap.footprint(), FOOT_CORNER)))
+                .map(|(name, cap)| {
+                    let foot = cap.footprint().into_iter();
+                    let foot: Vec<_> = foot.map(|at| (at, FOOT_CORNER)).collect();
+                    (name, shadow(&foot))
+                })
                 .collect(),
             legends: drawn,
             scenes: parts,

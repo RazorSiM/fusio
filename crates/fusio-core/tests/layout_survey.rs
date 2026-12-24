@@ -2,8 +2,9 @@
 //! keyboards are made up.
 
 use fusio_core::kit::keyset::Keyset;
+use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::coverage::Coverage;
-use fusio_core::layout::model::Layout;
+use fusio_core::layout::model::{Layout, Seat};
 use fusio_core::layout::place::place;
 use fusio_core::layout::survey::{Candidate, Family, Keyboard, NeededCap, Survey};
 use fusio_core::profile::ProfileId;
@@ -323,6 +324,36 @@ fn a_step_wins_what_the_rules_say() {
 }
 
 #[test]
+fn a_step_that_would_win_nothing_is_none() {
+    // The first board lacks an E for its third seat. But as soon as there is one, the rules give it
+    // to the first seat, the Q to the last, and the blank to the one that nobody knows the legend
+    // of. That is as good for them, and the third seat still has none. It takes two.
+    let keyset = with("Blank, Q");
+    let boards = keyboards(&["E/Q R2, Blank R2, E R2, P/Blank/Q", "Q, T", "Q, E R2"]);
+    let lacks = &Survey::new(&keyset, &boards, &[]).keyboards[0].lacks;
+    assert_eq!(texts(lacks), "1 x 1u R2 E");
+    let with_it = Survey::new(&with("Blank, Q, E R2"), &boards[..1], &[]);
+    assert_eq!(texts(&with_it.keyboards[0].lacks), "1 x 1u R2 E");
+
+    let step = |cap: &str, wins, covered| (cap.to_owned(), wins, covered);
+    let survey = Survey::new(&keyset, &boards[..1], &[]);
+    assert_eq!(advice(&survey), [step("2 x 1u R2 E", 1, 1)]);
+    // What wins as much with fewer caps goes before it now.
+    let survey = Survey::new(&keyset, &boards[..2], &[]);
+    let expected = [step("1 x 1u R3 T", 1, 1), step("2 x 1u R2 E", 1, 2)];
+    assert_eq!(advice(&survey), expected);
+    // A board that one E is enough for does not hide it.
+    let survey = Survey::new(&keyset, &boards, &[]);
+    let expected = [step("2 x 1u R2 E", 2, 2), step("1 x 1u R3 T", 1, 3)];
+    assert_eq!(advice(&survey), expected);
+    // Without a kit nobody knows what a cap prints, so none ever helps. Looking for one ends all
+    // the same.
+    let mut no_kits = keyset;
+    no_kits.kits.clear();
+    assert_eq!(advice(&Survey::new(&no_kits, &boards, &[])), []);
+}
+
+#[test]
 fn a_kit_with_the_added_caps_covers_what_was_promised() {
     let boards = keyboards(&[
         "Q, W, E",
@@ -482,6 +513,103 @@ fn a_keyboards_kind_is_its_shape() {
         (4.0, bars),
     ]);
     assert_eq!(family(alice, false), Family::Alice);
+}
+
+fn example(board: ExampleBoard) -> Layout {
+    Layout::new(&board.layout(), "x", ProfileId::Cherry).unwrap()
+}
+
+#[test]
+fn an_alice_can_be_turned() {
+    for board in [
+        ExampleBoard::Alice,
+        ExampleBoard::AliceArrows,
+        ExampleBoard::AliceArrowsIso,
+    ] {
+        assert_eq!(family(example(board), false), Family::Alice, "{board}");
+        assert_eq!(family(example(board), true), Family::Split, "{board}");
+    }
+}
+
+#[test]
+fn turned_keys_alone_make_no_alice() {
+    // The Alice with its turned keys changed.
+    let changed = |change: fn(&mut Seat)| {
+        let mut alice = example(ExampleBoard::Alice);
+        let seats = alice.seats.iter_mut();
+        seats
+            .filter(|seat| seat.rotation_deg != 0.0)
+            .for_each(change);
+        alice
+    };
+    // Three rows of twelve with a fan of three thumb keys on each side, the inner ones 2u wide.
+    let mut fans = shape(&[
+        (0.0, &[1.0; 12]),
+        (1.0, &[1.0; 12]),
+        (2.0, &[1.0; 12]),
+        (4.0, &[1.0, 1.0, 2.0, -4.0, 2.0, 1.0, 1.0]),
+    ]);
+    let angles = [10.0, 20.0, 30.0, -30.0, -20.0, -10.0];
+    for (seat, degrees) in fans.seats[36..].iter_mut().zip(angles) {
+        seat.rotation_deg = degrees;
+    }
+    // The same with thumb keys that are all turned by as much.
+    let mut clusters = fans.clone();
+    for seat in &mut clusters.seats[36..] {
+        seat.rotation_deg = 15.0_f64.copysign(seat.rotation_deg);
+    }
+    let mut pad = shape(&[(0.0, &[1.0; 3]), (1.0, &[1.0; 3]), (2.0, &[2.0, 1.0])]);
+    pad.seats[7].rotation_deg = 45.0;
+    for (what, layout) in [
+        ("a split drawn as one", example(ExampleBoard::Split3x6)),
+        ("fans of thumb keys", fans),
+        ("clusters of thumb keys", clusters),
+        ("a pad with a turned key", pad),
+        (
+            "blocks that lean to each other",
+            changed(|seat| seat.rotation_deg = -seat.rotation_deg),
+        ),
+        (
+            "one turned block",
+            changed(|seat| seat.rotation_deg = seat.rotation_deg.max(0.0)),
+        ),
+        (
+            "blocks without a spacebar",
+            changed(|seat| seat.rect.x1 = seat.rect.x0 + 1.0),
+        ),
+    ] {
+        assert_eq!(family(layout, false), Family::Other, "{what}");
+    }
+}
+
+#[test]
+fn the_text_says_where_keys_without_a_known_legend_are_left_out() {
+    let sentence = |survey: &Survey| {
+        let text = survey.to_string();
+        let mut lines = text.lines().map(str::to_owned);
+        lines.find(|line| line.starts_with("Keys whose legend nobody knows"))
+    };
+    let said = |text: &str| {
+        Some(format!(
+            "Keys whose legend nobody knows are left out {text}."
+        ))
+    };
+    let survey = |board: &str| Survey::new(&with("Q"), &keyboards(&[board]), &[]);
+    let both = survey("Q, E");
+    assert_eq!(sentence(&both), said("of both"));
+    // Four caps are no near miss, but a step.
+    let only_advice = survey("Q, E, R, T, Y");
+    assert_eq!(
+        (only_advice.near_misses.len(), only_advice.advice.len()),
+        (0, 1)
+    );
+    assert_eq!(sentence(&only_advice), said("here"));
+    let only_misses = Survey {
+        advice: Vec::new(),
+        ..both
+    };
+    assert_eq!(sentence(&only_misses), said("here"));
+    assert_eq!(sentence(&survey("Q, Blank")), None);
 }
 
 #[test]

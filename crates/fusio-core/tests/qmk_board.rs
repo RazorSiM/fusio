@@ -235,9 +235,13 @@ fn a_turned_key_without_a_pivot_turns_about_its_middle() {
     let read = keys(&json!([
         {"x": 4, "y": 3, "h": 2, "r": 30},
         {"x": 4, "y": 3, "h": 2},
+        {"x": 4, "y": 3, "h": 2, "r": 30, "rx": null, "ry": null},
+        {"x": 4, "y": 3, "h": 2, "r": 30, "rx": 4, "ry": null},
     ]));
-    assert_eq!((read[0].rx, read[0].ry), (4.5, 4.0));
-    assert_eq!((read[1].rx, read[1].ry), (0.0, 0.0));
+    let pivots = read.iter().map(|key| (key.rx, key.ry));
+    // One that is null is not given.
+    let expected = [(4.5, 4.0), (0.0, 0.0), (4.5, 4.0), (4.0, 4.0)];
+    assert_eq!(pivots.collect::<Vec<_>>(), expected);
 }
 
 #[test]

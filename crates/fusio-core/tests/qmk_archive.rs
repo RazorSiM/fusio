@@ -237,6 +237,7 @@ mod curl {
     use std::fs;
     use std::path::PathBuf;
     use std::process::Command;
+    use std::thread;
 
     use fusio_core::qmk::archive::{Cache, Event};
     use fusio_core::{Diagnostic, FusioError};
@@ -245,17 +246,25 @@ mod curl {
     use super::*;
 
     /// Sends the file `answer` that is next to it. If there is a file `error`, it fails half-way
-    /// and says what is in that. `calls` gets its arguments.
+    /// and says what is in that. `calls` gets its arguments. If there is a file `runs`, it ends when
+    /// so many have sent all, or after some seconds.
     const FAKE_CURL: &str = r#"#!/bin/sh
 here=$(dirname "$0")
 echo "$@" >> "$here/calls"
-while [ "$1" != -o ]; do shift; done
 if [ -e "$here/error" ]; then
-    echo half > "$2"
+    echo half
     cat "$here/error" >&2
     exit 22
 fi
-cp "$here/answer" "$2"
+cat "$here/answer"
+if [ -e "$here/runs" ]; then
+    echo "$$" >> "$here/sent"
+    tries=0
+    while [ "$(wc -l < "$here/sent")" -lt "$(cat "$here/runs")" ] && [ $tries -lt 500 ]; do
+        sleep 0.01
+        tries=$((tries + 1))
+    done
+fi
 "#;
 
     const ADDRESS: &str = "https://codeload.github.com/qmk/qmk_firmware/tar.gz/refs/heads/master";
@@ -359,15 +368,9 @@ cp "$here/answer" "$2"
         let desk = Desk::new();
         desk.answer(&small_archive(b"{}"));
         desk.cache.open(false, &mut |_| {}).unwrap();
-        let calls = desk.calls();
-        let (options, rest) = calls.split_once(" -o ").unwrap();
-        assert_eq!(
-            options,
-            "--silent --show-error --fail --location --proto =https --max-filesize 100M \
-             --connect-timeout 15 --max-time 300"
-        );
-        assert!(rest.starts_with(desk.cache.folder.to_str().unwrap()));
-        assert!(rest.ends_with(&format!(" {ADDRESS}\n")), "{rest}");
+        let options = "--silent --show-error --fail --location --proto =https \
+                       --max-filesize 100000000 --connect-timeout 15 --max-time 300";
+        assert_eq!(desk.calls(), format!("{options} {ADDRESS}\n"));
     }
 
     #[test]
@@ -392,6 +395,29 @@ cp "$here/answer" "$2"
         fs::write(desk.path("bin/error"), "").unwrap();
         let problem = desk.fail(true);
         assert!(problem.message.ends_with("curl failed (exit status: 22)"));
+
+        // One that says more than a pipe can hold, and than anybody reads: the start is enough.
+        let words = "curl: (22) ".to_owned() + &"No. ".repeat(100_000);
+        fs::write(desk.path("bin/error"), &words).unwrap();
+        let problem = desk.fail(true);
+        assert!(problem.message.ends_with(words[..10_000].trim()));
+    }
+
+    #[test]
+    fn two_at_once_do_not_disturb_each_other() {
+        let desk = Desk::new();
+        desk.answer(&small_archive(b"{}"));
+        fs::write(desk.path("bin/runs"), "2").unwrap();
+        let fetch = || desk.cache.open(true, &mut |_| {}).unwrap();
+        let (one, other) = thread::scope(|scope| {
+            let one = scope.spawn(fetch);
+            let other = fetch();
+            (one.join().unwrap(), other)
+        });
+        assert_eq!(one, other);
+        assert_eq!(desk.calls().lines().count(), 2);
+        assert_eq!(desk.cached(), ["qmk_firmware.tar.gz"]);
+        assert_eq!(fs::read(desk.cache.file()).unwrap(), small_archive(b"{}"));
     }
 
     #[test]

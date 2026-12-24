@@ -10,7 +10,7 @@ use super::partly::{self, Partly};
 use super::print::KitLegends;
 use super::views::OVERVIEW;
 use super::{Loader, at, files_in, id_of, read_text, required};
-use crate::kit::footprint::{Footprint, each_overlap};
+use crate::kit::footprint::{Footprint, Spare, each_overlap};
 use crate::kit::keyset::KEYSET_FILE;
 use crate::kit::kit::{Key, Kit};
 use crate::profile::ProfileId;
@@ -190,7 +190,7 @@ impl Loader<'_> {
         let footprints: Vec<Footprint> = keys.iter().map(Key::footprint).collect();
         // By the later key: the first one it lies on, and on how many.
         let mut overlaps: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
-        each_overlap(&footprints, |earlier, later| {
+        each_overlap(&footprints, Spare::ON_SHEET, |earlier, later| {
             let (first, count) = overlaps.entry(later).or_insert((earlier, 0));
             *first = earlier.min(*first);
             *count += 1;
@@ -224,7 +224,7 @@ impl Loader<'_> {
             .collect();
         // By the two kits, the later one first: the first two keys, and how many there are.
         let mut overlaps: BTreeMap<(usize, usize), ((usize, usize), usize)> = BTreeMap::new();
-        each_overlap(&footprints, |earlier, later| {
+        each_overlap(&footprints, Spare::ON_SHEET, |earlier, later| {
             let kits = (keys[later].0, keys[earlier].0);
             if kits.0 != kits.1 {
                 let pair = (later, earlier);

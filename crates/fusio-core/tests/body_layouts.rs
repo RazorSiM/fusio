@@ -3,9 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fusio_core::kit::footprint::Footprint;
+use fusio_core::kit::footprint::{Footprint, Spare};
 use fusio_core::layout::ExampleBoard;
-use fusio_core::layout::body::{ANGLES, Body, Design, Edge, Outline, Plan, outlines};
+use fusio_core::layout::body::{
+    ANGLES, Body, Design, Edge, Obstacle, Outline, Plan, obstacles, outlines,
+};
 use fusio_core::layout::halves::Halves;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::stand::{PITCH, SEAT};
@@ -198,7 +200,10 @@ fn side_by_side(keys: Vec<SeatEntry>) -> Vec<SeatEntry> {
     let mut kept = Vec::new();
     for key in keys {
         let found = footprint(&key);
-        if !footprints.iter().any(|other| other.overlaps(&found)) {
+        if !footprints
+            .iter()
+            .any(|other| other.overlaps(&found, Spare::ON_KEYBOARD))
+        {
             footprints.push(found);
             kept.push(key);
         }
@@ -814,6 +819,69 @@ fn any_split_has_two_sound_bodies_that_no_cap_touches() {
 }
 
 #[test]
+fn halves_as_close_as_they_may_be_never_touch() {
+    // The walls of the usual design lean in. Those of the others lean out, or are further away.
+    let designs: [(&str, Change); 5] = [
+        ("the usual design", |_| {}),
+        ("a plinth that goes on with leaning walls", |d| {
+            (d.side_tuck_deg, d.front_tuck_deg, d.back_tuck_deg) = (-5.0, -6.0, -10.0);
+            (d.plinth_height, d.plinth_inset) = (6.0, 0.01);
+            d.lower_edge = Edge {
+                width: 0.2,
+                height: 0.2,
+                softness: 0.0,
+            };
+        }),
+        ("walls that lean out", |d| {
+            (d.side_tuck_deg, d.front_tuck_deg, d.back_tuck_deg) = (-5.0, -6.0, -10.0);
+        }),
+        ("a higher body", |d| {
+            (d.side_tuck_deg, d.front_height) = (-5.0, 30.0);
+        }),
+        ("a wide frame", |d| d.side = 20.0),
+    ];
+    (0..60_u32).into_par_iter().for_each(|seed| {
+        for (what, change) in designs {
+            for angle in [*ANGLES.start(), 6.0, *ANGLES.end()] {
+                let mut design = Design::default();
+                change(&mut design);
+                design.typing_angle_deg = angle;
+                let name = format!("split {seed} with {what} at {angle}");
+                // The layout by itself is for the usual design.
+                let far = Layout::new(&random_split(seed.into(), 9.0), &name, ProfileId::Cherry);
+                let mut far = far.unwrap_or_else(|error| panic!("{name}: {error}"));
+                far.typing_angle_deg = angle;
+                let moved = |by: f64| {
+                    let mut layout = far.clone();
+                    let middle = far.bounds().center().x;
+                    let right = layout.seats.iter_mut();
+                    for seat in right.filter(|seat| seat.rect.center().x > middle) {
+                        seat.rect = seat.rect - kurbo::Vec2::new(by, 0.0);
+                    }
+                    layout
+                };
+                // Nearly on each other, they say how far they have to move. While they are that close,
+                // the keys can seem to part in another place, so that may take several times.
+                let mut nearer = 8.7;
+                assert!(Body::new(&moved(nearer), &design).is_none(), "{name}");
+                while let [obstacle, ..] = obstacles(&moved(nearer), true, &design)[..] {
+                    let Obstacle::HalvesTooClose(Some(by)) = obstacle else {
+                        panic!("{name}: {obstacle:?}");
+                    };
+                    assert!(by > 0.0 && nearer > by, "{name}: {by} of {nearer}");
+                    nearer -= by;
+                }
+                let apart = apart(&Body::new(&moved(nearer), &design).unwrap());
+                // Lengths to the back are a little shorter on the desk than on the plate, and a
+                // rounding is made of short straight pieces.
+                let least = 2.0 * angle.to_radians().cos() - 0.01;
+                assert!(apart > least, "{name}: {apart}");
+            }
+        }
+    });
+}
+
+#[test]
 fn halves_that_are_too_close_say_how_far_they_have_to_move() {
     let problem = |file: &LayoutFile| {
         let problems = Layout::new(file, "split", ProfileId::Cherry).unwrap_err();
@@ -956,6 +1024,13 @@ fn any_number_can_be_tuned() {
             let name = format!("{} with {change}", layout.name);
             // There is nothing left of so narrow a plinth.
             if name == "one key with plinth inset 12" {
+                continue;
+            }
+            // The halves of the example are as far apart as the usual frame needs, and not this one.
+            if name == "Split 3x6 with side 20" {
+                let found = obstacles(&layout, true, &design);
+                assert!(matches!(found[..], [Obstacle::HalvesTooClose(Some(_))]));
+                assert!(Body::new(&layout, &design).is_none());
                 continue;
             }
             let (body, _) = body(&mut layout, &design);

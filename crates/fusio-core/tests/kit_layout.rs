@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use fusio_core::kit::footprint::{Footprint, each_overlap};
+use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kit::KitBuilder;
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
@@ -62,10 +62,17 @@ fn footprint(spec: &str, corner: (f64, f64), turn: f64) -> Footprint {
 #[test]
 fn caps_lie_on_each_other_only_if_they_share_some_area() {
     let one = footprint("cherry R3 1u", (0.0, 0.0), 0.0);
-    let overlaps = |spec, corner, turn| {
+    let overlaps_with = |spare, spec, corner, turn| {
         let other = footprint(spec, corner, turn);
-        assert_eq!(one.overlaps(&other), other.overlaps(&one));
-        one.overlaps(&other)
+        assert_eq!(one.overlaps(&other, spare), other.overlaps(&one, spare));
+        one.overlaps(&other, spare)
+    };
+    // What is true whatever they can spare.
+    let overlaps = |spec, corner, turn| {
+        let [sheet, keyboard] = [Spare::ON_SHEET, Spare::ON_KEYBOARD]
+            .map(|spare| overlaps_with(spare, spec, corner, turn));
+        assert_eq!(sheet, keyboard, "{spec} at {corner:?}");
+        sheet
     };
     assert!(!overlaps("cherry R3 1u", (1.0, 0.0), 0.0), "side by side");
     assert!(
@@ -73,9 +80,18 @@ fn caps_lie_on_each_other_only_if_they_share_some_area() {
         "corner to corner"
     );
     assert!(overlaps("cherry R3 1u", (0.9, 0.9), 0.0));
-    // Their feet are smaller than their places, so there is some to spare: half a millimetre.
-    assert!(!overlaps("cherry R3 1u", (0.98, 0.0), 0.0));
-    assert!(overlaps("cherry R3 1u", (0.97, 0.0), 0.0));
+    // On a keyboard they may come closer than on a kit sheet, as their feet are smaller than their
+    // places. Half a millimetre is left between them.
+    for (x, on_sheet, on_keyboard) in [
+        (1.0 - 1e-9, false, false),
+        (0.999, true, false),
+        (0.98, true, false),
+        (0.97, true, true),
+    ] {
+        let overlaps = |spare| overlaps_with(spare, "cherry R3 1u", (x, 0.0), 0.0);
+        assert_eq!(overlaps(Spare::ON_SHEET), on_sheet, "{x}");
+        assert_eq!(overlaps(Spare::ON_KEYBOARD), on_keyboard, "{x}");
+    }
     // The box round it is in the way, but it is not.
     assert!(!overlaps("cherry R3 1u", (0.9, 0.9), 45.0));
     assert!(
@@ -85,8 +101,8 @@ fn caps_lie_on_each_other_only_if_they_share_some_area() {
     // Nothing is in the notch of an ISO Enter, to the left of its lower half.
     let enter = footprint("cherry R3 1.5x2u iso", (1.0, 0.0), 0.0);
     let below = |x| footprint("cherry R3 1u", (x, 1.0), 0.0);
-    assert!(!enter.overlaps(&below(0.25)));
-    assert!(enter.overlaps(&below(0.5)));
+    assert!(!enter.overlaps(&below(0.25), Spare::ON_SHEET));
+    assert!(enter.overlaps(&below(0.5), Spare::ON_KEYBOARD));
 }
 
 #[test]
@@ -104,11 +120,14 @@ fn overlaps_are_the_same_as_comparing_each_with_each() {
         .collect();
     let mut expected = Vec::new();
     for later in 0..caps.len() {
-        let earlier = (0..later).filter(|&earlier| caps[earlier].overlaps(&caps[later]));
+        let earlier =
+            (0..later).filter(|&earlier| caps[earlier].overlaps(&caps[later], Spare::ON_SHEET));
         expected.extend(earlier.map(|earlier| (earlier, later)));
     }
     let mut found = Vec::new();
-    each_overlap(&caps, |earlier, later| found.push((earlier, later)));
+    each_overlap(&caps, Spare::ON_SHEET, |earlier, later| {
+        found.push((earlier, later));
+    });
     found.sort_by_key(|&(earlier, later)| (later, earlier));
     assert!(expected.len() > 50);
     assert_eq!(found, expected);
@@ -274,12 +293,12 @@ fn presets_have_every_legend_once_but_modifiers() {
     for preset in KitPreset::ALL {
         let kit = preset.kit();
         // An Alice has a spacebar for each thumb, in several sizes.
-        let twice: &[&str] = match preset {
+        let repeated: &[&str] = match preset {
             KitPreset::Alice => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Space"],
             _ => &["Shift", "Ctrl", "Alt", "Win", "Fn"],
         };
         let mut legends: Vec<&str> = kit.keys.iter().map(|key| key.legend.as_str()).collect();
-        legends.retain(|legend| !twice.contains(legend));
+        legends.retain(|legend| !repeated.contains(legend));
         let count = legends.len();
         legends.sort_unstable();
         legends.dedup();

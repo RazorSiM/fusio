@@ -15,7 +15,7 @@ use super::ExampleBoard;
 use super::body::{self, ANGLES, Body, Design, Obstacle, Plan};
 use super::names::Names;
 use crate::colour::HexColour;
-use crate::kit::footprint::{Footprint, each_overlap};
+use crate::kit::footprint::{Footprint, Spare, each_overlap};
 use crate::kit::keyset::PlacementLayout;
 use crate::kit::kit::{usual_homing, usual_shape};
 use crate::profile::ProfileId;
@@ -304,7 +304,7 @@ impl Checked<'_> {
         let footprints: Vec<Footprint> = seats.iter().map(Seat::footprint).collect();
         // By the later seat: those that it lies on.
         let mut overlaps: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        each_overlap(&footprints, |earlier, later| {
+        each_overlap(&footprints, Spare::ON_KEYBOARD, |earlier, later| {
             overlaps.entry(later).or_default().push(earlier);
         });
         for (later, mut others) in overlaps {
@@ -332,40 +332,46 @@ impl Checked<'_> {
             Some(CaseEntry::Made(options)) => Some(options),
             None => None,
         };
-        let usual = Design::default().colour;
-        layout.case = Some(Case {
-            colour: options.and_then(|case| case.colour).unwrap_or(usual),
-            asked_for: options.is_some(),
-            split: options.is_some_and(|case| case.split),
-        });
-        let Some(obstacle) = body::obstacle(layout) else {
-            return;
-        };
-        layout.case = None;
-        match obstacle {
-            Obstacle::Angle if options.is_some() => {
-                let (least, most) = (ANGLES.start(), ANGLES.end());
-                let angle = layout.typing_angle_deg;
-                let message = format!(
-                    "a case leans from {least} to {most} degrees, not by {angle}: change the \
-                     angle, or leave out `case`"
-                );
-                let path = JsonPath::root().key("typing_angle_deg");
-                self.report(path, "wrong-case-angle", message);
+        let design = Design::default();
+        let split = options.is_some_and(|case| case.split);
+        let obstacles = body::obstacles(layout, split, &design);
+        if obstacles.is_empty() {
+            let colour = options.and_then(|case| case.colour);
+            layout.case = Some(Case {
+                colour: colour.unwrap_or(design.colour),
+                asked_for: options.is_some(),
+                split,
+            });
+        }
+        let angle = layout.typing_angle_deg;
+        for obstacle in obstacles {
+            match obstacle {
+                // One that no keyboard can have is a problem already.
+                Obstacle::Angle if options.is_some() && TYPING_ANGLES.contains(&angle) => {
+                    let (least, most) = (ANGLES.start(), ANGLES.end());
+                    let message = format!(
+                        "a case leans from {least} to {most} degrees, not by {angle}: change the \
+                         angle, or leave out `case`"
+                    );
+                    let path = JsonPath::root().key("typing_angle_deg");
+                    self.report(path, "wrong-case-angle", message);
+                }
+                Obstacle::HalvesTooClose(by) => {
+                    let message = match by {
+                        Some(by) => format!(
+                            "there is no room for a case round each half: move them apart by \
+                             another {by}u"
+                        ),
+                        None => {
+                            "there are no two halves: no gap near the middle parts the keys".into()
+                        }
+                    };
+                    let path = JsonPath::root().key("case").key("split");
+                    self.report(path, "halves-too-close", message);
+                }
+                // That there are no seats has its own code.
+                Obstacle::Angle | Obstacle::NoKeys => {}
             }
-            Obstacle::HalvesTooClose(by) => {
-                let message = match by {
-                    Some(by) => format!(
-                        "there is no room for a case round each half: move them apart by \
-                         another {by}u"
-                    ),
-                    None => "there are no two halves: no gap near the middle parts the keys".into(),
-                };
-                let path = JsonPath::root().key("case").key("split");
-                self.report(path, "halves-too-close", message);
-            }
-            // That there are no seats has its own code.
-            Obstacle::Angle | Obstacle::NoKeys => {}
         }
     }
 }

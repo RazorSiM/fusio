@@ -8,10 +8,18 @@ use kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::profile::spec::CapSpec;
 
-/// How much of its place a cap does without on each side when others are close, in units. In a row,
-/// two feet are 0.95 mm apart. This leaves half a millimetre between them, as beside the turned keys
-/// of an Alice.
-const SPARE: f64 = 0.012;
+/// How much of its place a cap does without on each side when others are close, in units.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spare(f64);
+
+impl Spare {
+    /// On a kit sheet every cap has its place to itself, but for what adding up decimals leaves.
+    pub const ON_SHEET: Self = Self(5e-7);
+
+    /// On a keyboard only the caps themselves must not touch. In a row, two feet are 0.95 mm apart.
+    /// This leaves half a millimetre between them, as beside the turned keys of an Alice.
+    pub const ON_KEYBOARD: Self = Self(0.012);
+}
 
 /// The rectangles a cap covers, one or an L's two, turned as the cap is.
 #[derive(Debug, Clone, PartialEq)]
@@ -64,19 +72,19 @@ impl Footprint {
     }
 
     /// Whether caps with these footprints would be in each other's way. Side by side they are not,
-    /// nor if one reaches a little over the other's place, by less than what is between their feet.
+    /// nor if one reaches over the other's place by no more than the two can spare.
     #[must_use]
-    pub fn overlaps(&self, other: &Self) -> bool {
+    pub fn overlaps(&self, other: &Self, spare: Spare) -> bool {
         let mut cells = self.0.iter();
-        cells.any(|a| other.0.iter().any(|b| a.overlaps(b)))
+        cells.any(|a| other.0.iter().any(|b| a.overlaps(b, spare)))
     }
 }
 
 impl Turned {
     /// Two rectangles are apart if one of their sides has all of the other beyond it. Here both are
     /// without what they can spare.
-    fn overlaps(&self, other: &Self) -> bool {
-        let (own, other) = (self.smaller(), other.smaller());
+    fn overlaps(&self, other: &Self, spare: Spare) -> bool {
+        let (own, other) = (self.smaller(spare), other.smaller(spare));
         let sides = [own.sides(), other.sides()].concat();
         sides.into_iter().all(|side| {
             let (own, others) = (own.along(side), other.along(side));
@@ -90,8 +98,8 @@ impl Turned {
     }
 
     /// Without what a cap can spare of its place.
-    fn smaller(&self) -> Self {
-        let [across, down] = self.sides().map(|side| side.normalize() * SPARE);
+    fn smaller(&self, Spare(spare): Spare) -> Self {
+        let [across, down] = self.sides().map(|side| side.normalize() * spare);
         let [a, b, c, d] = self.0;
         Self([
             a + across + down,
@@ -110,7 +118,7 @@ impl Turned {
 }
 
 /// Call `found` with the places of each two footprints that overlap, the earlier one first.
-pub fn each_overlap(footprints: &[Footprint], mut found: impl FnMut(usize, usize)) {
+pub fn each_overlap(footprints: &[Footprint], spare: Spare, mut found: impl FnMut(usize, usize)) {
     let boxes: Vec<Rect> = footprints.iter().map(Footprint::bounds).collect();
     let mut order: Vec<usize> = (0..boxes.len()).collect();
     order.sort_by(|&a, &b| boxes[a].x0.total_cmp(&boxes[b].x0));
@@ -118,7 +126,7 @@ pub fn each_overlap(footprints: &[Footprint], mut found: impl FnMut(usize, usize
         let further = order[n + 1..].iter();
         for &b in further.take_while(|&&b| boxes[b].x0 < boxes[a].x1) {
             let level = boxes[a].y0 < boxes[b].y1 && boxes[b].y0 < boxes[a].y1;
-            if level && footprints[a].overlaps(&footprints[b]) {
+            if level && footprints[a].overlaps(&footprints[b], spare) {
                 found(a.min(b), a.max(b));
             }
         }

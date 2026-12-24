@@ -10,7 +10,9 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command, Stdio};
+use std::process::{self, Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
 
 use flate2::read::GzDecoder;
 
@@ -23,10 +25,15 @@ const MEGABYTES: u32 = 15;
 /// Its name in the cache folder.
 const FILE: &str = "qmk_firmware.tar.gz";
 
+/// The most that is fetched, more than six times what there is.
+const LARGEST_DOWNLOAD: u64 = 100_000_000;
 /// The most that is unpacked, more than three times what there is.
 const LARGEST_ARCHIVE: u64 = 400_000_000;
 /// The most that a file may have. The largest description of a keyboard has a twentieth of it.
 const LARGEST_FILE: u64 = 4_000_000;
+
+/// How many fetches this process has begun: several can run at once, and each has a file of its own.
+static FETCHES: AtomicU64 = AtomicU64::new(0);
 
 /// The files of QMK's repository that say something about keyboards, kept in memory.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -243,7 +250,7 @@ impl Cache {
     ) -> Result<Archive, FusioError> {
         let file = self.file();
         if refresh || !file.is_file() {
-            return self.fetch(listener);
+            return self.fetch(LARGEST_DOWNLOAD, listener);
         }
         read_file(&file).map_err(|error| {
             let message = format!(
@@ -254,34 +261,18 @@ impl Cache {
         })
     }
 
-    /// Fetch the archive, and keep it if it can be read.
-    fn fetch(&self, listener: &mut dyn FnMut(&Event)) -> Result<Archive, FusioError> {
+    /// Fetch the archive, and keep it if it can be read. It may only have so many bytes.
+    fn fetch(&self, most: u64, listener: &mut dyn FnMut(&Event)) -> Result<Archive, FusioError> {
         let curl = self.find_curl()?;
         fs::create_dir_all(&self.folder).map_err(|error| FusioError::io(&self.folder, error))?;
-        let name = format!(".{FILE}.{}.tmp", process::id());
+        let number = FETCHES.fetch_add(1, Ordering::Relaxed);
+        let name = format!(".{FILE}.{}.{number}.tmp", process::id());
         let beside = Unfinished(self.folder.join(name));
         listener(&Event::Fetching {
             address: ADDRESS,
             megabytes: MEGABYTES,
         });
-        let output = Command::new(&curl)
-            .args(["--silent", "--show-error", "--fail", "--location"])
-            .args(["--proto", "=https", "--max-filesize", "100M"])
-            .args(["--connect-timeout", "15", "--max-time", "300", "-o"])
-            .arg(&beside.0)
-            .arg(ADDRESS)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| FusioError::io(&curl, error))?;
-        if !output.status.success() {
-            let words = String::from_utf8_lossy(&output.stderr);
-            let reason = match words.trim() {
-                "" => format!("curl failed ({})", output.status),
-                words => words.to_owned(),
-            };
-            let message = format!("{ADDRESS} could not be fetched: {reason}");
-            return Err(failure("", "download-failed", message));
-        }
+        download(&curl, &beside.0, most)?;
         let archive = read_file(&beside.0).map_err(|error| {
             let message = format!(
                 "what came from {ADDRESS} is not QMK's repository as GitHub packs it ({error})"
@@ -304,6 +295,80 @@ impl Cache {
             );
             failure("", "missing-curl", message)
         })
+    }
+}
+
+/// Have curl send the archive, and write it into a file. It is an error if more bytes come than
+/// `most`.
+///
+/// curl gets that limit as well, but GitHub does not say beforehand how much it sends, and only from
+/// 8.4.0 on does curl count what comes. So it is counted here.
+fn download(curl: &Path, file: &Path, most: u64) -> Result<(), FusioError> {
+    let failed = |reason: &str| {
+        let message = format!("{ADDRESS} could not be fetched: {reason}");
+        failure("", "download-failed", message)
+    };
+    let cannot_run = |error| FusioError::io(curl, error);
+    let cannot_write = |error| FusioError::io(file, error);
+    let mut kept = File::create(file).map_err(cannot_write)?;
+    let (answer, output) = io::pipe().map_err(cannot_run)?;
+    let (errors, error_output) = io::pipe().map_err(cannot_run)?;
+    let child = Command::new(curl)
+        .args(["--silent", "--show-error", "--fail", "--location"])
+        .args(["--proto", "=https", "--max-filesize", &most.to_string()])
+        .args(["--connect-timeout", "15", "--max-time", "300", ADDRESS])
+        .stdin(Stdio::null())
+        .stdout(output)
+        .stderr(error_output)
+        .spawn()
+        .map_err(cannot_run)?;
+    let mut curl = Running(child);
+    // curl stands still while one of the pipes is full, so both are read at once.
+    let words = thread::spawn(move || first_words(errors));
+    // One byte more than there may be says that there are more.
+    let size = io::copy(&mut answer.take(most + 1), &mut kept);
+    let status = match size {
+        Ok(size) if size <= most => Some(curl.0.wait()),
+        _ => None,
+    };
+    // Whatever came of it, curl has ended after this, and so has what it says.
+    drop(curl);
+    let words = words.join().unwrap_or_default();
+    size.map_err(cannot_write)?;
+    let Some(status) = status else {
+        let most = most / 1_000_000;
+        return Err(failed(&format!(
+            "more than {most} MB came, and it has about {MEGABYTES}"
+        )));
+    };
+    let status = status.map_err(cannot_run)?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(match String::from_utf8_lossy(&words).trim() {
+        "" => failed(&format!("curl failed ({status})")),
+        words => failed(words),
+    })
+}
+
+/// What a program says at first, which is all that anybody reads. The rest is only taken off its
+/// hands: it would stand still otherwise.
+fn first_words(mut errors: impl Read) -> Vec<u8> {
+    const MOST: u64 = 10_000;
+    let mut words = Vec::new();
+    let _ = errors.by_ref().take(MOST).read_to_end(&mut words);
+    let _ = io::copy(&mut errors, &mut io::sink());
+    words
+}
+
+/// curl while it runs. It does not outlive this.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        // Neither does anything if it has ended by itself.
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
 }
 
@@ -378,6 +443,61 @@ mod tests {
         assert_eq!(at("linux", &relative), is("me/.cache/fusio"));
         for system in ["linux", "macos", "windows"] {
             assert_eq!(at(system, &[]), None);
+        }
+    }
+
+    /// Curls that are shell scripts, and take no notice of `--max-filesize`, as old ones do if the
+    /// server does not say how much it sends.
+    #[cfg(unix)]
+    mod curl {
+        use tempfile::TempDir;
+
+        use super::*;
+
+        /// Fetch from a curl that does this. Returns what is wrong then.
+        fn problem(desk: &TempDir, does: &str, most: u64) -> Diagnostic {
+            let path = |name: &str| desk.path().join(name);
+            let cache = Cache {
+                folder: path("cache"),
+                programs: path("").into(),
+            };
+            fs::write(path("script"), format!("#!/bin/sh\n{does}\n")).unwrap();
+            // Another process makes the program: nobody can run one that somebody has open to write.
+            let mut install = Command::new("install");
+            install.args(["-m", "755"]);
+            install.arg(path("script")).arg(path("curl"));
+            assert!(install.status().unwrap().success());
+            let result = cache.fetch(most, &mut |_| {});
+            let left = fs::read_dir(&cache.folder).unwrap().count();
+            assert_eq!(left, 0, "files are left");
+            match result {
+                Err(FusioError::External(problem)) => problem,
+                other => panic!("{other:?}"),
+            }
+        }
+
+        #[test]
+        fn more_than_there_can_be_is_refused() {
+            let desk = tempfile::tempdir().unwrap();
+            let sends = "head -c 1000000 /dev/zero";
+            // All of it has come, and it is no archive.
+            assert_eq!(problem(&desk, sends, 1_000_000).code, "bad-archive");
+            assert_eq!(problem(&desk, sends, 999_999).code, "download-failed");
+        }
+
+        #[test]
+        fn a_curl_that_never_stops_is_stopped() {
+            let desk = tempfile::tempdir().unwrap();
+            let pid = desk.path().join("pid");
+            let sends = format!("echo $$ > '{}'; exec yes", pid.display());
+            let problem = problem(&desk, &sends, 2_000_000);
+            assert_eq!(problem.code, "download-failed");
+            let reason = "could not be fetched: more than 2 MB came, and it has about 15";
+            assert!(problem.message.ends_with(reason), "{problem}");
+            // Nothing has this number any more, not even a process that nobody has waited for.
+            let mut signal = Command::new("sh");
+            signal.args(["-c", "kill -0 \"$(cat \"$0\")\""]).arg(&pid);
+            assert!(!signal.output().unwrap().status.success());
         }
     }
 }

@@ -148,8 +148,7 @@ pub fn place<'a>(
     let mut names = Names::default();
     let (mut caps, mut missing) = (Vec::new(), Vec::new());
     for (seat, taken) in layout.seats.iter().zip(&taken) {
-        if let Some(taken) = taken {
-            let Offered { kit, key, .. } = offer.keys[*taken];
+        if let Some((kit, key)) = taken.and_then(|taken| offer.key(taken)) {
             caps.push(Worn::of_key(&mut names, seat, kit, key));
             continue;
         }
@@ -168,11 +167,11 @@ pub fn place<'a>(
     }
     let taken: HashSet<usize> = taken.into_iter().flatten().collect();
     let kits = offer.kits.iter().enumerate().map(|(rank, kit)| {
-        let keys = offer.keys.iter().enumerate();
-        let unused = keys.filter(|(n, offered)| offered.rank == rank && !taken.contains(n));
+        let all = offer.caps.iter().enumerate();
+        let unused = all.filter(|(n, offered)| offered.rank == rank && !taken.contains(n));
         Supply {
             kit,
-            unused: unused.map(|(_, offered)| offered.key).collect(),
+            unused: unused.filter_map(|(_, offered)| offered.key).collect(),
         }
     });
     Placed {
@@ -195,6 +194,9 @@ const MISSING: Cost<PARTS> = Cost([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
 /// A cap that a seat can have, by its place in the offer.
 pub(super) type SeatChoice = Choice<PARTS>;
 
+/// A cap that no kit has: what it is, and its legend.
+pub(super) type Added = (CapSpec, String);
+
 /// The caps that seats can choose from.
 pub(super) struct Offer<'a> {
     keyset: &'a Keyset,
@@ -204,18 +206,21 @@ pub(super) struct Offer<'a> {
     open: usize,
     /// Legend ids, each with the rank of the kit that its seats try first.
     swap: NameMap<usize>,
-    keys: Vec<Offered<'a>>,
+    caps: Vec<Offered<'a>>,
 }
 
-pub(super) struct Offered<'a> {
-    kit: &'a Kit,
-    /// The kit's place in the offer.
+struct Offered<'a> {
+    /// The place in the offer of the kit that it is from.
     rank: usize,
-    key: &'a Key,
+    /// Its key there. `None`: it is an [added](Offer::with) one.
+    key: Option<&'a Key>,
+    cap: CapSpec,
+    /// The id of its legend.
+    legend: &'a str,
     /// The outline of its foot.
     cells: Vec<Rect>,
     /// What its legend prints, see [`printed`].
-    legend: Option<Cow<'a, Legend>>,
+    prints: Option<Cow<'a, Legend>>,
 }
 
 impl<'a> Offer<'a> {
@@ -236,32 +241,61 @@ impl<'a> Offer<'a> {
         });
         let swap = swap.collect();
         let kits: Vec<&Kit> = kits.into_iter().map(|kit| &keyset.kits[kit]).collect();
-        let keys = kits.iter().enumerate().flat_map(|(rank, &kit)| {
-            kit.keys.iter().map(move |key| Offered {
-                kit,
-                rank,
-                key,
-                cells: key.cap.cells(),
-                legend: printed(keyset, kit, &key.legend),
-            })
-        });
-        Self {
+        let mut offer = Self {
             keyset,
-            keys: keys.collect(),
+            caps: Vec::new(),
             open,
             swap,
             kits,
+        };
+        for (rank, kit) in offer.kits.clone().into_iter().enumerate() {
+            for key in &kit.keys {
+                offer.add(rank, Some(key), key.cap, &key.legend);
+            }
         }
+        offer
     }
 
-    /// The place in `keys` of the cap that each seat takes, if these are what they can choose from.
+    /// All kits of a keyset, and after them one more with these caps, which prints as the first does.
+    pub(super) fn with(keyset: &'a Keyset, added: &'a [Added]) -> Self {
+        let mut offer = Self::new(keyset, None);
+        if let (Some(first), false) = (keyset.kits.first(), added.is_empty()) {
+            let rank = offer.kits.len();
+            offer.kits.push(first);
+            offer.open += 1;
+            for (cap, legend) in added {
+                offer.add(rank, None, *cap, legend);
+            }
+        }
+        offer
+    }
+
+    fn add(&mut self, rank: usize, key: Option<&'a Key>, cap: CapSpec, legend: &'a str) {
+        self.caps.push(Offered {
+            rank,
+            key,
+            cap,
+            legend,
+            cells: cap.cells(),
+            prints: printed(self.keyset, self.kits[rank], legend),
+        });
+    }
+
+    /// The place in the offer of the cap that each seat takes, if these are what they can choose
+    /// from.
     pub(super) fn take(&self, choices: &[Vec<SeatChoice>]) -> Vec<Option<usize>> {
-        assign(choices, self.keys.len(), MISSING)
+        assign(choices, self.caps.len(), MISSING)
     }
 
-    /// The key at a place in the offer.
-    pub(super) fn key(&self, place: usize) -> &'a Key {
-        self.keys[place].key
+    /// The cap at a place in the offer.
+    pub(super) fn cap(&self, place: usize) -> CapSpec {
+        self.caps[place].cap
+    }
+
+    /// The kit and the key that the cap at a place is from. An added one has none.
+    fn key(&self, place: usize) -> Option<(&'a Kit, &'a Key)> {
+        let Offered { rank, key, .. } = self.caps[place];
+        key.map(|key| (self.kits[rank], key))
     }
 
     /// The caps that can go on a seat, the best first. That depends on the cap that it is made for
@@ -280,9 +314,9 @@ impl<'a> Offer<'a> {
                 (homing, legends.collect::<Vec<_>>())
             })
             .collect();
-        let keys = self.keys.iter().enumerate();
-        let choices = keys.filter_map(|(item, offered)| {
-            let Offered { rank, key, .. } = *offered;
+        let caps = self.caps.iter().enumerate();
+        let choices = caps.filter_map(|(item, offered)| {
+            let Offered { rank, cap, .. } = *offered;
             let is_first = first == Some(&rank);
             if offered.cells != cells || (rank >= self.open && !is_first) {
                 return None;
@@ -290,19 +324,19 @@ impl<'a> Offer<'a> {
             let (homing, legends) = &kits[rank];
             let mut accepted = seat.legends.iter().zip(legends).enumerate();
             let legend = accepted.find_map(|(n, (id, prints))| {
-                let same_print = || prints.is_some() && *prints == offered.legend;
-                (*id == key.legend)
+                let same_print = || prints.is_some() && *prints == offered.prints;
+                (id == offered.legend)
                     .then_some(2 * n)
                     .or_else(|| same_print().then_some(2 * n + 1))
             })?;
             let cost = Cost([
                 0,
                 isize::from(first.is_some() && !is_first),
-                isize::from(key.cap.row() != seat.cap.row()),
+                isize::from(cap.row() != seat.cap.row()),
                 rank.cast_signed(),
                 legend.cast_signed(),
-                isize::from(key.cap.shape() != seat.cap.shape()),
-                isize::from(key.cap.homing() != *homing),
+                isize::from(cap.shape() != seat.cap.shape()),
+                isize::from(cap.homing() != *homing),
                 item.cast_signed(),
                 0,
                 0,

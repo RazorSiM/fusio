@@ -92,7 +92,7 @@ impl ExampleBoard {
             Self::TklAnsi => boards::tenkeyless(),
             Self::FullAnsi => boards::full(),
             Self::Ortho4x12 => boards::ortho(),
-            Self::FortyStaggered => boards::forty(),
+            Self::FortyStaggered => boards::forty_staggered(),
             Self::Alice => alice(Kind::Plain),
             Self::AliceArrows => alice(Kind::Arrows),
             Self::AliceArrowsIso => alice(Kind::IsoArrows),

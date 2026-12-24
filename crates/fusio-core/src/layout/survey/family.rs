@@ -2,7 +2,7 @@
 
 use kurbo::Rect;
 
-use crate::layout::model::Layout;
+use crate::layout::model::{Layout, Seat};
 use crate::registry::registry;
 
 registry! {
@@ -36,6 +36,9 @@ registry! {
 /// How far apart keys of one row can be, in units.
 const IN_LINE: f64 = 0.12;
 
+/// The fewest keys of a turned block with letters: three rows of four.
+const BLOCK: usize = 12;
+
 /// The kind of keyboard that a layout is for.
 ///
 /// Rows that are shorter than 8u, or than 55 % of a narrow board, do not count: they are arrows or
@@ -43,6 +46,9 @@ const IN_LINE: f64 = 0.12;
 pub fn family(layout: &Layout, is_split: bool) -> Family {
     if is_split {
         return Family::Split;
+    }
+    if is_turned_alice(&layout.seats) {
+        return Family::Alice;
     }
     // Turned keys have no rows that could be counted.
     if layout.seats.iter().any(|seat| seat.rotation_deg != 0.0) {
@@ -53,7 +59,7 @@ pub fn family(layout: &Layout, is_split: bool) -> Family {
     let left = keys.iter().map(|key| key.x0).fold(f64::INFINITY, f64::min);
     let right = keys.iter().map(|key| key.x1).fold(left, f64::max);
     let width = right - left;
-    if is_alice(&keys, width) {
+    if is_straight_alice(&keys, width) {
         return Family::Alice;
     }
 
@@ -91,9 +97,30 @@ pub fn family(layout: &Layout, is_split: bool) -> Family {
     }
 }
 
-/// Whether these keys are those of an Alice, also if they are drawn straight: in the row of its
-/// spacebars there are two, and a gap to the left of the first.
-fn is_alice(keys: &[Rect], width: f64) -> bool {
+/// Whether these are the seats of an Alice with its angles: a block of keys that is turned clockwise
+/// and one to the right of it that is turned as far the other way, each with a spacebar.
+///
+/// The thumb keys of a split are fewer, and blocks of straight columns have no key that is so wide.
+fn is_turned_alice(seats: &[Seat]) -> bool {
+    // Where the middle of the block is that is turned so far, if there is one.
+    let block = |degrees: f64| {
+        let is_in = |seat: &&Seat| (seat.rotation_deg - degrees).abs() < 0.1;
+        let keys: Vec<Rect> = seats.iter().filter(is_in).map(|seat| seat.rect).collect();
+        let has_bar = keys.iter().any(|key| (1.9..=3.1).contains(&key.width()));
+        let middle = keys.iter().map(|key| key.center().x).sum::<f64>() / keys.len() as f64;
+        (keys.len() >= BLOCK && has_bar).then_some(middle)
+    };
+    let angles = seats.iter().map(|seat| seat.rotation_deg);
+    let mut clockwise = angles.filter(|degrees| *degrees > 0.0);
+    clockwise.any(|degrees| {
+        let blocks = block(degrees).zip(block(-degrees));
+        blocks.is_some_and(|(left, right)| left < right)
+    })
+}
+
+/// Whether these keys are those of an Alice that is drawn straight: in the row of its spacebars there
+/// are two, and a gap to the left of the first.
+fn is_straight_alice(keys: &[Rect], width: f64) -> bool {
     if !(58..=95).contains(&keys.len()) || !(16.0..=21.5).contains(&width) {
         return false;
     }

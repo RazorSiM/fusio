@@ -15,7 +15,7 @@ use glam::{DVec2, DVec3, FloatExt, Vec3Swizzles};
 use manifold3d::triangulate_polygons;
 
 use super::design::{Design, Edge};
-use super::outline::{Corner, LEAST_RADIUS, Opening, Outline, Ring};
+use super::outline::{Corner, LEAST_RADIUS, Opening, Outline, Ring, front};
 use crate::layout::model::Layout;
 use crate::mesh::quad::{UNPRINTED, open_out};
 use crate::mesh::shape::SurfacePoint;
@@ -225,15 +225,13 @@ impl Builder {
         profile.extend(lower_bevel(&design.lower_edge, underside));
         let under = profile[profile.len() - 1];
         let plinth = Stop {
-            inset: under.inset + design.plinth_inset,
+            inset: plinth_inset(design),
             ..under
         };
         profile.push(plinth);
         let [rim, last] = self.sweep(&track, &profile, None);
 
-        // How high the plinth is over the desk, at a right angle to the plate.
-        let height = design.plinth_height / design.typing_angle_deg.to_radians().cos();
-        let profile = [0.0, -height].map(|height| Stop {
+        let profile = [0.0, -plinth_height(design)].map(|height| Stop {
             height,
             facing: FRAC_PI_2,
             ..plinth
@@ -421,7 +419,7 @@ impl Plan {
 }
 
 /// A ring of upright walls from above, with so many segments to a right angle.
-pub(super) fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
+fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
     let wall = Stop {
         inset: 0.0,
         height: 0.0,
@@ -432,11 +430,41 @@ pub(super) fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
     track.row(&wall).map(|point| point.at.xy()).collect()
 }
 
+/// The outside of a body from above where its walls end: at their upper end and at their lower one,
+/// as if its edges had no bevels, and at the foot of the plinth. `front` is how far all bodies of
+/// the keyboard go to the front.
+pub(super) fn ends(edge: &[Corner], front: f64, design: &Design) -> [Vec<DVec2>; 3] {
+    let track = Track::new(edge, OUTER_SEGMENTS, design.rim, |out| lean(out, design));
+    let underside = underside(front, design);
+    let end = |inset: f64, height: f64, over: Datum| {
+        let wall = Stop {
+            inset,
+            height,
+            over,
+            facing: FRAC_PI_2,
+        };
+        track.row(&wall).map(|point| point.at.xy()).collect()
+    };
+    [
+        end(0.0, 0.0, Datum::level(design.rim)),
+        end(0.0, 0.0, underside),
+        end(plinth_inset(design), -plinth_height(design), underside),
+    ]
+}
+
+/// How far a plinth is from the outer edge into the body.
+fn plinth_inset(design: &Design) -> f64 {
+    design.lower_edge.reach() + design.plinth_inset
+}
+
+/// How high a plinth is over the desk, at a right angle to the plate.
+fn plinth_height(design: &Design) -> f64 {
+    design.plinth_height / design.typing_angle_deg.to_radians().cos()
+}
+
 /// The underside of all the bodies of a keyboard, which is parallel to the desk. The desk is as far
-/// below the frontmost edge of their level top as the design says.
-fn underside(outlines: &[Outline], design: &Design) -> Datum {
-    let corners = outlines.iter().flat_map(|outline| &outline.edge);
-    let front = corners.map(|corner| corner.at.y).fold(f64::MAX, f64::min);
+/// below the frontmost edge of their level top, at `front`, as the design says.
+fn underside(front: f64, design: &Design) -> Datum {
     let typing_angle = design.typing_angle_deg.to_radians();
     let (sin, cos) = typing_angle.sin_cos();
     Datum {
@@ -447,7 +475,8 @@ fn underside(outlines: &[Outline], design: &Design) -> Datum {
 
 /// The surface of bodies with these outlines: a closed one for each.
 pub(super) fn build(outlines: &[Outline], design: &Design) -> CapMesh {
-    let underside = underside(outlines, design);
+    let front = front(outlines.iter().map(|outline| &outline.edge));
+    let underside = underside(front, design);
     let mut builder = Builder::default();
     for outline in outlines {
         let rim = builder.outside(&outline.edge, underside, design);

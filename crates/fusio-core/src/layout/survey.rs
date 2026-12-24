@@ -20,7 +20,8 @@ use serde::Serialize;
 
 pub use self::family::Family;
 
-use self::check::{Fit, Patterns};
+use self::advice::KeyboardId;
+use self::check::{Fit, PatternId, Patterns};
 use super::model::Layout;
 use crate::ValidationError;
 use crate::kit::keyset::Keyset;
@@ -161,7 +162,7 @@ struct Known<'a> {
 struct Checked<'a> {
     layout: &'a Layout,
     is_guessed: bool,
-    pattern: usize,
+    pattern: PatternId,
 }
 
 impl Survey {
@@ -172,8 +173,7 @@ impl Survey {
         let mut patterns = Patterns::default();
         let (keyboards, unchecked) = known(keyboards, &mut patterns);
         let (standard, _) = known(standard, &mut patterns);
-        let all: Vec<usize> = (0..patterns.len()).collect();
-        let fits = patterns.check(keyset, &all);
+        let fits = patterns.check(keyset, &[], &patterns.all());
         let needed = Needed::new(keyset, &patterns);
         let report = |known: &Known| report(known, &fits, &needed);
 
@@ -195,15 +195,19 @@ impl Survey {
         let open = open.filter(|(_, report)| !report.lacks.is_empty());
         let open = open.map(|(place, _)| {
             let layouts = keyboards[place].layouts.iter();
-            (place, layouts.map(|layout| layout.pattern).collect())
+            let patterns = layouts.map(|layout| layout.pattern);
+            (KeyboardId(place), patterns.collect())
         });
-        let open: Vec<(usize, Vec<usize>)> = open.collect();
+        let open: Vec<(KeyboardId, Vec<PatternId>)> = open.collect();
         let missing = fits.iter().map(|fit| fit.missing.clone()).collect();
         let mut covered = covered + unknown_only;
         let steps = advice::steps(keyset, &patterns, &open, missing).into_iter();
         let advice = steps.map(|step| {
             covered += step.wins.len();
-            let wins = step.wins.iter().map(|place| reports[*place].name.clone());
+            let wins = step
+                .wins
+                .iter()
+                .map(|keyboard| reports[keyboard.0].name.clone());
             Step {
                 add: together(
                     step.caps
@@ -259,12 +263,12 @@ fn known<'a>(
     (known, unchecked)
 }
 
-/// The report about a keyboard. If the kits fit several of its layouts equally well, it is by the
-/// first.
+/// The report about a keyboard, with the fits of all patterns. If the kits fit several of its layouts
+/// equally well, it is by the first.
 fn report(known: &Known, fits: &[Fit], needed: &Needed) -> KeyboardReport {
     let layouts = known.layouts.iter();
     let best = layouts.min_by_key(|layout| {
-        let fit = &fits[layout.pattern];
+        let fit = &fits[layout.pattern.0];
         (fit.missing.len(), fit.unknown.len(), fit.wrong_row)
     });
     // `known` has none without a layout.
@@ -276,14 +280,14 @@ fn report(known: &Known, fits: &[Fit], needed: &Needed) -> KeyboardReport {
         .rev()
         .max_by_key(|l| l.layout.seats.len());
     let largest = largest.map_or(best.layout, |layout| layout.layout);
-    let fit = &fits[best.pattern];
+    let fit = &fits[best.pattern.0];
     KeyboardReport {
         name: known.keyboard.name.clone(),
         family: family::family(largest, known.keyboard.is_split),
         layout: best.layout.name.clone(),
         covered: fit.missing.is_empty() && fit.unknown.is_empty(),
         wrong_row: fit.wrong_row,
-        lacks: together(fit.missing.iter().map(|kind| needed.0[*kind].clone())),
+        lacks: together(fit.missing.iter().map(|kind| needed.0[kind.0].clone())),
         unknown: fit.unknown.len(),
         guessed: best.is_guessed,
     }
@@ -292,7 +296,8 @@ fn report(known: &Known, fits: &[Fit], needed: &Needed) -> KeyboardReport {
 /// A cap by what it is, its legend, and others that would do.
 type Need = (CapSpec, String, Vec<String>);
 
-/// What a kit would need for each kind of seat, as in a [`Coverage`](super::coverage::Coverage).
+/// What a kit would need for each kind of seat, by the number of the kind, as in a
+/// [`Coverage`](super::coverage::Coverage).
 struct Needed(Vec<Need>);
 
 impl Needed {
@@ -470,8 +475,12 @@ impl fmt::Display for Survey {
             )?;
         }
 
-        if !self.near_misses.is_empty() {
-            writeln!(f, "Keys whose legend nobody knows are left out of both.")?;
+        match (self.near_misses.is_empty(), self.advice.is_empty()) {
+            (true, true) => {}
+            (false, false) => {
+                writeln!(f, "Keys whose legend nobody knows are left out of both.")?;
+            }
+            _ => writeln!(f, "Keys whose legend nobody knows are left out here.")?,
         }
 
         if guessed > 0 {

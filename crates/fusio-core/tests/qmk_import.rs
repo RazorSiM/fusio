@@ -17,6 +17,16 @@ fn import(
     layout: Option<&str>,
     codes: &str,
 ) -> Result<LayoutImport, ValidationError> {
+    import_leaning(info, layout, codes, 3.5)
+}
+
+/// The same for a keyboard that leans by this angle.
+fn import_leaning(
+    info: &Value,
+    layout: Option<&str>,
+    codes: &str,
+    typing_angle_deg: f64,
+) -> Result<LayoutImport, ValidationError> {
     let keymap = format!("const uint16_t PROGMEM keymaps[][5][9] = {{ [0] = {codes} }};");
     let folder = "keyboards/maker/board";
     let files = [
@@ -27,7 +37,7 @@ fn import(
     let archive = Archive::from_files("0123abc", "2026-12-21", files);
     let board = Boards::new(&archive).find("maker/board").unwrap();
     let layout = board.layout(layout).unwrap();
-    import::layout(&archive, &board, layout, 3.5)
+    import::layout(&archive, &board, layout, typing_angle_deg)
 }
 
 /// A board with one layout that has these keys.
@@ -197,12 +207,17 @@ fn half(from: f64, thumbs: [f64; 3]) -> Vec<Value> {
 
 /// A split with halves that start here, the second one with legends that are no letters.
 fn split(right: f64, thumbs: [f64; 3]) -> LayoutImport {
+    split_leaning(right, thumbs, 3.5)
+}
+
+fn split_leaning(right: f64, thumbs: [f64; 3], typing_angle_deg: f64) -> LayoutImport {
     let keys = [half(0.0, thumbs), half(right, thumbs)].concat();
     let info = json!({"split": {"enabled": true}, "layouts": {"LAYOUT": {"layout": keys}}});
     let letters = "Q W E A S D Z X C".split(' ');
     let mut codes: Vec<_> = letters.map(|letter| format!("KC_{letter}")).collect();
     codes.resize(24, "KC_1".to_owned());
-    import(&info, None, &format!("LAYOUT({})", codes.join(", "))).unwrap()
+    let codes = format!("LAYOUT({})", codes.join(", "));
+    import_leaning(&info, None, &codes, typing_angle_deg).unwrap()
 }
 
 /// Whether a layout asks for a case round each of two halves.
@@ -243,6 +258,22 @@ fn the_halves_of_a_split_have_room_for_a_case_each() {
         if let (Some(message), Some(words)) = (message, note) {
             assert!(message.contains(words), "{message}");
         }
+    }
+}
+
+#[test]
+fn halves_stay_where_they_are_drawn_if_there_is_no_case_for_them() {
+    for (angle, start) in [(15.0, 5.5), (15.5, 3.5), (-1.0, 3.5)] {
+        let import = split_leaning(3.5, [0.0; 3], angle);
+        let has_case = start > 5.0;
+        assert_eq!(has_two_cases(&import), has_case, "{angle}");
+        assert_eq!(
+            codes(&import).contains(&"halves-moved"),
+            has_case,
+            "{angle}"
+        );
+        assert!((start_of_right(&import) - start).abs() < 1e-9, "{angle}");
+        assert!(loads(&import), "{angle}");
     }
 }
 

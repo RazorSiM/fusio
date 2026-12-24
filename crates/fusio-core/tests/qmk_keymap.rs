@@ -137,6 +137,31 @@ fn only_keymaps_are_read() {
     }
 }
 
+/// Who uses the array before it is there declares it first.
+#[test]
+fn a_declaration_or_a_use_is_not_the_definition() {
+    let declared = "extern const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS];\n";
+    let used = "bool starts_with(uint16_t code) {\n\
+                    if (keymaps[0][0][0] == code) return true;\n\
+                    uint16_t other = keymaps[1][0][0];\n\
+                    return other == code;\n\
+                }\n";
+    let defined = layers("LAYOUT(KC_A), LAYOUT(KC_B)");
+    for before in [declared, used, &[declared, used].concat()] {
+        let keymap = Keymap::from_c(&(before.to_owned() + &defined));
+        assert_eq!(keymap, Keymap::from_c(&defined), "{before}");
+        assert_eq!(Keymap::from_c(before), None, "{before}");
+    }
+    // Nor is one whose layers cannot be read.
+    for broken in ["LAYOUT()", "LAYOUT(KC_Z", "LAYOUT( , )"] {
+        let keymap = Keymap::from_c(&(layers(broken) + &defined));
+        assert_eq!(keymap, Keymap::from_c(&defined), "{broken}");
+    }
+    // Of two for two cases of an `#if`, the first is read.
+    let two = defined.clone() + &layers("LAYOUT(KC_C)");
+    assert_eq!(Keymap::from_c(&two), Keymap::from_c(&defined));
+}
+
 #[test]
 fn names_are_followed_for_three_levels() {
     let text = "#define ONE KC_1\n#define TWO ONE\n#define THREE TWO\n#define FOUR THREE\n\
@@ -278,6 +303,7 @@ fn no_text_is_too_much() {
         "keymaps[".repeat(many),
         "keymaps[LAYOUT ".repeat(many),
         "keymaps[LAYOUT(".repeat(many),
+        "keymaps[];".repeat(many),
         "\\\n".repeat(many),
         layers(&"LAYOUT(".repeat(many)),
         layers(&("LAYOUT(".to_owned() + &"(".repeat(many))),

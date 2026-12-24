@@ -145,9 +145,17 @@ fn tenkeyless(name: &str, iso: bool) -> KitFile {
     kit.build()
 }
 
-/// Five rows of 16u, with a gap before the arrows, and a few keys below them that many boards have
-/// instead: a Home where this one has Delete, and three 1u modifiers right of the space.
+/// The keys of the board, and below them a few that many others have instead: a Home where this one
+/// has Delete, and three 1u modifiers right of the space.
 fn sixty_five() -> KitFile {
+    let mut kit = sixty_five_board();
+    kit.row(0.0, 5.25, R1, MOD).keys(["Home"]);
+    kit.row(1.25, 5.25, R4, MOD).keys(["Alt", "Fn", "Ctrl"]);
+    kit.build()
+}
+
+/// Five rows of 16u, with a gap before the arrows: a key for each seat of the example board.
+pub(crate) fn sixty_five_board() -> KitBuilder {
     let mut kit = KitBuilder::new("65");
     kit.row(0.0, 0.0, R1, ACCENT)
         .keys(["Esc"])
@@ -189,9 +197,7 @@ fn sixty_five() -> KitFile {
         .wide(1.25, "Fn")
         .gap(0.5)
         .keys(ARROWS);
-    kit.row(0.0, 5.25, R1, MOD).keys(["Home"]);
-    kit.row(1.25, 5.25, R4, MOD).keys(["Alt", "Fn", "Ctrl"]);
-    kit.build()
+    kit
 }
 
 /// Five rows of 15u, the last one without its corners.
