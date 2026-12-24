@@ -49,8 +49,10 @@ tempfile = "3"
 
 # Rasterising, booleans and font parsing are unusably slow unoptimised: optimise the dependencies
 # fully (built once) and Fusio's own code lightly, so `cargo test` stays quick.
+# Without the data for debuggers, test programs are a third as large. Errors still name file and line.
 [profile.dev]
 opt-level = 1
+debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
