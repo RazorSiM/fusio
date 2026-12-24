@@ -34,8 +34,8 @@ const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 8] = [
         ExampleBoard::SeventyFiveAnsi,
         83,
         [16.5, 6.5],
-        // The second has the short Shift and the column at the right, the third the 1u modifiers.
-        &[KitPreset::TklBase, KitPreset::SixtyFive, KitPreset::Forty],
+        // The second has the short Shift, the column at the right and the 1u modifiers.
+        &[KitPreset::TklBase, KitPreset::SixtyFive],
     ),
     (
         ExampleBoard::TklAnsi,

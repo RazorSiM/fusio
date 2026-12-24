@@ -28,7 +28,7 @@ registry! {
     pub enum KitPreset ("kit preset") {
         /// A tenkeyless board, ANSI: 87 keys.
         TklBase = "tkl-base",
-        /// A 65% board with a gap before the arrows, ANSI: 67 keys.
+        /// A 65% board with a gap before the arrows, ANSI, and 4 keys for other boards: 71 keys.
         SixtyFive = "65",
         /// An HHKB-style 60% board with a 7u spacebar: 60 keys.
         Hhkb = "hhkb",
@@ -138,7 +138,8 @@ fn tenkeyless(name: &str, iso: bool) -> KitFile {
     kit.build()
 }
 
-/// Five rows of 16u, with a gap before the arrows.
+/// Five rows of 16u, with a gap before the arrows, and a few keys below them that many boards have
+/// instead: a Home where this one has Delete, and three 1u modifiers right of the space.
 fn sixty_five() -> KitFile {
     let mut kit = KitBuilder::new("65");
     kit.row(0.0, 0.0, R1, ACCENT)
@@ -181,6 +182,8 @@ fn sixty_five() -> KitFile {
         .wide(1.25, "Fn")
         .gap(0.5)
         .keys(ARROWS);
+    kit.row(0.0, 5.25, R1, MOD).keys(["Home"]);
+    kit.row(1.25, 5.25, R4, MOD).keys(["Alt", "Fn", "Ctrl"]);
     kit.build()
 }
 

@@ -208,7 +208,7 @@ scaffold`](cli.md#fusio-kit-scaffold) writes them.
 | `hhkb-7u` | 60 | `hhkb` | ![A 60% board without its two front corners, and a 7u spacebar](images/board-hhkb-7u.webp) |
 | `60-ansi` | 61 | `tkl-base` | ![A 60% board of five full rows](images/board-60-ansi.webp) |
 | `65-ansi` | 67 | `65` | ![A 65% board with a column at its right and a gap before the arrows](images/board-65-ansi.webp) |
-| `75-ansi` | 83 | `tkl-base`, `65` and `40` | ![A 75% board with a function row, a column at its right and the arrows a little lower](images/board-75-ansi.webp) |
+| `75-ansi` | 83 | `tkl-base` and `65` | ![A 75% board with a function row, a column at its right and the arrows a little lower](images/board-75-ansi.webp) |
 | `tkl-ansi` | 87 | `tkl-base` | ![A tenkeyless board with the navigation keys and the arrows at its right](images/board-tkl-ansi.webp) |
 | `full-ansi` | 104 | `tkl-base` and `numpad` | ![A full-size board with a numpad](images/board-full-ansi.webp) |
 | `ortho-4x12` | 47 | `40` | ![A 40% board of twelve straight columns with a 2u spacebar](images/board-ortho-4x12.webp) |
