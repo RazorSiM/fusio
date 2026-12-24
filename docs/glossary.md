@@ -58,6 +58,10 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 - **Layout (`layout.json`):** A keyboard's physical key seats: grid coordinates, sizes, rows,
   rotations, and typing angle. Can be written natively or imported from KLE JSON.
 - **Seat:** One switch position in a keyboard layout waiting to receive a matching cap from a kit.
+- **Body:** The solid round a keyboard's keys, which holds their switches and stands on the desk. It
+  is made from the layout: what is no key is body. The JSON files and the export call it `case`.
+- **Opening:** A place in a body that is open for keys, down to the plate.
+- **Island:** A piece of body in an opening, with keys all round.
 - **Placement:** A keyboard of the keyset: a layout, and the kits whose caps go on its seats. Also
   the matching of the caps to the seats.
 - **Manifest (`manifest.json`):** The resolved, renderer-agnostic handoff file emitted by

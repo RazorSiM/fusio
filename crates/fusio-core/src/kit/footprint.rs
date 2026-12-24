@@ -46,6 +46,11 @@ impl Footprint {
         Self(self.0.iter().map(moved).collect())
     }
 
+    /// Its rectangles, each by its corners, going round it.
+    pub fn cells(&self) -> impl Iterator<Item = [Point; 4]> {
+        self.0.iter().map(|cell| cell.0)
+    }
+
     /// The box round it.
     #[must_use]
     pub fn bounds(&self) -> Rect {

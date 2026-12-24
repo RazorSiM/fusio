@@ -57,7 +57,7 @@ Designing a keyset:
 - [Legends, icons and novelties](docs/surface.md): what a cap prints, fonts, your own artwork.
 - [Materials and colour](docs/materials.md): plastics, inks, and what each output shows of them.
 - [Profiles, caps and meshes](docs/profiles.md): rows, sizes, shapes, homing marks, mesh files.
-- [Keyboards](docs/layouts.md): layouts, KLE import, coverage, placements, the example board.
+- [Keyboards](docs/layouts.md): layouts, KLE import, coverage, placements, cases, the example board.
 
 Using Fusio from other programs:
 
@@ -81,7 +81,8 @@ Working on Fusio:
 - The caps are for pictures. They have no stem and no hollow, so you cannot print or mould them to
   fit a switch.
 - Cherry is the only profile so far.
-- Any keyboard's layout works, but only the example keyboard has a case.
+- Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. If
+  some keys are turned, there is none yet. You cannot bring a case of yours.
 - There is no graphical interface.
 
 ## Licence

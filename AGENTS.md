@@ -40,8 +40,10 @@ says so: tests in `crates/fusio-cli/tests/docs.rs` compare them with the program
 - **Terminology:** Use **Cherry profile** (`cherry` / `CHE`) and **textured ABS / metallic ABS**
   (`doubleshot` / `uv-print`). Keep `"GMK"` strictly as an accepted profile alias inside the KLE
   importer (`kle.rs`). Use R-rows (`R0`–`R5`, where `R1` is function/number row and `R4` is bottom).
-- **No third-party board models:** Fusio is BYOB (Bring Your Own Board) via `layout.json` / KLE.
-  Only Fusio's own original parametric HHKB 60% (7u) example board lives in the repo.
+- **No third-party board models:** A keyboard is a layout: one of Fusio's examples, or the user's own
+  `layout.json` or import. The repo may have examples of any standard layout, under generic names
+  (`60-ansi-tsangan`) and written by us, not copied from files under another licence. Every case is
+  Fusio's own original, parametric design round a layout, never a model of somebody's keyboard.
 - **No pre-baked legend sprites:** Legends are rasterized live in Rust (`skrifa` + `resvg`).
 - **Keep Blender thin:** No Blender GUI addon, no mesh/boolean code in Blender, and zero imports
   of Rust/Python `fusio` packages inside `backends/blender/`. Blender consumes only `manifest.json`,

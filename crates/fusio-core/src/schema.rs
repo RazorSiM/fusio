@@ -33,7 +33,7 @@ pub use keyset::{
     LegendItem, PaletteColour, Placement, Style,
 };
 pub use kit::{Art, KeyEntry, KeyHoming, KitFile, LegendOptions};
-pub use layout::{LayoutFile, LayoutRef, SeatEntry};
+pub use layout::{CaseEntry, CaseOptions, LayoutFile, LayoutRef, SeatEntry};
 pub use manifest::{
     Atlas, CapInstance, CapMesh, CaseMesh, Inks, KitCamera, KitSheet, LegendUv, Manifest,
     MaterialSlot, PlacedCamera, PlacedLayout, Probe, ResolvedColour, ResolvedInk, ResolvedStyle,

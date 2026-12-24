@@ -5,11 +5,13 @@ use std::fs;
 use fusio_core::colour::{HexColour, delta_e2000};
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
-use fusio_core::layout::hhkb::Design;
+use fusio_core::layout::body::Design;
 use fusio_core::layout::model::{Layout, Seat};
 use fusio_core::layout::place::{Placed, place};
 use fusio_core::preview::render2d::{Preview, Subject, draw};
-use kurbo::{BezPath, ParamCurveNearest, Point, Shape as _, Vec2};
+use fusio_core::profile::SculptRow;
+use fusio_core::schema::{CaseEntry, CaseOptions, LayoutFile, SeatEntry};
+use kurbo::{BezPath, ParamCurve, ParamCurveNearest, Point, Vec2};
 use resvg::tiny_skia::{Pixmap, Transform};
 use roxmltree::{Document, Node};
 use serde_json::{Value, json};
@@ -141,10 +143,10 @@ fn caps_are_on_their_seats_and_the_rest_is_empty() {
     assert!(image.difference(Point::new(1.0, 1.0), rim) > 5.0);
 }
 
-/// A preview of the example board's layout, or of one with only some of its seats.
-fn cased(keyset: &Keyset, seats: Option<usize>) -> (Layout, Preview) {
+/// The example board's layout with a change, and a preview of it.
+fn cased(keyset: &Keyset, change: impl FnOnce(&mut LayoutFile)) -> (Layout, Preview) {
     let mut file = ExampleBoard::Hhkb7u.layout();
-    file.seats.truncate(seats.unwrap_or(usize::MAX));
+    change(&mut file);
     let layout = Layout::new(&file, "layout.json", keyset.profile).unwrap();
     let preview = {
         let placed = place(keyset, &layout, None);
@@ -174,23 +176,41 @@ fn in_svg(preview: &Preview) -> impl Fn(Point) -> HexColour {
 #[test]
 fn a_board_has_the_colour_of_its_case() {
     let (_folder, keyset) = split();
-    let board = ExampleBoard::Hhkb7u;
-    let (_, preview) = cased(&keyset, None);
+    let dark = HexColour::new(0x30, 0x34, 0x3A);
+    let with = |colour| Some(CaseEntry::Made(CaseOptions { colour }));
+    let usual = Design::default().colour;
+    for (case, colour) in [(None, usual), (with(None), usual), (with(Some(dark)), dark)] {
+        let (_, preview) = cased(&keyset, |file| file.case = case);
+        let image = Image::of(&preview);
+        let middle = Point::new(preview.size_mm[0] / 2.0, 0.0);
+        // First comes the backdrop, and then the back of the frame. The caps have some shade on it.
+        let down = (0..200).map(|step| middle + Vec2::new(0.0, f64::from(step) * 0.1));
+        let of_case = down.filter(|place| image.at(*place) == colour);
+        let tenths = of_case.count();
+        let frame = (Design::default().back * 10.0) as usize;
+        assert!((frame - 10..=frame + 1).contains(&tenths), "{tenths}");
+    }
+}
+
+#[test]
+fn a_layout_that_wants_no_case_is_on_a_plain_board() {
+    let (_folder, keyset) = split();
+    let (layout, preview) = cased(&keyset, |file| file.case = Some(CaseEntry::None));
+    let page = Vec2::from((preview.size_mm[0], preview.size_mm[1]));
+    let seats = layout.bounds();
+    let at = |x: f64, y: f64| ((Point::new(x, y) - seats.center()) * UNIT + page / 2.0).to_point();
     let image = Image::of(&preview);
-    let middle = Point::new(preview.size_mm[0] / 2.0, 0.0);
-    // First comes the backdrop, and then the back of the frame. The caps have some shade on it.
-    let down = (0..200).map(|step| middle + Vec2::new(0.0, f64::from(step) * 0.1));
-    let of_case = down.filter(|place| image.at(*place) == board.colour());
-    let tenths = of_case.count();
-    let frame = (Design::default().back * 10.0) as usize;
-    assert!((frame - 10..=frame + 1).contains(&tenths), "{tenths}");
+    // Its rim is not of the case's colour, and it has no block where there is no key.
+    let rim = image.at(at(7.5, -0.3));
+    assert!(image.difference(at(7.5, -0.3), Design::default().colour) > 10.0);
+    assert!(image.difference(at(0.4, 4.6), rim) > 5.0);
 }
 
 #[test]
 fn a_case_is_solid_in_the_front_corners_that_have_no_keys() {
     let (_folder, keyset) = split();
-    let colour = ExampleBoard::Hhkb7u.colour();
-    let (layout, preview) = cased(&keyset, None);
+    let colour = Design::default().colour;
+    let (layout, preview) = cased(&keyset, |_| {});
     let (image, svg) = (Image::of(&preview), in_svg(&preview));
     let page = Vec2::from((preview.size_mm[0], preview.size_mm[1]));
     let at = |x: f64, y: f64| {
@@ -211,66 +231,77 @@ fn a_case_is_solid_in_the_front_corners_that_have_no_keys() {
     assert!(delta_e2000(svg(gap).to_lab(), colour.to_lab()) > 30.0);
 }
 
-#[test]
-fn a_well_is_the_key_field_of_the_case() {
-    let (_folder, keyset) = split();
-    let case = ExampleBoard::Hhkb7u.case();
-    let mesh = case.mesh();
-    // The plate, which is the floor of the key field, and all that is level at a height of 0.
-    let plate = mesh.faces.iter().find(|face| {
-        let mut corners = face.first..face.first + face.sides;
-        corners.all(|corner| mesh.position(corner).z == 0.0)
-    });
-    let plate = plate.unwrap();
-    let plate = (plate.first..plate.first + plate.sides).map(|corner| mesh.position(corner));
-    let plate: Vec<Point> = plate.map(|at| Point::new(at.x, -at.y)).collect();
-    let [low, high] = mesh.bounds();
-    let middle = ExampleBoard::Hhkb7u.layout();
-    let middle = Layout::new(&middle, "layout.json", keyset.profile).unwrap();
-    let middle = middle.bounds().center().to_vec2() * UNIT;
+/// A change to a layout file.
+type Change = fn(&mut LayoutFile);
 
-    // Some of its seats do not make the board smaller.
-    let pages = [None, Some(4)].map(|seats| {
-        let (_, preview) = cased(&keyset, seats);
+/// Keys round a gap of a unit, and two more at some distance from them.
+fn with_an_island_and_a_second_opening(file: &mut LayoutFile) {
+    let place = |n: usize| (n % 5, n / 5);
+    let round = (0..15).map(place).filter(|place| *place != (2, 1));
+    let places = round.map(|(x, y)| (x as f64, y as f64));
+    let places = places.chain([(6.5, 1.0), (6.5, 2.0)]);
+    let seat = |(x, y)| SeatEntry::new(x, y, SculptRow::R3, "A");
+    file.seats = places.map(seat).collect();
+}
+
+#[test]
+fn the_wells_are_the_openings_of_the_case() {
+    let (_folder, keyset) = split();
+    let boards: [(&str, Change, usize); 3] = [
+        ("the example", |_| {}, 1),
+        ("four of its seats", |file| file.seats.truncate(4), 1),
+        ("an island", with_an_island_and_a_second_opening, 3),
+    ];
+    for (name, change, edges) in boards {
+        let (layout, preview) = cased(&keyset, change);
+        let body = layout.body().unwrap();
+        let mesh = body.mesh();
         let document = Document::parse(&preview.svg).unwrap();
         let title = |node: &Node| node.has_tag_name("title") && node.text() == Some("Board");
         let title = document.descendants().find(title).unwrap();
         let shapes = title.next_siblings().filter(Node::is_element);
         let shapes: Vec<_> = shapes.skip(2).collect();
-        let [frame, well] = shapes[..] else {
-            panic!("a frame and a well: {shapes:?}")
+        let [frame, wells @ ..] = shapes.as_slice() else {
+            panic!("{name}: {shapes:?}")
         };
+        assert_eq!(wells.len(), edges, "{name}");
         let number = |name| frame.attribute(name).unwrap().parse::<f64>().unwrap();
+        let [width, height] = [number("width"), number("height")];
+        let of_frame = Vec2::new(number("x") + width / 2.0, number("y") + height / 2.0);
+        // It is in the middle of the page.
+        let page = Vec2::from((preview.size_mm[0], preview.size_mm[1]));
+        assert!((of_frame - page / 2.0).hypot() < 0.2, "{name}: {of_frame}");
         // The page's corner in the plate's frame, with y down.
-        let corner = middle - Vec2::from((preview.size_mm[0], preview.size_mm[1])) / 2.0;
+        let plans = layout.plan().unwrap();
+        let corners = plans[0].frame.iter().map(|corner| corner.at);
+        let corners = corners.fold(Vec2::ZERO, |sum, at| sum + Vec2::new(at.x, -at.y));
+        let corner = corners / 4.0 - of_frame;
+        let [low, high] = mesh.bounds();
         // The walls lean inwards on their way down, by up to 8 degrees, and begin under a bevel of
         // about 2 mm. So the solid is a little smaller than the edge that they are measured from.
         let [left, top] = [corner.x + number("x"), corner.y + number("y")];
-        let [right, bottom] = [left + number("width"), top + number("height")];
+        let [right, bottom] = [left + width, top + height];
         for further_in in [low.x - left, right - high.x, -high.y - top, bottom + low.y] {
-            assert!((-2e-3..0.4).contains(&further_in), "{further_in}");
+            assert!((-2e-3..0.4).contains(&further_in), "{name}: {further_in}");
         }
         assert_eq!(number("rx"), Design::default().corner_radius);
 
-        let well = BezPath::from_svg(well.attribute("d").unwrap()).unwrap();
-        for at in &plate {
-            let near = well.segments().map(|side| {
-                let nearest = side.nearest(*at - corner, 1e-6);
-                nearest.distance_sq.sqrt()
-            });
+        // The walls meet the plate where the wells and the islands have their edges.
+        let foot = mesh.positions.iter().filter(|at| at.z == 0.0);
+        let foot: Vec<Point> = foot.map(|at| Point::new(at.x, -at.y) - corner).collect();
+        let paths = wells.iter().map(|well| well.attribute("d").unwrap());
+        let paths: Vec<BezPath> = paths.map(|d| BezPath::from_svg(d).unwrap()).collect();
+        for at in &foot {
+            let sides = paths.iter().flat_map(BezPath::segments);
+            let near = sides.map(|side| side.nearest(*at, 1e-6).distance_sq.sqrt());
             let off = near.fold(f64::MAX, f64::min);
-            assert!(off < 4e-3, "{at} is off by {off}");
+            assert!(off < 4e-3, "{name}: {at} is off by {off}");
         }
-        let area = |outline: &[Point]| {
-            let next = outline.iter().cycle().skip(1);
-            let sides = outline.iter().zip(next);
-            let twice: f64 = sides.map(|(a, b)| a.to_vec2().cross(b.to_vec2())).sum();
-            twice.abs() / 2.0
-        };
-        assert!((well.area().abs() - area(&plate)).abs() < 1.0);
-        preview.size_mm
-    });
-    assert_eq!(pages[0], pages[1]);
+        for side in paths.iter().flat_map(BezPath::segments) {
+            let near = foot.iter().map(|at| at.distance(side.start()));
+            assert!(near.fold(f64::MAX, f64::min) < 4e-3, "{name}: {side:?}");
+        }
+    }
 }
 
 #[test]

@@ -6,9 +6,12 @@ use std::path::Path;
 use std::str::FromStr;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
-use serde::{Deserialize, Serialize};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{Error, MapAccess, Unexpected, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::common::{SchemaVersion, at_least_one, is_default, is_one, one, positive};
+use crate::colour::HexColour;
 use crate::layout::ExampleBoard;
 use crate::profile::{CapShape, Homing, SculptRow};
 
@@ -32,10 +35,9 @@ pub struct LayoutFile {
     )]
     #[schemars(extend("default" = 6))]
     pub typing_angle_deg: f64,
-    /// The built-in example board whose case goes under the caps. Its seats must be that board's,
-    /// from the same origin.
+    /// The case round its keys (left out: one in the usual colour, if one can be made).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub case: Option<ExampleBoard>,
+    pub case: Option<CaseEntry>,
     /// Its seats.
     pub seats: Vec<SeatEntry>,
 }
@@ -51,6 +53,91 @@ const fn default_typing_angle() -> f64 {
 )]
 fn is_default_typing_angle(angle: &f64) -> bool {
     *angle == default_typing_angle()
+}
+
+/// What a layout says about its case: whether there is one, and what is special about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaseEntry {
+    /// `false`: there is none.
+    None,
+    /// `true`, or an object with what is special about it.
+    Made(CaseOptions),
+}
+
+/// What is special about a case.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CaseOptions {
+    /// Its colour (left out: `#CFCAC0`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub colour: Option<HexColour>,
+}
+
+/// What files say that were made when only the example board had a case. It is read as `true`, and
+/// never written.
+const EXAMPLES_CASE: &str = "hhkb-7u";
+
+impl Serialize for CaseEntry {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::None => serializer.serialize_bool(false),
+            Self::Made(options) if is_default(options) => serializer.serialize_bool(true),
+            Self::Made(options) => options.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CaseEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Forms;
+
+        impl<'de> Visitor<'de> for Forms {
+            type Value = CaseEntry;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(r##"true, false or an object such as {"colour": "#30343A"}"##)
+            }
+
+            fn visit_bool<E: Error>(self, wanted: bool) -> Result<CaseEntry, E> {
+                Ok(if wanted {
+                    CaseEntry::Made(CaseOptions::default())
+                } else {
+                    CaseEntry::None
+                })
+            }
+
+            fn visit_str<E: Error>(self, text: &str) -> Result<CaseEntry, E> {
+                if text == EXAMPLES_CASE {
+                    self.visit_bool(true)
+                } else {
+                    Err(E::invalid_value(Unexpected::Str(text), &self))
+                }
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<CaseEntry, A::Error> {
+                CaseOptions::deserialize(MapAccessDeserializer::new(map)).map(CaseEntry::Made)
+            }
+        }
+
+        deserializer.deserialize_any(Forms)
+    }
+}
+
+impl JsonSchema for CaseEntry {
+    fn schema_name() -> Cow<'static, str> {
+        "Case".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "description": "A keyboard's case, which is made round its keys.",
+            "anyOf": [
+                {"type": "boolean", "description": "Whether there is one."},
+                generator.subschema_for::<CaseOptions>(),
+                {"const": EXAMPLES_CASE, "description": "The same as `true`, from older files."},
+            ],
+        })
+    }
 }
 
 /// A seat: a switch position, the size of its cap, and the legends it accepts.

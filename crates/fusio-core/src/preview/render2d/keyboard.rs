@@ -1,4 +1,4 @@
-//! A keyboard: its caps in their case or on a plain board, and an outline for each seat that has
+//! A keyboard: its caps in their body or on a plain board, and an outline for each seat that has
 //! none.
 
 use std::fmt::Write as _;
@@ -13,8 +13,7 @@ use super::scene::{Group, Piece, Place, Scene, page_round};
 use crate::FusioError;
 use crate::colour::HexColour;
 use crate::kit::keyset::Keyset;
-use crate::layout::ExampleBoard;
-use crate::layout::hhkb::Plan;
+use crate::layout::body::Plan;
 use crate::layout::model::Seat;
 use crate::layout::place::{Missing, Placed, Worn};
 use crate::layout::stand::PITCH;
@@ -43,11 +42,16 @@ struct Paint {
 impl Paint {
     /// The colours of a case, with the well in its shade.
     fn of(case: HexColour) -> Self {
-        let shaded = |share: f64| hex(case.to_linear().map(|own| own * share));
+        /// How light a line is at least. The well of a dark case is next to black, and what it lacks
+        /// has to show there too.
+        const LEAST_LINE: f64 = 0.25;
+        let shaded = |share: f64| case.to_linear().map(|own| own * share);
+        let line = shaded(0.7);
+        let more = (LEAST_LINE - line.iter().sum::<f64>() / 3.0).max(0.0);
         Self {
             rim: case,
-            well: shaded(0.16),
-            line: shaded(0.7),
+            well: hex(shaded(0.16)),
+            line: hex(line.map(|own| own + more)),
         }
     }
 
@@ -76,25 +80,25 @@ impl<'a> Scene<'a> {
     pub fn of_keyboard(keyset: &Keyset, placed: &'a Placed<'a>) -> Result<Self, FusioError> {
         let seats = placed.layout.bounds().scale_from_origin(PITCH);
         let margin = keyset.margin * PITCH;
-        let case = placed.layout.case;
-        let plan = case.map(ExampleBoard::plan);
-        let area = match &plan {
-            // All of the case is there, also where the layout leaves out seats.
-            Some(plan) => page_round(from_above(plan.frame.rect()), (margin - RIM).max(ROOM)),
+        let plans = placed.layout.plan();
+        let frames = plans.iter().flatten().map(|plan| frame(plan).rect());
+        let area = match frames.reduce(|all, frame| all.union(frame)) {
+            // All of the body is there, also where the layout leaves out seats.
+            Some(frames) => page_round(frames, (margin - RIM).max(ROOM)),
             None => page_round(seats, margin.max(RIM + ROOM)),
         };
         let place = |seat: &Seat| Place {
             at: (seat.rect.center().to_vec2() * PITCH - area.origin().to_vec2()).to_point(),
             rotation_deg: seat.rotation_deg,
         };
-        let paint = case.map_or_else(
+        let paint = placed.layout.case.map_or_else(
             || Paint::on(keyset.backdrop.hex),
-            |board| Paint::of(board.colour()),
+            |case| Paint::of(case.colour),
         );
         let corner = area.origin().to_vec2();
-        let mut under = plan.map_or_else(
+        let mut under = plans.map_or_else(
             || plain_board(seats - corner, &paint),
-            |plan| case_board(&plan, corner, &paint),
+            |plans| case_board(&plans, corner, &paint),
         );
         for missing in &placed.missing {
             let ghost = empty_seat(keyset, placed, missing, &paint)?;
@@ -142,9 +146,14 @@ fn piece<'a>(worn: &'a Worn<'a>, place: Place) -> Piece<'a> {
     }
 }
 
-/// A box in the plate's frame as one in the picture, where y runs down.
-fn from_above(area: Rect) -> Rect {
-    Rect::new(area.x0, -area.y1, area.x1, -area.y0)
+/// The outer edge of a body in the picture, where y runs down. It is a box with corners that are all
+/// round alike: no body has another shape yet.
+fn frame(plan: &Plan) -> RoundedRect {
+    let corners = plan.frame.iter().map(|corner| corner.at);
+    let least = corners.clone().fold(DVec2::MAX, DVec2::min);
+    let most = corners.fold(DVec2::MIN, DVec2::max);
+    let area = Rect::new(least.x, -most.y, most.x, -least.y);
+    area.to_rounded_rect(plan.frame[0].radius)
 }
 
 /// A plain board under the seats, with a well that they are in.
@@ -155,19 +164,27 @@ fn plain_board(seats: Rect, paint: &Paint) -> String {
     board(&board_shadow(seats, RIM, CORNER), &frame, &well)
 }
 
-/// A case whose key field is the well. The page's corner is at `corner`.
-fn case_board(plan: &Plan, corner: Vec2, paint: &Paint) -> String {
-    let frame = from_above(plan.frame.rect()) - corner;
-    let radius = plan.frame.radii().top_left;
+/// A keyboard's bodies, whose openings are the wells. The page's corner is at `corner`.
+fn case_board(plans: &[Plan], corner: Vec2, paint: &Paint) -> String {
     let to_page = DVec2::new(-corner.x, corner.y);
-    let field: Vec<DVec2> = plan.field.iter().map(|at| *at + to_page).collect();
-    let mut well = Elements::default();
-    well.area(&field, &format!(r#"fill="{}""#, paint.well));
-    board(
-        &board_shadow(frame, 0.0, radius),
-        &rect(&frame.to_rounded_rect(radius), paint.rim),
-        &well.into_svg(),
-    )
+    let (mut shadows, mut frames) = (String::new(), String::new());
+    let mut wells = Elements::default();
+    let mut area = |ring: &[DVec2], colour: HexColour| {
+        let ring: Vec<DVec2> = ring.iter().map(|at| *at + to_page).collect();
+        wells.area(&ring, &format!(r#"fill="{colour}""#));
+    };
+    for plan in plans {
+        let frame = frame(plan) - corner;
+        shadows += &board_shadow(frame.rect(), 0.0, frame.radii().top_left);
+        frames += &rect(&frame, paint.rim);
+        for well in &plan.wells {
+            area(&well.edge, paint.well);
+            for island in &well.islands {
+                area(island, paint.rim);
+            }
+        }
+    }
+    board(&shadows, &frames, &wells.into_svg())
 }
 
 fn board(shadow: &str, frame: &str, well: &str) -> String {
@@ -253,4 +270,67 @@ fn legend(keyset: &Keyset, placed: &Placed, missing: &Missing, paint: &Paint) ->
     let inks: String = inks.map(|&ink| art.svg(ink, paint.line)).collect();
     let (x, y) = (rounded(top.x0), rounded(-top.y1));
     Some(format!(r#"<g transform="translate({x} {y})">{inks}</g>"#))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::body::{Corner, Opening, Outline, Ring};
+
+    #[test]
+    fn an_empty_seat_shows_in_a_case_of_any_colour() {
+        for case in [
+            "#CFCAC0", "#FFFFFF", "#7A3B3B", "#1F3FBF", "#30343A", "#000000",
+        ] {
+            let paint = Paint::of(case.parse().unwrap());
+            let [line, well] = [paint.line, paint.well].map(|colour| colour.to_lab().l);
+            assert!(line - well > 30.0, "{case}: {line} on {well}");
+        }
+    }
+
+    /// A box between two corners, counter-clockwise from the front left.
+    fn ring([left, front]: [f64; 2], [right, back]: [f64; 2], radius: f64) -> Ring {
+        let corners = [(left, front), (right, front), (right, back), (left, back)];
+        let corner = |at: (f64, f64)| Corner {
+            at: at.into(),
+            radius,
+        };
+        corners.map(corner).into()
+    }
+
+    #[test]
+    fn a_board_has_each_body_with_its_wells_and_islands() {
+        let mut mouth = ring([10.0, -50.0], [90.0, -10.0], 1.0);
+        mouth.reverse();
+        let whole = Outline {
+            edge: ring([0.0, -60.0], [100.0, 0.0], 7.0),
+            openings: vec![Opening {
+                edge: mouth,
+                islands: vec![ring([40.0, -40.0], [60.0, -20.0], 1.0)],
+            }],
+        };
+        let solid = Outline {
+            edge: ring([110.0, -60.0], [150.0, -5.0], 3.0),
+            openings: Vec::new(),
+        };
+        let paint = Paint::of(HexColour::new(0xCF, 0xCA, 0xC0));
+        let plans = [whole, solid].map(|outline| Plan::of(&outline));
+        let svg = case_board(&plans, Vec2::new(-20.0, -30.0), &paint);
+        let (rim, well) = (paint.rim, paint.well);
+
+        let frames = [
+            format!(r#"<rect x="20" y="30" width="100" height="60" rx="7" fill="{rim}"/>"#),
+            format!(r#"<rect x="130" y="35" width="40" height="55" rx="3" fill="{rim}"/>"#),
+        ];
+        let (shadows, rest) = svg.split_once(&frames.concat()).unwrap();
+        assert_eq!(shadows.matches("translate(").count(), 2);
+        // The island is over the well that it is in.
+        let paths: Vec<_> = rest.split("<path ").skip(1).collect();
+        let starts = |path: &str, start: &str, colour: HexColour| {
+            path.starts_with(start) && path.contains(&format!(r#"fill="{colour}"/>"#))
+        };
+        assert_eq!(paths.len(), 2);
+        assert!(starts(paths[0], r#"d="M30 41"#, well), "{}", paths[0]);
+        assert!(starts(paths[1], r#"d="M60 69"#, rim), "{}", paths[1]);
+    }
 }

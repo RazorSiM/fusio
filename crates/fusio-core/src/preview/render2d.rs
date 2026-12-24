@@ -53,9 +53,9 @@ pub enum Subject<'a> {
     Kit(&'a Kit),
     /// All its kits, as they lie on the kit sheet.
     Sheet,
-    /// A keyboard that wears its caps, in the layout's case or on a plain board. A seat without a
-    /// cap is an outline with the legend and the size of the cap that it needs, and a cap that is
-    /// sculpted for another row has a small dot at its front right corner.
+    /// A keyboard that wears its caps, in its case or, if it has none, on a plain board. A seat
+    /// without a cap is an outline with the legend and the size of the cap that it needs, and a cap
+    /// that is sculpted for another row has a small dot at its front right corner.
     Keyboard(&'a Placed<'a>),
 }
 

@@ -75,7 +75,7 @@ A project can be valid and still be wrong. Look for
 | --- | --- |
 | [Project files](format.md) | the folder, and every field of `keyset.json` and the kits |
 | [Legends, icons and novelties](surface.md) | what a cap prints: scripts, fonts, your own artwork |
-| [Keyboards](layouts.md) | layout files, KLE import, coverage, placements |
+| [Keyboards](layouts.md) | layout files, KLE import, coverage, placements, cases |
 | [Profiles, caps and meshes](profiles.md) | rows, sizes, shapes, homing marks, mesh files |
 | [Materials and colour](materials.md) | metallic plastics, inks, what each output shows |
 | [Problems](problems.md) | every code, and what to do about it |

@@ -145,8 +145,8 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `angle-out-of-range` | A keyboard leans from -45 to 45 degrees |
 | `duplicate-seat` | Two seats have the same `id` |
 | `overlapping-seats` | Two seats lie on each other |
-| `wrong-case-angle` | The case belongs to a keyboard with another angle |
-| `seats-off-case` | A seat is not over a switch of the board whose case the layout uses |
+| `wrong-case-angle` | The file asks for a [case](layouts.md#cases), and a case leans from 0 to 15 degrees. Change the angle, or leave out `case` |
+| `no-case-for-turned-keys` | The file asks for a case, and there is none yet round turned keys. Leave out `case` |
 | `missing-cap` | No kit of a placement has a cap for a seat. Add one, or set `fill` |
 
 ## KLE import

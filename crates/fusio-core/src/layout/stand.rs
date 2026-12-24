@@ -6,13 +6,13 @@
 //! - **The plate's.** z = 0 is the top face of the plate that holds the switches, and z leaves it at
 //!   a right angle: nothing leans here. The origin is the layout file's, so what a file has at
 //!   `(x, y)` units is at `(19.05 x, -19.05 y, 0)`. An unpressed cap's foot is [`SEAT`] above the
-//!   plate. A case is modelled in this frame too.
+//!   plate. A body is modelled in this frame too.
 //! - **The desk's.** z = 0 is the desk. The keyboard stands on it and leans by its typing angle: the
 //!   back is up, and the plate faces the typist. The middle of the seats is over the origin. This
 //!   is the frame of a manifest's [`PlacedLayout`](crate::schema::PlacedLayout).
 //!
 //! [`Layout::stand`] leads from the plate's frame to the desk's and [`Seat::on_plate`] from a cap
-//! mesh's to the plate's, so a cap is where `stand * seat.on_plate()` takes its mesh. A case is
+//! mesh's to the plate's, so a cap is where `stand * seat.on_plate()` takes its mesh. A body is
 //! where `stand` takes it.
 
 use glam::{DAffine3, DVec3};
@@ -34,8 +34,8 @@ const PINS: f64 = 8.3;
 /// The decimals of a matrix in a file. Beyond them is only what computing with angles leaves.
 const DECIMALS: f64 = 1e9;
 
-/// A place in units on the plate.
-fn on_plate(at: Point, height: f64) -> DVec3 {
+/// A place in units, this high over the plate.
+pub(super) fn on_plate(at: Point, height: f64) -> DVec3 {
     DVec3::new(at.x * PITCH, -at.y * PITCH, height)
 }
 
@@ -52,7 +52,7 @@ impl Seat {
 
 impl Layout {
     /// From the plate's frame to the desk's, for a keyboard that stands on the lowest of these
-    /// points once it leans. They are in the plate's frame: the corners of its case's mesh, or
+    /// points once it leans. They are in the plate's frame: the corners of its body's mesh, or
     /// [`Layout::pins`] if it has none.
     #[must_use]
     pub fn stand(&self, on: impl IntoIterator<Item = DVec3>) -> DAffine3 {
@@ -63,7 +63,7 @@ impl Layout {
         DAffine3::from_translation(DVec3::new(-middle.x, -middle.y, -lowest)) * lean
     }
 
-    /// What a keyboard without a case stands on: the corners of its circuit board, as low as the
+    /// What a keyboard without a body stands on: the corners of its circuit board, as low as the
     /// ends of the switches' pins. That is as low as a plate can be over a desk.
     #[must_use]
     pub fn pins(&self) -> [DVec3; 4] {

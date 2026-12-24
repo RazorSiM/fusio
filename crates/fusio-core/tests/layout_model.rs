@@ -1,10 +1,13 @@
 //! Layouts: seats resolved to a middle and an angle, and every problem of a file at once.
 
+use fusio_core::colour::HexColour;
 use fusio_core::layout::ExampleBoard;
-use fusio_core::layout::model::Layout;
+use fusio_core::layout::model::{Case, Layout};
+use fusio_core::mesh::export::gltf::Document;
 use fusio_core::profile::{CapShape, Homing, ProfileId};
 use fusio_core::schema::{self, LayoutFile};
 use fusio_core::{FusioError, ValidationError};
+use glam::DAffine3;
 use kurbo::Point;
 use serde_json::{Value, json};
 
@@ -166,44 +169,145 @@ fn an_l_shaped_enter_leaves_room_beside_its_foot() {
     assert_eq!(layout(&seats, &json!({})).unwrap().seats.len(), 2);
 }
 
-#[test]
-fn the_seats_over_a_case_are_that_boards() {
-    let mut board = ExampleBoard::Hhkb7u.layout();
-    board.name = "Mine".to_owned();
-    // Other legends, and not all of the seats, are fine.
-    board.seats[0].accepted_legends = vec!["Tab".to_owned()];
-    board.seats.pop();
-    assert!(Layout::new(&board, "mine.json", ProfileId::Cherry).is_ok());
-    for seat in &mut board.seats {
-        seat.x += 0.25;
-    }
-    let problems = Layout::new(&board, "mine.json", ProfileId::Cherry).unwrap_err();
-    assert_eq!(problems.len(), 1, "{problems}");
-    let problem = &problems.diagnostics[0];
-    assert_eq!((&*problem.path, &*problem.code), ("case", "seats-off-case"));
-    assert!(problem.message.contains("seats[0]"), "{problem}");
+/// The colour that a case has if nobody says another.
+const USUAL: HexColour = HexColour::new(0xCF, 0xCA, 0xC0);
+const DARK: HexColour = HexColour::new(0x30, 0x34, 0x3A);
+
+/// Two keys side by side.
+fn two() -> Value {
+    json!([
+        {"x": 0, "y": 0, "row": "R3", "accepted_legends": ["A"]},
+        {"x": 1, "y": 0, "row": "R3", "accepted_legends": ["B"]},
+    ])
+}
+
+/// The case of a layout with two keys and these fields.
+fn case(more: &Value) -> Option<Case> {
+    layout(&two(), more).unwrap().case
+}
+
+fn made(colour: HexColour, asked_for: bool) -> Case {
+    Case { colour, asked_for }
 }
 
 #[test]
-fn a_case_stands_at_its_own_angle_only() {
-    let mut board = ExampleBoard::Hhkb7u.layout();
-    board.typing_angle_deg += 1.5;
-    let problems = Layout::new(&board, "mine.json", ProfileId::Cherry).unwrap_err();
-    let found: Vec<_> = problems
-        .diagnostics
-        .iter()
-        .map(|p| (&*p.path, &*p.code))
-        .collect();
-    assert_eq!(found, [("typing_angle_deg", "wrong-case-angle")]);
-    board.case = None;
-    assert!(Layout::new(&board, "mine.json", ProfileId::Cherry).is_ok());
+fn a_layout_that_says_nothing_has_a_case_in_the_usual_colour() {
+    assert_eq!(case(&json!({})), Some(made(USUAL, false)));
+}
+
+#[test]
+fn a_layout_can_want_no_case() {
+    let more = json!({"case": false});
+    assert_eq!(case(&more), None);
+    let layout = layout(&two(), &more).unwrap();
+    assert!(layout.body().is_none() && layout.plan().is_none());
+}
+
+#[test]
+fn a_layout_can_ask_for_a_case_and_its_colour() {
+    assert_eq!(case(&json!({"case": true})), Some(made(USUAL, true)));
+    assert_eq!(case(&json!({"case": {}})), Some(made(USUAL, true)));
+    let more = json!({"case": {"colour": "#30343a"}});
+    assert_eq!(case(&more), Some(made(DARK, true)));
+}
+
+#[test]
+fn an_older_file_with_the_case_of_the_example_has_one_round_its_own_keys() {
+    let more = json!({"case": "hhkb-7u"});
+    assert_eq!(case(&more), Some(made(USUAL, true)));
+    let [old, new] = [more, json!({})].map(|more| {
+        let body = layout(&two(), &more).unwrap().body();
+        body.unwrap().mesh().clone()
+    });
+    assert_eq!(old, new);
+}
+
+#[test]
+fn a_body_has_the_colour_of_the_case() {
+    for (more, colour) in [
+        (json!({}), USUAL),
+        (json!({"case": {"colour": "#30343A"}}), DARK),
+    ] {
+        let layout = layout(&two(), &more).unwrap();
+        let mut document = Document::default();
+        let body = layout.body().unwrap();
+        body.add_to(&mut document, "case", DAffine3::IDENTITY);
+        let file = document.finish();
+        let length = u32::from_le_bytes(file[12..16].try_into().unwrap()) as usize;
+        let json: Value = serde_json::from_slice(&file[20..20 + length]).unwrap();
+        let own = &json["materials"][0]["pbrMetallicRoughness"]["baseColorFactor"];
+        let [red, green, blue] = colour.to_linear();
+        assert_eq!(*own, json!([red, green, blue, 1.0]));
+        assert_eq!(layout.plan().unwrap().len(), 1);
+    }
+}
+
+/// What a file can say to ask for a case.
+fn asking() -> [Value; 3] {
+    [json!(true), json!({"colour": "#30343A"}), json!("hhkb-7u")]
+}
+
+#[test]
+fn a_case_that_is_asked_for_leans_no_further_than_one_can() {
+    for angle in [-3.0, 15.5, 30.0] {
+        assert_eq!(case(&json!({"typing_angle_deg": angle})), None);
+        let none = json!({"typing_angle_deg": angle, "case": false});
+        assert_eq!(case(&none), None);
+        for asked in asking() {
+            let more = json!({"typing_angle_deg": angle, "case": asked});
+            let expected = ("typing_angle_deg".to_owned(), "wrong-case-angle".to_owned());
+            assert_eq!(problems(&two(), &more), [expected], "{more}");
+        }
+    }
+    for angle in [0.0, 15.0] {
+        assert!(case(&json!({"typing_angle_deg": angle})).is_some());
+        for asked in asking() {
+            let more = json!({"typing_angle_deg": angle, "case": asked});
+            assert!(case(&more).is_some(), "{more}");
+        }
+    }
+    let more = json!({"typing_angle_deg": 20, "case": true});
+    let message = layout(&two(), &more).unwrap_err().to_string();
+    let words = "from 0 to 15 degrees, not by 20";
+    assert!(message.contains(words), "{message}");
+}
+
+#[test]
+fn a_case_that_is_asked_for_has_no_turned_keys() {
+    let turned = |degrees: [f64; 3]| {
+        let seats = degrees.iter().enumerate().map(|(n, degrees)| {
+            json!({"x": 2 * n, "y": 0, "row": "R3", "accepted_legends": ["A"],
+                "rotation_deg": degrees, "rx": 2 * n, "ry": 0})
+        });
+        Value::Array(seats.collect())
+    };
+    let straight = turned([0.0, 180.0, 0.0]);
+    let layout_of = |seats: &Value, case: &Value| layout(seats, &json!({"case": case}));
+    assert!(layout_of(&straight, &json!(true)).unwrap().case.is_some());
+
+    let some = turned([0.0, 12.0, -30.0]);
+    assert_eq!(layout(&some, &json!({})).unwrap().case, None);
+    assert_eq!(layout_of(&some, &json!(false)).unwrap().case, None);
+    for asked in asking() {
+        let expected = ("case".to_owned(), "no-case-for-turned-keys".to_owned());
+        assert_eq!(problems(&some, &json!({"case": asked})), [expected]);
+    }
+    for (seats, words) in [
+        (some, "seats[1] and 1 more are turned"),
+        (turned([0.0, 0.0, 12.0]), "seats[2] is turned"),
+    ] {
+        let problems = layout_of(&seats, &json!(true)).unwrap_err().to_string();
+        assert!(problems.contains(words), "{problems}");
+    }
 }
 
 #[test]
 fn the_example_is_the_board_its_kit_is_made_for() {
     let layout = Layout::load(&"example:hhkb-7u".parse().unwrap(), ProfileId::Cherry).unwrap();
     assert_eq!(layout.seats.len(), 60);
-    assert_eq!(layout.case, Some(ExampleBoard::Hhkb7u));
+    // It says nothing about its case, as no layout has to.
+    assert_eq!(ExampleBoard::Hhkb7u.layout().case, None);
+    assert_eq!(layout.case, Some(made(USUAL, false)));
     let bounds = layout.bounds();
     assert_eq!(
         (bounds.x0, bounds.y0, bounds.x1, bounds.y1),
