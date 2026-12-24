@@ -2,7 +2,8 @@
 
 A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
 kits cover the keyboard and what it looks like. Fusio has one example, `example:hhkb-7u`. Any other
-keyboard is a file of yours.
+keyboard is a file, which Fusio can write if [QMK](#importing-from-qmk) knows the board or
+[KLE](#importing-from-kle) has a drawing of it.
 
 ## A layout file
 
@@ -41,6 +42,31 @@ key is turned. A seat is one switch:
 | `rotation_deg` | how far it is turned clockwise about the point (`rx`, `ry`) | 0 |
 | `rx`, `ry` | that point | 0 |
 | `id` | its name in reports | its first legend |
+
+## Importing from QMK
+
+[QMK](https://qmk.fm) is firmware for keyboards, and its repository has the layouts of some 3,000 of
+them. Name a board by its folder there, or a standard layout such as `60_ansi` or `tkl_iso`:
+
+```sh
+fusio import qmk 60_ansi_tsangan -o layouts/60.json
+fusio import qmk maker/board --layout 65_ansi -o layouts/board.json --angle 7
+```
+
+The first time, curl fetches QMK's repository, about 15 MB. After that Fusio reads its
+[own copy](install.md#optional-programs), until you ask for a newer one with `--refresh`.
+
+QMK says where the keys are. The rest is worked out, and the answer lists what to look at, see
+[the notes](problems.md#qmk-import):
+
+- **Legends** are what the keys do in the board's default keymap. That is not always what is printed
+  on them, above all right of the spacebar, so Alt, Win, Fn, Menu and Ctrl accept each other there.
+  A key that has no legend for what it does, such as one for the volume, is a Blank. Above the
+  number row it is F1 to F12 if a later layer of the keymap has that there.
+- **Rows** go by where the keys are: three rows of letters are R2, R3 and R4, all above them R1.
+- **Angles** are lost if QMK draws the board straight, as it does with an Alice.
+- **Keys on each other:** some boards have a layout with all their options drawn at once. Fusio
+  writes it, but does not load it, and names the board's other layouts that it does load.
 
 ## Importing from KLE
 

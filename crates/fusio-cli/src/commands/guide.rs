@@ -32,7 +32,7 @@ pub enum Topic {
     Materials,
     /// Rows, sizes, shapes, homing marks, mesh files.
     Profiles,
-    /// Keyboards: layout files, KLE import, coverage, placements.
+    /// Keyboards: layout files, imports from QMK and KLE, coverage, placements.
     Layouts,
     /// Previews, renders with Blender, kit sheets, files for the web.
     Pictures,

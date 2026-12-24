@@ -18,15 +18,15 @@ Problems of the input end a command with exit code 2, those at run time with 1.
 - [Files and JSON](#files-and-json), [names](#names), [kits and caps](#kits-and-caps)
 - [Legends](#legends), [fonts](#fonts), [icons and glyphs](#icons-and-glyphs), [SVG
   files](#svg-files), [novelties](#novelties)
-- [Keyboards](#keyboards), [KLE import](#kle-import)
+- [Keyboards](#keyboards), [QMK import](#qmk-import), [KLE import](#kle-import)
 - [Exports and kit sheets](#exports-and-kit-sheets), [Blender](#blender), [run time](#run-time)
 
 ## Setting up
 
 - **The first build stops without a network.** It downloads the source of a C++ library, see
   [Install](install.md#the-c-library).
-- **Something is not on the `PATH`.** Blender and `avifenc` are optional, and only
-  [renders](pictures.md#renders) and [AVIF files](pictures.md#for-the-web) need them.
+- **Something is not on the `PATH`.** Blender, `avifenc` and curl are optional, see
+  [Install](install.md#optional-programs).
 
 ## Files and JSON
 
@@ -149,6 +149,30 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `no-case-for-turned-keys` | The file asks for a case, and there is none yet round turned keys. Leave out `case` |
 | `missing-cap` | No kit of a placement has a cap for a seat. Add one, or set `fill` |
 
+## QMK import
+
+| Code | Meaning and remedy |
+| --- | --- |
+| `unknown-board` | QMK has no keyboard and no standard layout of this name. The message has up to five close ones. Or its revisions have different layouts, and the message lists them: add the revision, as in `maker/board/rev2` |
+| `several-layouts` | The board has more than one layout. The message lists them with the number of their keys. Choose one with `--layout` |
+| `unknown-board-layout` | The board has no layout of this name. The message lists those that it has |
+| `no-keys` | No cap fits any of its keys |
+| `unreadable-board` | QMK's own file about this board is broken, or has no layout in it. Nothing is wrong with what you typed, so the exit code is 1. Try another revision |
+| `missing-curl` | There is no `curl` on the `PATH` to fetch QMK's repository with. Install it, or download the file yourself: the message has the address and where to save it |
+| `download-failed` | curl could not fetch the repository. The message has its reason. An older file stays as it was |
+| `bad-archive` | The file in the [cache folder](install.md#optional-programs) is not whole, is something else, or has more in it than it should. With `--refresh` it is fetched again |
+
+These come with a finished import, as `notes`. They say what to look at:
+
+| Code | What was done |
+| --- | --- |
+| `rows-inferred` | QMK has no sculpt rows, so they go by where the keys are |
+| `legend-by-place` | Neither the default keymap nor a label has a legend for these keys. They became blanks, or a Space if they are wide and in the last row. Write the right ones into `accepted_legends` |
+| `guessed-space` | One of those Spaces is short, so it may be another key |
+| `angles-lost` | The board is an Alice, or has its rows drawn in steps, so its keys are probably turned. QMK draws them straight, and so has the layout. Set `rotation_deg` yourself, or see whether KLE has the board |
+| `no-cap-fits` | A key is smaller or larger than any cap, and was left out |
+| `overlapping-keys` | Two keys lie on each other. Fusio does not load such a file: choose another layout of the board, or move or delete one of the two |
+
 ## KLE import
 
 | Code | Meaning and remedy |
@@ -170,6 +194,7 @@ These come with a finished import, as `notes`. They say what to look at:
 | `label-dropped` `script-dropped` `homing-dropped` | Part of a key could not be kept |
 | `guessed-step` | A stepped key does not say where its step is |
 | `ghost-key` | A ghost key was left out |
+| `overlapping-keys` | Two keys lie on each other. Fusio does not load such a file: move or delete one |
 
 ## Exports and kit sheets
 

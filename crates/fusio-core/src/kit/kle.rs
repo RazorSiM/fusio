@@ -7,36 +7,29 @@
 //!
 //! - `text` and `read`: the file's keys, by the editor's own rules.
 //! - `shape`: the caps that its rectangles draw.
-//! - `labels`: labels as standard legends, and sublegends as a script.
-//! - `place`: sculpt rows and the legends that depend on where a key is.
 //! - `styles`: colours as styles.
+//!
+//! What does not depend on this kind of file, such as sculpt rows, is in [`import`](super::import).
 
-mod labels;
-mod place;
 mod read;
 mod shape;
 mod styles;
 mod text;
 
-use std::collections::BTreeMap;
-
 use kurbo::Rect;
-use serde::Serialize;
 
-use self::labels::{LegendIndex, Lines, Printed, script_of};
-use self::read::Key;
+use self::read::Labelled;
 use self::styles::{Colours, Styles};
-use super::footprint::{Footprint, each_overlap};
-use super::kit::{usual_homing, usual_shape};
+use super::import::labels::{LegendIndex, Lines, Printed, script_of};
+use super::import::{Cap, Key, accepted, caps, note_overlaps, seated, tidy};
+use super::kit::usual_homing;
+use crate::ValidationError;
 use crate::colour::HexColour;
-use crate::profile::spec::CapSpec;
 use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
-use crate::schema::{
-    KeyEntry, KeyHoming, KitFile, LayoutFile, LegendOptions, NameMap, PaletteColour, SchemaVersion,
-    SeatEntry, Style,
-};
+use crate::schema::{KeyEntry, KeyHoming, KitFile, LegendOptions, NameMap, PaletteColour, Style};
 use crate::surface::legends::standard::TEXT;
-use crate::{Diagnostic, ValidationError};
+
+pub use super::import::{LayoutImport, Note};
 
 /// The keys of a KLE file that can be caps.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -45,54 +38,9 @@ pub struct Kle {
     file: String,
     /// The name in its metadata.
     name: Option<String>,
-    keys: Vec<Key>,
+    keys: Vec<Labelled>,
     /// What reading it left out.
     notes: Vec<Note>,
-}
-
-/// Something that an import guessed or left out.
-///
-/// | Code | What |
-/// | --- | --- |
-/// | `decal`, `ghost-key` | It is no key, and is left out. |
-/// | `guessed-step` | A stepped key without its raised part has the usual one. |
-/// | `rows-inferred` | The sculpt rows are from where the keys are. |
-/// | `other-profile` | `p` names a profile that Fusio does not have. |
-/// | `literal-label` | The labels are no standard legend, and are the key's own text. |
-/// | `label-dropped` | A label that the key's legend does not print. |
-/// | `script-dropped` | Sublegends that are not in one script. |
-/// | `no-label` | The key has no label, and prints nothing. |
-/// | `guessed-space` | A short key without a label is taken to be a spacebar. |
-/// | `homing-dropped` | A homing key whose cap cannot have a homing feature. |
-/// | `unknown-colour` | A colour that is not `#rrggbb`. |
-/// | `overlapping-keys` | Two keys lie on each other, which a keyset does not allow. |
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Note {
-    /// The key or the seat in the written file, by its place there.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<usize>,
-    /// Where in the KLE file: a JSON path such as `[2][5]` (empty for the whole file).
-    pub path: String,
-    /// A stable kebab-case code.
-    pub code: &'static str,
-    /// What was done, for people.
-    pub message: String,
-}
-
-impl Note {
-    fn new(
-        key: Option<usize>,
-        path: impl Into<String>,
-        code: &'static str,
-        message: impl Into<String>,
-    ) -> Self {
-        Self {
-            key,
-            path: path.into(),
-            code,
-            message: message.into(),
-        }
-    }
 }
 
 /// A KLE file as a kit.
@@ -104,33 +52,6 @@ pub struct KitImport {
     /// The styles that the kit's keys name, for the keyset's `styles`.
     pub styles: NameMap<Style>,
     pub notes: Vec<Note>,
-}
-
-/// A KLE file as a layout.
-#[derive(Debug, Clone, PartialEq)]
-pub struct LayoutImport {
-    pub layout: LayoutFile,
-    pub notes: Vec<Note>,
-}
-
-/// A key with everything found out about it.
-struct Cap<'a> {
-    key: &'a Key,
-    spec: CapSpec,
-    printed: Printed,
-}
-
-impl Cap<'_> {
-    /// Its shape, if a file has to say it.
-    fn own_shape(&self) -> Option<CapShape> {
-        let shape = self.spec.shape();
-        (shape != usual_shape(&self.printed.legend)).then_some(shape)
-    }
-
-    fn footprint(&self) -> Footprint {
-        let Key { rect, turn, .. } = self.key;
-        Footprint::new(&self.spec, rect.origin(), turn.degrees, turn.pivot)
-    }
 }
 
 impl Kle {
@@ -153,10 +74,15 @@ impl Kle {
     /// Its keys as a kit.
     pub fn kit(&self, name: &str) -> Result<KitImport, ValidationError> {
         let (options, caps, mut notes) = self.caps()?;
-        let colours: Vec<(Colours, &str)> = caps
+        let colours: Vec<(Colours, &str)> = self
+            .keys
             .iter()
+            .zip(&caps)
             .enumerate()
-            .map(|(index, cap)| (colours(index, cap, &mut notes), cap.printed.legend.as_str()))
+            .map(|(index, (labelled, cap))| {
+                let colours = colours(index, labelled, &cap.printed, &mut notes);
+                (colours, cap.legend())
+            })
             .collect();
         let Styles {
             of_keys,
@@ -167,14 +93,14 @@ impl Kle {
         let marks_homing = caps.iter().any(|cap| cap.key.homing);
         let keys = caps.iter().enumerate().zip(of_keys);
         let keys = keys.map(|((index, cap), style)| {
-            let usual = usual_homing(&cap.printed.legend, cap.spec.shape(), &options);
+            let usual = usual_homing(cap.legend(), cap.spec.shape(), &options);
             let homing = match (marks_homing, cap.key.homing) {
                 (false, _) => usual,
                 (true, false) => None,
                 (true, true) => usual.or_else(|| {
                     let scoop = options.script.is_some() && cap.spec.shape() == CapShape::Plain;
                     let homing = if scoop { Homing::Scoop } else { Homing::Bar };
-                    self.homing(index, cap, homing, &mut notes)
+                    cap.homing(index, homing, &mut notes)
                 }),
             };
             let rect = turned(cap.key);
@@ -190,12 +116,12 @@ impl Kle {
                     tidy(rect.y0),
                     cap.spec.row(),
                     style,
-                    cap.printed.legend.as_str(),
+                    cap.legend(),
                 )
             }
         });
         let keys = keys.collect();
-        let named = self.keys.iter().find_map(|key| key.named.profile);
+        let named = self.keys.iter().find_map(|labelled| labelled.key.profile);
         Ok(KitImport {
             kit: KitFile {
                 name: name.to_owned(),
@@ -216,47 +142,16 @@ impl Kle {
         name: &str,
         typing_angle_deg: f64,
     ) -> Result<LayoutImport, ValidationError> {
-        let (_, caps, mut notes) = self.caps()?;
-        let seats = caps.iter().enumerate().map(|(index, cap)| {
-            let Key { rect, turn, .. } = cap.key;
-            let homing = cap.key.homing.then_some(Homing::Bar);
-            let legend = cap.printed.legend.as_str();
-            let mut seat = SeatEntry::new(tidy(rect.x0), tidy(rect.y0), cap.spec.row(), legend);
-            let others = also_accepted(legend).iter().map(|&other| other.to_owned());
-            seat.accepted_legends.extend(others);
-            SeatEntry {
-                w: tidy(rect.width()),
-                h: tidy(rect.height()),
-                shape: cap.own_shape(),
-                homing: homing.and_then(|homing| self.homing(index, cap, homing, &mut notes)),
-                rotation_deg: turn.degrees,
-                rx: turn.pivot.x,
-                ry: turn.pivot.y,
-                ..seat
-            }
-        });
-        let seats = seats.collect();
-        Ok(LayoutImport {
-            layout: LayoutFile {
-                schema: None,
-                schema_version: SchemaVersion,
-                name: name.to_owned(),
-                typing_angle_deg,
-                case: None,
-                seats,
-            },
-            notes,
-        })
+        let (_, caps, notes) = self.caps()?;
+        let accepted = |index: usize| accepted(caps[index].legend());
+        Ok(seated(&caps, accepted, name, typing_angle_deg, notes))
     }
 
     /// Find out what the file does not say: every key's cap and legend, and the kit's script.
     fn caps(&self) -> Result<(LegendOptions, Vec<Cap<'_>>, Vec<Note>), ValidationError> {
         let mut notes = self.notes.clone();
-        let lines: Vec<Lines> = self
-            .keys
-            .iter()
-            .map(|key| Lines::new(&key.labels))
-            .collect();
+        let labels = self.keys.iter().map(|labelled| &labelled.labels);
+        let lines: Vec<Lines> = labels.map(|labels| Lines::new(labels)).collect();
         let options = script_of(&lines).unwrap_or_else(|scripts| {
             let scripts: Vec<&str> = scripts.iter().map(|script| script.as_str()).collect();
             let message = format!(
@@ -267,108 +162,24 @@ impl Kle {
             LegendOptions::default()
         });
         let index = LegendIndex::new(&options)?;
-        let printed = lines.iter().map(|lines| index.read(lines));
-        let printed = self.by_place(printed.collect(), &mut notes);
-
-        let rows = self.rows(&printed, &mut notes);
-        let mut problems = ValidationError::new();
-        let mut caps = Vec::with_capacity(self.keys.len());
-        for ((key, printed), row) in self.keys.iter().zip(printed).zip(rows) {
-            let size = [key.rect.width(), key.rect.height()];
-            let profile = key.named.profile.unwrap_or_default();
-            let cap = |shape| CapSpec::new(profile, row, size, shape, None, false);
-            // A Space has its usual shape if there is one of its size.
-            let usual = usual_shape(&printed.legend);
-            let is_plain = key.shape == CapShape::Plain && usual != CapShape::Plain;
-            let spec = if is_plain { cap(usual) } else { cap(key.shape) };
-            match spec.or_else(|_| cap(key.shape)) {
-                Ok(spec) => caps.push(Cap { key, spec, printed }),
-                Err(error) => problems.push(Diagnostic::new(
-                    self.file.as_str(),
-                    key.path.clone(),
-                    error.code(),
-                    error.to_string(),
-                )),
-            }
-        }
+        let printed = lines.iter().map(|lines| index.read(lines)).collect();
+        let keys = self.keys.iter().map(|labelled| &labelled.key).collect();
+        let (caps, inferred) = caps(keys, printed, &self.file, &mut notes)?;
+        self.note_rows(inferred, &mut notes);
         note_labels(&caps, &mut notes);
         note_overlaps(&caps, &mut notes);
-        problems.into_result((options, caps, notes))
+        Ok((options, caps, notes))
     }
 
-    /// Change the legends that depend on where a key is.
-    fn by_place(&self, mut printed: Vec<Printed>, notes: &mut Vec<Note>) -> Vec<Printed> {
-        let numpads = place::on_numpads(&self.placed(&printed));
-        for (printed, legend) in printed.iter_mut().zip(numpads) {
-            printed.legend = legend.unwrap_or_else(|| std::mem::take(&mut printed.legend));
-        }
-        let placed = self.placed(&printed);
-        let changed: Vec<Option<&str>> = placed
-            .iter()
-            .enumerate()
-            .map(|(index, (key, legend))| match *legend {
-                "\\" if place::is_before_letter(&placed, index) => Some("ISO \\"),
-                "Blank" if key.shape == CapShape::Convex => Some("Space"),
-                "Blank" if place::is_spacebar(&placed, index) => {
-                    let width = key.rect.width();
-                    if width < 3.0 {
-                        let message = format!(
-                            "a {width}u key without a label in the bottom row is taken to be a Space"
-                        );
-                        let path = key.path.clone();
-                        notes.push(Note::new(Some(index), path, "guessed-space", message));
-                    }
-                    Some("Space")
-                }
-                _ => None,
-            })
-            .collect();
-        for (printed, legend) in printed.iter_mut().zip(changed) {
-            if let Some(legend) = legend {
-                legend.clone_into(&mut printed.legend);
-            }
-        }
-        printed
-    }
-
-    /// The keys with their legends.
-    fn placed<'a>(&'a self, printed: &'a [Printed]) -> Vec<(&'a Key, &'a str)> {
-        let legends = printed.iter().map(|printed| printed.legend.as_str());
-        self.keys.iter().zip(legends).collect()
-    }
-
-    /// Every key's sculpt row: the one `p` names, else by where it is.
-    fn rows(&self, printed: &[Printed], notes: &mut Vec<Note>) -> Vec<SculptRow> {
-        let placed = self.placed(printed);
-        let by_place = place::rows(&placed);
-        let mut inferred = 0;
+    /// Say why sculpt rows go by where the keys are, and how many.
+    fn note_rows(&self, inferred: usize, notes: &mut Vec<Note>) {
         let mut others: Vec<&str> = Vec::new();
-        let mut rows = Vec::with_capacity(self.keys.len());
-        for ((key, legend), by_place) in placed.into_iter().zip(by_place) {
-            let Named {
-                profile,
-                row,
-                other,
-                ..
-            } = &key.named;
-            if let Some(other) = other
+        for Labelled { other_profile, .. } in &self.keys {
+            if let Some(other) = other_profile
                 && !others.contains(&other.as_str())
             {
                 others.push(other);
             }
-            let numbers = profile.unwrap_or_default().profile();
-            let l_shape = numbers.l_shape(key.shape);
-            let is_space = key.shape == CapShape::Convex || legend == "Space";
-            rows.push(if let Some(l_shape) = l_shape {
-                l_shape.row
-            } else if let Some(row) = row {
-                *row
-            } else if is_space {
-                SculptRow::R4
-            } else {
-                inferred += 1;
-                by_place
-            });
         }
         for other in others {
             let message = format!(
@@ -386,34 +197,6 @@ impl Kle {
             );
             notes.push(Note::new(None, "", "rows-inferred", message));
         }
-        rows
-    }
-
-    /// A homing feature, if the cap can have it.
-    fn homing(
-        &self,
-        index: usize,
-        cap: &Cap,
-        homing: Homing,
-        notes: &mut Vec<Note>,
-    ) -> Option<Homing> {
-        let spec = &cap.spec;
-        let size = [spec.width(), spec.height()];
-        let with = CapSpec::new(
-            spec.profile(),
-            spec.row(),
-            size,
-            spec.shape(),
-            Some(homing),
-            false,
-        );
-        if let Err(error) = with {
-            let message = format!("'{}' has no homing: {error}", cap.printed.legend);
-            let path = self.keys[index].path.clone();
-            notes.push(Note::new(Some(index), path, "homing-dropped", message));
-            return None;
-        }
-        Some(homing)
     }
 }
 
@@ -442,31 +225,11 @@ fn note_labels(caps: &[Cap], notes: &mut Vec<Note>) {
     }
 }
 
-/// Say which caps are in each other's way.
-fn note_overlaps(caps: &[Cap], notes: &mut Vec<Note>) {
-    let footprints: Vec<Footprint> = caps.iter().map(Cap::footprint).collect();
-    // By the later one: the first that it lies on.
-    let mut found: BTreeMap<usize, usize> = BTreeMap::new();
-    each_overlap(&footprints, |earlier, later| {
-        let first = found.entry(later).or_insert(earlier);
-        *first = earlier.min(*first);
-    });
-    for (later, earlier) in found {
-        let [on, under] = [later, earlier].map(|index| &caps[index]);
-        let message = format!(
-            "'{}' lies on '{}' ({})",
-            on.printed.legend, under.printed.legend, under.key.path
-        );
-        let path = on.key.path.clone();
-        notes.push(Note::new(Some(later), path, "overlapping-keys", message));
-    }
-}
-
 /// The colours of a key. In place of those that are none it has the editor's own.
-fn colours(index: usize, cap: &Cap, notes: &mut Vec<Note>) -> Colours {
+fn colours(index: usize, labelled: &Labelled, printed: &Printed, notes: &mut Vec<Note>) -> Colours {
     const CAP: HexColour = HexColour::new(0xCC, 0xCC, 0xCC);
     const TEXT: HexColour = HexColour::new(0, 0, 0);
-    let Cap { key, printed, .. } = cap;
+    let Labelled { key, cap, text, .. } = labelled;
     let mut colour = |text: &str, usual: HexColour| {
         styles::colour(text).unwrap_or_else(|| {
             let message = format!("'{text}' is not a colour such as #1A2B3C: {usual} is there");
@@ -476,9 +239,9 @@ fn colours(index: usize, cap: &Cap, notes: &mut Vec<Note>) -> Colours {
         })
     };
     Colours {
-        cap: colour(&key.cap, CAP),
-        legend: colour(&key.text[printed.slot.unwrap_or_default()], TEXT),
-        sub: printed.sub.map(|slot| colour(&key.text[slot], TEXT)),
+        cap: colour(cap, CAP),
+        legend: colour(&text[printed.slot.unwrap_or_default()], TEXT),
+        sub: printed.sub.map(|slot| colour(&text[slot], TEXT)),
         prints: !matches!(printed.legend.as_str(), "Space" | "Blank"),
     }
 }
@@ -487,25 +250,6 @@ fn colours(index: usize, cap: &Cap, notes: &mut Vec<Note>) -> Colours {
 fn turned(key: &Key) -> Rect {
     let middle = key.rect.center();
     key.rect + ((key.turn.affine() * middle) - middle)
-}
-
-/// A place or a size without the noise of the sums it comes from. What is left is far smaller than
-/// what caps may reach over each other.
-fn tidy(units: f64) -> f64 {
-    const PER_UNIT: f64 = 1e7;
-    // Adding 0 makes -0 a 0.
-    (units * PER_UNIT).round() / PER_UNIT + 0.0
-}
-
-/// Legends that a seat takes as well as its own: other names for what its key does.
-fn also_accepted(legend: &str) -> &'static [&'static str] {
-    match legend {
-        "Win" => &["Super"],
-        "Super" => &["Win"],
-        "AltGr" => &["Alt"],
-        "ISO \\" => &["\\"],
-        _ => &[],
-    }
 }
 
 /// What a key's `p` says: a profile, a row, or that it is a spacebar.

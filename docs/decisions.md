@@ -17,8 +17,8 @@ The JSON formats are Fusio's own, and are generated as JSON Schemas from the Rus
 them, so the two cannot differ. An unknown field is an error. Otherwise a typing mistake would only
 show in a finished picture.
 
-Files of keyboard-layout-editor can be imported, but are not a format to work in: they have no place
-for styles, kits, inks or sculpt rows.
+Files of keyboard-layout-editor and boards of QMK can be imported, but are not formats to work in:
+they have no place for styles, kits, inks or sculpt rows.
 
 ## All problems at once, with codes
 
@@ -97,6 +97,25 @@ so there is one without asking, and `"case": false` for those who want none.
 
 The case is an original design made from numbers in the code. Models of other people's keyboards
 would bring their licences and mistakes with them.
+
+## Keyboards by name come from QMK
+
+Most people know what their keyboard is called and have no drawing of it. QMK's repository has the
+layouts of some 3,000 boards, and default keymaps that tell what the keys are.
+
+- **Nothing of QMK is in Fusio's repository or program.** It is under the GPL, and Fusio is not. It
+  also changes every week. So whoever wants a board gets it from QMK, and the answer says of which
+  day it is.
+- **The whole archive is fetched, once.** It is one file of about 15 MB. What a board is stands in
+  several files in several folders, and close names can only be found among all of them. With the
+  archive that takes no more requests, works without a network, and does not hang on a service that
+  may change or go away. It is kept as it came, and is never unpacked to disk.
+- **curl fetches it.** Fusio needs the network for this one file only. A client of its own would
+  bring a TLS library, certificates and proxies into a program that otherwise never speaks to
+  anybody. curl is there on nearly every system and knows its proxies, and without it the file can
+  be downloaded by hand.
+- **It is somebody else's data.** Keymaps are programs in C. Fusio reads them as text and runs
+  nothing.
 
 ## Neutral words
 

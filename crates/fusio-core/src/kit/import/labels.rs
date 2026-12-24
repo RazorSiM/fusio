@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use super::read::FRONT;
 use crate::ValidationError;
 use crate::schema::LegendOptions;
 use crate::surface::InkChannel;
@@ -14,6 +13,10 @@ use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::{Content, Form};
 use crate::surface::legends::standard::{TEXT, has_icon, names, standard};
 use crate::surface::legends::{ModifierForm, Script};
+
+/// Labels have slots, three rows of three on a key's top from the top left on, and then those on its
+/// front. This is the first on the front.
+const FRONT: usize = 9;
 
 /// Usual ways to write keys, without spaces and in lower case.
 const SPELLINGS: &[(&str, &str)] = &[
@@ -272,6 +275,19 @@ pub struct Printed {
     pub sub: Option<usize>,
     /// Labels that it does not print.
     pub dropped: Vec<String>,
+}
+
+impl Printed {
+    /// Only a legend, which no labels have said.
+    pub fn only(legend: &str) -> Self {
+        Self {
+            legend: legend.to_owned(),
+            form: None,
+            slot: None,
+            sub: None,
+            dropped: Vec::new(),
+        }
+    }
 }
 
 /// The standard legends by what their keys are labelled with.

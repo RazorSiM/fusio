@@ -12,6 +12,7 @@ keywords.workspace = true
 categories = ["graphics", "rendering"]
 
 [dependencies]
+flate2.workspace = true
 glam.workspace = true
 image-webp.workspace = true
 kurbo.workspace = true
@@ -26,6 +27,7 @@ serde_json.workspace = true
 serde_path_to_error.workspace = true
 sha2.workspace = true
 skrifa.workspace = true
+tar.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

@@ -22,7 +22,9 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 jsonschema.workspace = true
+tar.workspace = true
 tempfile.workspace = true
 
 [lints]

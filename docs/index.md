@@ -12,7 +12,7 @@ markdownStyles: false
 ## It says what is missing
 
 Give Fusio the layout of a keyboard, and it tells which caps your kits lack, by row and size. Layouts
-come from KLE downloads or a short file of your own.
+come from QMK by the board's name, from KLE downloads or a short file of your own.
 
 [How coverage works](layouts.md#coverage)
 

@@ -1,9 +1,9 @@
 //! What the place of a key says about it: its sculpt row, and whether it is on a numpad, beside an
-//! ISO Shift or a spacebar.
+//! ISO Shift, a spacebar or right of one.
 
 use kurbo::{Point, Rect};
 
-use super::read::{Key, Turn};
+use super::{Key, Turn};
 use crate::profile::SculptRow::{self, R1, R2, R3, R4};
 
 /// How far places can be apart that are in line, in units.
@@ -232,4 +232,20 @@ pub fn is_spacebar(keys: &[(&Key, &str)], index: usize) -> bool {
     let is_lowest = part().all(|(other, _)| other.rect.y1 < key.rect.y1 + 0.5);
     let is_labelled = part().any(|(_, legend)| *legend != "Blank");
     key.rect.width() >= LONG || (is_lowest && is_labelled)
+}
+
+/// Whether the key at `index` is right of a spacebar and in its row, which can be bent or have steps
+/// of less than a key.
+pub fn is_right_of_space(keys: &[(&Key, &str)], index: usize) -> bool {
+    let (key, _) = keys[index];
+    let mut spaces = keys.iter().filter(|(_, legend)| *legend == "Space");
+    spaces.any(|(space, _)| {
+        // Keys that are turned alike are in line as they were before.
+        let [from, to] = if space.turn == key.turn {
+            [middle(space), middle(key)]
+        } else {
+            [*space, key].map(|key| key.turn.affine() * middle(key))
+        };
+        to.x > from.x && (to.y - from.y).abs() < 1.0 - IN_LINE
+    })
 }

@@ -103,7 +103,7 @@ fn nearest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Option<&
 }
 
 /// How many letters to change, add, leave out or swap with the next to turn one word into another.
-fn edits(from: &[char], to: &[char]) -> usize {
+pub fn edits(from: &[char], to: &[char]) -> usize {
     let mut before = Vec::new();
     let mut above: Vec<usize> = (0..=to.len()).collect();
     for (i, a) in from.iter().enumerate() {

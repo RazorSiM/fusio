@@ -56,7 +56,7 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 ## Layouts, Placement & Rendering
 
 - **Layout (`layout.json`):** A keyboard's physical key seats: grid coordinates, sizes, rows,
-  rotations, and typing angle. Can be written natively or imported from KLE JSON.
+  rotations, and typing angle. Can be written natively, or imported from QMK or KLE JSON.
 - **Seat:** One switch position in a keyboard layout waiting to receive a matching cap from a kit.
 - **Body:** The solid round a keyboard's keys, which holds their switches and stands on the desk. It
   is made from the layout: what is no key is body. The JSON files and the export call it `case`.

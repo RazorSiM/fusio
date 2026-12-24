@@ -5,7 +5,7 @@ terminal.
 
 | To | Use |
 | --- | --- |
-| start | [`init`](#fusio-init), [`kit scaffold`](#fusio-kit-scaffold), [`import kle`](#fusio-import-kle) |
+| start | [`init`](#fusio-init), [`kit scaffold`](#fusio-kit-scaffold), [`import qmk`](#fusio-import-qmk), [`import kle`](#fusio-import-kle) |
 | check | [`validate`](#fusio-validate), [`coverage`](#fusio-coverage) |
 | look | [`preview`](#fusio-preview) |
 | render | [`blender build`](#fusio-blender-build), [`blender render`](#fusio-blender-render), [`sheet`](#fusio-sheet), [`web`](#fusio-web) |
@@ -15,8 +15,8 @@ terminal.
 ## For all commands
 
 - `<PROJECT>` is the keyset's folder or the `keyset.json` in it.
-- **Files you work on are never written over.** `init`, `kit scaffold`, `import kle` and `cap
-  template` stop with `file-exists` instead. Generated files are replaced.
+- **Files you work on are never written over.** `init`, `kit scaffold`, `import qmk`, `import kle`
+  and `cap template` stop with `file-exists` instead. Generated files are replaced.
 - `--json` prints one JSON document on stdout, also if the command fails. Messages for people about
   a failure are on stderr either way.
 - `--help` explains a command, and `fusio --version` prints the version.
@@ -208,6 +208,32 @@ under `kits` in `keyset.json` to use it.
 - `--out` (`-o`) is the file to write.
 
 `--json`: `file`, `name`, `preset`, `keys`, `styles`.
+
+## `fusio import qmk`
+
+```sh
+fusio import qmk 60_ansi_tsangan -o my-keyset/layouts/60.json
+fusio import qmk maker/board/rev1 --layout 65_ansi -o my-keyset/layouts/board.json --angle 7
+```
+
+Writes the layout of a keyboard that QMK knows, see [Importing from
+QMK](layouts.md#importing-from-qmk). The board is its folder in QMK, or one of QMK's standard
+layouts. A wrong name is answered with close ones.
+
+- `--layout` chooses if a board has several. Without it the message lists them. `LAYOUT_` can be
+  left out.
+- `--out` (`-o`) is the file to write.
+- `--angle` is how far the keyboard leans towards the typist, in degrees, and 6 if left out.
+- `--refresh` fetches QMK's repository again, to have its newest boards.
+
+`--json`: `as`, `file`, `name`, `seats`, `typing_angle_deg` and `notes`, as for `import kle`, and
+
+- `source`: the `board` and the `layout` that were taken, and the `commit` and `date` of QMK's
+  repository. `commit` is `null` if the file does not say.
+- `loads`: whether Fusio can use the file. It cannot if QMK draws keys on each other.
+- `layouts_that_load`, only if `loads` is `false`: the board's other layouts that Fusio can use.
+
+The exit code is 0 also if `loads` is `false`, because the file is written.
 
 ## `fusio import kle`
 

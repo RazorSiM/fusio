@@ -9,8 +9,9 @@ A keyset is a folder of JSON and SVG files. You write them, and Fusio checks and
 
 Ask for these, or choose and say what you chose:
 
-- **The keyboard**, because it decides which caps there are. The best answer is a download from
-  keyboard-layout-editor.com. ISO and ANSI boards need different kits.
+- **The keyboard**, because it decides which caps there are. The best answer is its name, if
+  [QMK](layouts.md#importing-from-qmk) knows it, or a download from keyboard-layout-editor.com. ISO
+  and ANSI boards need different kits.
 - **The colours** of letters, modifiers and accents, as `#RRGGBB`. Take a colour that you are given
   as it is: it is what the [cap measures](materials.md#colour).
 - **What the caps print**: words or icons on the modifiers, and a script beside the letters or not.
@@ -20,6 +21,7 @@ Ask for these, or choose and say what you chose:
 ```sh
 fusio init lantern
 fusio kit scaffold iso -o lantern/kits/iso.json
+fusio import qmk 60_ansi_tsangan -o lantern/layouts/60.json
 fusio import kle board.json --as layout -o lantern/layouts/board.json
 fusio validate lantern
 fusio preview lantern -o lantern/previews
@@ -33,6 +35,7 @@ fusio preview lantern -o lantern/previews
 3. **Add the keyboard as a [placement](layouts.md#placements)** early. From then on `fusio validate`
    also lists the caps that it lacks, and `fusio preview` draws it. If the kits are to fit several
    keyboards, make a placement for each. What it lacks is then the list of keys for an extra kit.
+   Read the `notes` of an import: they say which legends and rows are a guess.
 4. **Validate** until there are no problems. All are listed at once, so fix all before you run it
    again. If a message is not enough, look up its code in `fusio guide problems`.
 5. **Preview, and look at the pictures.** Open the PNG files, first `layout_<placement>.png`. Compare
@@ -65,6 +68,9 @@ A project can be valid and still be wrong. Look for
 
 ## Short answers
 
+- `fusio import qmk` with a board that has several layouts lists them. Take the one that the
+  keyboard has, and not `LAYOUT_all`, which has all options at once. If `loads` is `false` in the
+  answer, take one of its `layouts_that_load`.
 - `fusio coverage` without `--json` lists only what is missing. With it, every seat is listed.
 - `fusio list legends` has some 200 lines. Search it for the key that you need.
 - `fusio cap template` writes an SVG that explains in a comment how to draw on it.
@@ -75,7 +81,7 @@ A project can be valid and still be wrong. Look for
 | --- | --- |
 | [Project files](format.md) | the folder, and every field of `keyset.json` and the kits |
 | [Legends, icons and novelties](surface.md) | what a cap prints: scripts, fonts, your own artwork |
-| [Keyboards](layouts.md) | layout files, KLE import, coverage, placements, cases |
+| [Keyboards](layouts.md) | layout files, imports from QMK and KLE, coverage, placements, cases |
 | [Profiles, caps and meshes](profiles.md) | rows, sizes, shapes, homing marks, mesh files |
 | [Materials and colour](materials.md) | metallic plastics, inks, what each output shows |
 | [Problems](problems.md) | every code, and what to do about it |
