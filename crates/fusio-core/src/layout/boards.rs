@@ -6,6 +6,8 @@
 
 pub(super) mod alice;
 
+mod split;
+
 use super::body::Design;
 use crate::kit::import::{accepted, accepted_right_of_space};
 use crate::profile::SculptRow::{self, R1, R2, R3, R4};
@@ -63,6 +65,8 @@ impl LayoutBuilder {
     /// Turn the rows from here on by this many degrees clockwise about a place in units. Their own
     /// places are those from before that.
     pub fn turned(&mut self, degrees: f64, about: [f64; 2]) -> &mut Self {
+        // Not turned is the same about any place.
+        let about = if degrees == 0.0 { [0.0; 2] } else { about };
         self.turn = (degrees, about);
         self
     }
@@ -99,6 +103,12 @@ pub struct SeatRow<'a> {
 }
 
 impl SeatRow<'_> {
+    /// Take the keys from here on for right of a Space that is not in this row.
+    pub fn right_of_space(&mut self) -> &mut Self {
+        self.after_space = true;
+        self
+    }
+
     /// Leave a gap, in units.
     pub fn gap(&mut self, width: f64) -> &mut Self {
         self.x += width;
@@ -260,6 +270,8 @@ pub(super) fn forty() -> LayoutFile {
         .keys(["Alt", "Fn", "Ctrl"]);
     board.build()
 }
+
+pub(super) use split::three_by_six;
 
 // -------------------------------------------------------------------------- what they share
 

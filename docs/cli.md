@@ -223,9 +223,10 @@ fusio kit scaffold iso -o my-keyset/kits/iso.json
 ```
 
 Writes a ready-made kit to start from: `tkl-base`, `65`, `hhkb`, `numpad`, `iso`, `40`,
-`40-staggered`, `tsangan` or `alice`. The last two go with others: `tsangan` is only a bottom row with
-a 7u spacebar for `tkl-base`, and `alice` has what an Alice needs besides `tkl-base` or `iso`. [The
-example boards](layouts.md#the-example-boards) shows which kits cover which board.
+`40-staggered`, `tsangan`, `alice` or `split`. The last three go with others: `tsangan` is only a
+bottom row with a 7u spacebar for `tkl-base`, `alice` has what an Alice needs besides `tkl-base` or
+`iso`, and `split` has high thumb keys for `40`. [The example
+boards](layouts.md#the-example-boards) shows which kits cover which board.
 
 The keys use the styles `alpha`, `mod` and `accent`, which every project of `fusio init` has. List
 the kit under `kits` in `keyset.json` to use it.
@@ -255,6 +256,7 @@ layouts. A wrong name is answered with close ones.
 
 - `source`: the `board` and the `layout` that were taken, and the `commit` and `date` of QMK's
   repository. `commit` is `null` if the file does not say.
+- `split`: whether the file asks for a [case](layouts.md#cases) round each of two halves.
 - `loads`: whether Fusio can use the file. It cannot if QMK draws keys on each other.
 - `layouts_that_load`, only if `loads` is `false`: the board's other layouts that Fusio can use.
 

@@ -23,7 +23,7 @@ use crate::mesh::{self, CapMesh, Face, Slot};
 
 /// The segments of a right-angled corner of the outside, and of an opening's or an island's. Other
 /// corners have as many as their angle needs for the same smoothness.
-const OUTER_SEGMENTS: usize = 16;
+pub(super) const OUTER_SEGMENTS: usize = 16;
 const FIELD_SEGMENTS: usize = 8;
 /// The segments of each of the two roundings of an edge.
 const EDGE_SEGMENTS: usize = 6;
@@ -421,7 +421,7 @@ impl Plan {
 }
 
 /// A ring of upright walls from above, with so many segments to a right angle.
-fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
+pub(super) fn rounded(ring: &[Corner], segments: usize) -> Vec<DVec2> {
     let wall = Stop {
         inset: 0.0,
         height: 0.0,

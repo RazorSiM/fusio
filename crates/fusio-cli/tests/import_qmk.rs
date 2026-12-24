@@ -49,6 +49,14 @@ fn repository(commit: Option<&str>) -> Vec<u8> {
                 "keyboards/maker/only/keyboard.json",
                 info(json!({"LAYOUT": keys(&[0.0, 0.5, 0.75])})),
             ),
+            (
+                "keyboards/maker/halves/keyboard.json",
+                json!({
+                    "split": {"enabled": true},
+                    "layouts": {"LAYOUT": keys(&[0.0, 1.0, 3.0, 4.0])},
+                })
+                .to_string(),
+            ),
             ("keyboards/maker/broken/keyboard.json", "{".to_owned()),
         ],
     )
@@ -120,6 +128,7 @@ fn a_keyboard_is_written_with_where_it_is_from() {
             "name": "maker/pad/rev1",
             "seats": 3,
             "typing_angle_deg": 3.5,
+            "split": false,
             "source": {
                 "board": "maker/pad/rev1",
                 "layout": "LAYOUT",
@@ -257,4 +266,33 @@ cp "$here/answer" "$2"
         assert_eq!(run.lines().count(), calls);
         fs::remove_file(desk.path("board.json")).unwrap();
     }
+}
+
+#[test]
+fn a_split_has_a_case_round_each_half() {
+    let desk = Desk::with(&repository(Some(COMMIT)));
+    let report = desk.report(&["maker/halves"]);
+    assert_eq!(
+        (&report["split"], &report["loads"]),
+        (&json!(true), &json!(true))
+    );
+    assert!(codes(&report).contains(&"halves-moved"));
+    let file = desk.path("board.json");
+    let layout = layout(&file);
+    // The gap of one unit is two now.
+    let places: Vec<f64> = layout.seats.iter().map(|seat| seat.x).collect();
+    assert_eq!(places, [0.0, 1.0, 4.0, 5.0]);
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains(r#""case": {"split": true}"#), "{text}");
+
+    fs::remove_file(&file).unwrap();
+    let text = desk.text(&["maker/halves"]);
+    assert!(text.contains("It has a case round each half."), "{text}");
+    // At this angle there is no case, and the file asks for none.
+    fs::remove_file(&file).unwrap();
+    let report = desk.report(&["maker/halves", "--angle", "20"]);
+    assert_eq!(
+        (&report["split"], &report["loads"]),
+        (&json!(false), &json!(true))
+    );
 }

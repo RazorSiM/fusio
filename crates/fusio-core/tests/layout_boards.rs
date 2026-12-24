@@ -19,7 +19,7 @@ use manifold3d::{CrossSection, FillRule, JoinType};
 use serde_json::{Value, json};
 
 /// Each board with its number of keys, its size in units, and starter kits that cover it.
-const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 11] = [
+const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 12] = [
     (ExampleBoard::Hhkb7u, 60, [15.0, 5.0], &[KitPreset::Hhkb]),
     (
         ExampleBoard::SixtyAnsi,
@@ -82,9 +82,16 @@ const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 11] = [
         [18.1315, 5.9783],
         &[KitPreset::Iso, KitPreset::Alice],
     ),
+    (
+        ExampleBoard::Split3x6,
+        42,
+        // The innermost thumb key is turned about its front left corner by 24 degrees.
+        [15.6, 4.4 + 0.406_736_643],
+        &[KitPreset::Forty, KitPreset::Split],
+    ),
 ];
 
-/// The three with turned keys.
+/// The three whose letters are in turned blocks.
 const ALICES: [ExampleBoard; 3] = [
     ExampleBoard::Alice,
     ExampleBoard::AliceArrows,
@@ -130,7 +137,12 @@ fn as_key(seat: &SeatEntry) -> PlacedKey {
 fn is_as_imported(board: &LayoutFile) {
     let keys: Vec<PlacedKey> = board.seats.iter().map(as_key).collect();
     let import = import::layout(&keys, "board.json", &board.name, board.typing_angle_deg);
-    assert_eq!(import.unwrap().layout, *board);
+    let import = LayoutFile {
+        // This is not for the keys to say.
+        case: board.case,
+        ..import.unwrap().layout
+    };
+    assert_eq!(import, *board);
 }
 
 #[test]
@@ -376,8 +388,9 @@ fn nothing_wide_is_open_on_any_board_but_what_is_under_the_caps() {
             let islands = union(well.islands.iter().map(|island| polygon(island)).collect());
             let open = polygon(&well.edge).difference(&islands).difference(&feet);
             // A gap of a quarter unit between two keys leaves this much between their feet. A wedge
-            // may be a tenth of a unit wider.
-            let widest = if ALICES.contains(board) { 0.35 } else { 0.24 } * 19.05 + 0.95;
+            // beside turned keys may be a tenth of a unit wider.
+            let turned = layout.seats.iter().any(|seat| seat.rotation_deg != 0.0);
+            let widest = if turned { 0.35 } else { 0.24 } * 19.05 + 0.95;
             let wide = open.offset(-widest / 2.0, JoinType::Round, 2.0, 64);
             assert!(wide.is_empty(), "{board}: {:?}", wide.bounds());
         }

@@ -21,7 +21,7 @@ it, draws it, tells which keyboards it covers, and makes the caps in 3D.
   them as labelled kit sheets.
 
 It comes with the Cherry profile, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
-legends, and eleven example keyboards of common shapes, from 40% to full size and Alice.
+legends, and twelve example keyboards of common shapes, from 40% to full size, Alice and split.
 
 ![The kit sheet of the demo keyset, with the rows and sizes of its caps](docs/images/kit-sheet.webp)
 

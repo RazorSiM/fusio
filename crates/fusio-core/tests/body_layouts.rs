@@ -6,13 +6,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use fusio_core::kit::footprint::Footprint;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::{ANGLES, Body, Design, Edge, Outline, Plan, outlines};
+use fusio_core::layout::halves::Halves;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::stand::{PITCH, SEAT};
 use fusio_core::mesh::export::gltf::Document;
 use fusio_core::mesh::{self, CapMesh, Detail};
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
-use fusio_core::schema::{LayoutFile, SchemaVersion, SeatEntry};
+use fusio_core::schema::{CaseEntry, CaseOptions, LayoutFile, SchemaVersion, SeatEntry};
 use glam::{DAffine3, DVec2, DVec3};
 use manifold3d::{CrossSection, JoinType, Manifold};
 use rayon::prelude::*;
@@ -152,11 +153,10 @@ fn alice() -> Vec<SeatEntry> {
     [left, right].concat()
 }
 
-/// Two turned blocks between two straight ones, by an angle from 0 to 20 degrees, wherever they
-/// happen to be: the same ones for the same number. Keys that would lie on others are left out.
-fn scattered(seed: u64) -> Layout {
+/// Numbers that happen to be between two others: the same ones for the same seed.
+fn numbers(seed: u64) -> impl FnMut(f64, f64) -> f64 {
     let mut state = seed;
-    let mut between = |least: f64, most: f64| {
+    let mut between = move |least: f64, most: f64| {
         state = state
             .wrapping_mul(6_364_136_223_846_793_005)
             .wrapping_add(1_442_695_040_888_963_407);
@@ -166,6 +166,13 @@ fn scattered(seed: u64) -> Layout {
     for _ in 0..4 {
         between(0.0, 1.0);
     }
+    between
+}
+
+/// Two turned blocks between two straight ones, by an angle from 0 to 20 degrees, wherever they
+/// happen to be: the same ones for the same number. Keys that would lie on others are left out.
+fn scattered(seed: u64) -> Layout {
+    let mut between = numbers(seed);
     let angle = between(0.0, 20.0);
     let blocks = [
         ([0.0, 0.0], 0.0, [3, 4]),
@@ -173,22 +180,173 @@ fn scattered(seed: u64) -> Layout {
         ([between(10.0, 13.0), between(0.0, 2.0)], -angle, [4, 5]),
         ([between(16.0, 18.0), between(-1.0, 1.0)], 0.0, [3, 4]),
     ];
-    let mut seats = Vec::new();
-    let mut footprints: Vec<Footprint> = Vec::new();
+    let mut keys = Vec::new();
     for ([x, y], angle, [across, down]) in blocks {
         for n in 0..down {
             let from = x + between(0.0, 4.0).floor() / 4.0;
-            let keys = block(from, y + n as f64, across, 1);
-            for key in turned(keys, [x, y], angle) {
-                let found = layout("one of many", vec![key.clone()]).seats[0].footprint();
-                if !footprints.iter().any(|other| other.overlaps(&found)) {
-                    footprints.push(found);
-                    seats.push(key);
-                }
-            }
+            let row = block(from, y + n as f64, across, 1);
+            keys.extend(turned(row, [x, y], angle));
         }
     }
+    let seats = side_by_side(keys);
     layout(&format!("{seed}, turned by {angle:.2}"), seats)
+}
+
+/// The keys that do not lie on one before them.
+fn side_by_side(keys: Vec<SeatEntry>) -> Vec<SeatEntry> {
+    let mut footprints: Vec<Footprint> = Vec::new();
+    let mut kept = Vec::new();
+    for key in keys {
+        let found = footprint(&key);
+        if !footprints.iter().any(|other| other.overlaps(&found)) {
+            footprints.push(found);
+            kept.push(key);
+        }
+    }
+    kept
+}
+
+fn footprint(key: &SeatEntry) -> Footprint {
+    layout("one of many", vec![key.clone()]).seats[0].footprint()
+}
+
+/// The same keys as seen in a mirror.
+fn mirrored(keys: &[SeatEntry]) -> Vec<SeatEntry> {
+    let keys = keys.iter().cloned().map(|mut key| {
+        key.x = -key.x - key.w;
+        (key.rx, key.rotation_deg) = (-key.rx, -key.rotation_deg);
+        key
+    });
+    keys.collect()
+}
+
+/// A file with a case round each of two halves, whose keys are so many units apart where they are
+/// nearest to each other.
+fn split_file(name: &str, left: &[SeatEntry], right: &[SeatEntry], apart: f64) -> LayoutFile {
+    let corners = [left, right].concat();
+    let corners: Vec<Vec<DVec2>> = corners
+        .iter()
+        .map(|key| {
+            let cells: Vec<_> = footprint(key).cells().collect();
+            let corners = cells.concat().into_iter();
+            corners.map(|at| DVec2::new(at.x, at.y)).collect()
+        })
+        .collect();
+    let sides = [0..left.len(), left.len()..corners.len()];
+    let gap = Halves::of(&corners, sides.map(Iterator::collect)).gap;
+    let right = right.iter().cloned().map(|mut key| {
+        key.x += apart - gap;
+        key.rx += apart - gap;
+        key
+    });
+    LayoutFile {
+        schema: None,
+        schema_version: SchemaVersion,
+        name: name.to_owned(),
+        typing_angle_deg: Design::default().typing_angle_deg,
+        case: Some(CaseEntry::Made(CaseOptions {
+            colour: None,
+            split: true,
+        })),
+        seats: left.iter().cloned().chain(right).collect(),
+    }
+}
+
+fn split(name: &str, left: &[SeatEntry], right: &[SeatEntry], apart: f64) -> Layout {
+    let file = split_file(name, left, right, apart);
+    Layout::new(&file, name, ProfileId::Cherry).unwrap_or_else(|error| panic!("{name}: {error}"))
+}
+
+/// The left half of a keyboard with columns that are a little further up or down, and thumb keys
+/// that are turned more and more.
+fn columns_with_thumbs() -> Vec<SeatEntry> {
+    let columns = [0.375, 0.25, 0.0, 0.125, 0.25].iter().zip(0..);
+    let columns = columns.flat_map(|(y, x)| block(f64::from(x), *y, 1, 3));
+    let thumbs = [([2.75, 3.3], 0.0), ([3.8, 3.35], 15.0), ([4.95, 3.6], 30.0)];
+    let thumbs = thumbs
+        .into_iter()
+        .flat_map(|([x, y], degrees)| turned(vec![key(x, y, 1.0, 1.0)], [x, y + 1.0], degrees));
+    columns.chain(thumbs).collect()
+}
+
+/// The two parts of a 60% keyboard that is cut between T and Y.
+fn sixty_in_two() -> [Vec<SeatEntry>; 2] {
+    let last = [1.25, 1.25, 1.25, 2.25, -0.25, 2.75, 1.25, 1.25, 1.25, 1.25];
+    let ends = [7.0, 6.5, 6.75, 7.25, 6.25];
+    let keys = sixty(0.0, &last).into_iter();
+    let (left, right) = keys.partition(|key| key.x + 0.01 < ends[key.y as usize]);
+    [left, right]
+}
+
+/// Half of a keyboard as it happens to be: columns up and down, or rows that start anywhere, and
+/// some thumb keys of several sizes that are turned from 0 to 40 degrees.
+fn random_half(between: &mut impl FnMut(f64, f64) -> f64) -> Vec<SeatEntry> {
+    let mut whole = |least: usize, most: usize| between(least as f64, most as f64 + 1.0) as usize;
+    let (across, down) = (whole(3, 7), whole(2, 5));
+    let mut keys = Vec::new();
+    if whole(0, 2) == 0 {
+        for y in 0..down {
+            let first = 1.0 + 0.25 * whole(0, 5) as f64;
+            keys.extend(row(
+                0.0,
+                y as f64,
+                &[vec![first], vec![1.0; across]].concat(),
+            ));
+        }
+    } else {
+        for x in 0..across {
+            let from = 0.125 * whole(0, 5) as f64;
+            keys.extend(block(x as f64, from, 1, down));
+        }
+    }
+    let thumbs = whole(0, 4);
+    let mut at = [
+        across as f64 - between(0.0, 3.0),
+        down as f64 + between(0.6, 1.0),
+    ];
+    let mut degrees = 0.0;
+    for _ in 0..thumbs {
+        let sizes = [[1.0, 1.0], [1.5, 1.0], [1.0, 1.5], [2.0, 1.0]];
+        let [w, h] = sizes[between(0.0, 4.0) as usize];
+        // About its front left corner, so that it turns away from the one before.
+        let thumb = vec![key(at[0], at[1], w, h)];
+        let thumb = turned(thumb, [at[0], at[1] + h], degrees);
+        let count = keys.len();
+        keys = side_by_side([keys, thumb].concat());
+        if keys.len() == count {
+            // One further out would be far from the others.
+            break;
+        }
+        degrees += between(0.0, 13.0);
+        at = [at[0] + w + between(0.0, 0.2), at[1] + between(0.0, 0.4)];
+    }
+    keys
+}
+
+/// Two halves that happen to be alike or not, so far apart.
+fn random_split(seed: u64, apart: f64) -> LayoutFile {
+    let mut between = numbers(seed);
+    let name = format!("split {seed}");
+    let left = random_half(&mut between);
+    if !seed.is_multiple_of(3) {
+        return split_file(&name, &left, &mirrored(&left), apart);
+    }
+    loop {
+        let right = random_half(&mut between);
+        let file = split_file(&name, &left, &mirrored(&right), apart);
+        let (left, right) = file.seats.split_at(left.len());
+        let ends = |keys: &[SeatEntry]| {
+            let boxes = keys.iter().map(|key| footprint(key).bounds());
+            boxes.fold([f64::MAX, f64::MIN], |[from, to], own| {
+                [from.min(own.x0), to.max(own.x1)]
+            })
+        };
+        let ([_, middle], [other, end]) = (ends(left), ends(right));
+        // No half is much wider than the other, or goes on below it.
+        if other > middle && (0.75..1.33).contains(&(middle / (end - other))) {
+            return file;
+        }
+    }
 }
 
 fn layout(name: &str, seats: Vec<SeatEntry>) -> Layout {
@@ -267,6 +425,7 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
         // ISO one beside the Enter.
         ExampleBoard::Alice => (2, 2),
         ExampleBoard::AliceArrows | ExampleBoard::AliceArrowsIso => (3, 1),
+        ExampleBoard::Split3x6 => (2, 0),
         _ => (1, 0),
     };
     let examples = ExampleBoard::ALL.iter().map(|&board| {
@@ -274,7 +433,18 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
         let (openings, islands) = openings(board);
         (layout.unwrap(), openings, islands)
     });
-    examples.chain(made_up).collect()
+    // As far apart as the widest body of `any_number_can_be_tuned` needs.
+    let thumbs = columns_with_thumbs();
+    let [left, right] = sixty_in_two();
+    let splits = [
+        (
+            split("columns in two", &thumbs, &mirrored(&thumbs), 2.6),
+            2,
+            0,
+        ),
+        (split("a 60 in two", &left, &right, 2.6), 2, 0),
+    ];
+    examples.chain(made_up).chain(splits).collect()
 }
 
 fn solid(mesh: &CapMesh, matrix: DAffine3) -> Manifold {
@@ -344,6 +514,11 @@ fn stands_flat(name: &str, body: &Body, layout: &Layout, design: &Design) {
     }
 }
 
+/// How many pieces the body round a layout's keys has.
+fn pieces(layout: &Layout) -> usize {
+    1 + usize::from(layout.case.is_some_and(|case| case.split))
+}
+
 #[test]
 fn every_layout_has_a_sound_body() {
     for (mut layout, openings, islands) in layouts() {
@@ -354,10 +529,9 @@ fn every_layout_has_a_sound_body() {
                 ..Design::default()
             };
             let (body, outlines) = body(&mut layout, &design);
-            let [outline] = &outlines[..] else {
-                panic!("{name} has one piece")
-            };
-            let pieces = outline.openings.iter().map(|opening| opening.islands.len());
+            assert_eq!(outlines.len(), pieces(&layout), "{name}");
+            let openings_of = outlines.iter().flat_map(|outline| &outline.openings);
+            let pieces = openings_of.map(|opening| opening.islands.len());
             assert_eq!(pieces.clone().count(), openings, "{name}");
             assert_eq!(pieces.sum::<usize>(), islands, "{name}");
 
@@ -369,7 +543,8 @@ fn every_layout_has_a_sound_body() {
             assert!(highest.z > SEAT + 1.0, "{name}: it is {highest} high");
             // A drawing of it has the same edges.
             let plan = Plan::new(&layout, &design).unwrap();
-            assert_eq!(plan, [Plan::of(outline)], "{name}");
+            let of_outlines: Vec<Plan> = outlines.iter().map(Plan::of).collect();
+            assert_eq!(plan, of_outlines, "{name}");
         }
     }
 }
@@ -604,6 +779,76 @@ fn any_turned_blocks_have_a_sound_body_that_no_cap_touches() {
     });
 }
 
+/// How far the two pieces of a body are apart, in millimetres: 5 if it is more.
+fn apart(body: &Body) -> f64 {
+    let pieces = solid(body.mesh(), DAffine3::IDENTITY).decompose();
+    let [one, other] = &pieces[..] else {
+        panic!("{} pieces", pieces.len())
+    };
+    one.min_gap(other, 5.0)
+}
+
+#[test]
+fn any_split_has_two_sound_bodies_that_no_cap_touches() {
+    (0..200_u32).into_par_iter().for_each(|seed| {
+        // From where there is always room on. A unit is enough between straight sides.
+        let gap = 1.5 + f64::from(seed % 8) / 4.0;
+        let file = random_split(seed.into(), gap);
+        let layout = Layout::new(&file, "split", ProfileId::Cherry);
+        let mut layout = layout.unwrap_or_else(|error| panic!("{seed}: {error}"));
+        let name = layout.name.clone();
+        let design = Design {
+            typing_angle_deg: [6.0, *ANGLES.start(), *ANGLES.end()][seed as usize % 3],
+            ..Design::default()
+        };
+        let (body, outlines) = body(&mut layout, &design);
+        assert_eq!(outlines.len(), 2, "{name}");
+        body_checks::check(&name, &body, &outlines, &design);
+        stands_flat(&name, &body, &layout, &design);
+        assert!(apart(&body) > 2.0 - 1e-6, "{name}: {}", apart(&body));
+        feet_have_room(&layout, &body, &design);
+        if seed % 20 == 0 {
+            caps_have_room(&layout, &body, &design);
+        }
+    });
+}
+
+#[test]
+fn halves_that_are_too_close_say_how_far_they_have_to_move() {
+    let problem = |file: &LayoutFile| {
+        let problems = Layout::new(file, "split", ProfileId::Cherry).unwrap_err();
+        let [problem] = &problems.diagnostics[..] else {
+            panic!("{problems}")
+        };
+        assert_eq!(problem.code, "halves-too-close");
+        assert_eq!(&*problem.path, "case.split");
+        problem.message.clone()
+    };
+    let thumbs = columns_with_thumbs();
+    let columns = [thumbs.clone(), mirrored(&thumbs)];
+    for (name, [left, right]) in [("columns", columns), ("a 60 in two", sixty_in_two())] {
+        for gap in [0.3, 0.47, 0.62, 0.8, 0.95] {
+            let with = |gap: f64| split_file(name, &left, &right, gap);
+            let message = problem(&with(gap));
+            let (_, by) = message.split_once("another ").unwrap();
+            let by: f64 = by.trim_end_matches('u').parse().unwrap();
+            // It takes as much, and no more. The walls lean in, so what is left of the bodies is a
+            // little further apart than their edges.
+            let layout = Layout::new(&with(gap + by), name, ProfileId::Cherry).unwrap();
+            let apart = apart(&layout.body().unwrap());
+            assert!((2.0..2.6).contains(&apart), "{name}: {apart}");
+            problem(&with(gap + by - 0.02));
+        }
+    }
+    // One column has no halves.
+    let mut column = split_file("a column", &block(0.0, 0.0, 1, 3), &[], 0.0);
+    let message = problem(&column);
+    assert!(message.contains("no two halves"), "{message}");
+    // Nobody has to have two.
+    column.case = None;
+    assert!(Layout::new(&column, "", ProfileId::Cherry).is_ok());
+}
+
 #[test]
 fn a_small_body_is_only_as_round_as_its_leaning_walls_have_room_for() {
     let mut layout = layout("one key", block(0.0, 0.0, 1, 1));
@@ -716,7 +961,9 @@ fn any_number_can_be_tuned() {
             let (body, _) = body(&mut layout, &design);
             assert_eq!(body.mesh().flaws(), [], "{name}");
             let solid = solid(body.mesh(), DAffine3::IDENTITY);
-            assert_eq!((solid.genus(), solid.decompose().len()), (0, 1), "{name}");
+            let solids = solid.decompose();
+            assert_eq!(solids.len(), pieces(&layout), "{name}");
+            assert!(solids.iter().all(|solid| solid.genus() == 0), "{name}");
             assert!(solid.intersection(&caps).is_empty(), "{name}");
             stands_flat(&name, &body, &layout, &design);
         }

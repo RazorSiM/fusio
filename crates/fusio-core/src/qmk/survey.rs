@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use rayon::prelude::*;
 
 use super::archive::Archive;
-use super::board::{Board, BoardLayout, Boards, loosened};
+use super::board::{Board, BoardLayout, Boards};
 use super::import;
 use crate::layout::model::Layout;
 use crate::layout::survey::{Candidate, Keyboard};
@@ -38,7 +38,7 @@ impl Keyboards {
                 let layouts = layouts.map(|layout| candidate(archive, &board, layout, profile));
                 let keyboard = Keyboard {
                     name: name.to_owned(),
-                    is_split: is_split(&board),
+                    is_split: board.layouts.iter().any(|layout| board.is_split(layout)),
                     layouts: layouts.collect(),
                 };
                 (!keyboard.layouts.is_empty()).then_some((board.standard, keyboard))
@@ -92,18 +92,6 @@ fn candidate(
             is_guessed: false,
         },
     }
-}
-
-/// Whether a board is in two halves. Many say so. Others only have a layout with the name of one of
-/// QMK's standard layouts for halves, and those themselves say nothing either.
-fn is_split(board: &Board) -> bool {
-    let is_of_halves = |layout: &BoardLayout| {
-        let name = loosened(&layout.name);
-        let columns = name.strip_prefix("split_");
-        columns.is_some_and(|name| name.starts_with(|c: char| c.is_ascii_digit()))
-            || name.starts_with("ergodox")
-    };
-    board.split || board.layouts.iter().any(is_of_halves)
 }
 
 /// A keyboard whose files are broken.

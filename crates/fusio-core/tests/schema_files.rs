@@ -561,7 +561,8 @@ fn schema_and_reader_refuse_the_same_layouts() {
             ("/case", json!("alice"), "case"),
             ("/case", json!(1), "case"),
             ("/case", json!({"colour": "grey"}), "case.colour"),
-            ("/case", json!({"split": true}), "case.split"),
+            ("/case", json!({"split": "yes"}), "case.split"),
+            ("/case", json!({"halves": 2}), "case.halves"),
         ],
     );
 }
@@ -571,12 +572,22 @@ fn a_case_is_written_as_short_as_it_can_be() {
     const OWN: &str = r##"  "case": {"colour": "#30343A"},
 "##;
     let with = |case: &str| LAYOUT.replace(OWN, &format!("  \"case\": {case},\n"));
-    let made = |colour| Some(CaseEntry::Made(CaseOptions { colour }));
+    let made = |colour| {
+        Some(CaseEntry::Made(CaseOptions {
+            colour,
+            split: false,
+        }))
+    };
+    let split = CaseEntry::Made(CaseOptions {
+        colour: None,
+        split: true,
+    });
     let dark = HexColour::new(0x30, 0x34, 0x3A);
     for (text, case) in [
         (LAYOUT.replace(OWN, ""), None),
         (with("false"), Some(CaseEntry::None)),
         (with("true"), made(None)),
+        (with(r#"{"split": true}"#), Some(split)),
         (LAYOUT.to_owned(), made(Some(dark))),
     ] {
         let layout: LayoutFile = assert_round_trip(FileKind::Layout, &text);

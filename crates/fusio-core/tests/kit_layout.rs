@@ -138,7 +138,7 @@ fn rows(kit: &KitFile) -> Vec<Row> {
 
 #[test]
 fn presets_are_the_usual_boards() {
-    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 9] = [
+    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 10] = [
         (
             KitPreset::TklBase,
             87,
@@ -209,6 +209,7 @@ fn presets_are_the_usual_boards() {
             [9.5, 3.0],
             &[(9.5, 8), (6.0, 4), (7.0, 3)],
         ),
+        (KitPreset::Split, 3, [3.0, 1.5], &[(3.0, 3)]),
     ];
     assert_eq!(expected.len(), KitPreset::ALL.len());
     for (preset, count, [width, height], row_widths) in expected {
@@ -252,7 +253,7 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
             .collect();
         let expected: &[&str] = match preset {
             KitPreset::Numpad => &["Num 5"],
-            KitPreset::Tsangan | KitPreset::Alice => &[],
+            KitPreset::Tsangan | KitPreset::Alice | KitPreset::Split => &[],
             _ => &["F", "J"],
         };
         assert_eq!(homing, expected, "{preset}");

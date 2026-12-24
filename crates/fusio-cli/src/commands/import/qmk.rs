@@ -9,6 +9,7 @@ use fusio_core::profile::ProfileId;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::board::{Board, BoardLayout, Boards};
 use fusio_core::qmk::import;
+use fusio_core::schema::CaseEntry;
 use fusio_core::{ValidationError, files, schema};
 use serde_json::json;
 
@@ -32,9 +33,15 @@ pub fn run(
 
     let LayoutImport { layout, notes } = &import;
     let (name, seats) = (&layout.name, layout.seats.len());
+    let is_split = matches!(layout.case, Some(CaseEntry::Made(case)) if case.split);
+    let halves = if is_split {
+        "It has a case round each half.\n"
+    } else {
+        ""
+    };
     let mut text = format!(
         "Wrote {}: the layout {name} with {seats} seats, at {angle} degrees.\n\
-         It is from QMK's repository of {}.\n{}\n",
+         It is from QMK's repository of {}.\n{halves}{}\n",
         out.display(),
         qmk::state(&archive),
         told(notes),
@@ -45,6 +52,7 @@ pub fn run(
         "name": name,
         "seats": seats,
         "typing_angle_deg": angle,
+        "split": is_split,
         "source": {
             "board": board.name,
             "layout": chosen.name,

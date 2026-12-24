@@ -8,6 +8,7 @@ use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::board::Boards;
 use fusio_core::qmk::import;
+use fusio_core::schema::CaseEntry;
 use serde_json::{Value, json};
 
 /// The keyboard `maker/board` with these layouts, and a default keymap for the first.
@@ -169,7 +170,7 @@ fn a_board_whose_rows_go_up_in_steps_has_lost_its_angles() {
     };
     let (steps, legends) = letters(|x| x as f64 * 0.1);
     assert!(has_lost("LAYOUT", false, &steps, &legends));
-    // The columns of a split are moved, and an Alice is one also if it is drawn in line.
+    // The columns of a split are only moved, and an Alice is one also if it is drawn in line.
     assert!(!has_lost("LAYOUT", true, &steps, &legends));
     let (in_line, legends) = letters(|_| 0.0);
     assert!(!has_lost("LAYOUT", false, &in_line, &legends));
@@ -184,4 +185,141 @@ fn a_board_whose_rows_go_up_in_steps_has_lost_its_angles() {
     let (mut turned, legends) = letters(|x| x as f64 * 0.1);
     turned[0]["r"] = json!(12);
     assert!(!has_lost("LAYOUT", false, &turned, &legends));
+}
+
+/// Three rows of three letters, and three thumb keys that are in front of them by this much.
+fn half(from: f64, thumbs: [f64; 3]) -> Vec<Value> {
+    let letters = (0..9).map(|n| json!({"x": from + f64::from(n % 3), "y": n / 3}));
+    let thumbs = thumbs.iter().zip(0..);
+    let thumbs = thumbs.map(|(y, n)| json!({"x": from + 0.5 + f64::from(n), "y": 3.0 + y}));
+    letters.chain(thumbs).collect()
+}
+
+/// A split with halves that start here, the second one with legends that are no letters.
+fn split(right: f64, thumbs: [f64; 3]) -> LayoutImport {
+    let keys = [half(0.0, thumbs), half(right, thumbs)].concat();
+    let info = json!({"split": {"enabled": true}, "layouts": {"LAYOUT": {"layout": keys}}});
+    let letters = "Q W E A S D Z X C".split(' ');
+    let mut codes: Vec<_> = letters.map(|letter| format!("KC_{letter}")).collect();
+    codes.resize(24, "KC_1".to_owned());
+    import(&info, None, &format!("LAYOUT({})", codes.join(", "))).unwrap()
+}
+
+/// Whether a layout asks for a case round each of two halves.
+fn has_two_cases(import: &LayoutImport) -> bool {
+    matches!(import.layout.case, Some(CaseEntry::Made(case)) if case.split)
+}
+
+/// Where the first key of the right half is.
+fn start_of_right(import: &LayoutImport) -> f64 {
+    import.layout.seats[12].x
+}
+
+#[test]
+fn the_halves_of_a_split_have_room_for_a_case_each() {
+    // The left one ends at 3.5, with its last thumb key.
+    for (from, to, note) in [
+        (3.5, 5.5, Some("without a gap")),
+        (
+            4.5,
+            5.5,
+            Some("only 1u apart. The right one is moved by 1u"),
+        ),
+        (
+            4.17,
+            5.5,
+            Some("only 0.67u apart. The right one is moved by 1.33u"),
+        ),
+        (5.5, 5.5, None),
+        (9.0, 9.0, None),
+    ] {
+        let import = split(from, [0.0; 3]);
+        assert!(has_two_cases(&import) && loads(&import), "{from}");
+        let start = start_of_right(&import);
+        assert!((start - to).abs() < 1e-9, "{from}: {start}");
+        let moved = import.notes.iter().find(|note| note.code == "halves-moved");
+        let message = moved.map(|note| note.message.as_str());
+        assert_eq!(message.is_some(), note.is_some(), "{from}");
+        if let (Some(message), Some(words)) = (message, note) {
+            assert!(message.contains(words), "{message}");
+        }
+    }
+}
+
+#[test]
+fn a_board_is_a_split_if_it_or_its_layout_says_so() {
+    let keys = json!([half(0.0, [0.0; 3]), half(5.0, [0.0; 3])].concat());
+    let of = |name: &str, enabled: bool| {
+        let info = json!({"split": {"enabled": enabled}, "layouts": {name: {"layout": keys}}});
+        has_two_cases(&import(&info, None, &format!("{name}(KC_A)")).unwrap())
+    };
+    assert!(of("LAYOUT", true));
+    assert!(of("LAYOUT_split_3x3_3", false));
+    assert!(!of("LAYOUT", false));
+    // This one has two spacebars.
+    assert!(!of("LAYOUT_split_space", false));
+}
+
+/// A split with keys of the size of 1u at these places: their left edge, their row in the drawing
+/// and that in the circuit.
+fn wired(keys: &[(f64, f64, u32)]) -> LayoutImport {
+    let keys = keys.iter().zip(0..);
+    let keys = keys.map(|((x, y, row), n)| json!({"x": x, "y": y, "matrix": [row, n]}));
+    let keys: Vec<_> = keys.collect();
+    let info = json!({
+        "split": {"enabled": true},
+        "layouts": {
+            // Its keys are in the first and in the last row of the circuit.
+            "LAYOUT_all": {"layout": [
+                {"x": 0, "y": 0, "matrix": [0, 0]},
+                {"x": 1, "y": 0, "matrix": [3, 0]},
+            ]},
+            "LAYOUT": {"layout": keys},
+        },
+    });
+    import(&info, Some("LAYOUT"), "LAYOUT(KC_A)").unwrap()
+}
+
+#[test]
+fn the_circuit_says_which_half_a_key_is_on() {
+    // Two rows of a whole keyboard, the second one further right. The cut is between keys that touch,
+    // and in the second row it is where the first one has a key of the other half.
+    let rows = [(0.0, 0.0), (0.75, 1.0)].iter().zip(0..);
+    let keys = rows.flat_map(|((from, y), row)| {
+        let sides = (0..6).map(move |n| (n, if n < 3 { row } else { row + 2 }));
+        sides.map(move |(n, row)| (from + f64::from(n), *y, row))
+    });
+    let import = wired(&keys.collect::<Vec<_>>());
+    assert!(has_two_cases(&import) && loads(&import));
+    let places: Vec<f64> = import.layout.seats.iter().map(|seat| seat.x).collect();
+    let by = places[3] - 3.0;
+    assert!(by >= 2.0, "{by}");
+    let expected = [0.0, 1.0, 2.0, 3.0 + by, 4.0 + by, 5.0 + by];
+    assert_eq!(places[..6], expected);
+    let expected = [0.75, 1.75, 2.75, 3.75 + by, 4.75 + by, 5.75 + by];
+    let near = places[6..].iter().zip(expected);
+    assert!(
+        near.into_iter().all(|(a, b)| (a - b).abs() < 1e-9),
+        "{places:?}"
+    );
+}
+
+#[test]
+fn a_layout_that_is_only_one_half_has_one_case() {
+    let keys: Vec<_> = (0..6).map(|n| (f64::from(n), 0.0, 1)).collect();
+    let import = wired(&keys);
+    assert_eq!(import.layout.case, None);
+    let places: Vec<f64> = import.layout.seats.iter().map(|seat| seat.x).collect();
+    assert_eq!(places, [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+    assert!(!codes(&import).contains(&"halves-moved"));
+}
+
+#[test]
+fn the_thumb_keys_of_a_split_are_probably_turned_if_they_are_in_steps() {
+    let has_lost = |thumbs| codes(&split(6.0, thumbs)).contains(&"angles-lost");
+    assert!(has_lost([0.25, 0.5, 0.75]));
+    assert!(has_lost([0.7, 0.7, 0.2]));
+    assert!(!has_lost([0.25; 3]));
+    // Whole rows are no steps.
+    assert!(!has_lost([0.0, 1.0, 1.0]));
 }

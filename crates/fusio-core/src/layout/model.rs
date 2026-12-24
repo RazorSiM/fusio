@@ -47,6 +47,8 @@ pub struct Case {
     pub colour: HexColour,
     /// Whether the file asks for it. Otherwise it is there because every layout has one that can.
     pub asked_for: bool,
+    /// Whether each half of the keyboard has one of its own.
+    pub split: bool,
 }
 
 impl Case {
@@ -81,7 +83,8 @@ impl Layout {
     /// names it in problems.
     ///
     /// Their codes are `empty-list`, `angle-out-of-range`, `duplicate-seat`, `overlapping-seats`,
-    /// `wrong-case-angle` and those of [`SpecError`] for a seat that no cap fits.
+    /// `wrong-case-angle`, `halves-too-close` and those of [`SpecError`] for a seat that no cap
+    /// fits.
     pub fn new(
         layout: &LayoutFile,
         file: &str,
@@ -110,7 +113,7 @@ impl Layout {
             case: None,
             seats,
         };
-        resolved.case = checked.case(layout.case, &resolved);
+        checked.case(layout.case, &mut resolved);
         checked.problems.into_result(resolved)
     }
 
@@ -321,31 +324,48 @@ impl Checked<'_> {
         }
     }
 
-    /// The case that a layout has. If its file asks for one that cannot be made, that is a problem.
-    /// If it says nothing, it just has none.
-    fn case(&mut self, entry: Option<CaseEntry>, layout: &Layout) -> Option<Case> {
+    /// Give a layout the case that its file wants. If the file asks for one that cannot be made,
+    /// that is a problem. If it says nothing, the layout just has none.
+    fn case(&mut self, entry: Option<CaseEntry>, layout: &mut Layout) {
         let options = match entry {
-            Some(CaseEntry::None) => return None,
+            Some(CaseEntry::None) => return,
             Some(CaseEntry::Made(options)) => Some(options),
             None => None,
         };
         let usual = Design::default().colour;
-        let case = Case {
+        layout.case = Some(Case {
             colour: options.and_then(|case| case.colour).unwrap_or(usual),
             asked_for: options.is_some(),
+            split: options.is_some_and(|case| case.split),
+        });
+        let Some(obstacle) = body::obstacle(layout) else {
+            return;
         };
-        let obstacle = body::obstacle(layout);
-        // That there are no seats has its own code.
-        if case.asked_for && obstacle == Some(Obstacle::Angle) {
-            let (least, most) = (ANGLES.start(), ANGLES.end());
-            let angle = layout.typing_angle_deg;
-            let message = format!(
-                "a case leans from {least} to {most} degrees, not by {angle}: change the angle, or \
-                 leave out `case`"
-            );
-            let path = JsonPath::root().key("typing_angle_deg");
-            self.report(path, "wrong-case-angle", message);
+        layout.case = None;
+        match obstacle {
+            Obstacle::Angle if options.is_some() => {
+                let (least, most) = (ANGLES.start(), ANGLES.end());
+                let angle = layout.typing_angle_deg;
+                let message = format!(
+                    "a case leans from {least} to {most} degrees, not by {angle}: change the \
+                     angle, or leave out `case`"
+                );
+                let path = JsonPath::root().key("typing_angle_deg");
+                self.report(path, "wrong-case-angle", message);
+            }
+            Obstacle::HalvesTooClose(by) => {
+                let message = match by {
+                    Some(by) => format!(
+                        "there is no room for a case round each half: move them apart by \
+                         another {by}u"
+                    ),
+                    None => "there are no two halves: no gap near the middle parts the keys".into(),
+                };
+                let path = JsonPath::root().key("case").key("split");
+                self.report(path, "halves-too-close", message);
+            }
+            // That there are no seats has its own code.
+            Obstacle::Angle | Obstacle::NoKeys => {}
         }
-        obstacle.is_none().then_some(case)
     }
 }

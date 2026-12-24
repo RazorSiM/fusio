@@ -8,6 +8,7 @@
 //! - [`scene`]: the caps on their seats as a `.glb`.
 //! - [`names`]: names for caps and seats that no two share.
 //! - [`body`]: the solid round the keys.
+//! - [`halves`]: which keys of a split keyboard are on which side.
 //! - [`boards`]: the example boards, and laying out a board from Rust.
 //! - [`hhkb`]: the example board that is laid out as its kit is.
 //!
@@ -33,6 +34,7 @@
 pub mod boards;
 pub mod body;
 pub mod coverage;
+pub mod halves;
 pub mod hhkb;
 pub mod model;
 pub mod names;
@@ -73,6 +75,8 @@ registry! {
         AliceArrows = "alice-arrows",
         /// An Alice with arrows and a column at the right, ISO: 70 keys.
         AliceArrowsIso = "alice-arrows-iso",
+        /// A split board with three rows of six and three thumb keys on each side: 42 keys.
+        Split3x6 = "split-3x6",
     }
 }
 
@@ -92,6 +96,7 @@ impl ExampleBoard {
             Self::Alice => alice(Kind::Plain),
             Self::AliceArrows => alice(Kind::Arrows),
             Self::AliceArrowsIso => alice(Kind::IsoArrows),
+            Self::Split3x6 => boards::three_by_six(),
         }
     }
 }

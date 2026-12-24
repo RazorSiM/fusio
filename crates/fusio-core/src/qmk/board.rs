@@ -133,6 +133,17 @@ impl Board {
         find(&|name| name == asked).or_else(|| find(&|name| loosened(name) == loose))
     }
 
+    /// Whether one of its layouts is that of a keyboard in two halves. Many boards say so. Others
+    /// only have a layout with the name of one of QMK's standard layouts for halves, and those
+    /// themselves say nothing either.
+    #[must_use]
+    pub fn is_split(&self, layout: &BoardLayout) -> bool {
+        let name = loosened(&layout.name);
+        let columns = name.strip_prefix("split_");
+        let has_columns = columns.is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+        self.split || has_columns || name.starts_with("ergodox")
+    }
+
     /// Whether its layouts are those of another one, with the same names. What the circuit and the
     /// labels are does not matter.
     fn has_layouts_of(&self, other: &Self) -> bool {

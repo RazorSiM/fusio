@@ -44,6 +44,9 @@ registry! {
         Tsangan = "tsangan",
         /// What an Alice has besides `tkl-base`, or `iso` for one with ISO keys: 15 keys.
         Alice = "alice",
+        /// What a split board with three rows of six needs besides a 40% kit: 3 keys, of which two are
+        /// 1.5u high for the thumbs.
+        Split = "split",
     }
 }
 
@@ -60,6 +63,7 @@ impl KitPreset {
             Self::FortyStaggered => forty_staggered(),
             Self::Tsangan => tsangan(),
             Self::Alice => alice(),
+            Self::Split => split(),
         }
     }
 }
@@ -350,6 +354,21 @@ fn alice() -> KitFile {
         .wide(2.0, "Space")
         .wide(2.25, "Space")
         .wide(2.75, "Space");
+    kit.build()
+}
+
+/// Two thumb keys that are higher than wide, and a second Shift.
+fn split() -> KitFile {
+    let mut kit = KitBuilder::new("Split");
+    kit.row(0.0, 0.0, R4, ALPHA)
+        // A spacebar's shape is for keys that are wider than high.
+        .add("Space", |key| {
+            (key.h, key.shape) = (1.5, Some(CapShape::Plain));
+        })
+        .style(ACCENT)
+        .add("Enter", |key| key.h = 1.5)
+        .style(MOD)
+        .keys(["Shift"]);
     kit.build()
 }
 
