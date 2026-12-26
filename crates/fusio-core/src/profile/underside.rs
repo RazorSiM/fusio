@@ -10,10 +10,10 @@
 use glam::DVec2;
 
 use super::CapShape;
-use super::design::{Profile, Stabilisers, Underside};
+use super::design::{Profile, Stabilisers, UndersideRule};
 use super::params::{
-    CapParams, Dish, Hollow, Inside, Loft, Op, PolyParams, PolyVertex, Post, ResolvedCap, Rib,
-    Sides, Solid,
+    AnyLoft, CapParams, Dish, Hollow, Inside, Loft, Op, PolyParams, PolyVertex, Post, ResolvedCap,
+    Rib, Sides,
 };
 use super::spec::CapSpec;
 
@@ -110,18 +110,15 @@ impl Stabilisers {
 }
 
 /// The lofts of a cap that stand on its foot. Its other parts are on them or are cut out of them.
-fn lofts(cap: &ResolvedCap) -> Vec<Solid> {
+fn lofts(cap: &ResolvedCap) -> Vec<AnyLoft> {
     let parts = cap.body.iter().filter(|part| part.op == Op::Union);
-    let solids = parts.map(|part| part.solid.clone());
-    solids
-        .filter(|solid| matches!(solid, Solid::Cap(_) | Solid::Poly(_)))
-        .collect()
+    parts.filter_map(|part| AnyLoft::of(&part.solid)).collect()
 }
 
-impl Solid {
+impl AnyLoft {
     /// What is inside a loft whose walls and roof are as thick as this, and the walls of a rectangular
     /// one thicker by `tuck` at the front and the back.
-    fn within(self, rule: &Underside, tuck: f64) -> Self {
+    fn within(self, rule: &UndersideRule, tuck: f64) -> Self {
         fn lower<Outline>(loft: &mut Loft<Outline>, by: f64) {
             loft.dish.along[0] -= by;
         }
@@ -151,9 +148,6 @@ impl Solid {
                 lower(&mut cap, rule.roof);
                 Self::Poly(cap)
             }
-            Self::Capsule(_) | Self::Prism(_) | Self::Tree(_) => {
-                unreachable!("only lofts have an inside")
-            }
         }
     }
 }
@@ -166,9 +160,9 @@ struct Walls {
 }
 
 impl Walls {
-    fn of(inside: &Solid) -> Self {
+    fn of(inside: &AnyLoft) -> Self {
         match inside {
-            Solid::Cap(cap) => Self {
+            AnyLoft::Cap(cap) => Self {
                 corners: [&cap.foot, &cap.top].map(|outline| {
                     let Sides {
                         left,
@@ -182,14 +176,11 @@ impl Walls {
                 }),
                 dish: cap.dish,
             },
-            Solid::Poly(cap) => Self {
+            AnyLoft::Poly(cap) => Self {
                 corners: [&cap.foot, &cap.top]
                     .map(|outline| outline.iter().map(|corner| corner.at).collect()),
                 dish: cap.dish,
             },
-            Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => {
-                unreachable!("only lofts have an inside")
-            }
         }
     }
 
@@ -215,7 +206,7 @@ impl Walls {
         dish
     }
 
-    fn post(&self, rule: &Underside, at: DVec2) -> Post {
+    fn post(&self, rule: &UndersideRule, at: DVec2) -> Post {
         Post {
             at,
             foot: rule.stem.foot,
@@ -226,7 +217,7 @@ impl Walls {
     }
 
     /// The rib from a stem to the wall that is this way.
-    fn rib(&self, rule: &Underside, stem: DVec2, way: DVec2) -> Rib {
+    fn rib(&self, rule: &UndersideRule, stem: DVec2, way: DVec2) -> Rib {
         let top = self.in_roof(rule.roof / 2.0);
         let [foot, edge] = self.ahead(stem, way);
         // The wall leans inwards on its way up.

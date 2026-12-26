@@ -24,23 +24,11 @@ pub enum Command {
     /// Needs `blender` on the PATH. Does nothing if the .blend file is up to date. It is written
     /// over when it is not, so save your own changes to it under another name.
     Build {
-        /// The keyset project: a folder holding keyset.json, or that file.
-        project: PathBuf,
         /// Do not calibrate the lights and measure the colours. `render` still does.
         #[arg(long)]
         no_colour_check: bool,
-        /// Build even if nothing has changed.
-        #[arg(long)]
-        force: bool,
-        /// Render on the processor, and leave the graphics card alone. That is slower.
-        #[arg(long)]
-        cpu: bool,
-        /// Make the caps hollow, with stems and ribs, to turn them over in Blender.
-        #[arg(long)]
-        underside: bool,
-        /// Run this script instead of the embedded one, to work on it.
-        #[arg(long)]
-        script: Option<PathBuf>,
+        #[command(flatten)]
+        shared: Shared,
     },
     /// Render the project's pictures with Cycles, into its renders folder.
     ///
@@ -48,8 +36,6 @@ pub enum Command {
     /// the pictures that are missing or out of date. Without --camera or --placement that is any
     /// of them.
     Render {
-        /// The keyset project: a folder holding keyset.json, or that file.
-        project: PathBuf,
         /// This camera of the kit sheet (repeatable).
         #[arg(long = "camera", value_name = "NAME")]
         cameras: Vec<String>,
@@ -59,19 +45,40 @@ pub enum Command {
         /// Size and number of samples.
         #[arg(long, default_value_t = Quality::Preview, value_parser = presets())]
         preset: Quality,
-        /// Build and render even if nothing has changed.
-        #[arg(long)]
-        force: bool,
-        /// Render on the processor, and leave the graphics card alone. That is slower.
-        #[arg(long)]
-        cpu: bool,
-        /// Build with hollow caps, as `build --underside` does.
-        #[arg(long)]
-        underside: bool,
-        /// Run this script instead of the embedded one, to work on it.
-        #[arg(long)]
-        script: Option<PathBuf>,
+        #[command(flatten)]
+        shared: Shared,
     },
+}
+
+/// What both commands take.
+#[derive(Debug, ClapArgs)]
+pub struct Shared {
+    /// The keyset project: a folder holding keyset.json, or that file.
+    pub project: PathBuf,
+    /// Make everything again, even if nothing has changed.
+    #[arg(long)]
+    pub force: bool,
+    /// Render on the processor, and leave the graphics card alone. That is slower.
+    #[arg(long)]
+    pub cpu: bool,
+    /// Make the caps hollow, with stems and ribs, to turn them over in Blender.
+    #[arg(long)]
+    pub underside: bool,
+    /// Run this script instead of the embedded one, to work on it.
+    #[arg(long)]
+    pub script: Option<PathBuf>,
+}
+
+impl Shared {
+    fn backend(&self) -> Backend<'_> {
+        Backend {
+            project: &self.project,
+            script: self.script.as_deref(),
+            force: self.force,
+            cpu: self.cpu,
+            underside: export::underside(self.underside),
+        }
+    }
 }
 
 fn presets() -> impl TypedValueParser<Value = Quality> {
@@ -85,44 +92,20 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
     let mut listener = |event: &Event| progress.show(event);
     let done = match &args.command {
         Command::Build {
-            project,
             no_colour_check,
-            force,
-            cpu,
-            underside,
-            script,
-        } => {
-            let backend = Backend {
-                project,
-                script: script.as_deref(),
-                force: *force,
-                cpu: *cpu,
-                underside: export::underside(*underside),
-            };
-            backend.build(!no_colour_check, &mut listener)?
-        }
+            shared,
+        } => shared.backend().build(!no_colour_check, &mut listener)?,
         Command::Render {
-            project,
             cameras,
             placements,
             preset,
-            force,
-            cpu,
-            underside,
-            script,
+            shared,
         } => {
             let pictures = Pictures {
                 cameras: cameras.clone(),
                 placements: placements.clone(),
             };
-            let backend = Backend {
-                project,
-                script: script.as_deref(),
-                force: *force,
-                cpu: *cpu,
-                underside: export::underside(*underside),
-            };
-            backend.render(&pictures, *preset, &mut listener)?
+            shared.backend().render(&pictures, *preset, &mut listener)?
         }
     };
     Outcome::new(&done, summary(&done))

@@ -103,17 +103,20 @@ fn a_file_that_cannot_be_written_is_an_io_error() {
 #[test]
 fn a_cap_can_have_its_underside() {
     let folder = tempfile::tempdir().unwrap();
-    let file = folder.path().join("shift.obj");
     let name = "cherry R4 2.25u";
-    let out = cap_mesh(name, &file, &["--json", "--underside"]);
-    assert_eq!(out.status.code(), Some(0));
     let cap: CapSpec = name.parse().unwrap();
     let mesh = mesh::of(&cap, Underside::Hollow, Detail::Normal).unwrap();
-    let written = fs::read(&file).unwrap();
-    let expected = MeshFormat::Obj.encode(name, &mesh);
-    assert!(written == expected, "not the mesh of the library");
+    for format in ["glb", "obj", "stl"] {
+        let file = folder.path().join(format!("shift.{format}"));
+        let out = cap_mesh(name, &file, &["--json", "--underside"]);
+        assert_eq!(out.status.code(), Some(0), "{format}");
+        assert_eq!(stdout_json(&out)["triangles"], mesh.triangles().len());
+        let expected = format.parse::<MeshFormat>().unwrap();
+        let expected = expected.encode(name, &mesh);
+        assert!(fs::read(&file).unwrap() == expected, "{format}");
+    }
     // As quads, which is what people who edit it want.
-    let text = String::from_utf8(written).unwrap();
+    let text = fs::read_to_string(folder.path().join("shift.obj")).unwrap();
     let mut faces = text.lines().filter(|line| line.starts_with("f "));
     assert!(faces.all(|face| face.split(' ').count() == 5));
 }

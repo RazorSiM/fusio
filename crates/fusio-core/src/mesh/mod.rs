@@ -57,11 +57,13 @@ pub fn build_hollow(
     hollow: &Hollow,
     detail: Detail,
 ) -> Result<CapMesh, MeshError> {
-    let mut mesh = match (&cap.body[..], &cap.clear[..], &hollow.insides[..]) {
-        ([only], [], [inside]) if matches!(only.solid, Solid::Cap(_) | Solid::Poly(_)) => {
-            quad::hollow(&only.solid, inside, detail, Some(cap.top_rect))
-        }
-        _ => boolean::compound(cap, &hollow.insides, detail)?,
+    let whole = match (&cap.body[..], &cap.clear[..], &hollow.insides[..]) {
+        ([only], [], [inside]) => quad::hollow(&only.solid, inside, detail, Some(cap.top_rect)),
+        _ => None,
+    };
+    let mut mesh = match whole {
+        Some(mesh) => mesh,
+        None => boolean::compound(cap, &hollow.insides, detail)?,
     };
     for post in &hollow.posts {
         mesh.add(stem::post(post, detail));

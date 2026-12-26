@@ -24,7 +24,7 @@ use kurbo::Rect;
 
 use super::shape::{CapSurface, Rib, SurfacePoint};
 use crate::profile::params::{
-    Axis, CapParams, Capsule, Inside, PolyOutline, PolyParams, Prism, Solid,
+    AnyLoft, Axis, CapParams, Capsule, Inside, PolyOutline, PolyParams, Prism, Solid,
 };
 
 /// The UV of every corner that is not on the printed top. No legend reaches out here.
@@ -423,11 +423,12 @@ enum Side {
     /// The outside, with the printed top in plan if a legend shows on it.
     Outer(Option<Rect>),
     /// The inside: the box in plan round its upper edge, the height that its lining begins at, and
-    /// whether the roof has UVs of its own and not those of a wall, which is all lining.
+    /// whether its roof is under a legend. Only such a roof has UVs of its own, for the stripes. Any
+    /// other has those of a wall, which is all lining.
     Inner {
         roof: Rect,
         lining: f64,
-        has_roof: bool,
+        is_under_legend: bool,
     },
 }
 
@@ -442,9 +443,11 @@ impl Side {
         match *self {
             Self::Outer(Some(print)) if on_top => share(print),
             Self::Outer(_) => UNPRINTED,
-            Self::Inner { roof, has_roof, .. } if on_top && has_roof => {
-                share(roof) + DVec2::X * ROOF_U
-            }
+            Self::Inner {
+                roof,
+                is_under_legend: true,
+                ..
+            } if on_top => share(roof) + DVec2::X * ROOF_U,
             Self::Inner { roof, lining, .. } => DVec2::new(
                 WALLS_U + (at.z - lining) / WALL_UNIT,
                 share(roof).y.clamp(0.0, 1.0),
@@ -695,12 +698,17 @@ pub fn poly_cap(params: &PolyParams, detail: Detail, print: Option<Rect>) -> Cap
 }
 
 /// The mesh of a hollow cap that is one loft: its outside like that of a solid one, face by face,
-/// and an inside of the same shape.
+/// and an inside of the same shape. `None` if the outside is no loft, or one of another kind.
 #[must_use]
-pub fn hollow(outside: &Solid, inside: &Inside, detail: Detail, print: Option<Rect>) -> CapMesh {
+pub fn hollow(
+    outside: &Solid,
+    inside: &Inside,
+    detail: Detail,
+    print: Option<Rect>,
+) -> Option<CapMesh> {
     let mut builder = Builder::new(detail, print);
     let (outer, inner, marks) = match (outside, &inside.loft) {
-        (Solid::Cap(outside), Solid::Cap(within)) => {
+        (Solid::Cap(outside), AnyLoft::Cap(within)) => {
             let surface = CapSurface::from(&**outside);
             let cells = cells(outside, &surface, detail);
             let outer = builder.cap(&surface, cells);
@@ -709,7 +717,7 @@ pub fn hollow(outside: &Solid, inside: &Inside, detail: Detail, print: Option<Re
             let inner = builder.cap(&CapSurface::from(&**within), cells);
             (outer, inner, vec![[0, 0]])
         }
-        (Solid::Poly(outside), Solid::Poly(within)) => {
+        (Solid::Poly(outside), AnyLoft::Poly(within)) => {
             let (outer, outer_corners) = builder.poly_cap(outside);
             builder.go_inside(inside);
             let (inner, inner_corners) = builder.poly_cap(within);
@@ -719,11 +727,11 @@ pub fn hollow(outside: &Solid, inside: &Inside, detail: Detail, print: Option<Re
             let marks = corners.flat_map(|(o, i)| [[o, i], [o + arc, i + arc]]);
             (outer, inner, marks.collect())
         }
-        _ => unreachable!("an inside is a loft of the same kind as the outside"),
+        _ => return None,
     };
     builder.come_out();
     builder.rim(&outer, &inner, &marks);
-    builder.finish(0.0)
+    Some(builder.finish(0.0))
 }
 
 /// The mesh of what is cut out of a cap to make it hollow. It goes on a little below the foot, so
@@ -735,14 +743,11 @@ pub fn cavity(inside: &Inside, detail: Detail) -> CapMesh {
     builder.turned = false;
     builder.levels.below = 0.1;
     let foot = match &inside.loft {
-        Solid::Cap(within) => {
+        AnyLoft::Cap(within) => {
             let surface = CapSurface::from(&**within);
             builder.cap(&surface, cells(within, &surface, detail))
         }
-        Solid::Poly(within) => builder.poly_cap(within).0,
-        Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => {
-            unreachable!("only lofts have an inside")
-        }
+        AnyLoft::Poly(within) => builder.poly_cap(within).0,
     };
     builder.close(foot);
     builder.finish(0.0)
@@ -773,21 +778,14 @@ fn cells(params: &CapParams, surface: &CapSurface, detail: Detail) -> [usize; 2]
 impl Builder {
     /// From now on, faces are on the inside of a cap.
     fn go_inside(&mut self, inside: &Inside) {
-        let roof = match &inside.loft {
-            Solid::Cap(within) => within
-                .top_rect()
-                .inflate(within.bevel.dish, within.bevel.dish),
-            Solid::Poly(within) => within
-                .top_rect()
-                .inflate(within.bevel.dish, within.bevel.dish),
-            Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => {
-                unreachable!("only lofts have an inside")
-            }
+        let (top, bevel) = match &inside.loft {
+            AnyLoft::Cap(within) => (within.top_rect(), within.bevel),
+            AnyLoft::Poly(within) => (within.top_rect(), within.bevel),
         };
         self.side = Side::Inner {
-            roof,
+            roof: top.inflate(bevel.dish, bevel.dish),
             lining: inside.lining,
-            has_roof: inside.is_under_legend,
+            is_under_legend: inside.is_under_legend,
         };
         self.levels = Levels::INNER;
         self.turned = true;

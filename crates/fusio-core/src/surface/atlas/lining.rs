@@ -15,9 +15,9 @@ use crate::mesh::quad::{ROOF_U, WALLS_U};
 use crate::surface::InkChannel;
 use crate::surface::legends::shape::{LegendArt, Shape};
 
-/// What decides how the inside of a hollow cap looks.
+/// How a hollow cap was moulded, which decides how its inside looks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Inside {
+pub struct Moulding {
     /// The plastic of each ink, in the order of [`InkChannel::ALL`]. `None` for one that is printed
     /// on the cap and not moulded. Inks of the same plastic are one piece.
     pub plastics: [Option<Plastic>; InkChannel::ALL.len()],
@@ -61,9 +61,9 @@ pub fn uvs([left, low, right, high]: [f64; 4]) -> [f64; 4] {
 
 /// The inks whose plastics line a cap with this legend, from the back to the front: one of each
 /// plastic. None if nothing of the legend is moulded.
-pub fn inks(inside: &Inside, art: &LegendArt, top: Size) -> Vec<InkChannel> {
+pub fn inks(moulding: &Moulding, art: &LegendArt, top: Size) -> Vec<InkChannel> {
     let mut pieces: Vec<(InkChannel, Plastic, Rect)> = Vec::new();
-    for (&ink, plastic) in InkChannel::ALL.iter().zip(inside.plastics) {
+    for (&ink, plastic) in InkChannel::ALL.iter().zip(moulding.plastics) {
         let shown = art.bounds(ink).map(|ink| ink.intersect(top.to_rect()));
         let shown = shown.filter(|ink| !ink.is_zero_area());
         let (Some(plastic), Some(shown)) = (plastic, shown) else {

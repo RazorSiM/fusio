@@ -50,7 +50,7 @@ use super::legends::shape::LegendArt;
 use crate::Diagnostic;
 use crate::schema::{self, LegendUv};
 
-pub use lining::{Inside, Plastic};
+pub use lining::{Moulding, Plastic};
 
 /// How many pixels cover a millimetre of cap: about twice what a picture of a whole kit has. A
 /// pixel is 25 µm, a third of the soft edge that inks have, so more of them would hardly show.
@@ -152,9 +152,9 @@ impl LegendAtlas {
         Self::build_hollow(&caps, context)
     }
 
-    /// The same for caps some of which are hollow: these come with what decides on their inside.
+    /// The same for caps some of which are hollow: these come with how they were moulded.
     pub fn build_hollow(
-        caps: &[(CapLegend, Option<Inside>)],
+        caps: &[(CapLegend, Option<Moulding>)],
         context: &LegendContext,
     ) -> Result<Self, AtlasError> {
         let arts: Vec<_> = caps
@@ -163,18 +163,18 @@ impl LegendAtlas {
             .collect();
         let mut drawings = Drawings::default();
         let mut placed = Vec::with_capacity(caps.len());
-        for (index, ((cap, inside), art)) in caps.iter().zip(arts).enumerate() {
+        for (index, ((cap, moulding), art)) in caps.iter().zip(arts).enumerate() {
             let art = art.map_err(|error| AtlasError::Legend {
                 cap: index,
                 name: cap.name.to_owned(),
                 error,
             })?;
-            let inks = inside.map(|inside| lining::inks(&inside, &art, cap.top));
+            let inks = moulding.map(|moulding| lining::inks(&moulding, &art, cap.top));
             placed.push(Cap {
                 top: cap.top,
                 drawing: drawings.add(art, cap.top),
-                lining: inks.zip(*inside).and_then(|(inks, inside)| {
-                    drawings.add(lining::draw(&inks, inside.sideways), lining::size())
+                lining: inks.zip(*moulding).and_then(|(inks, moulding)| {
+                    drawings.add(lining::draw(&inks, moulding.sideways), lining::size())
                 }),
             });
         }

@@ -118,4 +118,5 @@ option too.
   have a little less than twice as many.
 - Stems and ribs are closed solids that reach into the cap. They are not fused to it.
 
-In an export, the legends' plastics [show inside](materials.md#inside-a-cap).
+In an export, the legends' plastics [show inside](materials.md#inside-a-cap). `fusio cap mesh` writes
+a cap without a legend, so its inside is one plastic.

@@ -5,7 +5,7 @@ use glam::DVec2;
 use super::SculptRow;
 use super::design::{
     Boss, Bump, Convex, DishRule, LShape, Ledge, Notch, Profile, Releg, Ribs, Row, Scoop, Sculpt,
-    Snap, Stabilisers, Stem, Stepped, TopCorners, Underside, Window,
+    Snap, Stabilisers, Stem, Stepped, TopCorners, UndersideRule, Window,
 };
 use super::params::{Corners, Edges, Sides};
 
@@ -277,7 +277,7 @@ pub static CHERRY: Profile = Profile {
         bottom_radius: 0.1913,
         gap: 0.01,
     },
-    underside: Underside {
+    underside: UndersideRule {
         wall: 1.5,
         roof: 1.5,
         lining: 0.9,

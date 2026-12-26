@@ -49,7 +49,7 @@ pub struct Profile {
     /// Indicator window.
     pub window: Window,
     /// What a hollow cap is like from below.
-    pub underside: Underside,
+    pub underside: UndersideRule,
 }
 
 /// How a row's scoop is shaped, and how it changes with width.
@@ -336,7 +336,7 @@ pub struct Window {
 
 /// A hollow cap from below: how thick it is, what stands in it, and where its plastics meet.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Underside {
+pub struct UndersideRule {
     /// Thickness of the walls, in plan.
     pub wall: f64,
     /// Thickness of the top.

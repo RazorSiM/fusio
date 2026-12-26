@@ -51,7 +51,7 @@ use crate::schema::{
     self, Inks, LegendUv, Manifest, PlacedLayout, ResolvedColour, ResolvedStyle, SchemaVersion,
     Tool,
 };
-use crate::surface::atlas::{AtlasError, CapLegend, Inside, LegendAtlas};
+use crate::surface::atlas::{AtlasError, CapLegend, LegendAtlas, Moulding};
 use crate::surface::legends::model::Form;
 use crate::{Diagnostic, FusioError, JsonPath, VERSION, ValidationError, files};
 
@@ -279,12 +279,12 @@ impl<'a> Print<'a> {
         }
     }
 
-    /// What decides how it looks inside.
-    fn inside(&self) -> Inside {
+    /// How it was moulded, which decides how it looks inside.
+    fn moulding(&self) -> Moulding {
         let Inks { legend, sub, sub2 } = self.inks;
         // The legend of a relegendable cap is under its lid, and no part of the cap.
         let has_moulded_legend = self.cap.shape() != CapShape::Releg;
-        Inside {
+        Moulding {
             plastics: [legend, sub, sub2].map(|ink| {
                 let is_moulded = ink.process == InkProcess::Doubleshot && has_moulded_legend;
                 is_moulded.then_some((ink.colour.hex, ink.colour.finish))
@@ -306,7 +306,7 @@ fn draw(caps: &[Print], keyset: &Keyset, underside: Underside) -> Result<LegendA
             top: print.cap.top_rect().size(),
         };
         let is_hollow = underside == Underside::Hollow;
-        (legend, is_hollow.then(|| print.inside()))
+        (legend, is_hollow.then(|| print.moulding()))
     });
     let legends: Vec<_> = legends.collect();
     let atlas = LegendAtlas::build_hollow(&legends, &keyset.context);

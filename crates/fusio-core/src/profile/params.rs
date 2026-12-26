@@ -487,11 +487,29 @@ pub struct Hollow {
     pub ribs: Vec<Rib>,
 }
 
+/// A loft of either kind, which are the solids that can be hollow.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnyLoft {
+    Cap(Box<CapParams>),
+    Poly(Box<PolyParams>),
+}
+
+impl AnyLoft {
+    /// This solid, if it is a loft.
+    pub(super) fn of(solid: &Solid) -> Option<Self> {
+        match solid {
+            Solid::Cap(cap) => Some(Self::Cap(cap.clone())),
+            Solid::Poly(cap) => Some(Self::Poly(cap.clone())),
+            Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => None,
+        }
+    }
+}
+
 /// The inside of a loft.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Inside {
-    /// A [`Solid::Cap`] or a [`Solid::Poly`] that is open at its foot.
-    pub loft: Solid,
+    /// Its walls and roof, open at the foot.
+    pub loft: AnyLoft,
     /// The height from which a legend's plastic lines it.
     pub lining: f64,
     /// Whether its roof is under a legend, whose plastic the cap's own shows through there.
