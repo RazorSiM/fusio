@@ -1,0 +1,2 @@
+minimumReleaseAgeExclude:
+  - vitepress-plugin-llms@1.16.0
