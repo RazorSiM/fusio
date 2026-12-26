@@ -3,10 +3,11 @@
 use std::collections::{BTreeSet, HashMap};
 
 use glam::DAffine3;
+use rayon::prelude::*;
 
 use super::place::Placed;
 use crate::mesh::export::gltf::{Document, Geometry, MeshId, cap_material, cap_triangles};
-use crate::mesh::{self, Detail, MeshError, Slot};
+use crate::mesh::{self, Detail, MeshError, Slot, Underside};
 use crate::profile::spec::CapSpec;
 
 /// The caps as a `.glb` file. `stand` leads from the plate's frame to the file's, see
@@ -17,7 +18,7 @@ use crate::profile::spec::CapSpec;
 /// each style's plastic in a viewer; there are no legends, see [`crate::mesh::export::glb`].
 pub fn glb(placed: &Placed, stand: DAffine3, detail: Detail) -> Result<Vec<u8>, MeshError> {
     let mut document = Document::default();
-    add_caps(&mut document, placed, stand, detail)?;
+    add_caps(&mut document, placed, stand, Underside::Closed, detail)?;
     Ok(document.finish())
 }
 
@@ -26,12 +27,15 @@ pub fn add_caps(
     document: &mut Document,
     placed: &Placed,
     stand: DAffine3,
+    underside: Underside,
     detail: Detail,
 ) -> Result<(), MeshError> {
     let caps: BTreeSet<CapSpec> = placed.caps.iter().map(|worn| worn.cap).collect();
-    let resolved: Vec<_> = caps.iter().map(CapSpec::resolve).collect();
+    let caps: Vec<CapSpec> = caps.into_iter().collect();
+    let made = caps.par_iter().map(|cap| mesh::of(cap, underside, detail));
+    let made: Vec<_> = made.collect();
     let mut geometries: HashMap<CapSpec, Vec<(Slot, Geometry)>> = HashMap::new();
-    for (cap, mesh) in caps.into_iter().zip(mesh::build_all(&resolved, detail)) {
+    for (cap, mesh) in caps.into_iter().zip(made) {
         let slots = cap_triangles(&mesh?).into_iter();
         let slots = slots.map(|(slot, triangles)| (slot, document.geometry(&triangles)));
         geometries.insert(cap, slots.collect());

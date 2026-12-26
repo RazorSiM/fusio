@@ -6,7 +6,7 @@ use std::path::Path;
 
 use fusio_core::FusioError;
 use fusio_core::kit::keyset::Keyset;
-use fusio_core::manifest::{Target, fingerprint};
+use fusio_core::manifest::{Target, Underside, fingerprint};
 use serde_json::json;
 use tempfile::TempDir;
 
@@ -96,7 +96,8 @@ fn whole_project() -> TempDir {
 }
 
 fn all(project: &Path) -> [String; 3] {
-    [Target::Kits, Target::Layout, Target::All].map(|target| fingerprint(project, target).unwrap())
+    [Target::Kits, Target::Layout, Target::All]
+        .map(|target| fingerprint(project, target, Underside::Closed).unwrap())
 }
 
 #[test]
@@ -172,9 +173,16 @@ fn a_file_that_is_not_there_is_an_error() {
     let folder = whole_project();
     let icon = folder.path().join("icons/logo.svg");
     fs::remove_file(&icon).unwrap();
-    let error = fingerprint(folder.path(), Target::Kits).unwrap_err();
+    let error = fingerprint(folder.path(), Target::Kits, Underside::Closed).unwrap_err();
     assert!(error.to_string().contains("logo.svg"), "{error}");
-    assert!(fingerprint(&folder.path().join("nowhere"), Target::Kits).is_err());
+    assert!(
+        fingerprint(
+            &folder.path().join("nowhere"),
+            Target::Kits,
+            Underside::Closed
+        )
+        .is_err()
+    );
 }
 
 /// What the loader says of a project is said by then too, but this reads its files before that.
@@ -223,11 +231,18 @@ fn no_file_outside_the_project_is_read() {
         }
         fs::write(folder.join("keyset.json"), keyset(more.clone())).unwrap();
         fs::write(folder.join("kits/base.json"), kit("Base", &keys)).unwrap();
-        let error = fingerprint(&folder, Target::All).unwrap_err();
+        let error = fingerprint(&folder, Target::All, Underside::Closed).unwrap_err();
         let FusioError::Validation(problems) = error else {
             panic!("{more} {keys}: it was read: {error}");
         };
         assert_eq!(problems.diagnostics[0].code, code, "{more} {keys}");
         assert!(Keyset::load(&folder).is_err(), "{more} {keys}");
     }
+}
+
+#[test]
+fn hollow_caps_are_another_export() {
+    let folder = whole_project();
+    let of = |underside| fingerprint(folder.path(), Target::Kits, underside).unwrap();
+    assert_ne!(of(Underside::Closed), of(Underside::Hollow));
 }

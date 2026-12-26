@@ -34,6 +34,8 @@ PX = 2  # pixels per mm in them
 SOLID, METALLIC = (-12, 0), (12, 0)
 FIRST_INK, SECOND_INK, BARE = (-4.5, 4.5), (4.5, 4.5), (0, -4.5)
 SIDE, HEIGHT = 18, 8  # of a cap
+INSIDE, PATCH = (-24, -14), 8  # a piece whose top is the inside of a cap, and its side
+LINING, UNLINED = (-2, 0), (2, 0)  # on it: the plastic of the first ink, and the cap's own
 FRAME = (60, 40)  # what the camera of the kit sheet sees, the origin in the middle
 
 MATERIALS = {
@@ -116,9 +118,10 @@ def png(pixels):
     return data
 
 
-def box(low, high):
+def box(low, high, first_u=0):
     """The faces of a box in mm: each has its normal, corners and UVs. The UVs of its top run from
-    (0, 0) at the front left to (1, 1) at the back right, and the sides have none of them."""
+    (0, 0) at the front left to (1, 1) at the back right, or from another u on, and the sides have
+    none of them."""
     low, high = np.array(low, float), np.array(high, float)
     faces = []
     for axis in range(3):
@@ -131,7 +134,8 @@ def box(low, high):
                 corner[across] = high[across] if u else low[across]
                 corner[up] = high[up] if v else low[up]
             is_top = axis == 2 and side > 0
-            faces.append((np.eye(3)[axis] * side, corners, uvs if is_top else [(0, 0)] * 4))
+            uvs = [(first_u + u, v) for u, v in uvs] if is_top else [(0, 0)] * 4
+            faces.append((np.eye(3)[axis] * side, corners, uvs))
     return faces
 
 
@@ -226,6 +230,17 @@ def make_export(folder):
     body = box((-half, -half, 0), (half, half, HEIGHT))
     window = box((-3, -half - 0.5, 1), (3, -half, 5))
     (folder / "caps.glb").write_bytes(glb("cap", {"keycap": (body, GREY), "clear": (window, GREY)}))
+    # As the UVs inside a hollow cap are, those of its top start at 2.
+    inside = box((-PATCH / 2, -PATCH / 2, 0), (PATCH / 2, PATCH / 2, HEIGHT), first_u=2)
+    (folder / "inside.glb").write_bytes(glb("inside", {"keycap": (inside, GREY)}))
+    # In the atlas, a place without ink, and one whose left half is the first ink.
+    nowhere, half_inked = [0.45, 0.45, 0.55, 0.55], [0.125, 0.625, 0.625, 0.875]
+    turned_over = {
+        **cap("three", "solid", (*INSIDE, 0)),
+        "mesh": "inside",
+        "legend_uv": {"cap": [0, 0, 1, 1], "atlas": nowhere},
+        "underside_uv": {"cap": [2, 0, 3, 1], "atlas": half_inked},
+    }
     case = box((-25, -15, 0), (25, 15, 4))
     (folder / "case_desk.glb").write_bytes(glb("case", {"case": (case, BLUE)}))
 
@@ -248,10 +263,15 @@ def make_export(folder):
         "materials": MATERIALS,
         "atlas": {"image": "legends.png", "size_px": [64, 64], "px_per_mm": 64 / SIDE},
         "meshes": {
-            "cap": {"file": "caps.glb", "node": "cap", "material_slots": ["keycap", "clear"]}
+            "cap": {"file": "caps.glb", "node": "cap", "material_slots": ["keycap", "clear"]},
+            "inside": {"file": "inside.glb", "node": "inside", "material_slots": ["keycap"]},
         },
         "kit_sheet": {
-            "caps": [cap("one", "solid", (*SOLID, 0)), cap("two", "metallic", (*METALLIC, 0))],
+            "caps": [
+                cap("one", "solid", (*SOLID, 0)),
+                cap("two", "metallic", (*METALLIC, 0)),
+                turned_over,
+            ],
             "cameras": [{**camera, "size_px": size, "grain_filter": grain}],
             "probes": [probe("one", SOLID, ORANGE), probe("two", METALLIC, BLUE)],
         },
@@ -438,6 +458,8 @@ def check(folder):
     sheet.expect_colour("a moulded legend at the back left of its cap", DARK, 5, SOLID, FIRST_INK)
     sheet.expect_colour("a sublegend at the back right of its cap", LIGHT, 5, SOLID, SECOND_INK)
     sheet.expect_colour("a printed legend on a metallic cap", LIGHT, 5, METALLIC, FIRST_INK)
+    sheet.expect_colour("a legend's plastic inside a cap", DARK, 5, INSIDE, LINING)
+    sheet.expect_colour("a cap's own plastic inside it", ORANGE, 5, INSIDE, UNLINED)
     keyboard.expect_colour("a cap on a keyboard", ORANGE, 5, BARE)
     keyboard.expect_colour("the keyboard's case", BLUE, 12, (-22, 0))
 

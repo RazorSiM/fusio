@@ -5,6 +5,7 @@ pub mod design;
 pub mod params;
 pub mod rules;
 pub mod spec;
+pub mod underside;
 
 use crate::registry::registry;
 

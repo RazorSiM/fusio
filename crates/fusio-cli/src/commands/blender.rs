@@ -1,13 +1,14 @@
 //! `fusio blender`: the optional headless Blender/Cycles backend.
 
 use std::io::{IsTerminal, stderr};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args as ClapArgs, Subcommand};
 use fusio_core::blender::{Backend, ColourCheck, Done, Event, Pictures};
 use fusio_core::preview::kitsheet::Quality;
 
+use super::export;
 use crate::output::{CommandResult, Context, Outcome};
 
 #[derive(Debug, ClapArgs)]
@@ -34,6 +35,9 @@ pub enum Command {
         /// Render on the processor, and leave the graphics card alone. That is slower.
         #[arg(long)]
         cpu: bool,
+        /// Make the caps hollow, with stems and ribs, to turn them over in Blender.
+        #[arg(long)]
+        underside: bool,
         /// Run this script instead of the embedded one, to work on it.
         #[arg(long)]
         script: Option<PathBuf>,
@@ -61,6 +65,9 @@ pub enum Command {
         /// Render on the processor, and leave the graphics card alone. That is slower.
         #[arg(long)]
         cpu: bool,
+        /// Build with hollow caps, as `build --underside` does.
+        #[arg(long)]
+        underside: bool,
         /// Run this script instead of the embedded one, to work on it.
         #[arg(long)]
         script: Option<PathBuf>,
@@ -82,9 +89,16 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
             no_colour_check,
             force,
             cpu,
+            underside,
             script,
         } => {
-            let backend = backend(project, script.as_deref(), *force, *cpu);
+            let backend = Backend {
+                project,
+                script: script.as_deref(),
+                force: *force,
+                cpu: *cpu,
+                underside: export::underside(*underside),
+            };
             backend.build(!no_colour_check, &mut listener)?
         }
         Command::Render {
@@ -94,31 +108,24 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
             preset,
             force,
             cpu,
+            underside,
             script,
         } => {
             let pictures = Pictures {
                 cameras: cameras.clone(),
                 placements: placements.clone(),
             };
-            let backend = backend(project, script.as_deref(), *force, *cpu);
+            let backend = Backend {
+                project,
+                script: script.as_deref(),
+                force: *force,
+                cpu: *cpu,
+                underside: export::underside(*underside),
+            };
             backend.render(&pictures, *preset, &mut listener)?
         }
     };
     Outcome::new(&done, summary(&done))
-}
-
-const fn backend<'a>(
-    project: &'a Path,
-    script: Option<&'a Path>,
-    force: bool,
-    cpu: bool,
-) -> Backend<'a> {
-    Backend {
-        project,
-        script,
-        force,
-        cpu,
-    }
 }
 
 fn summary(done: &Done) -> String {

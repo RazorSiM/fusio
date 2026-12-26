@@ -285,6 +285,10 @@ fn kit_sheet() -> KitSheet {
                 cap: [0.1, 0.2, 0.8, 0.9],
                 atlas: [0.0, 0.5, 0.25, 1.0],
             }),
+            underside_uv: Some(LegendUv {
+                cap: [1.9, -0.1, 4.8, 1.1],
+                atlas: [0.5, 0.0, 0.75, 0.25],
+            }),
             inks: Some(inks()),
             matrix: MATRIX,
             unit_rect: Some([0.0, 0.0, 1.0, 1.0]),
@@ -320,6 +324,7 @@ fn placement() -> PlacedLayout {
             row: SculptRow::R1,
             art: None,
             legend_uv: None,
+            underside_uv: None,
             inks: None,
             matrix: MATRIX,
             unit_rect: None,

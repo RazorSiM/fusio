@@ -4,27 +4,27 @@ use glam::{DAffine3, DVec3};
 use kurbo::{Point, Rect, Size};
 
 use super::probe::probes;
-use super::tidy;
+use super::{CapUvs, tidy};
 use crate::kit::keyset::{Camera, Keyset};
 use crate::kit::kit::{Key, Kit};
 use crate::layout::names::Names;
 use crate::layout::stand::{PITCH, rows};
 use crate::material::KeycapMaterials;
-use crate::schema::{CapInstance, KitCamera, KitSheet, LegendUv};
+use crate::schema::{CapInstance, KitCamera, KitSheet};
 use crate::surface::atlas::LegendAtlas;
 
 /// The least backdrop to the left of a camera's kits, in units: the row labels go there.
 const ROW_LABELS: f64 = 1.5;
 
-/// The kit sheet of a keyset, with where the legend of each of its keys is in the atlas.
-pub fn resolve(keyset: &Keyset, legends: &[Option<LegendUv>], atlas: &LegendAtlas) -> KitSheet {
+/// The kit sheet of a keyset, with where each of its keys finds what it shows in the atlas.
+pub fn resolve(keyset: &Keyset, uvs: &[CapUvs], atlas: &LegendAtlas) -> KitSheet {
     let mut names = Names::default();
     let keys: Vec<(&Kit, &Key)> = keyset.keys().collect();
-    let caps = keys.iter().zip(legends);
+    let caps = keys.iter().zip(uvs);
     let caps: Vec<CapInstance> = caps
-        .map(|((kit, key), legend_uv)| {
+        .map(|((kit, key), uvs)| {
             let name = names.cap(Some(&kit.id), &key.legend);
-            instance(name, kit, key, *legend_uv)
+            instance(name, kit, key, *uvs)
         })
         .collect();
     let stands = keys.iter().map(|(kit, key)| stand(kit, key));
@@ -39,7 +39,7 @@ pub fn resolve(keyset: &Keyset, legends: &[Option<LegendUv>], atlas: &LegendAtla
     }
 }
 
-fn instance(name: String, kit: &Kit, key: &Key, legend_uv: Option<LegendUv>) -> CapInstance {
+fn instance(name: String, kit: &Kit, key: &Key, uvs: CapUvs) -> CapInstance {
     let place = key.rect + kit.at.to_vec2();
     let art = key.art.as_ref();
     CapInstance {
@@ -50,7 +50,8 @@ fn instance(name: String, kit: &Kit, key: &Key, legend_uv: Option<LegendUv>) -> 
         legend: key.legend.clone(),
         row: key.cap.row(),
         art: art.map(|art| art.novelty.name().to_owned()),
-        legend_uv,
+        legend_uv: uvs.legend,
+        underside_uv: uvs.underside,
         inks: art.map(|art| art.inks.clone()),
         matrix: rows(stand(kit, key)),
         unit_rect: Some([place.x0, place.y0, place.width(), place.height()].map(tidy)),

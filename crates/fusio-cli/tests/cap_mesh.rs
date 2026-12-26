@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use fusio_core::mesh::export::MeshFormat;
-use fusio_core::mesh::{self, Detail};
+use fusio_core::mesh::{self, Detail, Underside};
 use fusio_core::profile::spec::CapSpec;
 use serde_json::{Value, json};
 
@@ -98,4 +98,22 @@ fn a_file_that_cannot_be_written_is_an_io_error() {
     let error = &stdout_json(&out)["errors"][0];
     assert_eq!(error["code"], "io");
     assert_eq!(error["file"], file.path().to_str().unwrap());
+}
+
+#[test]
+fn a_cap_can_have_its_underside() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("shift.obj");
+    let name = "cherry R4 2.25u";
+    let out = cap_mesh(name, &file, &["--json", "--underside"]);
+    assert_eq!(out.status.code(), Some(0));
+    let cap: CapSpec = name.parse().unwrap();
+    let mesh = mesh::of(&cap, Underside::Hollow, Detail::Normal).unwrap();
+    let written = fs::read(&file).unwrap();
+    let expected = MeshFormat::Obj.encode(name, &mesh);
+    assert!(written == expected, "not the mesh of the library");
+    // As quads, which is what people who edit it want.
+    let text = String::from_utf8(written).unwrap();
+    let mut faces = text.lines().filter(|line| line.starts_with("f "));
+    assert!(faces.all(|face| face.split(' ').count() == 5));
 }

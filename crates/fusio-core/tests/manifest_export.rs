@@ -7,7 +7,7 @@ use std::path::Path;
 
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::ProjectTemplate;
-use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target};
+use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target, Underside};
 use fusio_core::material::Grain;
 use fusio_core::mesh::{self, CapMesh, Detail, Slot};
 use fusio_core::profile::spec::CapSpec;
@@ -93,7 +93,7 @@ fn odd_caps() -> TempDir {
 
 fn export(folder: &Path) -> (Keyset, Export) {
     let keyset = Keyset::load(folder).unwrap_or_else(|problems| panic!("{problems}"));
-    let export = Export::new(&keyset, Target::Kits, "0".repeat(64)).unwrap();
+    let export = Export::new(&keyset, Target::Kits, Underside::Closed, "0".repeat(64)).unwrap();
     (keyset, export)
 }
 

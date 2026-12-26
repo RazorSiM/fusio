@@ -33,6 +33,12 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 - **Homing:** Tactile home-key feature: `bar`, `nub`, or `scoop`.
 - **Window:** Clear indicator insert set into a slot on the front wall of any cap (material
   slot `1`).
+- **Underside:** What a cap is like from below. It is flat and closed, or with `--underside` hollow,
+  with stems and ribs.
+- **Stem:** The post with a cross in it that holds a cap on its switch. Long caps have two more, for a
+  stabiliser.
+- **Lining:** The plastic of a doubleshot legend inside a hollow cap, where it covers the walls and
+  shows in stripes on the roof.
 - **Printed top (`top_rect`):** The printable region of a cap's top dish in millimetres, mapped
   to `[0, 1]²` in canonical UV space.
 

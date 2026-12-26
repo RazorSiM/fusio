@@ -52,6 +52,10 @@
         },
         "row": {"$ref": "#/$defs/SculptRow", "description": "Its sculpt row."},
         "style": {"description": "Its style, one of `styles`.", "type": "string"},
+        "underside_uv": {
+          "$ref": "#/$defs/LegendUv",
+          "description": "Where the plastics inside it are, in the same inks. `cap` is beyond the printed top: the UVs of an inside start at 2. Left out for a cap that is not hollow, and for one that is the cap's plastic throughout, as nothing of its legend is moulded."
+        },
         "unit_rect": {
           "description": "On a kit sheet, its footprint before it is turned: x, y, width and height in units of 19.05 mm, y down.",
           "items": {"type": "number"},

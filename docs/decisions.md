@@ -54,7 +54,17 @@ mesh files to keep, any width works, and a cap can be exact: normals and texture
 from the formula and not from the triangles. Caps of several parts are joined by
 [Manifold](https://github.com/elalish/manifold), whose results are always closed solids.
 
-The caps are for pictures. They have no stem and no hollow, because nobody can see those.
+The caps are for pictures and animations, not for making them. By default they have a flat
+underside, because no picture of Fusio's shows one. Whoever turns caps over asks for `--underside`
+and gets a hollow with stems and ribs:
+
+- **It is made and not cut.** The builder of the outside also makes the inside, so a cap of quads
+  stays one, and its outside does not change. Cutting would leave several times the faces, and
+  slivers among them. Only caps that are cut anyway, such as one with a window, are cut inside too.
+- **Stems and ribs are solids of their own** that reach into the cap. Nobody sees the joint, and
+  fusing them would cost the quads.
+- **The plastics inside are a mask in the legend atlas** and not parts of the mesh. A style can
+  change without a new mesh, and a renderer that prints legends has nearly all it needs.
 
 ## Legends are drawn from fonts when they are needed
 

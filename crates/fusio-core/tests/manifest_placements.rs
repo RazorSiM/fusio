@@ -6,7 +6,7 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::stand::{PITCH, SEAT};
-use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target};
+use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target, Underside};
 use fusio_core::material::Grain;
 use fusio_core::mesh::{self, Detail};
 use fusio_core::profile::ProfileId;
@@ -94,11 +94,11 @@ fn with_made_up_caps() -> Keyset {
 }
 
 fn export(keyset: &Keyset, target: Target) -> Export {
-    Export::new(keyset, target, "0".repeat(64)).unwrap()
+    Export::new(keyset, target, Underside::Closed, "0".repeat(64)).unwrap()
 }
 
 fn problems(keyset: &Keyset, target: Target) -> Vec<String> {
-    match Export::new(keyset, target, "0".repeat(64)) {
+    match Export::new(keyset, target, Underside::Closed, "0".repeat(64)) {
         Err(FusioError::Validation(problems)) => {
             let problems = problems.diagnostics.iter();
             problems

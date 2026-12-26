@@ -185,6 +185,19 @@ fn wait_for(file: &Path) {
 }
 
 #[test]
+fn hollow_caps_are_built_when_asked_for_and_not_again() {
+    let studio = Studio::new();
+    let manifest = || fs::read_to_string(studio.path("demo/build/manifest.json")).unwrap();
+    studio.run(&["build", "--underside"]);
+    assert!(manifest().contains("underside_uv"));
+    studio.run(&["build", "--underside"]);
+    assert_eq!(studio.calls().len(), 1);
+    studio.run(&["build"]);
+    assert!(!manifest().contains("underside_uv"));
+    assert_eq!(studio.calls().len(), 1);
+}
+
+#[test]
 fn pictures_are_taken_once_unless_forced() {
     let studio = Studio::new();
     let everything = [

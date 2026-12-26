@@ -80,8 +80,8 @@ Working on Fusio:
 
 ## What it does not do
 
-- The caps are for pictures. They have no stem and no hollow, so you cannot print or mould them to
-  fit a switch.
+- The caps are for pictures. They can have stems, but not to the accuracy that a switch needs, so
+  they are nothing to print or mould.
 - Cherry is the only profile so far.
 - Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. You
   cannot bring a case of yours.

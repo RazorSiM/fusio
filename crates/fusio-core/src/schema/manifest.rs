@@ -180,6 +180,11 @@ pub struct CapInstance {
     /// Where its legend is. Left out for a blank cap.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legend_uv: Option<LegendUv>,
+    /// Where the plastics inside it are, in the same inks. `cap` is beyond the printed top: the UVs of
+    /// an inside start at 2. Left out for a cap that is not hollow, and for one that is the cap's
+    /// plastic throughout, as nothing of its legend is moulded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub underside_uv: Option<LegendUv>,
     /// The inks to use instead of its style's: a novelty brings its own colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inks: Option<Inks>,

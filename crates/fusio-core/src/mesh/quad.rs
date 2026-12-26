@@ -9,6 +9,9 @@
 //! dish is a plain grid that stops short of the edge, stitched to the rim. Rings of the rim's
 //! size follow, over the rounded edge and down the wall, and one flat face closes the underside.
 //!
+//! A hollow cap has the inside of its walls and roof instead of that face, see [`hollow`]. It is
+//! built like the outside and turned to face the other way, and a flat rim joins the two.
+//!
 //! This module also builds the other solids that a compound cap is cut from, see [`capsule`] and
 //! [`prism`], and checks that a mesh bounds a solid, see [`CapMesh::flaws`].
 
@@ -16,14 +19,29 @@ use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 use std::iter::successors;
 
-use glam::{DVec2, DVec3, Vec3Swizzles};
+use glam::{DVec2, DVec3};
 use kurbo::Rect;
 
 use super::shape::{CapSurface, Rib, SurfacePoint};
-use crate::profile::params::{Axis, CapParams, Capsule, PolyOutline, PolyParams, Prism};
+use crate::profile::params::{
+    Axis, CapParams, Capsule, Inside, PolyOutline, PolyParams, Prism, Solid,
+};
 
 /// The UV of every corner that is not on the printed top. No legend reaches out here.
 pub const UNPRINTED: DVec2 = DVec2::splat(-0.01);
+
+/// Where the UVs of a hollow cap's inside are, all of them beyond those of its printed top.
+///
+/// The roof is a square, seen from above like the printed top: the box round the inside's upper edge
+/// is `[2, 3] x [0, 1]`. The walls are beside it. There u is the height over where the lining
+/// begins, `3.5` at that height and `1` more for every [`WALL_UNIT`], and v is that of the roof
+/// beside them. So whatever has a u of less than 3.5 and more than 3 is not lined. The low roof of a
+/// stepped cap's ledge counts as a wall.
+pub const ROOF_U: f64 = 2.0;
+/// See [`ROOF_U`].
+pub const WALLS_U: f64 = 3.5;
+/// The height that is as much of a wall's u as the whole roof is of its own, in mm.
+pub const WALL_UNIT: f64 = 10.0;
 
 /// How finely caps are meshed. It never changes the normals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -37,7 +55,7 @@ pub enum Detail {
 
 impl Detail {
     /// A number of segments, given for normal detail.
-    fn times(self, segments: usize) -> usize {
+    pub(super) fn times(self, segments: usize) -> usize {
         match self {
             Self::Normal => segments,
             Self::Fine => 2 * segments,
@@ -70,7 +88,8 @@ pub struct Corner {
     /// The unit normal of the surface here, on this face's side of a sharp edge.
     pub normal: DVec3,
     /// Its place in the printed top, which is `[0, 1]^2` with v to the back, or [`UNPRINTED`]. The
-    /// rounded edge round the printed top continues outside that square.
+    /// rounded edge round the printed top continues outside that square, and the inside of a hollow
+    /// cap is beyond it, from [`ROOF_U`] on.
     pub uv: DVec2,
 }
 
@@ -119,6 +138,22 @@ pub enum Flaw {
 }
 
 impl CapMesh {
+    /// Add a separate piece.
+    pub(super) fn add(&mut self, piece: Self) {
+        let vertices = self.positions.len() as u32;
+        let corners = self.corners.len() as u32;
+        self.positions.extend(piece.positions);
+        self.corners
+            .extend(piece.corners.into_iter().map(|c| Corner {
+                vertex: c.vertex + vertices,
+                ..c
+            }));
+        self.faces.extend(piece.faces.into_iter().map(|f| Face {
+            first: f.first + corners,
+            ..f
+        }));
+    }
+
     #[must_use]
     pub fn corners_of(&self, face: &Face) -> &[Corner] {
         &self.corners[face.first as usize..][..face.sides as usize]
@@ -377,17 +412,80 @@ pub(crate) fn open_out(triangles: &mut [[u32; 3]], points: &[DVec3]) {
 
 /// A vertex of the mesh with the normal that smooth faces have there.
 #[derive(Debug, Clone, Copy)]
-struct Vertex {
+pub(super) struct Vertex {
     index: u32,
     normal: DVec3,
 }
 
+/// The side of the plastic that faces are on, and what their UVs are for.
+#[derive(Debug, Clone, Copy)]
+enum Side {
+    /// The outside, with the printed top in plan if a legend shows on it.
+    Outer(Option<Rect>),
+    /// The inside: the box in plan round its upper edge, the height that its lining begins at, and
+    /// whether the roof has UVs of its own and not those of a wall, which is all lining.
+    Inner {
+        roof: Rect,
+        lining: f64,
+        has_roof: bool,
+    },
+}
+
+impl Side {
+    fn uv(&self, at: DVec3, on_top: bool) -> DVec2 {
+        let share = |rect: Rect| {
+            DVec2::new(
+                (at.x - rect.x0) / rect.width(),
+                (at.y - rect.y0) / rect.height(),
+            )
+        };
+        match *self {
+            Self::Outer(Some(print)) if on_top => share(print),
+            Self::Outer(_) => UNPRINTED,
+            Self::Inner { roof, has_roof, .. } if on_top && has_roof => {
+                share(roof) + DVec2::X * ROOF_U
+            }
+            Self::Inner { roof, lining, .. } => DVec2::new(
+                WALLS_U + (at.z - lining) / WALL_UNIT,
+                share(roof).y.clamp(0.0, 1.0),
+            ),
+        }
+    }
+}
+
+/// How finely a loft is meshed below its dish.
+#[derive(Debug, Clone, Copy)]
+struct Levels {
+    /// Rows of faces over the rounded edge.
+    bevel: usize,
+    /// ... and down the wall.
+    wall: usize,
+    /// How far the wall goes on below the foot, in mm.
+    below: f64,
+}
+
+impl Levels {
+    const OUTER: Self = Self {
+        bevel: 6,
+        wall: 3,
+        below: 0.0,
+    };
+    /// Nobody looks at an inside as closely.
+    const INNER: Self = Self {
+        bevel: 2,
+        wall: 1,
+        below: 0.0,
+    };
+}
+
 /// A mesh in the making.
-struct Builder {
+pub(super) struct Builder {
     mesh: CapMesh,
     detail: Detail,
-    /// The printed top in plan, if a legend shows on this solid.
-    print: Option<Rect>,
+    side: Side,
+    levels: Levels,
+    /// Whether faces are turned over: the surfaces of lofts are given as seen from outside.
+    turned: bool,
 }
 
 impl Builder {
@@ -395,8 +493,15 @@ impl Builder {
         Self {
             mesh: CapMesh::default(),
             detail,
-            print,
+            side: Side::Outer(print),
+            levels: Levels::OUTER,
+            turned: false,
         }
+    }
+
+    /// One for a solid that nothing is printed on.
+    pub(super) fn plain(detail: Detail) -> Self {
+        Self::new(detail, None)
     }
 
     fn vertex(&mut self, point: SurfacePoint) -> Vertex {
@@ -412,21 +517,25 @@ impl Builder {
         points.into_iter().map(|p| self.vertex(p)).collect()
     }
 
-    fn face(&mut self, vertices: impl IntoIterator<Item = Vertex>, printed: bool) {
+    /// The vertices at these places, for faces that bring their own normals.
+    pub(super) fn places(&mut self, places: impl IntoIterator<Item = DVec3>) -> Vec<Vertex> {
+        let normal = DVec3::Z;
+        self.vertices(places.into_iter().map(|at| SurfacePoint { at, normal }))
+    }
+
+    /// A face, counter-clockwise from outside. `on_top`: whether it is of a dish or of the rounded
+    /// edge round it.
+    fn face(&mut self, vertices: impl IntoIterator<Item = Vertex>, on_top: bool) {
         let first = self.mesh.corners.len() as u32;
-        let print = self.print.filter(|_| printed);
         for Vertex { index, normal } in vertices {
-            let at = self.mesh.positions[index as usize].xy();
             self.mesh.corners.push(Corner {
                 vertex: index,
-                normal,
-                uv: print.map_or(UNPRINTED, |rect| {
-                    DVec2::new(
-                        (at.x - rect.x0) / rect.width(),
-                        (at.y - rect.y0) / rect.height(),
-                    )
-                }),
+                normal: if self.turned { -normal } else { normal },
+                uv: self.side.uv(self.mesh.positions[index as usize], on_top),
             });
+        }
+        if self.turned {
+            self.mesh.corners[first as usize..].reverse();
         }
         self.mesh.faces.push(Face {
             first,
@@ -436,18 +545,24 @@ impl Builder {
     }
 
     /// A face with one normal, whatever its vertices have.
-    fn flat(&mut self, vertices: impl IntoIterator<Item = Vertex>, normal: DVec3) {
+    pub(super) fn flat(&mut self, vertices: impl IntoIterator<Item = Vertex>, normal: DVec3) {
         let vertices = vertices.into_iter().map(|v| Vertex { normal, ..v });
         self.face(vertices, false);
     }
 
+    /// A face whose corners have a normal each.
+    pub(super) fn smooth(&mut self, corners: impl IntoIterator<Item = (Vertex, DVec3)>) {
+        let vertices = corners.into_iter();
+        self.face(vertices.map(|(v, normal)| Vertex { normal, ..v }), false);
+    }
+
     /// The quads between two closed rings of equally many vertices, the upper one on the left of
     /// someone who walks the lower one.
-    fn band(&mut self, lower: &[Vertex], upper: &[Vertex], printed: bool) {
+    fn band(&mut self, lower: &[Vertex], upper: &[Vertex], on_top: bool) {
         let n = lower.len();
         for i in 0..n {
             let j = (i + 1) % n;
-            self.face([lower[i], lower[j], upper[j], upper[i]], printed);
+            self.face([lower[i], lower[j], upper[j], upper[i]], on_top);
         }
     }
 
@@ -458,18 +573,23 @@ impl Builder {
         }
     }
 
-    /// Everything below the dish: the bevel, the wall and the underside. `rim` is the ring of the
-    /// dish's outermost vertices, one per rib.
-    fn skirt(&mut self, ribs: &[Rib], rim: Vec<Vertex>) {
-        let [bevels, rows] = [6, 3].map(|n| self.detail.times(n));
+    /// The bevel and the wall below a dish, down to the foot, whose ring it returns. `rim` is the
+    /// ring of the dish's outermost vertices, one per rib.
+    fn skirt(&mut self, ribs: &[Rib], rim: Vec<Vertex>) -> Vec<Vertex> {
+        let Levels { bevel, wall, below } = self.levels;
+        let [bevels, rows] = [bevel, wall].map(|n| self.detail.times(n));
         let share = |row: usize| row as f64 / rows as f64;
+        let height = |rib: &Rib, row: usize| match row {
+            0 if below > 0.0 => -below / rib.wall(1.0).at.z,
+            row => share(row),
+        };
         // Each rib's points, from the rim down.
         let columns: Vec<Vec<_>> = ribs
             .iter()
             .map(|rib| {
                 let steps = rib.bevel_steps(bevels);
                 let bevel = steps[..bevels].iter().rev().map(|t| rib.bevel(*t));
-                let wall = (0..rows).rev().map(|row| rib.wall(share(row)));
+                let wall = (0..rows).rev().map(|row| rib.wall(height(rib, row)));
                 let foot = (1..=rows).filter_map(|row| rib.foot_bevel(share(row)));
                 bevel.chain(wall).chain(foot).collect()
             })
@@ -480,7 +600,34 @@ impl Builder {
             self.band(&lower, &upper, level < bevels);
             upper = lower;
         }
-        self.flat(upper.into_iter().rev(), DVec3::NEG_Z);
+        upper
+    }
+
+    /// A flat underside, from the ring of the foot.
+    fn close(&mut self, foot: Vec<Vertex>) {
+        self.flat(foot.into_iter().rev(), DVec3::NEG_Z);
+    }
+
+    /// The flat rim between the feet of an outside and an inside. The two go round alike: at the
+    /// places in `marks`, one in each ring, they are side by side. From one of those to the next
+    /// there are quads if both have equally many vertices there, else triangles.
+    fn rim(&mut self, outer: &[Vertex], inner: &[Vertex], marks: &[[usize; 2]]) {
+        for (i, from) in marks.iter().enumerate() {
+            let to = marks[(i + 1) % marks.len()];
+            let (outer, inner) = (run(outer, from[0], to[0]), run(inner, from[1], to[1]));
+            if outer.len() == inner.len() {
+                for (o, i) in outer.windows(2).zip(inner.windows(2)) {
+                    self.flat([o[0], i[0], i[1], o[1]], DVec3::NEG_Z);
+                }
+            } else {
+                for triangle in zip_up(outer.len(), inner.len()) {
+                    let vertex = |(on_outer, at): (bool, usize)| {
+                        if on_outer { outer[at] } else { inner[at] }
+                    };
+                    self.flat(triangle.map(vertex).into_iter().rev(), DVec3::NEG_Z);
+                }
+            }
+        }
     }
 
     /// The faces between an outer and an inner row of vertices that begin and end side by side.
@@ -489,22 +636,14 @@ impl Builder {
             self.face([*a, *b, *c, *d], true);
             return;
         }
-        // Along both rows at an even pace: the next triangle steps on in the row that is behind.
-        let (outer_steps, inner_steps) = (outer.len() - 1, inner.len() - 1);
-        let (mut i, mut j) = (0, 0);
-        while i < outer_steps || j < inner_steps {
-            let outer_next = (i + 1) * inner_steps <= (j + 1) * outer_steps;
-            if j == inner_steps || (i < outer_steps && outer_next) {
-                self.face([outer[i], outer[i + 1], inner[j]], true);
-                i += 1;
-            } else {
-                self.face([outer[i], inner[j + 1], inner[j]], true);
-                j += 1;
-            }
+        for triangle in zip_up(outer.len(), inner.len()) {
+            let vertex =
+                |(on_outer, at): (bool, usize)| if on_outer { outer[at] } else { inner[at] };
+            self.face(triangle.map(vertex), true);
         }
     }
 
-    fn finish(mut self, lift: f64) -> CapMesh {
+    pub(super) fn finish(mut self, lift: f64) -> CapMesh {
         for position in &mut self.mesh.positions {
             position.z += lift;
         }
@@ -512,63 +651,253 @@ impl Builder {
     }
 }
 
+/// The triangles between an outer and an inner row of so many vertices that begin and end side by
+/// side, counter-clockwise if the inner row is on the left of the outer one. Each corner is a place
+/// in the outer row (`true`) or in the inner one.
+///
+/// They go along both rows at an even pace: the next triangle steps on in the row that is behind.
+fn zip_up(outer: usize, inner: usize) -> Vec<[(bool, usize); 3]> {
+    let (outer_steps, inner_steps) = (outer - 1, inner - 1);
+    let (mut i, mut j) = (0, 0);
+    let mut triangles = Vec::with_capacity(outer_steps + inner_steps);
+    while i < outer_steps || j < inner_steps {
+        let outer_next = (i + 1) * inner_steps <= (j + 1) * outer_steps;
+        if j == inner_steps || (i < outer_steps && outer_next) {
+            triangles.push([(true, i), (true, i + 1), (false, j)]);
+            i += 1;
+        } else {
+            triangles.push([(true, i), (false, j + 1), (false, j)]);
+            j += 1;
+        }
+    }
+    triangles
+}
+
 /// The mesh of a rectangular cap, or of a rectangular part of one. `print` is the printed top in
 /// plan, if the legend shows on this part.
 #[must_use]
 pub fn cap(params: &CapParams, detail: Detail, print: Option<Rect>) -> CapMesh {
-    let surface = CapSurface::from(params);
     let mut builder = Builder::new(detail, print);
-    let curvature = surface.dish_curvature(params.top_rect());
+    let surface = CapSurface::from(params);
+    let cells = cells(params, &surface, detail);
+    let foot = builder.cap(&surface, cells);
+    builder.close(foot);
+    builder.finish(params.lift)
+}
 
-    // The corners of the inner rectangle, each level with both ends of its corner's arc.
+/// The mesh of an L-shaped cap. `print` is the printed top in plan, if it has a legend.
+#[must_use]
+pub fn poly_cap(params: &PolyParams, detail: Detail, print: Option<Rect>) -> CapMesh {
+    let mut builder = Builder::new(detail, print);
+    let (foot, _) = builder.poly_cap(params);
+    builder.close(foot);
+    builder.finish(params.lift)
+}
+
+/// The mesh of a hollow cap that is one loft: its outside like that of a solid one, face by face,
+/// and an inside of the same shape.
+#[must_use]
+pub fn hollow(outside: &Solid, inside: &Inside, detail: Detail, print: Option<Rect>) -> CapMesh {
+    let mut builder = Builder::new(detail, print);
+    let (outer, inner, marks) = match (outside, &inside.loft) {
+        (Solid::Cap(outside), Solid::Cap(within)) => {
+            let surface = CapSurface::from(&**outside);
+            let cells = cells(outside, &surface, detail);
+            let outer = builder.cap(&surface, cells);
+            builder.go_inside(inside);
+            // The same number of cells, so that a quad fits between each two.
+            let inner = builder.cap(&CapSurface::from(&**within), cells);
+            (outer, inner, vec![[0, 0]])
+        }
+        (Solid::Poly(outside), Solid::Poly(within)) => {
+            let (outer, outer_corners) = builder.poly_cap(outside);
+            builder.go_inside(inside);
+            let (inner, inner_corners) = builder.poly_cap(within);
+            let corners = outer_corners.into_iter().zip(inner_corners);
+            // Both ends of each corner's arc.
+            let arc = detail.times(CORNER);
+            let marks = corners.flat_map(|(o, i)| [[o, i], [o + arc, i + arc]]);
+            (outer, inner, marks.collect())
+        }
+        _ => unreachable!("an inside is a loft of the same kind as the outside"),
+    };
+    builder.come_out();
+    builder.rim(&outer, &inner, &marks);
+    builder.finish(0.0)
+}
+
+/// The mesh of what is cut out of a cap to make it hollow. It goes on a little below the foot, so
+/// that no faces coincide, but not far: the corners get tighter on the way down.
+#[must_use]
+pub fn cavity(inside: &Inside, detail: Detail) -> CapMesh {
+    let mut builder = Builder::new(detail, None);
+    builder.go_inside(inside);
+    builder.turned = false;
+    builder.levels.below = 0.1;
+    let foot = match &inside.loft {
+        Solid::Cap(within) => {
+            let surface = CapSurface::from(&**within);
+            builder.cap(&surface, cells(within, &surface, detail))
+        }
+        Solid::Poly(within) => builder.poly_cap(within).0,
+        Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => {
+            unreachable!("only lofts have an inside")
+        }
+    };
+    builder.close(foot);
+    builder.finish(0.0)
+}
+
+/// Segments of a corner of an L.
+const CORNER: usize = 8;
+
+/// The corners of the inner rectangle of a dish's grid, each level with both ends of its corner's
+/// arc.
+fn centres(surface: &CapSurface) -> [DVec2; 4] {
     let rim = |u: u32| surface.rib(f64::from(u)).rim();
-    let centres = [(1, 0), (2, 3), (5, 4), (6, 7)].map(|(x, y)| DVec2::new(rim(x).x, rim(y).y));
+    [(1, 0), (2, 3), (5, 4), (6, 7)].map(|(x, y)| DVec2::new(rim(x).x, rim(y).y))
+}
+
+/// How many cells that rectangle has along x and along y.
+fn cells(params: &CapParams, surface: &CapSurface, detail: Detail) -> [usize; 2] {
+    let curvature = surface.dish_curvature(params.top_rect());
+    let centres = centres(surface);
     let cells =
         |length: f64, curvature: f64| ((length / detail.spacing(curvature)).ceil() as usize).max(2);
-    let inner = [
+    [
         cells(centres[1].x - centres[0].x, curvature.x),
         cells(centres[2].y - centres[1].y, curvature.y),
-    ];
-    let rings = detail.times(4);
-    let [columns, rows] = inner.map(|n| n + 2 * rings);
+    ]
+}
 
-    let at = |[i, j]: [usize; 2]| j * (columns + 1) + i;
-    let mut plan = vec![DVec2::ZERO; (columns + 1) * (rows + 1)];
-    let [front, back] =
-        [[0, 1], [3, 2]].map(|[left, right]| move |t| centres[left].lerp(centres[right], t));
-    for j in 0..=inner[1] {
-        for i in 0..=inner[0] {
-            let [x, y] = [i as f64 / inner[0] as f64, j as f64 / inner[1] as f64];
-            plan[at([i + rings, j + rings])] = front(x).lerp(back(x), y);
-        }
+impl Builder {
+    /// From now on, faces are on the inside of a cap.
+    fn go_inside(&mut self, inside: &Inside) {
+        let roof = match &inside.loft {
+            Solid::Cap(within) => within
+                .top_rect()
+                .inflate(within.bevel.dish, within.bevel.dish),
+            Solid::Poly(within) => within
+                .top_rect()
+                .inflate(within.bevel.dish, within.bevel.dish),
+            Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => {
+                unreachable!("only lofts have an inside")
+            }
+        };
+        self.side = Side::Inner {
+            roof,
+            lining: inside.lining,
+            has_roof: inside.is_under_legend,
+        };
+        self.levels = Levels::INNER;
+        self.turned = true;
     }
-    let mut ribs = Vec::new();
-    for ring in 0..rings {
-        let inwards = ring as f64 / rings as f64;
-        for (u, node) in ring_stations(rings - ring, inner).zip(ring_nodes(ring, columns, rows)) {
-            let rib = surface.rib(u);
-            let corner = u as usize / 2;
-            let along = (u - (2 * corner + 1) as f64).max(0.0);
-            let target = centres[corner].lerp(centres[(corner + 1) % 4], along);
-            plan[at(node)] = rib.rim().lerp(target, inwards);
-            if ring == 0 {
-                ribs.push(rib);
+
+    /// From now on, faces are on the outside again, where nothing is printed.
+    fn come_out(&mut self) {
+        self.side = Side::Outer(None);
+        self.turned = false;
+    }
+
+    /// The dish and the walls of a rectangular loft. The rectangle in the middle of the dish has so
+    /// many cells along x and along y. Returns the ring of the foot.
+    fn cap(&mut self, surface: &CapSurface, inner: [usize; 2]) -> Vec<Vertex> {
+        let detail = self.detail;
+        let centres = centres(surface);
+        let rings = detail.times(4);
+        let [columns, rows] = inner.map(|n| n + 2 * rings);
+
+        let at = |[i, j]: [usize; 2]| j * (columns + 1) + i;
+        let mut plan = vec![DVec2::ZERO; (columns + 1) * (rows + 1)];
+        let [front, back] =
+            [[0, 1], [3, 2]].map(|[left, right]| move |t| centres[left].lerp(centres[right], t));
+        for j in 0..=inner[1] {
+            for i in 0..=inner[0] {
+                let [x, y] = [i as f64 / inner[0] as f64, j as f64 / inner[1] as f64];
+                plan[at([i + rings, j + rings])] = front(x).lerp(back(x), y);
             }
         }
+        let mut ribs = Vec::new();
+        for ring in 0..rings {
+            let inwards = ring as f64 / rings as f64;
+            for (u, node) in ring_stations(rings - ring, inner).zip(ring_nodes(ring, columns, rows))
+            {
+                let rib = surface.rib(u);
+                let corner = u as usize / 2;
+                let along = (u - (2 * corner + 1) as f64).max(0.0);
+                let target = centres[corner].lerp(centres[(corner + 1) % 4], along);
+                plan[at(node)] = rib.rim().lerp(target, inwards);
+                if ring == 0 {
+                    ribs.push(rib);
+                }
+            }
+        }
+
+        let grid = self.vertices(plan.into_iter().map(|p| surface.dish(p)));
+        for j in 0..rows {
+            for i in 0..columns {
+                let cell = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
+                self.face(cell.map(|node| grid[at(node)]), true);
+            }
+        }
+        let rim = ring_nodes(0, columns, rows)
+            .map(|node| grid[at(node)])
+            .collect();
+        self.skirt(&ribs, rim)
     }
 
-    let grid = builder.vertices(plan.into_iter().map(|p| surface.dish(p)));
-    for j in 0..rows {
-        for i in 0..columns {
+    /// The dish and the walls of an L-shaped loft. Returns the ring of the foot, and where in it each
+    /// corner's arc begins.
+    fn poly_cap(&mut self, params: &PolyParams) -> (Vec<Vertex>, [usize; 6]) {
+        let surface = CapSurface::from(params);
+        let detail = self.detail;
+        let curvature = surface.dish_curvature(params.top_rect());
+        let grid = LineGrid::new(&params.top, curvature, detail);
+
+        let nodes: Vec<_> = grid
+            .nodes()
+            .map(|node| {
+                grid.has_node(node)
+                    .then(|| self.vertex(surface.dish(grid.at(node))))
+            })
+            .collect();
+        let vertex = |node| nodes[grid.index(node)].expect("the node is on a cell of the grid");
+        for [i, j] in grid.nodes().filter(|node| grid.has_cell(*node)) {
             let cell = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
-            builder.face(cell.map(|node| grid[at(node)]), true);
+            self.face(cell.map(vertex), true);
         }
+
+        // The rim has the corners' arcs, both ends included, and on the sides a rib straight out from
+        // every node of the grid's edge that is not behind an arc: the two are anchored to each other.
+        let mut edge = Vec::new();
+        let mut ribs = Vec::new();
+        let mut anchors = Vec::new();
+        let mut corners = [0; 6];
+        let arc = detail.times(CORNER);
+        for (side, corner) in corners.iter_mut().enumerate() {
+            let start = (2 * side) as f64;
+            *corner = ribs.len();
+            ribs.extend((0..=arc).map(|i| surface.rib(start + i as f64 / arc as f64)));
+            // The sides run along x and along y in turn.
+            let across = side.is_multiple_of(2);
+            let level = |at: DVec2| if across { at.x } else { at.y };
+            let [from, to] = [1.0, 2.0].map(|u| level(surface.rib(start + u).rim()));
+            for node in grid.side(side) {
+                let along = (level(grid.at(node)) - from) / (to - from);
+                if along > 0.0 && along < 1.0 {
+                    anchors.push([ribs.len(), edge.len()]);
+                    ribs.push(surface.rib(start + 1.0 + along));
+                }
+                edge.push(vertex(node));
+            }
+        }
+        let rim = self.vertices(ribs.iter().map(|rib| surface.dish(rib.rim())));
+        for (i, from) in anchors.iter().enumerate() {
+            let to = anchors[(i + 1) % anchors.len()];
+            self.stitch(&run(&rim, from[0], to[0]), &run(&edge, from[1], to[1]));
+        }
+        (self.skirt(&ribs, rim), corners)
     }
-    let rim = ring_nodes(0, columns, rows)
-        .map(|node| grid[at(node)])
-        .collect();
-    builder.skirt(&ribs, rim);
-    builder.finish(params.lift)
 }
 
 /// The places round a rectangular outline of a ring of the dish's grid, from the middle of the
@@ -595,58 +924,6 @@ fn ring_nodes(ring: usize, columns: usize, rows: usize) -> impl Iterator<Item = 
         .chain(right_side)
         .chain(back_side)
         .chain(left_side)
-}
-
-/// The mesh of an L-shaped cap. `print` is the printed top in plan, if it has a legend.
-#[must_use]
-pub fn poly_cap(params: &PolyParams, detail: Detail, print: Option<Rect>) -> CapMesh {
-    let surface = CapSurface::from(params);
-    let mut builder = Builder::new(detail, print);
-    let curvature = surface.dish_curvature(params.top_rect());
-    let grid = LineGrid::new(&params.top, curvature, detail);
-
-    let nodes: Vec<_> = grid
-        .nodes()
-        .map(|node| {
-            grid.has_node(node)
-                .then(|| builder.vertex(surface.dish(grid.at(node))))
-        })
-        .collect();
-    let vertex = |node| nodes[grid.index(node)].expect("the node is on a cell of the grid");
-    for [i, j] in grid.nodes().filter(|node| grid.has_cell(*node)) {
-        let cell = [[i, j], [i + 1, j], [i + 1, j + 1], [i, j + 1]];
-        builder.face(cell.map(vertex), true);
-    }
-
-    // The rim has the corners' arcs, both ends included, and on the sides a rib straight out from
-    // every node of the grid's edge that is not behind an arc: the two are anchored to each other.
-    let mut edge = Vec::new();
-    let mut ribs = Vec::new();
-    let mut anchors = Vec::new();
-    let arc = detail.times(8);
-    for side in 0..6_usize {
-        let start = (2 * side) as f64;
-        ribs.extend((0..=arc).map(|i| surface.rib(start + i as f64 / arc as f64)));
-        // The sides run along x and along y in turn.
-        let across = side.is_multiple_of(2);
-        let level = |at: DVec2| if across { at.x } else { at.y };
-        let [from, to] = [1.0, 2.0].map(|u| level(surface.rib(start + u).rim()));
-        for node in grid.side(side) {
-            let along = (level(grid.at(node)) - from) / (to - from);
-            if along > 0.0 && along < 1.0 {
-                anchors.push([ribs.len(), edge.len()]);
-                ribs.push(surface.rib(start + 1.0 + along));
-            }
-            edge.push(vertex(node));
-        }
-    }
-    let rim = builder.vertices(ribs.iter().map(|rib| surface.dish(rib.rim())));
-    for (i, from) in anchors.iter().enumerate() {
-        let to = anchors[(i + 1) % anchors.len()];
-        builder.stitch(&run(&rim, from[0], to[0]), &run(&edge, from[1], to[1]));
-    }
-    builder.skirt(&ribs, rim);
-    builder.finish(params.lift)
 }
 
 /// A closed ring's vertices from one place to another.

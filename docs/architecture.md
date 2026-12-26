@@ -26,7 +26,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `error` | `Diagnostic`: file, path, code and message of a problem, and lists of them |
 | `kit` | loads a project (`Keyset::load`) and finds all problems, ready-made kits, KLE import, and what every import has to find out |
 | `qmk` | QMK's repository: fetching and reading its archive, its boards, their legends, all that as a layout, and all boards for a survey |
-| `profile` | a cap's name (`CapSpec`), a profile's design numbers, and the rules that make a cap from them |
+| `profile` | a cap's name (`CapSpec`), a profile's design numbers, and the rules that make a cap and its underside from them |
 | `mesh` | cap meshes, booleans for caps of several parts, `.glb`, `.obj` and `.stl` |
 | `surface` | fonts, icons, legends, novelties, and the legend atlas |
 | `material`, `colour` | what plastics and inks look like, and colour maths |
@@ -61,7 +61,7 @@ programs that it runs if they are there.
 | kit and layout files | 1u = 19.05 mm | x right, y to the typist, angles clockwise | the file's own |
 | legends, icons, novelties | mm | x right, y to the typist | back left of the printed top, or of the SVG page |
 | cap mesh | mm | x right, y back, z up | the middle of the foot, which is at z = 0 |
-| a mesh's UVs | 0 to 1 over the printed top | u right, v back | front left |
+| a mesh's UVs | 0 to 1 over the printed top, from 2 on [inside](export.md#the-inside-of-caps) | u right, v back | front left |
 | plate of a keyboard | mm | as a cap mesh, z square to the plate | the layout's, on top of the plate |
 | kit sheet and desk | mm | as a cap mesh | the surface is at z = 0 |
 | `.glb` files | m | y up, z to the typist, as glTF wants | the same |
@@ -76,7 +76,7 @@ table but for the scale from metres.
 
 - **All problems at once.** Reading goes on after a problem and collects `Diagnostic`s.
 - **The same input gives the same bytes**, on any number of processor cores. The manifest's
-  `fingerprint` is a hash of the Fusio version, the target and the files that are used.
+  `fingerprint` is a hash of the Fusio version, the target, `--underside` and the files that are used.
 - **`f64` inside**, `f32` only in mesh files.
 - **No system fonts.**
 - **No network**, but for one file: `fusio import qmk` and `fusio coverage --qmk` have curl fetch
