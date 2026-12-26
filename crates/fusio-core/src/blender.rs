@@ -40,7 +40,7 @@ use std::path::{self, Path, PathBuf};
 use serde::Serialize;
 
 use crate::kit::keyset::{Keyset, folder_of};
-use crate::manifest::{self, Export, Target};
+use crate::manifest::{self, Export, Target, Underside};
 use crate::preview::kitsheet::Quality;
 use crate::{Diagnostic, FusioError};
 
@@ -89,6 +89,8 @@ pub struct Backend<'a> {
     pub force: bool,
     /// Render on the processor, and leave the graphics card alone.
     pub cpu: bool,
+    /// What the caps are like from below.
+    pub underside: Underside,
 }
 
 /// Which pictures to take: those of some cameras of the kit sheet and of some placements, by their
@@ -154,7 +156,7 @@ impl Backend<'_> {
     ) -> Result<Done, FusioError> {
         let mut run = Run::new(self, listener)?;
         // Taken before the project is loaded, but what is wrong with that is for the loader to say.
-        let fingerprint = manifest::fingerprint(&run.project, Target::All);
+        let fingerprint = manifest::fingerprint(&run.project, Target::All, self.underside);
         if let Some(contents) = run.unchanged(&fingerprint)
             && run.has_blend(&contents, colour_check)
         {
@@ -182,7 +184,7 @@ impl Backend<'_> {
         listener: &mut dyn FnMut(&Event),
     ) -> Result<Done, FusioError> {
         let mut run = Run::new(self, listener)?;
-        let fingerprint = manifest::fingerprint(&run.project, Target::All);
+        let fingerprint = manifest::fingerprint(&run.project, Target::All, self.underside);
         if let Some(contents) = run.unchanged(&fingerprint) {
             let shots = contents.shots(pictures, quality, &run.program)?;
             if run.missing(shots).is_empty() {
@@ -217,6 +219,7 @@ struct Run<'a> {
     renders: PathBuf,
     force: bool,
     cpu: bool,
+    underside: Underside,
     program: Program,
     built: BuildRecord,
     taken: RenderRecord,
@@ -232,6 +235,7 @@ impl<'a> Run<'a> {
             project: project.to_owned(),
             force: backend.force,
             cpu: backend.cpu,
+            underside: backend.underside,
             program: Program::find(backend.script)?,
             built: record::read(&build),
             taken: record::read(&renders),
@@ -253,7 +257,7 @@ impl<'a> Run<'a> {
 
     fn export(&self, fingerprint: Result<String, FusioError>) -> Result<Export, FusioError> {
         let keyset = Keyset::load(&self.project)?;
-        Export::new(&keyset, Target::All, fingerprint?)
+        Export::new(&keyset, Target::All, self.underside, fingerprint?)
     }
 
     /// Have the project to itself, as long as the lock is held, and write the export.

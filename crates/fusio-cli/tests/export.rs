@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use fusio_core::manifest::{Target, fingerprint};
+use fusio_core::manifest::{Target, Underside, fingerprint};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -55,7 +55,7 @@ fn it_writes_the_files_and_says_so() {
         json!({
             "folder": "new/build",
             "name": "demo",
-            "fingerprint": fingerprint(&folder.path().join("demo"), Target::Kits).unwrap(),
+            "fingerprint": fingerprint(&folder.path().join("demo"), Target::Kits, Underside::Closed).unwrap(),
             "files": [size("legends.png"), size("caps.glb"), size("manifest.json")],
             "distinct_caps": 16,
             "legend_drawings": 100,
@@ -190,4 +190,29 @@ fn it_exports_placements() {
         text.contains("Placement desk: 60 caps on HHKB 7u\n"),
         "{text}"
     );
+}
+
+#[test]
+fn caps_can_have_their_undersides() {
+    let folder = project();
+    let run = |out: &str, more: &[&str]| {
+        let args = [&["export", "demo", "-o", out, "--json"], more].concat();
+        let done = fusio(&args, folder.path());
+        assert_eq!(done.status.code(), Some(0));
+        (json(&done), files_in(&folder.path().join(out)))
+    };
+    let (solid, plain) = run("plain", &[]);
+    let (hollow, files) = run("hollow", &["--underside"]);
+    assert_ne!(solid["fingerprint"], hollow["fingerprint"]);
+    assert_eq!(solid["distinct_caps"], hollow["distinct_caps"]);
+    assert_ne!(plain["caps.glb"], files["caps.glb"]);
+    let insides = |files: &BTreeMap<String, Vec<u8>>| {
+        let manifest: Value = serde_json::from_slice(&files["manifest.json"]).unwrap();
+        let caps = manifest["kit_sheet"]["caps"].as_array().unwrap().clone();
+        caps.iter()
+            .filter(|cap| cap.get("underside_uv").is_some())
+            .count()
+    };
+    assert_eq!(insides(&plain), 0);
+    assert!(insides(&files) > 90);
 }

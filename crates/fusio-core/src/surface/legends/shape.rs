@@ -111,7 +111,7 @@ impl LegendArt {
         self.ink(ink).iter().map(|s| s.svg(colour)).collect()
     }
 
-    pub(super) fn print(&mut self, ink: InkChannel, shape: Shape) {
+    pub(in crate::surface) fn print(&mut self, ink: InkChannel, shape: Shape) {
         self.inks[ink as usize].push(shape);
     }
 }

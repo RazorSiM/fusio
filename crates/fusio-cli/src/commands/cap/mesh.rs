@@ -9,6 +9,7 @@ use fusio_core::mesh::{self, Detail};
 use serde_json::json;
 
 use super::parse;
+use crate::commands::export::underside;
 use crate::output::{CommandResult, Outcome};
 
 #[derive(Debug, ClapArgs)]
@@ -24,6 +25,9 @@ pub struct Args {
     /// Mesh density: 1 (renders) or 2 (close-ups).
     #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u8).range(1..=2))]
     pub detail: u8,
+    /// Make it hollow, with stems and ribs, to turn it over.
+    #[arg(long)]
+    pub underside: bool,
 }
 
 pub fn run(args: &Args) -> CommandResult {
@@ -34,7 +38,7 @@ pub fn run(args: &Args) -> CommandResult {
     } else {
         Detail::Fine
     };
-    let mesh = mesh::build(&cap.resolve(), detail)?;
+    let mesh = mesh::of(&cap, underside(args.underside), detail)?;
     let bytes = format.encode(&cap.to_string(), &mesh);
     files::save(&args.out, &bytes)?;
 

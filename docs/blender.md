@@ -20,6 +20,9 @@ blender -b --factory-startup --python-exit-code 1 -P backends/blender/fusio_cycl
 blender -b --factory-startup --python-exit-code 1 -P backends/blender/fusio_cycles.py -- render out/<slug>.blend -o pictures
 ```
 
+To turn caps over in Blender, add `--underside` to `fusio export`. The script needs no option for it:
+it finds the plastics [inside the caps](export.md#the-inside-of-caps) in the export.
+
 The top of the script documents its options and the lines that it prints for other programs. What it
 reads is described in [The export](export.md). It refuses an export or a `.blend` file whose paths or
 names lead to another folder, as either may come from somebody else.

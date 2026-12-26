@@ -18,11 +18,12 @@
 //! use std::path::Path;
 //!
 //! use fusio_core::kit::keyset::Keyset;
-//! use fusio_core::manifest::{Export, Target, fingerprint};
+//! use fusio_core::manifest::{Export, Target, Underside, fingerprint};
 //!
 //! let project = Path::new("my-keyset");
-//! let fingerprint = fingerprint(project, Target::Kits)?;
-//! let export = Export::new(&Keyset::load(project)?, Target::Kits, fingerprint)?;
+//! let (target, underside) = (Target::Kits, Underside::Closed);
+//! let fingerprint = fingerprint(project, target, underside)?;
+//! let export = Export::new(&Keyset::load(project)?, target, underside, fingerprint)?;
 //! export.write(&project.join("build"))?;
 //! # Ok::<(), fusio_core::FusioError>(())
 //! ```
@@ -42,18 +43,21 @@ use rayon::prelude::*;
 use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
 use crate::kit::kit::{Key, Kit};
 use crate::layout::place::Worn;
-use crate::material::KeycapMaterials;
+use crate::material::{InkProcess, KeycapMaterials};
+use crate::profile::CapShape;
 use crate::profile::spec::CapSpec;
 use crate::registry::registry;
 use crate::schema::{
-    self, LegendUv, Manifest, PlacedLayout, ResolvedColour, ResolvedStyle, SchemaVersion, Tool,
+    self, Inks, LegendUv, Manifest, PlacedLayout, ResolvedColour, ResolvedStyle, SchemaVersion,
+    Tool,
 };
-use crate::surface::atlas::{AtlasError, CapLegend, LegendAtlas};
+use crate::surface::atlas::{AtlasError, CapLegend, LegendAtlas, Moulding};
 use crate::surface::legends::model::Form;
 use crate::{Diagnostic, FusioError, JsonPath, VERSION, ValidationError, files};
 
 use keyboard::Keyboard;
 
+pub use crate::mesh::Underside;
 pub use input::fingerprint;
 
 /// The manifest's name in the folder of an export.
@@ -96,13 +100,21 @@ pub struct ExportFile {
 impl Export {
     /// Resolve what the target has of a keyset, and draw and build what that needs.
     ///
-    /// `fingerprint` is the [`fingerprint()`] of its project for the same target. Take it before
-    /// the keyset is loaded: if a file changes in between, the export is one that the next look
+    /// With hollow undersides, every cap has its inside and its stems, and the atlas what plastics
+    /// show there.
+    ///
+    /// `fingerprint` is the [`fingerprint()`] of its project for the same target and underside. Take it
+    /// before the keyset is loaded: if a file changes in between, the export is one that the next look
     /// finds outdated. The other way round it would pass for the changed keyset's.
     ///
     /// The problems it can find are seats of a placement that no cap is there for (`missing-cap`),
     /// a target without any placement (`no-placements`), and legends that cannot be drawn.
-    pub fn new(keyset: &Keyset, target: Target, fingerprint: String) -> Result<Self, FusioError> {
+    pub fn new(
+        keyset: &Keyset,
+        target: Target,
+        underside: Underside,
+        fingerprint: String,
+    ) -> Result<Self, FusioError> {
         if target == Target::Layout && keyset.placements.is_empty() {
             let message = "there is no keyboard to export: name one here, or export the kits";
             return Err(
@@ -126,12 +138,19 @@ impl Export {
 
         let specs = worn.iter().map(|print| print.cap).collect();
         let (atlas, (meshes, cases)) = rayon::join(
-            || draw(&worn, keyset),
-            || rayon::join(|| caps::build(specs), || keyboard::cases(&placed)),
+            || draw(&worn, keyset, underside),
+            || {
+                rayon::join(
+                    || caps::build(specs, underside),
+                    || keyboard::cases(&placed),
+                )
+            },
         );
         let (atlas, meshes) = (atlas?, meshes?);
-        let legends: Vec<Option<LegendUv>> = atlas.uvs().collect();
-        let (on_sheet, mut legends) = legends.split_at(on_sheet);
+        let uvs = atlas.uvs().zip(atlas.undersides());
+        let uvs = uvs.map(|(legend, underside)| CapUvs { legend, underside });
+        let uvs: Vec<CapUvs> = uvs.collect();
+        let (on_sheet, mut uvs) = uvs.split_at(on_sheet);
         let kit_sheet = || {
             let has_kits = target != Target::Layout;
             has_kits.then(|| kit_sheet::resolve(keyset, on_sheet, &atlas))
@@ -141,13 +160,15 @@ impl Export {
             .map(|((placed, (placement, _)), case)| Keyboard::new(placement, placed, case))
             .collect();
         let placements = keyboards.iter().zip(&placed).map(|(keyboard, placed)| {
-            let (own, others) = legends.split_at(placed.caps.len());
-            legends = others;
+            let (own, others) = uvs.split_at(placed.caps.len());
+            uvs = others;
             keyboard.resolve(&meshes, own)
         });
         let placements: Vec<PlacedLayout> = placements.collect();
         let scenes = || -> Result<Vec<_>, FusioError> {
-            let files = keyboards.par_iter().map(Keyboard::files);
+            let files = keyboards
+                .par_iter()
+                .map(|keyboard| keyboard.files(underside));
             files.collect()
         };
         let ((image, models), (kit_sheet, scenes)) = rayon::join(
@@ -210,11 +231,19 @@ pub fn check_keyboards(keyset: &Keyset) -> Result<(), ValidationError> {
     keyboard::wearing(keyset, &keyboard::layouts(keyset)?).map(drop)
 }
 
+/// Where a cap finds what it shows in the atlas.
+#[derive(Debug, Clone, Copy)]
+struct CapUvs {
+    legend: Option<LegendUv>,
+    underside: Option<LegendUv>,
+}
+
 /// A cap of the export, for what it prints.
 struct Print<'a> {
     cap: CapSpec,
     legend: &'a str,
     form: &'a Form,
+    inks: &'a Inks,
     /// The file that asks for it, and where in there.
     file: &'a str,
     path: JsonPath,
@@ -226,6 +255,7 @@ impl<'a> Print<'a> {
             cap: key.cap,
             legend: &key.legend,
             form: &key.form,
+            inks: key.art.as_ref().map_or(&key.style.inks, |art| &art.inks),
             file: &kit.file,
             path: key.path(),
         }
@@ -243,24 +273,44 @@ impl<'a> Print<'a> {
             cap: worn.cap,
             legend: worn.legend,
             form: &worn.form,
+            inks: worn.art.map_or(&worn.style.inks, |art| &art.inks),
             file,
             path,
+        }
+    }
+
+    /// How it was moulded, which decides how it looks inside.
+    fn moulding(&self) -> Moulding {
+        let Inks { legend, sub, sub2 } = self.inks;
+        // The legend of a relegendable cap is under its lid, and no part of the cap.
+        let has_moulded_legend = self.cap.shape() != CapShape::Releg;
+        Moulding {
+            plastics: [legend, sub, sub2].map(|ink| {
+                let is_moulded = ink.process == InkProcess::Doubleshot && has_moulded_legend;
+                is_moulded.then_some((ink.colour.hex, ink.colour.finish))
+            }),
+            sideways: self.cap.is_wide(),
         }
     }
 }
 
 /// The atlas of what these caps print, in their order.
-fn draw(caps: &[Print], keyset: &Keyset) -> Result<LegendAtlas, FusioError> {
+fn draw(caps: &[Print], keyset: &Keyset, underside: Underside) -> Result<LegendAtlas, FusioError> {
     let names = caps.iter();
     let names = names.map(|print| format!("{} on {}", print.legend, print.cap));
     let names: Vec<String> = names.collect();
-    let legends = caps.iter().zip(&names).map(|(print, name)| CapLegend {
-        name,
-        form: print.form,
-        top: print.cap.top_rect().size(),
+    let legends = caps.iter().zip(&names).map(|(print, name)| {
+        let legend = CapLegend {
+            name,
+            form: print.form,
+            top: print.cap.top_rect().size(),
+        };
+        let is_hollow = underside == Underside::Hollow;
+        (legend, is_hollow.then(|| print.moulding()))
     });
-    let legends: Vec<CapLegend> = legends.collect();
-    let atlas = LegendAtlas::build(&legends, &keyset.context).map_err(|error| match &error {
+    let legends: Vec<_> = legends.collect();
+    let atlas = LegendAtlas::build_hollow(&legends, &keyset.context);
+    let atlas = atlas.map_err(|error| match &error {
         AtlasError::Legend { cap, .. } => {
             error.diagnostic(caps[*cap].file, caps[*cap].path.to_string())
         }

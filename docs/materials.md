@@ -46,6 +46,22 @@ A cap has up to three inks: `legend`, `sub` and `sub2`.
 Without a `process`, the legend is doubleshot, and so is a sublegend of the same colour. A sublegend
 of another colour is uv-print. A novelty's inks go by the same rule and by its style's `process`.
 
+## Inside a cap
+
+In an export with [undersides](profiles.md#undersides), the inside of a cap shows how it was moulded.
+Here each cap of the front row is the one behind it, turned over:
+
+![Four caps and their undersides. The doubleshot one is lined in its legend's orange, with stripes. The one with two colours is lined half in each. The UV printed one and the blank one have one plastic throughout](images/inside.webp)
+
+- A `doubleshot` legend is the outside of a piece of plastic that lines the cap. The walls inside are
+  in its colour, and the roof is striped in that and the cap's. Rim, stems and ribs are the cap's
+  plastic.
+- With doubleshot inks of two colours, or three, the lining is split between them, from the back to
+  the front as they lie on the top.
+- Without a doubleshot ink there is the cap's plastic alone: a UV printed legend, a blank cap, a
+  relegendable one. What counts is what the legend prints, so a style with inks that a cap does not
+  use changes nothing on it.
+
 ## Clear parts
 
 An indicator window's insert and a relegendable cap's lid are clear acrylic. They have no colour to

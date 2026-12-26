@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "keys": [
+    {"x": 0, "y": 0, "row": "R3", "style": "alpha", "legend": "A"},
+    {"x": 1.25, "y": 0, "w": 2.25, "row": "R4", "style": "mod", "legend": "Shift"},
+    {"x": 3.75, "y": 0, "w": 1.5, "h": 2, "row": "R3", "style": "accent", "legend": "Enter", "shape": "iso"},
+    {"x": 0, "y": 1.25, "w": 1.75, "row": "R3", "style": "mod", "legend": "Caps Lock", "shape": "stepped"},
+    {"x": 2, "y": 1.25, "w": 1.5, "row": "R3", "style": "alpha", "legend": "Tab", "window": true}
+  ]
+}

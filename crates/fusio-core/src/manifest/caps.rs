@@ -11,7 +11,7 @@ use crate::FusioError;
 use crate::colour::HexColour;
 use crate::material::Finish;
 use crate::mesh::export::gltf::{Document, Point, cap_material, cap_triangles};
-use crate::mesh::{self, CapMesh, Detail, Slot};
+use crate::mesh::{self, CapMesh, Detail, Slot, Underside};
 use crate::profile::spec::CapSpec;
 use crate::schema::{self, MaterialSlot, ResolvedColour};
 
@@ -32,15 +32,14 @@ pub struct Cap {
 }
 
 /// The mesh of each of these caps, in their order.
-pub fn build(caps: BTreeSet<CapSpec>) -> Result<Vec<Cap>, FusioError> {
+pub fn build(caps: BTreeSet<CapSpec>, underside: Underside) -> Result<Vec<Cap>, FusioError> {
     let caps = caps.into_par_iter().map(|spec| {
-        let cap = spec.resolve();
-        let mesh = mesh::build(&cap, Detail::Normal)?;
+        let mesh = mesh::of(&spec, underside, Detail::Normal)?;
         Ok(Cap {
             spec,
             id: spec.to_string(),
             corners: corners(&mesh),
-            top: cap.top_rect,
+            top: spec.top_rect(),
             slots: cap_triangles(&mesh),
         })
     });

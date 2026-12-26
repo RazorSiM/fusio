@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::{Command, Output};
 
 use fusio_core::mesh::export::MeshFormat;
-use fusio_core::mesh::{self, Detail};
+use fusio_core::mesh::{self, Detail, Underside};
 use fusio_core::profile::spec::CapSpec;
 use serde_json::{Value, json};
 
@@ -98,4 +98,25 @@ fn a_file_that_cannot_be_written_is_an_io_error() {
     let error = &stdout_json(&out)["errors"][0];
     assert_eq!(error["code"], "io");
     assert_eq!(error["file"], file.path().to_str().unwrap());
+}
+
+#[test]
+fn a_cap_can_have_its_underside() {
+    let folder = tempfile::tempdir().unwrap();
+    let name = "cherry R4 2.25u";
+    let cap: CapSpec = name.parse().unwrap();
+    let mesh = mesh::of(&cap, Underside::Hollow, Detail::Normal).unwrap();
+    for format in ["glb", "obj", "stl"] {
+        let file = folder.path().join(format!("shift.{format}"));
+        let out = cap_mesh(name, &file, &["--json", "--underside"]);
+        assert_eq!(out.status.code(), Some(0), "{format}");
+        assert_eq!(stdout_json(&out)["triangles"], mesh.triangles().len());
+        let expected = format.parse::<MeshFormat>().unwrap();
+        let expected = expected.encode(name, &mesh);
+        assert!(fs::read(&file).unwrap() == expected, "{format}");
+    }
+    // As quads, which is what people who edit it want.
+    let text = fs::read_to_string(folder.path().join("shift.obj")).unwrap();
+    let mut faces = text.lines().filter(|line| line.starts_with("f "));
+    assert!(faces.all(|face| face.split(' ').count() == 5));
 }

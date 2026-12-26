@@ -26,8 +26,14 @@
 //!
 //! Nothing is drawn beyond the printed top, whatever a legend's shapes do: a cap's rounded edge has
 //! UVs a little outside of 0 to 1, and finds no ink there.
+//!
+//! # Undersides
+//!
+//! [`LegendAtlas::build_hollow`] also draws which plastics show inside hollow caps, each in the
+//! channel of its ink, and [`LegendAtlas::undersides`] says where each cap finds that.
 
 mod files;
+mod lining;
 mod pack;
 mod raster;
 
@@ -43,6 +49,8 @@ use super::legends::model::Form;
 use super::legends::shape::LegendArt;
 use crate::Diagnostic;
 use crate::schema::{self, LegendUv};
+
+pub use lining::{Moulding, Plastic};
 
 /// How many pixels cover a millimetre of cap: about twice what a picture of a whole kit has. A
 /// pixel is 25 µm, a third of the soft edge that inks have, so more of them would hardly show.
@@ -130,6 +138,8 @@ struct Cap {
     top: Size,
     /// Its legend, `None` for a blank cap.
     drawing: Option<usize>,
+    /// What shows inside it, `None` if that is one plastic, or if it is not hollow.
+    lining: Option<usize>,
 }
 
 impl LegendAtlas {
@@ -138,21 +148,34 @@ impl LegendAtlas {
     /// The image is as wide as the first power of two at which it is not taller than wide, and only
     /// as tall as it needs to be. The same caps always give the same bytes.
     pub fn build(caps: &[CapLegend], context: &LegendContext) -> Result<Self, AtlasError> {
+        let caps: Vec<_> = caps.iter().map(|cap| (*cap, None)).collect();
+        Self::build_hollow(&caps, context)
+    }
+
+    /// The same for caps some of which are hollow: these come with how they were moulded.
+    pub fn build_hollow(
+        caps: &[(CapLegend, Option<Moulding>)],
+        context: &LegendContext,
+    ) -> Result<Self, AtlasError> {
         let arts: Vec<_> = caps
             .par_iter()
-            .map(|cap| cap.form.draw(cap.top, context))
+            .map(|(cap, _)| cap.form.draw(cap.top, context))
             .collect();
         let mut drawings = Drawings::default();
         let mut placed = Vec::with_capacity(caps.len());
-        for (index, (cap, art)) in caps.iter().zip(arts).enumerate() {
+        for (index, ((cap, moulding), art)) in caps.iter().zip(arts).enumerate() {
             let art = art.map_err(|error| AtlasError::Legend {
                 cap: index,
                 name: cap.name.to_owned(),
                 error,
             })?;
+            let inks = moulding.map(|moulding| lining::inks(&moulding, &art, cap.top));
             placed.push(Cap {
                 top: cap.top,
                 drawing: drawings.add(art, cap.top),
+                lining: inks.zip(*moulding).and_then(|(inks, moulding)| {
+                    drawings.add(lining::draw(&inks, moulding.sideways), lining::size())
+                }),
             });
         }
 
@@ -186,15 +209,31 @@ impl LegendAtlas {
 
     /// Where the legend of each cap is, in the order the caps were given. `None` for a blank cap.
     pub fn uvs(&self) -> impl ExactSizeIterator<Item = Option<LegendUv>> {
-        let [width, height] = self.size.map(f64::from);
-        let image = Size::new(width, height);
-        self.caps.iter().map(move |cap| {
-            let drawing = &self.drawings[cap.drawing?];
+        let caps = self.caps.iter();
+        caps.map(|cap| Some(self.place(cap.drawing?, cap.top)))
+    }
+
+    /// Where the plastics inside each cap are, in the order the caps were given. `None` for one that
+    /// is not hollow, or that has one plastic. On the cap it is in the UVs that
+    /// [`ROOF_U`](crate::mesh::quad::ROOF_U) describes.
+    pub fn undersides(&self) -> impl ExactSizeIterator<Item = Option<LegendUv>> {
+        self.caps.iter().map(|cap| {
+            let LegendUv { cap, atlas } = self.place(cap.lining?, lining::size());
             Some(LegendUv {
-                cap: flipped(rectangle(drawing.ink), cap.top * PX_PER_MM),
-                atlas: flipped(drawing.rect, image),
+                cap: lining::uvs(cap),
+                atlas,
             })
         })
+    }
+
+    /// The rectangle of a drawing, as shares of what it is drawn on and of the image.
+    fn place(&self, drawing: usize, top: Size) -> LegendUv {
+        let [width, height] = self.size.map(f64::from);
+        let drawing = &self.drawings[drawing];
+        LegendUv {
+            cap: flipped(rectangle(drawing.ink), top * PX_PER_MM),
+            atlas: flipped(drawing.rect, Size::new(width, height)),
+        }
     }
 
     /// The atlas as the manifest has it, with the path of its image.

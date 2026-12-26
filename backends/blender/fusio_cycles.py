@@ -158,9 +158,9 @@ class Graph:
         return self.node(kind, inputs, operation=operation, **properties)(output or name)
 
     def mix(self, share, a, b, kind="Float"):
-        """`a` where the share is 0, `b` where it is 1. The kind is Float or Color."""
+        """`a` where the share is 0, `b` where it is 1. The kind is Float, Vector or Color."""
         inputs = {"Factor_Float": share, f"A_{kind}": a, f"B_{kind}": b}
-        data_type = {"Float": "FLOAT", "Color": "RGBA"}[kind]
+        data_type = {"Float": "FLOAT", "Vector": "VECTOR", "Color": "RGBA"}[kind]
         return self.node("ShaderNodeMix", inputs, data_type=data_type)(f"Result_{kind}")
 
     def step(self, value, start, end):
@@ -197,6 +197,8 @@ class Graph:
 # ----------------------------------------------------------------------------------- materials
 
 INKS = ("legend", "sub", "sub2")  # as the atlas's red, green and blue
+ATLAS_PARTS = ("legend", "underside")  # what of a cap is in the atlas, each with a rectangle
+INSIDE_FROM_U = 1.5  # between the UVs of a cap's top and those of its inside, which start at 2
 INK_WINDOW = 0.1  # range of coverage over which an ink's edge turns from cap to ink
 INK_WANDER = 10.0  # features per mm along an ink's edge
 FLAKE_LIGHT = 1.0  # how strongly the kit sheet's key light shows in metallic flakes
@@ -205,12 +207,18 @@ FLAKE_LIGHT = 1.0  # how strongly the kit sheet's key light shows in metallic fl
 def ink_coverage(g, at, atlas, image, edge):
     """How much of each ink covers a point: the atlas, read a little beside the point. A random
     distance softens the edge and a slow wander makes it uneven, both in micrometres on the cap,
-    so the edge is the same at any resolution of the atlas."""
+    so the edge is the same at any resolution of the atlas.
+
+    Inside a hollow cap, what covers a point is the plastic of an ink. The atlas has that too."""
+    place = g.node("ShaderNodeTexCoord")("UV")
+    inside = g.math("GREATER_THAN", g.split(place)[0], INSIDE_FROM_U)
     # Beyond the legend's rectangle this stays at its rim, which holds no ink.
-    ends = {"From_Min": "legend_cap_min", "From_Max": "legend_cap_max"}
-    ends |= {"To_Min": "legend_atlas_min", "To_Max": "legend_atlas_max"}
-    inputs = {f"{end}_FLOAT3": g.property(name, "Vector") for end, name in ends.items()}
-    inputs["Vector"] = g.node("ShaderNodeTexCoord")("UV")
+    ends = {"From_Min": "cap_min", "From_Max": "cap_max"}
+    ends |= {"To_Min": "atlas_min", "To_Max": "atlas_max"}
+    inputs = {"Vector": place}
+    for end, name in ends.items():
+        on_top, below = (g.property(f"{part}_{name}", "Vector") for part in ATLAS_PARTS)
+        inputs[f"{end}_FLOAT3"] = g.mix(inside, on_top, below, "Vector")
     uv = g.node("ShaderNodeMapRange", inputs, data_type="FLOAT_VECTOR", clamp=True)("Vector")
 
     blur = (g.random(at)("Color") + g.random(at + 17.3)("Color") - 1.0) * (edge["blur_um"] / 2)
@@ -537,11 +545,12 @@ def add_cap(cap, manifest, meshes, materials, collection):
         item[f"{ink}_colour"] = inks[ink]["colour"]["linear_rgb"]
     item["inks_metallic"] = [float(m) for m in metallic]
     item["inks_printed"] = [float(p) for p in printed]
-    # A blank cap reads its ink outside of the atlas, where there is none.
-    legend = cap.get("legend_uv") or {"cap": [0, 0, 1, 1], "atlas": [2, 2, 2, 2]}
-    for frame, rectangle in legend.items():
-        item[f"legend_{frame}_min"] = [float(v) for v in rectangle[:2]]
-        item[f"legend_{frame}_max"] = [float(v) for v in rectangle[2:]]
+    for part in ATLAS_PARTS:
+        # A blank cap reads its ink outside of the atlas, where there is none.
+        uvs = cap.get(f"{part}_uv") or {"cap": [0, 0, 1, 1], "atlas": [2, 2, 2, 2]}
+        for frame, rectangle in uvs.items():
+            item[f"{part}_{frame}_min"] = [float(v) for v in rectangle[:2]]
+            item[f"{part}_{frame}_max"] = [float(v) for v in rectangle[2:]]
 
     keycap = "metallic" if cap_metallic or any(metallic) else "solid"
     slots = manifest["meshes"][cap["mesh"]]["material_slots"]

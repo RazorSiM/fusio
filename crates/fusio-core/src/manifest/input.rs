@@ -8,7 +8,7 @@ use std::path::Path;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 
-use super::Target;
+use super::{Target, Underside};
 use crate::kit::keyset::KEYSET_FILE;
 use crate::kit::load::kits;
 use crate::kit::load::sources::{OUTSIDE, leads_outside};
@@ -20,7 +20,8 @@ use crate::surface::novelties::{self, BundledNovelty};
 use crate::{Diagnostic, FusioError, VERSION, ValidationError};
 
 /// The SHA-256, in hexadecimal, of everything that decides what an export of a project holds: this
-/// version of Fusio, the target, and the files that the keyset uses, by their names in its folder.
+/// version of Fusio, the target, whether caps are hollow, and the files that the keyset uses, by
+/// their names in its folder.
 /// A manifest with the same [`fingerprint`](crate::schema::Manifest::fingerprint) is up to date.
 ///
 /// The files are `keyset.json`, the kits it lists, and the fonts, glyphs, icons and novelties that
@@ -29,7 +30,11 @@ use crate::{Diagnostic, FusioError, VERSION, ValidationError};
 /// [`Keyset::load`] finds what is wrong with a project.
 ///
 /// [`Keyset::load`]: crate::kit::keyset::Keyset::load
-pub fn fingerprint(project: &Path, target: Target) -> Result<String, FusioError> {
+pub fn fingerprint(
+    project: &Path,
+    target: Target,
+    underside: Underside,
+) -> Result<String, FusioError> {
     let is_file = project.ends_with(KEYSET_FILE) && !project.is_dir();
     let folder = project.parent().filter(|_| is_file).unwrap_or(project);
     let mut input = Input {
@@ -71,7 +76,7 @@ pub fn fingerprint(project: &Path, target: Target) -> Result<String, FusioError>
         Target::All if placements.is_empty() => Target::Kits,
         target => target,
     };
-    Ok(input.hash(target))
+    Ok(input.hash(target, underside))
 }
 
 /// The files of the icons that the keyset's legends print, but for those written in the keyset.
@@ -119,7 +124,7 @@ impl Input<'_> {
         schema::read(&text, name, &mut problems).ok_or_else(|| problems.into())
     }
 
-    fn hash(&self, target: Target) -> String {
+    fn hash(&self, target: Target, underside: Underside) -> String {
         let mut hash = Sha256::new();
         // Each part after its length, so that no two lists of parts run into the same bytes.
         let mut add = |part: &[u8]| {
@@ -128,6 +133,9 @@ impl Input<'_> {
         };
         add(VERSION.as_bytes());
         add(target.as_str().as_bytes());
+        if underside == Underside::Hollow {
+            add(b"underside");
+        }
         for (name, bytes) in &self.files {
             add(name.as_bytes());
             add(bytes);

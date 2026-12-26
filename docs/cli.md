@@ -155,6 +155,7 @@ Writes the meshes, the legend atlas and the manifest, see [The export](export.md
   that to end.
 - `--target` is `kits`, `layout` for the keyboards, or `all`, which is both. Without placements
   `all` is the kits.
+- `--underside` makes the caps hollow, with stems and ribs, see [Undersides](profiles.md#undersides).
 
 `--json`: `name`, `folder`, `fingerprint`, `files`, `distinct_caps`, `legend_drawings`, `kit_sheet`,
 `placements`.
@@ -171,6 +172,8 @@ Exports the project to `build/` and makes a calibrated `.blend` file there, see
 - `--no-colour-check` skips the calibration, which is quicker. `render` still does it.
 - `--force` builds even if nothing has changed.
 - `--cpu` renders on the processor, not on the graphics card.
+- `--underside` makes the caps hollow, to turn them over in Blender. Without it, the next run makes
+  them solid again.
 - `--script` runs another copy of the Cycles script, to work on it.
 
 `--json`: `written`, `skipped`, `warnings`, and `colour` with `mean`, `max` and `worst`.
@@ -186,7 +189,7 @@ Takes the pictures that are missing or out of date, into `renders/`. Builds firs
 - `--camera` takes this picture of the kit sheet, `--placement` that keyboard. Both can be given
   several times. Without either it is all pictures.
 - `--preset` is `preview` or `final`.
-- `--force`, `--cpu` and `--script` are as for `build`.
+- `--force`, `--cpu`, `--underside` and `--script` are as for `build`.
 
 `--json`: as for `build`.
 
@@ -288,6 +291,7 @@ Writes the mesh of one cap. [Naming a cap](profiles.md#naming-a-cap) explains th
 
 - `--out` (`-o`) is the file. Its extension, `.glb`, `.obj` or `.stl`, is the format.
 - `--detail` is `1`, enough for whole keyboards, or `2`, for close-ups.
+- `--underside` makes it hollow, with stems and ribs, see [Undersides](profiles.md#undersides).
 
 `--json`: `cap`, `file`, `format`, `detail`, `vertices`, `triangles`, `bytes`.
 

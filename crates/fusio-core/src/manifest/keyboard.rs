@@ -6,7 +6,7 @@ use glam::{DAffine3, DVec3};
 use rayon::prelude::*;
 
 use super::caps::Cap;
-use super::{ExportFile, view};
+use super::{CapUvs, ExportFile, view};
 use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
 use crate::layout::body::Body;
 use crate::layout::coverage::{Coverage, Lacking};
@@ -14,9 +14,9 @@ use crate::layout::model::Layout;
 use crate::layout::place::{Placed, Worn, place};
 use crate::layout::scene;
 use crate::layout::stand::rows;
-use crate::mesh::Detail;
 use crate::mesh::export::gltf::Document;
-use crate::schema::{CapInstance, CaseMesh, LegendUv, PlacedLayout};
+use crate::mesh::{Detail, Underside};
+use crate::schema::{CapInstance, CaseMesh, PlacedLayout};
 use crate::{Diagnostic, FusioError, JsonPath, ValidationError};
 
 /// The name of a case's node. A cap's has a dot in it.
@@ -116,17 +116,17 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// The keyboard as the manifest has it, with where the legend of each of its caps is.
-    pub fn resolve(&self, meshes: &[Cap], legends: &[Option<LegendUv>]) -> PlacedLayout {
+    /// The keyboard as the manifest has it, with where each of its caps finds what it shows.
+    pub fn resolve(&self, meshes: &[Cap], uvs: &[CapUvs]) -> PlacedLayout {
         let case = self.case.iter().flat_map(|case| case.points());
         let mut points: Vec<DVec3> = case.map(|at| self.stand.transform_point3(at)).collect();
-        let caps = self.placed.caps.iter().zip(legends);
-        let caps = caps.map(|(worn, legend_uv)| {
+        let caps = self.placed.caps.iter().zip(uvs);
+        let caps = caps.map(|(worn, uvs)| {
             let matrix = self.stand * worn.seat.on_plate();
             let mesh = meshes.iter().find(|mesh| mesh.spec == worn.cap);
             let corners = mesh.into_iter().flat_map(|mesh| mesh.corners);
             points.extend(corners.map(|corner| matrix.transform_point3(corner)));
-            instance(worn, matrix, *legend_uv)
+            instance(worn, matrix, *uvs)
         });
         PlacedLayout {
             name: self.placement.name.clone(),
@@ -143,9 +143,10 @@ impl<'a> Keyboard<'a> {
     }
 
     /// Its files: the case at the origin if it has one, and all of it as it stands.
-    pub fn files(&self) -> Result<Vec<ExportFile>, FusioError> {
+    pub fn files(&self, underside: Underside) -> Result<Vec<ExportFile>, FusioError> {
         let mut scene = Document::default();
-        scene::add_caps(&mut scene, self.placed, self.stand, Detail::Normal)?;
+        let (placed, stand) = (self.placed, self.stand);
+        scene::add_caps(&mut scene, placed, stand, underside, Detail::Normal)?;
         let mut files = Vec::new();
         if let Some(case) = &self.case {
             case.add_to(&mut scene, CASE_NODE, self.stand);
@@ -168,7 +169,7 @@ impl<'a> Keyboard<'a> {
     }
 }
 
-fn instance(worn: &Worn, matrix: DAffine3, legend_uv: Option<LegendUv>) -> CapInstance {
+fn instance(worn: &Worn, matrix: DAffine3, uvs: CapUvs) -> CapInstance {
     CapInstance {
         name: worn.name.clone(),
         kit: worn.from.map(|(kit, _)| kit.id.clone()),
@@ -177,7 +178,8 @@ fn instance(worn: &Worn, matrix: DAffine3, legend_uv: Option<LegendUv>) -> CapIn
         legend: worn.legend.to_owned(),
         row: worn.cap.row(),
         art: worn.art.map(|art| art.novelty.name().to_owned()),
-        legend_uv,
+        legend_uv: uvs.legend,
+        underside_uv: uvs.underside,
         inks: worn.art.map(|art| art.inks.clone()),
         matrix: rows(matrix),
         unit_rect: None,

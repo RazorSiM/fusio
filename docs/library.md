@@ -129,13 +129,14 @@ use std::path::Path;
 
 use fusio_core::FusioError;
 use fusio_core::kit::keyset::Keyset;
-use fusio_core::manifest::{Export, Target, fingerprint};
+use fusio_core::manifest::{Export, Target, Underside, fingerprint};
 
 fn main() -> Result<(), FusioError> {
     let project = Path::new("my-keyset");
-    let hash = fingerprint(project, Target::All)?;
+    let (target, underside) = (Target::All, Underside::Closed);
+    let hash = fingerprint(project, target, underside)?;
     let keyset = Keyset::load(project)?;
-    Export::new(&keyset, Target::All, hash)?.write(&project.join("build"))
+    Export::new(&keyset, target, underside, hash)?.write(&project.join("build"))
 }
 ```
 

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "case": false,
+  "seats": [
+    {"id": "1", "x": 0, "y": 0, "row": "R3", "accepted_legends": ["A"]},
+    {"id": "2", "x": 1.25, "y": 0, "w": 2.25, "row": "R4", "accepted_legends": ["Shift"]},
+    {"id": "3", "x": 3.75, "y": 0, "w": 1.5, "h": 2, "row": "R3", "shape": "iso", "accepted_legends": ["Enter"]},
+    {"id": "4", "x": 0, "y": 1.25, "w": 1.75, "row": "R3", "shape": "stepped", "accepted_legends": ["Caps Lock"]},
+    {"id": "5", "x": 2, "y": 1.25, "w": 1.5, "row": "R3", "accepted_legends": ["Tab"]}
+  ]
+}

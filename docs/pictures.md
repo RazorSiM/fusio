@@ -86,6 +86,8 @@ and the command warns with `gpu-failed`. `--cpu` does not use the card at all. T
 `fusio blender build my-keyset` makes it without taking pictures. Save your changes under another
 name, because the next build writes over the file.
 
+To turn caps over, add `--underside`: they then have their [undersides](profiles.md#undersides).
+
 [The backend's README](blender.md) is about the script itself. For another
 renderer, start from [the export](export.md).
 

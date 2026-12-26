@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "name": "Inside",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "one": {"cap": "Damson", "legend": "Ember"},
+    "two": {"cap": "Plaster", "legend": "Ink", "sub": "Ember", "process": {"sub": "doubleshot"}},
+    "printed": {"cap": "Damson", "legend": "Ember", "process": {"legend": "uv-print"}}
+  },
+  "legends": {
+    "Two colours": {
+      "items": [{"text": "Two", "at": "tl"}, {"text": "colours", "at": "bl", "ink": "sub"}]
+    }
+  },
+  "kits": [{"kit": "caps", "at": [0, 0]}],
+  "backdrop": "Putty",
+  "placements": {
+    "caps": {"layout": "layouts/caps.json", "kits": ["caps"], "camera": "high"}
+  }
+}

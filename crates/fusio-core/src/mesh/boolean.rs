@@ -12,7 +12,7 @@ use manifold3d::{CsgError, Manifold, MeshGL64, MeshGL64Options};
 
 use super::quad::{self, CapMesh, Corner, Detail, Face, Flaw, Slot, Triangle};
 use crate::FusioError;
-use crate::profile::params::{Op, Part, ResolvedCap, Solid};
+use crate::profile::params::{Inside, Op, Part, ResolvedCap, Solid};
 
 /// Why a cap has no mesh.
 #[derive(Debug, thiserror::Error)]
@@ -37,8 +37,12 @@ impl From<MeshError> for FusioError {
 /// them over.
 const PRECISION: f64 = 1e-6;
 
-/// The mesh of a cap that is made of several solids, in triangles.
-pub(super) fn compound(cap: &ResolvedCap, detail: Detail) -> Result<CapMesh, MeshError> {
+/// The mesh of a cap that is made of several solids, in triangles. The insides are cut out of it.
+pub(super) fn compound(
+    cap: &ResolvedCap,
+    insides: &[Inside],
+    detail: Detail,
+) -> Result<CapMesh, MeshError> {
     let mut mesh = CapMesh::default();
     for (parts, slot) in [(&cap.body, Slot::Cap), (&cap.clear, Slot::Clear)] {
         if parts.is_empty() {
@@ -46,7 +50,11 @@ pub(super) fn compound(cap: &ResolvedCap, detail: Detail) -> Result<CapMesh, Mes
         }
         let mut join = Join::new(detail, cap.top_rect);
         let legend = (slot == Slot::Cap).then_some(cap.legend);
-        let joined = join.list(parts, legend)?;
+        let mut joined = join.list(parts, legend)?;
+        for inside in insides {
+            let cavity = join.hand_over(&quad::cavity(inside, detail))?;
+            joined = joined.difference(&cavity);
+        }
         let tidy = joined.with_precision(PRECISION).remove_degenerates();
         tidy.status()?;
         let piece = join.read(&tidy.to_meshgl64(), slot);
@@ -54,25 +62,9 @@ pub(super) fn compound(cap: &ResolvedCap, detail: Detail) -> Result<CapMesh, Mes
         if !flaws.is_empty() {
             return Err(MeshError::Unsound(flaws));
         }
-        append(&mut mesh, piece);
+        mesh.add(piece);
     }
     Ok(mesh)
-}
-
-/// Adds a separate piece to a mesh.
-fn append(mesh: &mut CapMesh, piece: CapMesh) {
-    let vertices = mesh.positions.len() as u32;
-    let corners = mesh.corners.len() as u32;
-    mesh.positions.extend(piece.positions);
-    mesh.corners
-        .extend(piece.corners.into_iter().map(|c| Corner {
-            vertex: c.vertex + vertices,
-            ..c
-        }));
-    mesh.faces.extend(piece.faces.into_iter().map(|f| Face {
-        first: f.first + corners,
-        ..f
-    }));
 }
 
 /// A place on the surface of a part.

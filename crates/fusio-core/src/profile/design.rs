@@ -48,6 +48,8 @@ pub struct Profile {
     pub releg: Releg,
     /// Indicator window.
     pub window: Window,
+    /// What a hollow cap is like from below.
+    pub underside: UndersideRule,
 }
 
 /// How a row's scoop is shaped, and how it changes with width.
@@ -330,4 +332,53 @@ pub struct Window {
     pub bottom_radius: f64,
     /// Space between the insert and the slot.
     pub gap: f64,
+}
+
+/// A hollow cap from below: how thick it is, what stands in it, and where its plastics meet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UndersideRule {
+    /// Thickness of the walls, in plan.
+    pub wall: f64,
+    /// Thickness of the top.
+    pub roof: f64,
+    /// Height from which a legend's plastic lines the walls. The rim under it is the cap's.
+    pub lining: f64,
+    /// What a cap sits on a switch or a stabiliser with.
+    pub stem: Stem,
+    /// What stiffens the stems.
+    pub rib: Ribs,
+    /// Where stabilisers are.
+    pub stabilisers: Stabilisers,
+}
+
+/// A stem: round, with a cross through it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stem {
+    /// Height of its lower end.
+    pub foot: f64,
+    pub radius: f64,
+    /// Half the length of the cross's arms, tip to tip, and half their width.
+    pub cross: DVec2,
+}
+
+/// The ribs between stems and walls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ribs {
+    /// Height of their lower edge.
+    pub foot: f64,
+    /// Half their thickness.
+    pub half: f64,
+}
+
+/// Which caps have stems for a stabiliser, and how far those are from the middle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Stabilisers {
+    /// The least size with any, in units.
+    pub from: f64,
+    /// How far from the middle they are in short caps.
+    pub short_reach: f64,
+    /// The size from which they are half a unit in from the ends of the cap, in units.
+    pub long: f64,
+    /// The size from which they no longer move out, in units.
+    pub longest: f64,
 }

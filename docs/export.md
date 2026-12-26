@@ -11,7 +11,7 @@ fusio export my-keyset -o build
 | --- | --- |
 | `manifest.json` | colours, materials, where every cap stands, cameras, placements |
 | `legends.png` | the [legend atlas](#the-legend-atlas) |
-| `caps.glb` | the mesh of each different cap, named like `cherry R3 1u bar` |
+| `caps.glb` | the mesh of each different cap, named like `cherry R3 1u bar`. Hollow with `--underside` |
 | `case_<placement>.glb` | the keyboard's [case](layouts.md#cases), if it has one |
 | `layout_<placement>.glb` | the keyboard as it stands, to look at: no renderer needs it |
 
@@ -72,6 +72,21 @@ A cap looks like this:
 
 If you name the pictures like [those of Fusio](pictures.md#files-in-renders) and keep the manifest
 in the project's `build/`, `fusio sheet` and `fusio web` work with them.
+
+## The inside of caps
+
+With `--underside` the caps have an [underside](profiles.md#undersides), and `legends.png` also has
+the plastics that [show inside](materials.md#inside-a-cap). A cap whose inside is not the cap's
+plastic alone has an `underside_uv`, which works like `legend_uv`:
+
+- The inks are the same, and each channel covers what is of that ink's plastic.
+- `cap` is in the same UVs of the mesh, but beyond the printed top: all UVs inside a cap have a u of
+  2 or more, and all others one of less than 1.5. So take `underside_uv` where u is over 1.5 and
+  `legend_uv` elsewhere, and do the rest as for legends.
+
+Several caps share one rectangle, as the UVs inside are shares of the roof. A u of 2 to 3 is the
+roof, seen from above like the printed top. From 3.5 on it is the walls: 3.5 is where the lining
+begins, and every further 0.1 is a millimetre up.
 
 ## The legend atlas
 

@@ -39,6 +39,16 @@ impl Sides {
         }
     }
 
+    /// The same distance on every side.
+    pub(super) fn all(distance: f64) -> Self {
+        Self {
+            left: distance,
+            right: distance,
+            front: distance,
+            back: distance,
+        }
+    }
+
     pub(super) fn lerp(self, to: Self, t: f64) -> Self {
         Self {
             left: lerp(self.left, to.left, t),
@@ -465,4 +475,65 @@ impl From<PolyParams> for ResolvedCap {
             legend: 0,
         }
     }
+}
+
+/// What makes a cap hollow, see [`CapSpec::hollow`](super::spec::CapSpec::hollow).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hollow {
+    /// What there is no plastic in: one for each loft that stands on the foot.
+    pub insides: Vec<Inside>,
+    /// The stem and, on long caps, those for a stabiliser.
+    pub posts: Vec<Post>,
+    pub ribs: Vec<Rib>,
+}
+
+/// A loft of either kind, which are the solids that can be hollow.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnyLoft {
+    Cap(Box<CapParams>),
+    Poly(Box<PolyParams>),
+}
+
+impl AnyLoft {
+    /// This solid, if it is a loft.
+    pub(super) fn of(solid: &Solid) -> Option<Self> {
+        match solid {
+            Solid::Cap(cap) => Some(Self::Cap(cap.clone())),
+            Solid::Poly(cap) => Some(Self::Poly(cap.clone())),
+            Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => None,
+        }
+    }
+}
+
+/// The inside of a loft.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Inside {
+    /// Its walls and roof, open at the foot.
+    pub loft: AnyLoft,
+    /// The height from which a legend's plastic lines it.
+    pub lining: f64,
+    /// Whether its roof is under a legend, whose plastic the cap's own shows through there.
+    pub is_under_legend: bool,
+}
+
+/// A stem: a round post with a cross through all of it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Post {
+    /// Its middle in plan.
+    pub at: DVec2,
+    /// Height of its lower end.
+    pub foot: f64,
+    pub radius: f64,
+    /// Half the length of the cross's arms, tip to tip, and half their width.
+    pub cross: DVec2,
+    /// Its upper end follows this, inside the roof.
+    pub top: Dish,
+}
+
+/// A rib between a stem and a wall, by its corners. Each corner of the top is over that of the foot
+/// with the same place in the list, counter-clockwise from above.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rib {
+    pub foot: [DVec3; 4],
+    pub top: [DVec3; 4],
 }

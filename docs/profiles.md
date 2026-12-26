@@ -75,8 +75,9 @@ the area that [legends and novelties](surface.md) are placed on.
 
 ## Meshes
 
-A cap is modelled as its outer surface over a flat underside. It has **no stem and no hollow**: the
-meshes are for pictures and models of keyboards, not for making caps that fit a switch.
+A cap is modelled as its outer surface over a flat underside. That is all that pictures of keyboards
+need, and the meshes are not for making caps that fit a switch. To turn a cap over, ask for its
+[underside](#undersides).
 
 - Every solid is closed, with exact normals on the curved surface.
 - A window's insert and a relegendable cap's lid are clear solids of their own that do not touch the
@@ -84,6 +85,8 @@ meshes are for pictures and models of keyboards, not for making caps that fit a 
 - `--detail 1`, the default and what exports use, is enough for pictures of whole keyboards.
   `--detail 2` has about four times the faces, for close-ups and for formats without normals.
 - UVs run over the printed top, from (0, 0) at the front left to (1, 1) at the back right.
+- Caps are quads, but for the flat underside and a few triangles in the two big Enters. Those with a
+  bar, a nub, a step, a window or a lid are triangles. Only `.obj` files keep quads.
 
 | File | Unit | Up | Holds |
 | --- | --- | --- | --- |
@@ -93,3 +96,27 @@ meshes are for pictures and models of keyboards, not for making caps that fit a 
 
 A `.glb` cap has materials for looking at and no legend. See [materials](materials.md) for what they
 show.
+
+## Undersides
+
+```sh
+fusio cap mesh "cherry R4 2.25u" -o shift.obj --underside
+```
+
+With `--underside` a cap is hollow, with walls and a roof 1.5 mm thick, a stem, and ribs. It is for
+animations and scenes in which caps turn over. `fusio export` and `fusio blender build` have the
+option too.
+
+![Five caps turned over: a 1u cap with one stem, a Shift with three in a row, an ISO Enter with three from front to back, a stepped Caps Lock whose stem is off the middle, and a cap with a window in its wall](images/undersides.webp)
+
+- Caps from 2u have two more stems, for a stabiliser: 11.9 mm from the middle up to 2.75u, and from
+  3u half a unit in from the ends. An ISO or Big-Ass Enter and a cap 2u high have them from front to
+  back.
+- The stem of an Enter is under what its two rows have in common. A stepped cap has the stems of its
+  raised part, which is half a unit shorter, so there are three from 2.5u.
+- The outside is the same as without the option, face by face. Caps that are quads stay quads, and
+  have a little less than twice as many.
+- Stems and ribs are closed solids that reach into the cap. They are not fused to it.
+
+In an export, the legends' plastics [show inside](materials.md#inside-a-cap). `fusio cap mesh` writes
+a cap without a legend, so its inside is one plastic.

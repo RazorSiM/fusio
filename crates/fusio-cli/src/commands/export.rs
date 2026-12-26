@@ -8,7 +8,7 @@ use clap::Args as ClapArgs;
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use fusio_core::blender;
 use fusio_core::kit::keyset::Keyset;
-use fusio_core::manifest::{self, Export, Target};
+use fusio_core::manifest::{self, Export, Target, Underside};
 use fusio_core::schema::{CapInstance, KitSheet, Manifest, PlacedLayout};
 use serde_json::{Value, json};
 
@@ -23,6 +23,9 @@ use crate::output::{CommandResult, Context, Outcome, say};
 /// A placement also gets `case_<placement>.glb`, if its keyboard has a case, and
 /// `layout_<placement>.glb` to look at: all of it as it stands, but without legends.
 ///
+/// Caps are solid, as nobody sees them from below. With --underside they are hollow, with stems and
+/// ribs, and legends.png also has the plastics that show inside.
+///
 /// Files of an earlier export are written over, and everything else in the folder is left alone.
 /// In a project's build folder, a run of `fusio blender` that is at work ends first.
 #[derive(Debug, ClapArgs)]
@@ -36,6 +39,18 @@ pub struct Args {
     /// The folder to write to.
     #[arg(short, long)]
     pub out: PathBuf,
+    /// Make the caps hollow, with stems and ribs, to turn them over.
+    #[arg(long)]
+    pub underside: bool,
+}
+
+/// What caps are like from below, by whether people ask for it.
+pub const fn underside(is_hollow: bool) -> Underside {
+    if is_hollow {
+        Underside::Hollow
+    } else {
+        Underside::Closed
+    }
 }
 
 fn targets() -> impl TypedValueParser<Value = Target> {
@@ -46,9 +61,10 @@ fn targets() -> impl TypedValueParser<Value = Target> {
 
 pub fn run(args: &Args, _context: Context) -> CommandResult {
     // Taken first, but what is wrong with the project is for the loader to say.
-    let fingerprint = manifest::fingerprint(&args.project, args.target);
+    let underside = underside(args.underside);
+    let fingerprint = manifest::fingerprint(&args.project, args.target, underside);
     let keyset = Keyset::load(&args.project)?;
-    let export = Export::new(&keyset, args.target, fingerprint?)?;
+    let export = Export::new(&keyset, args.target, underside, fingerprint?)?;
     let _lock = blender::keep_out(&args.out, || {
         say("Waiting for a run of Blender in this folder to end");
     })?;

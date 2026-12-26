@@ -4,7 +4,7 @@ use std::fs;
 
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::ProjectTemplate;
-use fusio_core::manifest::{Export, Target, fingerprint};
+use fusio_core::manifest::{Export, Target, Underside, fingerprint};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -17,8 +17,8 @@ pub fn build(files: &[(String, String)]) -> TempDir {
         fs::write(file, text).unwrap();
     }
     let keyset = Keyset::load(folder.path()).unwrap();
-    let fingerprint = fingerprint(folder.path(), Target::Kits).unwrap();
-    let export = Export::new(&keyset, Target::Kits, fingerprint).unwrap();
+    let fingerprint = fingerprint(folder.path(), Target::Kits, Underside::Closed).unwrap();
+    let export = Export::new(&keyset, Target::Kits, Underside::Closed, fingerprint).unwrap();
     export.write(&folder.path().join("build")).unwrap();
     folder
 }
