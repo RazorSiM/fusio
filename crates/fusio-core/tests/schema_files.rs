@@ -9,10 +9,10 @@ use fusio_core::material::{Finish, GrainFilter, InkProcess, KeycapMaterials};
 use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
 use fusio_core::schema::{
     self, Art, Atlas, CapInstance, CapMesh, CaseEntry, CaseMesh, CaseOptions, ColourRef, FileKind,
-    Glyph, Inks, KeyEntry, KeyHoming, KeysetFile, KitCamera, KitFile, KitSheet, LayoutFile,
-    LayoutRef, LegendContent, LegendEntry, LegendUv, Manifest, MaterialSlot, NameMap, PlacedCamera,
-    PlacedLayout, Probe, ResolvedColour, ResolvedInk, ResolvedStyle, SchemaVersion, SeatEntry,
-    Tool,
+    Glyph, Inks, KeyEntry, KeyHoming, KeyboardCamera, KeysetFile, KitCamera, KitFile, KitSheet,
+    LayoutFile, LayoutRef, LegendContent, LegendEntry, LegendUv, Manifest, MaterialSlot, NameMap,
+    PlacedCamera, PlacedLayout, Probe, ResolvedColour, ResolvedInk, ResolvedStyle, SchemaVersion,
+    SeatEntry, Tool,
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::surface::{Anchor, InkChannel};
@@ -62,7 +62,12 @@ const KEYSET: &str = r##"{
   "margin": 0.75,
   "placements": {
     "Desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha"},
-    "Travel": {"layout": "layouts/65.json", "kits": ["base", "numpad"], "swap": {"Esc": "numpad"}}
+    "Travel": {
+      "layout": "layouts/65.json",
+      "kits": ["base", "numpad"],
+      "swap": {"Esc": "numpad"},
+      "camera": "high"
+    }
   }
 }
 "##;
@@ -171,6 +176,7 @@ fn registries_are_closed_enums() {
         (&keyset, "InkProcess", json!(InkProcess::ALL)),
         (&keyset, "InkChannel", json!(InkChannel::ALL)),
         (&keyset, "Anchor", json!(Anchor::ALL)),
+        (&keyset, "KeyboardCamera", json!(KeyboardCamera::ALL)),
         (&kit, "SculptRow", json!(SculptRow::ALL)),
         (&kit, "CapShape", json!(CapShape::ALL)),
         (&kit, "KeyHoming", json!(["bar", "nub", "scoop", "none"])),

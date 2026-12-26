@@ -16,6 +16,7 @@ use super::layout::LayoutRef;
 use crate::colour::{HexColour, ParseHexColourError};
 use crate::material::{Finish, InkProcess};
 use crate::profile::ProfileId;
+use crate::registry::registry;
 use crate::surface::legends::Script;
 use crate::surface::{Anchor, InkChannel};
 
@@ -797,4 +798,24 @@ pub struct Placement {
     /// Legend id to the kit (by file name) that seats of that legend try before the others.
     #[serde(default, skip_serializing_if = "NameMap::is_empty")]
     pub swap: NameMap<String>,
+    /// Where the camera stands that takes the keyboard's picture.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = KeyboardCamera::default()))]
+    pub camera: KeyboardCamera,
+}
+
+registry! {
+    /// Where the camera stands that takes the picture of a keyboard.
+    #[derive(Default)]
+    pub enum KeyboardCamera ("camera") {
+        /// A little to the typist's right, rather low.
+        #[default]
+        Right = "right",
+        /// To the typist's left, rather low.
+        Left = "left",
+        /// Higher up and a little to the left: more of the caps' tops, less of their fronts.
+        High = "high",
+        /// Straight in front of the keyboard, high up.
+        Front = "front",
+    }
 }

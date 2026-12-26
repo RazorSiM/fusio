@@ -10,7 +10,7 @@ use super::load::names::unknown;
 use crate::layout::ExampleBoard;
 use crate::profile::ProfileId;
 use crate::profile::spec::CapSpec;
-use crate::schema::{LayoutFile, NameMap, PaletteColour, ResolvedColour};
+use crate::schema::{KeyboardCamera, LayoutFile, NameMap, PaletteColour, ResolvedColour};
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
 use crate::{Diagnostic, ValidationError};
@@ -66,6 +66,8 @@ pub struct Placement {
     pub fill: Option<Arc<Style>>,
     /// Legend ids, each with the kit that its seats try before the others.
     pub swap: NameMap<usize>,
+    /// Where the camera stands that takes its picture.
+    pub camera: KeyboardCamera,
 }
 
 /// A placement's keyboard. Of a file, only what its schema says has been checked: the seats are the

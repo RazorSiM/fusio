@@ -94,8 +94,7 @@ pub fn cases(placed: &[Placed]) -> Vec<Option<Arc<Body>>> {
 
 /// A keyboard on the desk.
 pub struct Keyboard<'a> {
-    /// Its placement's name.
-    name: &'a str,
+    placement: &'a Placement,
     placed: &'a Placed<'a>,
     case: Option<Arc<Body>>,
     /// From its plate's frame to the desk's, for the case and the caps alike.
@@ -103,14 +102,14 @@ pub struct Keyboard<'a> {
 }
 
 impl<'a> Keyboard<'a> {
-    pub fn new(name: &'a str, placed: &'a Placed<'a>, case: Option<Arc<Body>>) -> Self {
+    pub fn new(placement: &'a Placement, placed: &'a Placed<'a>, case: Option<Arc<Body>>) -> Self {
         let layout = placed.layout;
         let stand = case.as_ref().map_or_else(
             || layout.stand(layout.pins()),
             |case| layout.stand(case.points()),
         );
         Self {
-            name,
+            placement,
             placed,
             case,
             stand,
@@ -130,7 +129,7 @@ impl<'a> Keyboard<'a> {
             instance(worn, matrix, *legend_uv)
         });
         PlacedLayout {
-            name: self.name.to_owned(),
+            name: self.placement.name.clone(),
             layout: self.placed.layout.name.clone(),
             typing_angle_deg: self.placed.layout.typing_angle_deg,
             caps: caps.collect(),
@@ -139,7 +138,7 @@ impl<'a> Keyboard<'a> {
                 node: CASE_NODE.to_owned(),
                 matrix: rows(self.stand),
             }),
-            camera: view::camera(&points),
+            camera: view::camera(self.placement.camera, &points),
         }
     }
 
@@ -158,14 +157,14 @@ impl<'a> Keyboard<'a> {
             });
         }
         files.push(ExportFile {
-            name: format!("layout_{}.glb", self.name),
+            name: format!("layout_{}.glb", self.placement.name),
             bytes: scene.finish(),
         });
         Ok(files)
     }
 
     fn case_file(&self) -> String {
-        format!("case_{}.glb", self.name)
+        format!("case_{}.glb", self.placement.name)
     }
 }
 

@@ -158,7 +158,8 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
       "layout": "layouts/pad.json",
       "kits": ["base"],
       "swap": {"Esc": "base"},
-      "fill": "alpha"
+      "fill": "alpha",
+      "camera": "left"
     }
   }
 }
@@ -168,6 +169,10 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
 - `swap` takes the caps of a legend from one kit first, for example a novelty Esc.
 - `fill` makes up caps in this style for seats that no kit covers. Without it such a seat is an
   error, which `fusio validate` reports.
+- `camera` is where the [render](pictures.md#renders) is taken from, `right` if left out. For
+  pictures from several sides, make a placement for each.
+
+![The same keyboard four times: from the right, from the left, from higher up and from the front](images/cameras.webp)
 
 `fusio preview` draws every placement as `layout_<placement>.png`. `fusio export` writes each as it
 stands on the desk, with a camera, see [the export](export.md).

@@ -36,6 +36,7 @@ fn every_registry_lists_names_with_descriptions() {
         ),
         ("finishes", &["solid", "metallic"]),
         ("processes", &["doubleshot", "uv-print"]),
+        ("cameras", &["right", "left", "high", "front"]),
         (
             "examples",
             &[

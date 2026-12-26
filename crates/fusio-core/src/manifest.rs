@@ -138,7 +138,7 @@ impl Export {
         };
         let keyboards = placed.iter().zip(&layouts).zip(cases);
         let keyboards: Vec<Keyboard> = keyboards
-            .map(|((placed, (placement, _)), case)| Keyboard::new(&placement.name, placed, case))
+            .map(|((placed, (placement, _)), case)| Keyboard::new(placement, placed, case))
             .collect();
         let placements = keyboards.iter().zip(&placed).map(|(keyboard, placed)| {
             let (own, others) = legends.split_at(placed.caps.len());

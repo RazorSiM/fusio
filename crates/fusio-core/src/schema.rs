@@ -29,8 +29,8 @@ use crate::registry::registry;
 pub use common::{NameMap, SCHEMA_VERSION, SchemaVersion};
 pub use json::{read, write};
 pub use keyset::{
-    ColourRef, FontFace, Fonts, Glyph, IconShape, KeysetFile, KitEntry, LegendContent, LegendEntry,
-    LegendItem, PaletteColour, Placement, Style,
+    ColourRef, FontFace, Fonts, Glyph, IconShape, KeyboardCamera, KeysetFile, KitEntry,
+    LegendContent, LegendEntry, LegendItem, PaletteColour, Placement, Style,
 };
 pub use kit::{Art, KeyEntry, KeyHoming, KitFile, LegendOptions};
 pub use layout::{CaseEntry, CaseOptions, LayoutFile, LayoutRef, SeatEntry};

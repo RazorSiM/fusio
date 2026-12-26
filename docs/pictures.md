@@ -47,7 +47,8 @@ fusio blender render my-keyset --camera Overview --preset final
 
 `render` exports the project to `build/`, makes a `.blend` file there, and takes a picture for each
 [camera](format.md#cameras) of the kit sheet and for each [placement](layouts.md#placements).
-`--camera` and `--placement` take only those that you name.
+`--camera` and `--placement` take only those that you name. A keyboard is seen from the right, unless
+its placement has [another `camera`](layouts.md#placements).
 
 | `--preset` | Size | Depth | Samples | For |
 | --- | --- | --- | --- | --- |
