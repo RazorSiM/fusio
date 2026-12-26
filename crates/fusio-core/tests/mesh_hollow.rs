@@ -47,7 +47,9 @@ fn is_inside(corner: &Corner) -> bool {
 
 #[test]
 fn every_cap_can_be_hollow_and_is_made_of_sound_solids() {
-    for spec in catalogue(ProfileId::Cherry) {
+    // One stem under the raised part, and three.
+    let stepped = ["cherry R3 2u stepped", "cherry R3 3u stepped"].map(cap);
+    for spec in catalogue(ProfileId::Cherry).into_iter().chain(stepped) {
         for detail in DETAILS {
             let mesh = hollow(&spec, detail);
             assert_eq!(mesh.flaws(), [], "{spec} {detail:?}");

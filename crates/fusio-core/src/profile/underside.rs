@@ -9,6 +9,7 @@
 
 use glam::DVec2;
 
+use super::CapShape;
 use super::design::{Profile, Stabilisers, Underside};
 use super::params::{
     CapParams, Dish, Hollow, Inside, Loft, Op, PolyParams, PolyVertex, Post, ResolvedCap, Rib,
@@ -38,7 +39,7 @@ impl CapSpec {
             .collect();
         let walls = Walls::of(&insides[0].loft);
         let (size, long_way) = if self.is_wide() {
-            (self.width(), DVec2::X)
+            (self.raised_width(profile), DVec2::X)
         } else {
             (self.height(), DVec2::Y)
         };
@@ -73,6 +74,15 @@ impl CapSpec {
     pub fn is_wide(&self) -> bool {
         let is_l = self.profile().profile().l_shape(self.shape()).is_some();
         !is_l && self.width() > self.height()
+    }
+
+    /// The width of the part that its stems are under, in units: a stepped cap's raised part is a cap
+    /// of its own, and all of any other.
+    fn raised_width(&self, profile: &Profile) -> f64 {
+        match self.shape() {
+            CapShape::Stepped => self.width() - profile.stepped.step,
+            _ => self.width(),
+        }
     }
 
     /// Where its stem is, left or right of the middle: under the raised part of a stepped cap, and
@@ -285,12 +295,35 @@ mod tests {
         assert_eq!(stems("cherry R3 1.75u stepped"), [[-4.763, 0.0]]);
     }
 
+    /// Every size of a stepped cap in steps of a quarter unit, with the size of its raised part.
+    fn stepped() -> impl Iterator<Item = (CapSpec, CapSpec)> {
+        let cap = |size: f64, shape| format!("cherry R3 {size}u {shape}").parse().unwrap();
+        let sizes = (5..=40).map(|quarters| f64::from(quarters) / 4.0);
+        sizes.map(move |size| (cap(size, "stepped"), cap(size - 0.5, "plain")))
+    }
+
+    #[test]
+    fn a_stepped_cap_has_the_stems_of_its_raised_part() {
+        let row = |cap: &CapSpec| -> Vec<DVec2> {
+            let posts = cap.hollow().posts;
+            posts.iter().map(|post| post.at - posts[0].at).collect()
+        };
+        for (cap, raised) in stepped() {
+            let (stems, expected) = (row(&cap), row(&raised));
+            assert_eq!(stems.len(), expected.len(), "{cap}");
+            let same = |(a, b): (&DVec2, &DVec2)| a.abs_diff_eq(*b, 1e-9);
+            assert!(stems.iter().zip(&expected).all(same), "{cap}: {stems:?}");
+        }
+    }
+
     #[test]
     fn stems_and_ribs_end_inside_the_plastic() {
-        for spec in catalogue(ProfileId::Cherry) {
+        let stepped = stepped().map(|(cap, _)| cap);
+        for spec in catalogue(ProfileId::Cherry).into_iter().chain(stepped) {
             let hollow = spec.hollow();
             let walls = Walls::of(&hollow.insides[0].loft);
-            let roof = spec.profile().profile().underside.roof;
+            let rule = spec.profile().profile().underside;
+            let roof = rule.roof;
             for rib in &hollow.ribs {
                 for (low, high) in rib.foot.iter().zip(&rib.top) {
                     assert!(low.z < high.z, "{spec}");
@@ -300,6 +333,14 @@ mod tests {
             }
             for post in &hollow.posts {
                 assert!(post.foot < post.top.z(post.at), "{spec}");
+                // The walls lean inwards, so their outside is nearest at its upper end.
+                for way in [DVec2::X, DVec2::NEG_X, DVec2::Y, DVec2::NEG_Y] {
+                    let [foot, edge] = walls.ahead(post.at, way).map(|wall| wall + rule.wall);
+                    let high = post.top.z(post.at + way * post.radius);
+                    let share = high / walls.in_roof(roof).z(post.at + way * edge);
+                    let outside = foot + (edge - foot) * share;
+                    assert!(post.radius < outside, "{spec}: {} to {way}", post.at);
+                }
             }
         }
     }

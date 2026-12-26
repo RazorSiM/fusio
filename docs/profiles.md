@@ -112,8 +112,8 @@ option too.
 - Caps from 2u have two more stems, for a stabiliser: 11.9 mm from the middle up to 2.75u, and from
   3u half a unit in from the ends. An ISO or Big-Ass Enter and a cap 2u high have them from front to
   back.
-- The stem of an Enter is under what its two rows have in common, and that of a stepped cap under
-  the raised part.
+- The stem of an Enter is under what its two rows have in common. A stepped cap has the stems of its
+  raised part, which is half a unit shorter, so there are three from 2.5u.
 - The outside is the same as without the option, face by face. Caps that are quads stay quads, and
   have a little less than twice as many.
 - Stems and ribs are closed solids that reach into the cap. They are not fused to it.
