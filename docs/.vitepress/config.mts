@@ -1,6 +1,7 @@
 import { copyFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineConfig, type DefaultTheme, type HeadConfig } from 'vitepress'
+import llmstxt from 'vitepress-plugin-llms'
 
 /** Where the site is, for search engines and for links to it that show a picture. */
 const SITE = 'https://fusio.raz.wtf'
@@ -73,6 +74,9 @@ export default defineConfig({
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }]
   ],
   sitemap: { hostname: SITE },
+  vite: {
+    plugins: [llmstxt({ title: 'Fusio' })]
+  },
   transformHead({ pageData, title, description }): HeadConfig[] {
     if (pageData.isNotFound) return []
     const url = `${SITE}/${pageData.relativePath.replace(/(index)?\.md$/, '')}`
