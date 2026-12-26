@@ -11,7 +11,7 @@ use fusio_core::material::Grain;
 use fusio_core::mesh::{self, Detail};
 use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
-use fusio_core::schema::{self, CapInstance, Manifest, PlacedCamera, PlacedLayout};
+use fusio_core::schema::{self, CapInstance, KeyboardCamera, Manifest, PlacedCamera, PlacedLayout};
 use fusio_core::{FusioError, ValidationError};
 use glam::{DVec2, DVec3, DVec4, Vec3Swizzles};
 use serde_json::{Value, json};
@@ -364,34 +364,47 @@ fn the_case_stands_on_the_desk_with_the_caps_in_it() {
 fn the_camera_has_the_whole_keyboard_with_air_round_it() {
     /// The least air on each side, as a share of the picture.
     const AIR: f64 = 0.08;
+    /// The points are from a file, where they are rounded.
+    const ROUNDING: f64 = 1e-6;
     let two = |more: &Value| {
         let mut board = two_keys();
         merge(&mut board, more);
         on_layouts(&[("two", board)])
     };
-    for (keyset, has_case) in [
-        (with_made_up_caps(), true),
+    let from = KeyboardCamera::ALL.iter().map(|camera| {
+        let placement = on_example(&json!({"camera": camera}));
+        (camera.to_string(), placement)
+    });
+    let from = keyset(&Value::Object(from.collect()), &[]);
+    let boards = [
+        (from, true),
         (two(&json!({})), true),
         (two(&json!({"case": false})), false),
-    ] {
-        let export = export(&keyset, Target::Layout);
-        let desk = &export.manifest.placements[0];
+    ];
+    let boards = boards.map(|(keyset, has_case)| (export(&keyset, Target::Layout), has_case));
+    let desks = boards.iter().flat_map(|(export, has_case)| {
+        let desks = export.manifest.placements.iter();
+        desks.map(move |desk| (export, desk, *has_case))
+    });
+    let mut seen_from = Vec::new();
+    for (export, desk, has_case) in desks {
+        seen_from.push(desk.name.as_str());
         assert_eq!(desk.case.is_some(), has_case);
         let case_file = format!("case_{}.glb", desk.name);
-        assert_eq!(file_names(&export).contains(&&*case_file), has_case);
+        assert_eq!(file_names(export).contains(&&*case_file), has_case);
         let camera = &desk.camera;
         assert_eq!(camera.size_px, [3840, 2160]);
         assert!((camera.lens_mm - 85.0).abs() < 1e-12);
         assert!((camera.sensor_width_mm - 36.0).abs() < 1e-12);
 
-        let points = on_desk(&export, desk);
+        let points = on_desk(export, desk);
         let seen = points.iter().map(|point| in_picture(camera, *point));
         let low = seen.clone().reduce(DVec2::min).unwrap();
         let high = seen.reduce(DVec2::max).unwrap();
         let least = low.min_element().min((1.0 - high).min_element());
         // The camera goes by the boxes round the caps, which are a little wider at the top.
         assert!(
-            (AIR..AIR + 0.02).contains(&least),
+            (AIR - ROUNDING..AIR + 0.02).contains(&least),
             "{}: {low} {high}",
             desk.name
         );
@@ -413,6 +426,42 @@ fn the_camera_has_the_whole_keyboard_with_air_round_it() {
         let mut layers = filter.bump_scale.iter().zip(camera.grain_filter.bump_scale);
         assert!(layers.all(|(want, got)| (want - got).abs() < 0.005));
     }
+    assert_eq!(seen_from, ["front", "high", "left", "right", "two", "two"]);
+}
+
+#[test]
+fn a_placement_says_where_its_camera_stands() {
+    let placements = json!({
+        "usual": on_example(&json!({})),
+        "right": on_example(&json!({"camera": "right"})),
+        "left": on_example(&json!({"camera": "left"})),
+        "high": on_example(&json!({"camera": "high"})),
+        "front": on_example(&json!({"camera": "front"})),
+    });
+    let export = export(&keyset(&placements, &[]), Target::Layout);
+    let of = |name: &str| {
+        let mut placements = export.manifest.placements.iter();
+        placements.find(|placed| placed.name == name).unwrap()
+    };
+    // How far it stands to the right of the typist and how far it looks down, in degrees.
+    let angles = |name: &str| {
+        let backwards = direction(&of(name).camera.matrix, DVec3::Z);
+        let aside = backwards.x.atan2(-backwards.y).to_degrees();
+        [aside, backwards.z.asin().to_degrees()].map(f64::round)
+    };
+    assert_eq!(angles("right"), [15.0, 42.0]);
+    assert_eq!(angles("left"), [-24.0, 44.0]);
+    assert_eq!(angles("high"), [-16.0, 55.0]);
+    assert_eq!(angles("front"), [0.0, 56.0]);
+    assert_eq!(of("usual").camera, of("right").camera);
+    // Only the camera is another one.
+    let left = PlacedLayout {
+        name: "right".to_owned(),
+        camera: of("right").camera.clone(),
+        case: of("right").case.clone(),
+        ..of("left").clone()
+    };
+    assert_eq!(left, *of("right"));
 }
 
 #[test]

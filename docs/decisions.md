@@ -72,6 +72,12 @@ The Blender backend checks this: it measures each render against the palette and
 lights. The differences have to stay within a mean of 0.6 and a maximum of 1.0 (CIEDE2000), where
 people begin to see them.
 
+## Cameras of a keyboard have names
+
+A placement chooses one of a few cameras, not two angles. The lights do not move with the camera, so
+an angle can put a glare on the caps or hide their legends. Each of the named ones was looked at in
+a render first. `right` stays the usual one, so that pictures of older keysets do not change.
+
 ## The grain is the shape of the real one
 
 The grain is domes of three sizes that meet in creases, with no flat ground between them, because

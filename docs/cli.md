@@ -323,7 +323,7 @@ fusio list icons --json
 ```
 
 Prints the names that can go into the files: `profiles`, `shapes`, `homings`, `legends`, `icons`,
-`novelties`, `scripts`, `finishes`, `processes` or `examples`.
+`novelties`, `scripts`, `finishes`, `processes`, `cameras` or `examples`.
 
 `--json`: `registry`, and `items` with `name` and `description` each.
 

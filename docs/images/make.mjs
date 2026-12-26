@@ -300,6 +300,32 @@ const pictures = {
     publish(picture('Overview_kit').replace('_kit_final', '_kit'), 'kit-sheet', { render: true })
   },
 
+  /** A keyboard from each of the places where its camera can stand. */
+  cameras() {
+    const folder = project(join(root, 'examples/demo'), 'cameras')
+    const names = JSON.parse(fusio('list', 'cameras', '--json')).items.map(({ name }) => name)
+    const file = join(folder, 'keyset.json')
+    const keyset = json(file)
+    const { hhkb } = keyset.placements
+    delete keyset.cameras
+    keyset.kits = keyset.kits.filter(({ kit }) => hhkb.kits.includes(kit))
+    keyset.placements = Object.fromEntries(names.map((camera) => [camera, { ...hhkb, camera }]))
+    save(file, keyset)
+    const picture = render(folder, ...names.flatMap((name) => ['--placement', name]))
+    const [width, height, gap] = [1000, 562, 8]
+    const page = join(work, 'cameras.png')
+    const files = names.map((name) => picture(`layout_${name}`))
+    magick('montage', ...files, '-tile', '2x', '-geometry', `${width}x${height}+${gap}+${gap}`, '-background', PLASTER, page)
+    const words = names.map((name, n) => ({
+      text: name,
+      x: (n % 2) * (width + 2 * gap) + gap + 32,
+      y: Math.floor(n / 2) * (height + 2 * gap) + gap + 56,
+      align: 'start'
+    }))
+    draw(page, page, { words })
+    publish(page, 'cameras', { render: true })
+  },
+
   shapes() {
     const picture = render(source('shapes'), '--placement', 'caps')('layout_caps')
     publish(picture, 'shapes', { extra: ['-gravity', 'center', '-crop', '100%x66%+0+0', '+repage'], render: true })

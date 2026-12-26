@@ -6,6 +6,7 @@ use fusio_core::kit::kit::Key;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::material::{Finish, InkProcess};
 use fusio_core::profile::{CapShape, Homing};
+use fusio_core::schema::KeyboardCamera;
 use fusio_core::surface::InkChannel;
 use kurbo::{Point, Rect};
 use serde_json::{Value, json};
@@ -168,7 +169,7 @@ fn cameras_and_placements_name_kits_by_where_they_are() {
         "placements": {
             "desk": {
                 "layout": "example:hhkb-7u", "kits": ["pad", "base"], "fill": "mod",
-                "swap": {"A": "base"},
+                "swap": {"A": "base"}, "camera": "left",
             },
             "mine": {"layout": "boards/mine.json", "kits": ["base"]},
         },
@@ -199,6 +200,8 @@ fn cameras_and_placements_name_kits_by_where_they_are() {
     assert_eq!(desk.kits, [1, 0]);
     assert_eq!(desk.fill.as_ref().unwrap().name, "mod");
     assert_eq!(desk.swap.get("A"), Some(&0));
+    assert_eq!(desk.camera, KeyboardCamera::Left);
+    assert_eq!(mine.camera, KeyboardCamera::Right);
     assert!(
         matches!(&mine.layout, PlacementLayout::File { file, layout }
         if file == "boards/mine.json" && layout.seats.len() == 1)

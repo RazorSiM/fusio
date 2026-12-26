@@ -110,6 +110,7 @@ impl Loader<'_> {
                 kits: from,
                 fill,
                 swap,
+                camera: placement.camera,
             }));
         }
         placements

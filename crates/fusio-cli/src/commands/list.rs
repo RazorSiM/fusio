@@ -4,7 +4,7 @@ use clap::{Args as ClapArgs, ValueEnum};
 use fusio_core::layout::ExampleBoard;
 use fusio_core::material::{Finish, InkProcess};
 use fusio_core::profile::{CapShape, Homing, ProfileId};
-use fusio_core::schema::LayoutRef;
+use fusio_core::schema::{KeyboardCamera, LayoutRef};
 use fusio_core::surface::icons::BuiltinIcon;
 use fusio_core::surface::legends::{Script, standard};
 use fusio_core::surface::novelties::BundledNovelty;
@@ -24,6 +24,7 @@ pub enum Registry {
     Scripts,
     Finishes,
     Processes,
+    Cameras,
     Examples,
 }
 
@@ -54,6 +55,7 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
         Registry::Scripts => items(Script::ALL, Script::description),
         Registry::Finishes => items(Finish::ALL, Finish::description),
         Registry::Processes => items(InkProcess::ALL, InkProcess::description),
+        Registry::Cameras => items(KeyboardCamera::ALL, KeyboardCamera::description),
         Registry::Examples => ExampleBoard::ALL
             .iter()
             .map(|&board| Item {

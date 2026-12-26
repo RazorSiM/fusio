@@ -137,6 +137,11 @@
       "enum": ["doubleshot", "uv-print"],
       "type": "string"
     },
+    "KeyboardCamera": {
+      "description": "Where the camera stands that takes the picture of a keyboard.\n\n- `right`: A little to the typist's right, rather low.\n- `left`: To the typist's left, rather low.\n- `high`: Higher up and a little to the left: more of the caps' tops, less of their fronts.\n- `front`: Straight in front of the keyboard, high up.",
+      "enum": ["right", "left", "high", "front"],
+      "type": "string"
+    },
     "KitEntry": {
       "additionalProperties": false,
       "description": "A kit of the keyset and its place on the kit sheet.",
@@ -289,6 +294,11 @@
       "additionalProperties": false,
       "description": "A keyboard layout whose seats take caps from the kits.",
       "properties": {
+        "camera": {
+          "$ref": "#/$defs/KeyboardCamera",
+          "default": "right",
+          "description": "Where the camera stands that takes the keyboard's picture."
+        },
         "fill": {
           "description": "The style of caps made up for the seats that no kit covers (left out: such a seat is a problem).",
           "type": "string"
