@@ -107,6 +107,8 @@ With `--underside` a cap is hollow, with walls and a roof 1.5 mm thick, a stem, 
 animations and scenes in which caps turn over. `fusio export` and `fusio blender build` have the
 option too.
 
+![Five caps turned over: a 1u cap with one stem, a Shift with three in a row, an ISO Enter with three from front to back, a stepped Caps Lock whose stem is off the middle, and a cap with a window in its wall](images/undersides.webp)
+
 - Caps from 2u have two more stems, for a stabiliser: 11.9 mm from the middle up to 2.75u, and from
   3u half a unit in from the ends. An ISO or Big-Ass Enter and a cap 2u high have them from front to
   back.

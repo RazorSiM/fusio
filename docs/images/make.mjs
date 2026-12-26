@@ -91,6 +91,25 @@ function render(folder, ...args) {
   return (picture) => join(folder, 'renders', `${slug}_${picture}_${preset}.png`)
 }
 
+/**
+ * Render the keyboards of a project with some of its caps turned over, or all of them, and say where
+ * one is. No picture of Fusio's own shows a cap from below, so this goes on from its .blend file.
+ */
+function renderTurned(folder, caps = []) {
+  fusio('blender', 'build', folder, '--underside')
+  const { slug } = json(join(folder, 'build/manifest.json'))
+  const turned = join(folder, 'build/turned.blend')
+  const renders = join(folder, 'renders')
+  const preset = final ? 'final' : 'preview'
+  const blender = (script, ...args) =>
+    run('blender', ['-b', '--factory-startup', '--python-exit-code', '1', '-P', script, '--', ...args])
+  blender(join(images, 'turn.py'), join(folder, 'build', `${slug}.blend`), turned, ...caps)
+  const placements = Object.keys(json(join(folder, 'keyset.json')).placements)
+  const chosen = placements.flatMap((name) => ['--placement', name])
+  blender(join(root, 'backends/blender/fusio_cycles.py'), 'render', turned, '-o', renders, '--preset', preset, ...chosen)
+  return (picture) => join(renders, `${slug}_${picture}_${preset}.png`)
+}
+
 /** Lines and words over a picture. */
 function draw(from, to, { lines = [], words = [], colour = INK, width = 3 }) {
   const args = [from, '-fill', 'none', '-stroke', colour, '-strokewidth', width]
@@ -334,6 +353,20 @@ const pictures = {
   plastics() {
     const picture = render(source('plastics'), '--placement', 'caps')('layout_caps')
     publish(picture, 'plastics', { extra: ['-gravity', 'center', '-crop', '100%x66%+0+0', '+repage'], render: true })
+  },
+
+  undersides() {
+    publish(renderTurned(source('undersides'))('layout_caps'), 'undersides', { render: true })
+  },
+
+  /** The same caps from above and, in the row before them, from below. */
+  inside() {
+    const folder = source('inside')
+    const below = json(join(folder, 'layouts/caps.json')).seats.filter(({ y }) => y > 0)
+    // The second cap with a legend has a number behind its name.
+    const names = below.map(({ accepted_legends: [legend] }) => `caps.${legend}.2`)
+    const picture = renderTurned(folder, names)('layout_caps')
+    publish(picture, 'inside', { extra: ['-gravity', 'center', '-crop', '100%x80%+0+20', '+repage'], render: true })
   },
 
   /** Single caps from above. */

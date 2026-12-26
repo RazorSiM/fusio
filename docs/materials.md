@@ -48,7 +48,10 @@ of another colour is uv-print. A novelty's inks go by the same rule and by its s
 
 ## Inside a cap
 
-In an export with [undersides](profiles.md#undersides), the inside of a cap shows how it was moulded:
+In an export with [undersides](profiles.md#undersides), the inside of a cap shows how it was moulded.
+Here each cap of the front row is the one behind it, turned over:
+
+![Four caps and their undersides. The doubleshot one is lined in its legend's orange, with stripes. The one with two colours is lined half in each. The UV printed one and the blank one have one plastic throughout](images/inside.webp)
 
 - A `doubleshot` legend is the outside of a piece of plastic that lines the cap. The walls inside are
   in its colour, and the roof is striped in that and the cap's. Rim, stems and ribs are the cap's

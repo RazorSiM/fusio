@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "name": "Undersides",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "alpha": {"cap": "Plaster", "legend": "Ink"},
+    "mod": {"cap": "Damson", "legend": "Ember"},
+    "accent": {"cap": "Ember", "legend": "Ink"}
+  },
+  "kits": [{"kit": "caps", "at": [0, 0]}],
+  "backdrop": "Putty",
+  "placements": {
+    "caps": {"layout": "layouts/caps.json", "kits": ["caps"], "camera": "high"}
+  }
+}

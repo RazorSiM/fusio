@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "name": "Caps",
+  "case": false,
+  "seats": [
+    {"id": "1", "x": 0, "y": 0, "w": 1.75, "row": "R3", "accepted_legends": ["text:Doubleshot"]},
+    {"id": "2", "x": 2, "y": 0, "w": 1.75, "row": "R3", "accepted_legends": ["Two colours"]},
+    {"id": "3", "x": 4, "y": 0, "w": 1.75, "row": "R3", "accepted_legends": ["text:UV print"]},
+    {"id": "4", "x": 6, "y": 0, "w": 1.75, "row": "R3", "accepted_legends": ["Blank"]},
+    {"id": "5", "x": 0, "y": 1.25, "w": 1.75, "row": "R3", "accepted_legends": ["text:Doubleshot"]},
+    {"id": "6", "x": 2, "y": 1.25, "w": 1.75, "row": "R3", "accepted_legends": ["Two colours"]},
+    {"id": "7", "x": 4, "y": 1.25, "w": 1.75, "row": "R3", "accepted_legends": ["text:UV print"]},
+    {"id": "8", "x": 6, "y": 1.25, "w": 1.75, "row": "R3", "accepted_legends": ["Blank"]}
+  ]
+}
