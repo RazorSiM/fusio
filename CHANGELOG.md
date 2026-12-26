@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/RazorSiM/fusio/compare/v0.4.0...v0.5.0) (2026-12-26)
+
+
+### Features
+
+* choose the camera of a keyboard ([75b8a9b](https://github.com/RazorSiM/fusio/commit/75b8a9b351d34fb3045f166e57554d6c58d0b066))
+
 ## [0.4.0](https://github.com/RazorSiM/fusio/compare/v0.3.0...v0.4.0) (2026-12-24)
 
 
