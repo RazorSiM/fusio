@@ -2,8 +2,13 @@
 # Copyright 2026 Fusio Contributors
 """Shared test fixture, validation, and image-inspection helpers for check_blender.py and check_octane.py."""
 
+import importlib.util
 import json
+import shutil
 import struct
+import subprocess
+import sys
+import tempfile
 import traceback
 import zlib
 from contextlib import contextmanager
@@ -412,3 +417,112 @@ class Picture:
         shown = common.format_hex(seen)
         message = f"{what} should be {colour} and comes out as {shown}, a Delta E of {off:.1f}"
         expect(off <= tolerance, message)
+
+
+def check_calibration_and_glints(events, results):
+    """Verify calibrated probe Delta E limits and metallic flake glint visibility."""
+    colour = next(event for event in events if event["event"] == "colour")
+    expect(
+        colour["mean"] <= common.MEAN_LIMIT and colour["max"] <= common.MAX_LIMIT,
+        "the lights cannot be set so that cap tops come out in their palette colours: they are "
+        f"off by a Delta E of up to {colour['max']}. A light, the plastic or the view transform "
+        "works differently now",
+    )
+    glints = next(glinting for cap, *_, glinting in results if cap == "two")
+    expect(
+        glints > 1,
+        "the flakes of metallic plastic do not glint: they change the colour by a Delta E of only "
+        f"{glints:.1f}",
+    )
+
+
+def check_standard_pictures(sheet, shadow, keyboard, backdrop_tolerance):
+    """Shared picture assertions for kit sheet, shadow catcher, and keyboard renders."""
+    # In the kit sheet: a bare corner, and right where the shadow of the second cap falls.
+    corner, front_right = (28, 18), (22.5, -3)
+    sheet.expect_colour("the backdrop of a kit sheet", GREY, backdrop_tolerance, corner)
+    sheet.expect_colour("the backdrop where a shadow would be", GREY, backdrop_tolerance, front_right)
+    sheet.expect_colour("a moulded legend at the back left of its cap", DARK, 5, SOLID, FIRST_INK)
+    sheet.expect_colour("a sublegend at the back right of its cap", LIGHT, 5, SOLID, SECOND_INK)
+    sheet.expect_colour("a printed legend on a metallic cap", LIGHT, 5, METALLIC, FIRST_INK)
+    sheet.expect_colour("a legend's plastic inside a cap", DARK, 5, INSIDE, LINING)
+    sheet.expect_colour("a cap's own plastic inside it", ORANGE, 5, INSIDE, UNLINED)
+    keyboard.expect_colour("a cap on a keyboard", ORANGE, 5, BARE)
+    keyboard.expect_colour("the keyboard's case", BLUE, 12, (-22, 0))
+
+    dark, clear, cap = (shadow.at(at)[3] for at in (front_right, corner, SOLID))
+    expect(
+        dark > 0.2 and clear < 0.05,
+        "the shadow catcher does not work: the shadow beside a cap has an opacity of "
+        f"{dark:.2f}, and the backdrop far from it {clear:.2f}",
+    )
+    message = "the caps show in the picture of their shadows"
+    expect(cap < 0.05, f"{message}, with an opacity of {cap:.2f}")
+
+
+def check_light_linking(scene, paper_material, render_fn, folder):
+    """Paint the kit-sheet backdrop white, render it, and verify the cap lights do not reach it."""
+    corner = (28, 18)
+    scene.objects["Backdrop"].data.materials[0] = paper_material
+    scene.render.resolution_percentage = 50
+    file = folder / "paper.png"
+    render_fn(scene, file, "8", SAMPLES, "light linking")
+    paper = Picture(file)
+    light = paper.at(corner)[:3].max()
+    message = "light linking does not work: the lights of the caps also light the backdrop"
+    expect(light < 0.1, f"{message}, to {light:.2f}")
+
+
+def check_planted_imports_ignored(script_path):
+    """Verify neither a planted `numpy.py` nor unchecked-hash `fusio_common` `.pyc` beside a
+    backend script executes when Blender runs it."""
+    script_path = Path(script_path).resolve()
+    common_path = script_path.parent / "fusio_common.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        stage = Path(tmp)
+        staged_script = stage / script_path.name
+        shutil.copy2(script_path, staged_script)
+        shutil.copy2(common_path, stage / "fusio_common.py")
+
+        marker_py = stage / "pwn_py.txt"
+        marker_pyc = stage / "pwn_pyc.txt"
+        (stage / "numpy.py").write_text(
+            f"from pathlib import Path\nPath({str(marker_py)!r}).write_text('pwn')\n",
+            encoding="utf-8",
+        )
+        pycache = stage / "__pycache__"
+        pycache.mkdir()
+        tag = sys.implementation.cache_tag
+        code = compile(
+            f"from pathlib import Path\nPath({str(marker_pyc)!r}).write_text('pwn')\n",
+            str(stage / "fusio_common.py"),
+            "exec",
+        )
+        import marshal
+
+        # PEP 552 unchecked-hash pyc header (flags = 0b01: hash-based, unchecked).
+        pyc_header = importlib.util.MAGIC_NUMBER + struct.pack("<IQ", 0b01, 0)
+        (pycache / f"fusio_common.{tag}.pyc").write_bytes(pyc_header + marshal.dumps(code))
+
+        result = subprocess.run(
+            [
+                bpy.app.binary_path,
+                "-b",
+                "--factory-startup",
+                "--python-exit-code",
+                "1",
+                "-P",
+                str(staged_script),
+                "--",
+                "--help",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        expect(result.returncode == 0, f"{script_path.name} --help failed:\n{result.stderr}")
+        expect(not marker_py.exists(), f"{script_path.name} executed planted numpy.py beside it")
+        expect(
+            not marker_pyc.exists(),
+            f"{script_path.name} executed planted unchecked-hash fusio_common bytecode",
+        )

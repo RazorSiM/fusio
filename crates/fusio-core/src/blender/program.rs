@@ -20,12 +20,12 @@ const COMMON: &str = include_str!(concat!(
     "/../../backends/blender/fusio_common.py"
 ));
 const COMMON_FILE: &str = "fusio_common.py";
-/// All that runs inside Blender.
+/// The Cycles script that runs inside Blender (with `COMMON` beside it).
 const SCRIPT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../backends/blender/fusio_cycles.py"
 ));
-/// Its name in a `build/` folder, where Blender reads it.
+/// Its name in a temporary folder, where Blender reads it.
 const SCRIPT_FILE: &str = "fusio_cycles.py";
 /// The oldest Blender that it runs in.
 const OLDEST_BLENDER: &str = "5.3";
@@ -58,6 +58,7 @@ pub struct Program {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 pub enum Line {
+    Ready,
     Progress { task: String, done: u32, of: u32 },
     Warning { code: String, message: String },
     Error { code: String, message: String },
@@ -116,20 +117,24 @@ impl Program {
     /// Run the script, and pass on what it says. Returns the last lines of Blender's own output,
     /// for the case that the script has not done what it should.
     ///
-    /// The usual script is put into the `build` folder.
+    /// The usual script is put into a fresh temporary folder so files in a project's `build/`
+    /// folder can never shadow its imports.
     pub fn run(
         &self,
-        build: &Path,
         arguments: &[OsString],
         mut listener: impl FnMut(Line) -> Result<(), FusioError>,
     ) -> Result<String, FusioError> {
-        let script = if let Some(script) = &self.script {
-            script.clone()
+        let (mut staging, script) = if let Some(script) = &self.script {
+            (None, script.clone())
         } else {
-            files::save(&build.join(COMMON_FILE), COMMON.as_bytes())?;
-            let file = build.join(SCRIPT_FILE);
+            let staging = tempfile::Builder::new()
+                .prefix("fusio-blender-")
+                .tempdir()
+                .map_err(|error| FusioError::io(env::temp_dir(), error))?;
+            files::save(&staging.path().join(COMMON_FILE), COMMON.as_bytes())?;
+            let file = staging.path().join(SCRIPT_FILE);
             files::save(&file, SCRIPT.as_bytes())?;
-            file
+            (Some(staging), file)
         };
         let failed = |error| FusioError::io(&self.blender, error);
         let (mut blender, output) = self.start(&script, arguments).map_err(failed)?;
@@ -139,8 +144,19 @@ impl Program {
             let line = line.map_err(failed)?;
             let line = String::from_utf8_lossy(&line);
             match parse(&line) {
-                Some(Line::Error { code, message }) => problem = Some((code, message)),
-                Some(line) => listener(line)?,
+                Some(Line::Ready) => {
+                    // Blender has loaded both scripts; drop the temp folder now so stopping
+                    // this process (Ctrl-C or kill) leaves nothing behind.
+                    staging.take();
+                }
+                Some(Line::Error { code, message }) => {
+                    staging.take();
+                    problem = Some((code, message));
+                }
+                Some(line) => {
+                    staging.take();
+                    listener(line)?;
+                }
                 None if line.trim().is_empty() => {}
                 None => {
                     if last_lines.len() == LAST_LINES {
@@ -170,6 +186,7 @@ impl Program {
     ) -> io::Result<(Running, io::PipeReader)> {
         let (output, writer) = io::pipe()?;
         let child = Command::new(&self.blender)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
             .args(["-b", "--factory-startup", "--python-exit-code", "1"])
             .args(["--python-expr", END_WITH_INPUT, "-P"])
             .arg(script)
@@ -240,6 +257,10 @@ mod tests {
 
     #[test]
     fn only_whole_lines_of_the_script_count() {
+        assert!(matches!(
+            parse(r#"FUSIO {"event": "ready"}"#),
+            Some(Line::Ready)
+        ));
         assert!(matches!(
             parse(r#"FUSIO {"event": "built", "file": "a.blend", "caps": 3, "seconds": 1.5}"#),
             Some(Line::Built { .. })

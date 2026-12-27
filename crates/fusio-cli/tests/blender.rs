@@ -17,11 +17,17 @@ use tempfile::TempDir;
 /// arguments, and `$MOOD` makes it go wrong.
 const FAKE_BLENDER: &str = r#"#!/bin/sh
 here=$(dirname "$0")
-while [ "$1" != -- ]; do shift; done
+script=""
+while [ "$1" != -- ]; do
+    if [ "$1" = -P ]; then script=$2; shift; fi
+    shift
+done
 shift
 command=$1 folder=$2
 shift 2
+echo "$script" >> "$here/scripts"
 echo "$command" "$@" | sed "s|-o [^ ]* ||" >> "$here/calls"
+echo 'FUSIO {"event": "ready"}'
 echo "Fra:1 Mem:12M"
 echo "WARNING no such library" >&2
 case $MOOD in
@@ -137,6 +143,13 @@ impl Studio {
         let calls = fs::read_to_string(self.path("bin/calls")).unwrap_or_default();
         let _ = fs::remove_file(self.path("bin/calls"));
         calls.lines().map(str::to_owned).collect()
+    }
+
+    /// Which `-P` scripts Blender was asked to run since the last time.
+    fn scripts(&self) -> Vec<PathBuf> {
+        let scripts = fs::read_to_string(self.path("bin/scripts")).unwrap_or_default();
+        let _ = fs::remove_file(self.path("bin/scripts"));
+        scripts.lines().map(PathBuf::from).collect()
     }
 
     /// Run a `fusio blender` command that works. Returns its report and what it said to people.
@@ -315,8 +328,8 @@ fn only_what_is_missing_or_outdated_is_done_again() {
 fn another_blender_or_script_makes_everything_again() {
     let studio = Studio::new();
     studio.takes(&["--camera", "One"], &ONE);
-    assert!(studio.path("demo/build/fusio_cycles.py").is_file());
-    assert!(studio.path("demo/build/fusio_common.py").is_file());
+    assert!(!studio.path("demo/build/fusio_cycles.py").exists());
+    assert!(!studio.path("demo/build/fusio_common.py").exists());
     let blender = format!("{FAKE_BLENDER}# newer\n");
     studio.write_program("bin/blender", blender.as_bytes());
     studio.takes(&["--camera", "One"], &ONE);
@@ -331,6 +344,96 @@ fn another_blender_or_script_makes_everything_again() {
     fs::write(studio.path("fusio_common.py"), "# v2\n").unwrap();
     studio.takes(&with_mine, &ONE);
     assert_eq!(studio.calls().len(), 10);
+}
+
+#[test]
+fn bundled_scripts_run_outside_build_and_ignore_planted_python_files() {
+    let studio = Studio::new();
+    let build = studio.path("demo/build");
+    fs::create_dir_all(build.join("__pycache__")).unwrap();
+    fs::write(build.join("numpy.py"), "raise RuntimeError('planted')").unwrap();
+    fs::write(
+        build.join("__pycache__/fusio_common.cpython-313.pyc"),
+        b"planted",
+    )
+    .unwrap();
+    studio.takes(&["--camera", "One"], &ONE);
+    let scripts = studio.scripts();
+    assert_eq!(scripts.len(), 2);
+    for script in &scripts {
+        assert!(!script.starts_with(&build), "ran from build/: {script:?}");
+        assert_eq!(
+            script.file_name().and_then(|n| n.to_str()),
+            Some("fusio_cycles.py")
+        );
+        // The temporary staging directory is removed once Blender exits.
+        assert!(!script.exists(), "staging file leaked: {script:?}");
+    }
+    // Custom --script still points directly at the user's file so it finds fusio_common.py beside it.
+    let custom = studio.path("custom/fusio_cycles.py");
+    fs::create_dir_all(custom.parent().unwrap()).unwrap();
+    fs::write(&custom, "pass").unwrap();
+    fs::write(custom.parent().unwrap().join("fusio_common.py"), "pass").unwrap();
+    studio.takes(
+        &["--camera", "One", "--script", "custom/fusio_cycles.py"],
+        &ONE,
+    );
+    assert_eq!(
+        studio.scripts(),
+        vec![
+            PathBuf::from("custom/fusio_cycles.py"),
+            PathBuf::from("custom/fusio_cycles.py"),
+        ]
+    );
+}
+
+#[test]
+fn a_ctrl_c_run_leaves_no_temporary_scripts() {
+    let mut studio = Studio::new();
+    let tmp = studio.path("tmp");
+    fs::create_dir(&tmp).unwrap();
+    let staged_dirs = || -> Vec<_> {
+        fs::read_dir(&tmp)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("fusio-blender-")
+            })
+            .collect()
+    };
+
+    studio.mood = "slow";
+    let mut running = studio
+        .command(&["blender", "build"])
+        .env("TMPDIR", &tmp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(&studio.path("bin/building"));
+    // Once Blender has emitted `ready`, Fusio drops the staging directory while Blender is still
+    // running.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !staged_dirs().is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        staged_dirs().is_empty(),
+        "staging folder still exists while Blender runs"
+    );
+
+    let status = Command::new("kill")
+        .args(["-INT", &running.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let _ = running.wait().unwrap();
+    assert!(
+        staged_dirs().is_empty(),
+        "Ctrl-C left fusio-blender-* behind"
+    );
 }
 
 /// Another version of Fusio may export something else of the same project.

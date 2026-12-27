@@ -2,7 +2,8 @@
 //!
 //! [`Backend::build`] exports a project to its `build/` folder and has Blender make a `.blend` file
 //! of it, with the colours calibrated. [`Backend::render`] has Blender take pictures of that, into
-//! `renders/`. All that runs inside Blender is one Python script, which this library carries.
+//! `renders/`. `fusio blender` runs the Cycles script (`fusio_cycles.py` with `fusio_common.py`),
+//! which this library carries; `backends/blender/` also provides `fusio_octane.py` for Octane.
 //!
 //! Blender takes seconds to start and minutes to render, so both look first at what is there, and
 //! leave alone what would come out the same:
@@ -335,7 +336,7 @@ impl<'a> Run<'a> {
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let mut is_built = false;
         listener(&Event::Building);
-        let last_lines = self.program.run(&self.build, &arguments, |line| {
+        let last_lines = self.program.run(&arguments, |line| {
             let event = match line {
                 Line::Built { seconds } => {
                     is_built = true;
@@ -424,7 +425,7 @@ impl<'a> Run<'a> {
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let pictures = left.len();
         listener(&Event::Rendering { pictures });
-        let ended = self.program.run(&self.build, &arguments, |line| {
+        let ended = self.program.run(&arguments, |line| {
             let Line::Rendered { file, seconds } = line else {
                 other_event(line, done).iter().for_each(&mut *listener);
                 return Ok(());

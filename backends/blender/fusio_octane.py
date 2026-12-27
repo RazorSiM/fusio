@@ -10,8 +10,9 @@ and needs nothing but `fusio_common.py` beside this file and the export:
 
 `build` reads EXPORT/manifest.json with the meshes and the legend atlas next to it. It writes
 EXPORT/<slug>-octane.blend — with one scene per kit-sheet camera (sharing kit collections) and one
-scene per keyboard placement — and EXPORT/colour-report.txt, unless there is no kit sheet to
-measure colours on or --no-colour-check skips that. `render` writes to DIR, for each --camera NAME
+scene per keyboard placement — and EXPORT/<slug>-octane-legends.png, the legends that it shows, which
+has to stay beside it. EXPORT/colour-report-octane.txt comes with them, unless there is no kit sheet
+to measure colours on or --no-colour-check skips that. `render` writes to DIR, for each --camera NAME
 of the kit sheet, <slug>_<camera>_<preset>.png and, with only the shadows,
 <slug>_<camera>_shadow_<preset>.png. For each --placement NAME it writes the picture of the
 keyboard, <slug>_layout_<placement>_<preset>.png. Without either option it takes all pictures. The
@@ -21,6 +22,7 @@ own number of samples. Shadows take a quarter of them.
 Blender prints as it likes, so what a caller should read are the lines of standard output that
 start with `FUSIO `. The rest of such a line is a JSON object, and its `event` says what it is:
 
+    ready                                         the script is loaded, its files are not needed any more
     progress  {task, done, of}                    samples of the picture being rendered
     warning   {code, message}
     error     {code, message}                     the last one; the exit code is 1
@@ -33,6 +35,9 @@ and `camera` is the placement's name.
 """
 
 from dataclasses import dataclass, field
+import importlib.util
+import os
+import shutil
 import sys
 import tempfile
 import time
@@ -40,10 +45,25 @@ import zlib
 from math import pi, radians, sin
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
+
+
+def _load_common():
+    """Load `fusio_common.py` from beside this script without putting its folder on `sys.path`
+    or reading `__pycache__` bytecode."""
+    if "fusio_common" in sys.modules:
+        return sys.modules["fusio_common"]
+    path = Path(__file__).resolve().parent / "fusio_common.py"
+    spec = importlib.util.spec_from_file_location("fusio_common", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fusio_common"] = module
+    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    return module
+
+
+_load_common()
 from fusio_common import (
     CAMERA_HEIGHT_MM,
     FLAKE_LIGHT,
@@ -54,6 +74,7 @@ from fusio_common import (
     RIG,
     SHEET_SIZE,
     Failure,
+    RenderHooks,
     add_object,
     build_cli_parser,
     cameras_of,
@@ -73,13 +94,18 @@ from fusio_common import (
     to_light,
     write_colour_report,
 )
-from mathutils import Matrix, Vector
 
 OLDEST_BLENDER = (5, 0)
 CLIP_UV_OFFSET = 10.0
+SEED_STRIDE = 256  # per-cap seed packed into (floor(u), floor(v)) in [0, 255]^2
+SEED_MOD = 65521  # largest prime < SEED_STRIDE**2 (avoids low-bit crc32 collisions)
 RIG_SCALE = 0.29  # near what Octane calibration finds for directional lights
 SUN_LIGHT_PASS_ID = 2
 PROBE_SAMPLES = 128
+COLOUR_REPORT_FILE = "colour-report-octane.txt"
+INK_COLOUR_SPACE = "Linear sRGB + Legacy gamma"
+UNRESPONSIVE_TIMEOUT_S = 10.0  # abort if OctaneServer stays unresponsive during a render
+_CLI_MODE = False
 
 
 def check_octane_server():
@@ -92,6 +118,34 @@ def check_octane_server():
         raise Failure("octane-server-down", f"cannot reach OctaneServer: {error}") from error
     if not connected:
         raise Failure("octane-server-down", "OctaneServer is not running or not reachable")
+
+
+def _is_server_error(error):
+    text = str(error)
+    if "Cannot connect to Octane Server" in text or "Octane Server is not valid" in text:
+        return True
+    try:
+        from octane import OctaneBlender
+
+        connected, _ = OctaneBlender().is_server_connected(2000)
+        return not connected
+    except Exception:
+        return True
+
+
+def _abort_server_down(message, cleanup_paths=()):
+    """Clean up partial outputs, emit `octane-server-down`, and exit immediately so Blender
+    does not hang in the Octane add-on's `exit_octane_client()` shutdown hook."""
+    for path in cleanup_paths:
+        path = Path(path)
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+    emit("error", code="octane-server-down", message=message)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(1)
 
 
 # --------------------------------------------------------------------------------- OSL shaders
@@ -150,7 +204,23 @@ void tangent_frame(normal n, vector dpdu, output vector t, output vector b) {
     }
     b = cross(n, t);
 }
-"""
+
+float cap_seed_id(float u_val, float v_val) {
+    return floor(u_val) + floor(v_val) * __SEED_STRIDE__;
+}
+
+vector cap_seed_offset(float u_val, float v_val) {
+    float su = floor(u_val);
+    float sv = floor(v_val);
+    // Bounded offset in [0, 100) mm per axis so float32 finite differences stay accurate
+    // and all SEED_MOD seeds map to distinct 3D offsets.
+    return vector(
+        fmod(su * 61.803399 + sv * 29.411765, 100.0),
+        fmod(su * 32.471796 + sv * 73.137255, 100.0),
+        fmod(su * 22.074408 + sv * 41.960784, 100.0)
+    );
+}
+""".replace("__SEED_STRIDE__", f"{float(SEED_STRIDE):.1f}")
 
 # Samples the legend atlas with object-space ink-edge blur/wobble and optional um offset, clipped
 # to the shifted [10, 11]^2 ClipUV rectangle so meshes without Fusio UVs fall back to plain plastic.
@@ -172,7 +242,7 @@ shader fusio_ink_projection(
         uvw = point(-1.0, -1.0, 0.0);
         return;
     }
-    point q = transform("object", P) * 1000.0 + floor(grain[0]) * vector(1.0);
+    point q = transform("object", P) * 1000.0 + cap_seed_offset(grain[0], grain[1]);
     vector blur = vector(0.0, 0.0, 0.0);
     if (blur_half_um > 0.0) {
         vector h1 = noise("hash", q * 1000.0);
@@ -195,7 +265,8 @@ float voronoi_f1_sq(point q) {
         for (int j = -1; j <= 1; j++) {
             for (int k = -1; k <= 1; k++) {
                 point c = cell + vector(i, j, k);
-                vector d = q - (c + noise("cell", c));
+                vector jitter = noise("cell", c);
+                vector d = q - (c + jitter);
                 best = min(best, dot(d, d));
             }
         }
@@ -272,7 +343,7 @@ shader fusio_grain_normal(
     float dh_b = 0.0;
     float eff_ratio = dome_height_ratio * grain_strength;
     if (eff_ratio > 0.0 && (shown[0] > 0.0 || shown[1] > 0.0 || shown[2] > 0.0)) {
-        point q = transform("object", P) * 1000.0 + floor(u) * vector(1.0);
+        point q = transform("object", P) * 1000.0 + cap_seed_offset(u, v);
         float h0 = packed_dome_height(q, dome_spacing_um, shown, eff_ratio);
         float ht = packed_dome_height(q + t * e, dome_spacing_um, shown, eff_ratio);
         float hb = packed_dome_height(q + b * e, dome_spacing_um, shown, eff_ratio);
@@ -349,7 +420,8 @@ float voronoi_edge_distance(point q) {
         for (int j = -1; j <= 1; j++) {
             for (int k = -1; k <= 1; k++) {
                 point c = cell + vector(i, j, k);
-                point pt = c + noise("cell", c);
+                vector jitter = noise("cell", c);
+                point pt = c + jitter;
                 vector diff = pt - q;
                 float dist = dot(diff, diff);
                 if (dist < d1) {
@@ -368,7 +440,8 @@ float voronoi_edge_distance(point q) {
                     continue;
                 }
                 point c = cell + vector(i, j, k);
-                point pt = c + noise("cell", c);
+                vector jitter = noise("cell", c);
+                point pt = c + jitter;
                 vector sep = pt - p1;
                 float sep_len = length(sep);
                 if (sep_len > 1e-12) {
@@ -422,8 +495,8 @@ void eval_metallic(
         return;
     }
 
-    float seed = floor(u);
-    point at = transform("object", P) * 1000.0 + seed * vector(1.0);
+    float seed_id = cap_seed_id(u, v);
+    point at = transform("object", P) * 1000.0 + cap_seed_offset(u, v);
 
     // Weld lines: borders of warped large Voronoi cells, varying in strength per cap.
     float weld = 0.0;
@@ -435,7 +508,7 @@ void eval_metallic(
         ) * 1.5;
         float border = voronoi_edge_distance((at + warp) * (1000.0 / weld_cell_um));
         float line = 1.0 - smoothstep(0.0, weld_width_um / weld_cell_um, border);
-        float chance = noise("hash", seed + 19.37);
+        float chance = noise("hash", seed_id + 19.37);
         weld = line * chance * chance * chance * metal;
     }
     body_col = base_c * (1.0 - weld * weld_darkening);
@@ -449,7 +522,8 @@ void eval_metallic(
         for (int j = -1; j <= 1; j++) {
             for (int l = -1; l <= 1; l++) {
                 point c = cell + vector(i, j, l);
-                float d = distance(g, c + noise("cell", c));
+                vector jitter = noise("cell", c);
+                float d = distance(g, c + jitter);
                 if (d < best) {
                     best = d;
                     mine = c;
@@ -477,8 +551,10 @@ void eval_metallic(
     float glints = dice[0] < visible_share ? 1.0 : 0.0;
     float brightness = dice[1] * 0.7 + 0.3;
     glint_strength = glints * brightness * metal * (1.0 - weld) * reflectance;
-    // Keep base diffuse within [0, 1] after layer compensation, while keeping a small metallic
-    // floor (0.02) so even pure-white metallic caps never lose OctaneMetallicLayer completely.
+    // Energy-conserving OctaneMetallicLayer attenuates the diffuse base by (1 - layer_share).
+    // Keeping the compensated base diffuse within [0, 1] caps layer_share at max(1 - max_chan, 0.02);
+    // very bright metallics therefore reflect less scene light than Cycles' additive glossy lobe
+    // while preserving calibrated palette colours and uncapped key-light glint emission.
     float max_chan = max(body_col[0], max(body_col[1], body_col[2]));
     layer_share = clamp(min(glint_strength, max(1.0 - max_chan, 0.02)), 0.0, 0.98);
 }
@@ -700,6 +776,10 @@ def atlas_lookup(tree, name, atlas_image, uvs, ink_edge, atlas, blur=True, offse
     img = tree.nodes.new("OctaneRGBImage")
     img.name = name
     img.image = atlas_image
+    # The atlas holds amounts of ink, not colours: only this space and a gamma of 1 leave them as they are.
+    space = img.inputs["Color space"]
+    space.ocio_color_space_name = f" {INK_COLOUR_SPACE}"  # what the add-on's list shows, with its space
+    space.formatted_ocio_color_space_name = INK_COLOUR_SPACE
     img.inputs["Legacy gamma"].default_value = 1.0
     img.inputs["Border mode (U)"].default_value = "Black color"
     img.inputs["Border mode (V)"].default_value = "Black color"
@@ -761,7 +841,7 @@ def wire_grain_controls(tree, node, cov_out, controls, plastic, grain, printed_v
     set_osl_input(node, "inks_printed", printed_vec)
 
 
-def emissive_material(name, colour, power=1.0, visible_on_diffuse=True):
+def emissive_material(name, colour, power=1.0, visible_on_diffuse=True, visible_on_specular=True):
     mat, t, out = new_material_tree(name)
     diff = t.nodes.new("OctaneDiffuseMaterial")
     diff.inputs["Diffuse"].default_value = (0.0, 0.0, 0.0)
@@ -773,7 +853,7 @@ def emissive_material(name, colour, power=1.0, visible_on_diffuse=True):
     em.inputs["Surface brightness"].default_value = True
     em.inputs["Cast shadows"].default_value = False
     em.inputs["Visible on diffuse"].default_value = visible_on_diffuse
-    em.inputs["Visible on specular"].default_value = False
+    em.inputs["Visible on specular"].default_value = visible_on_specular
     t.links.new(em.outputs[0], diff.inputs["Emission"])
     t.links.new(diff.outputs[0], out.inputs["Surface"])
     return mat
@@ -864,12 +944,11 @@ def style_material(name, cap_colour, inks, manifest, atlas_image):
     surf.inputs["Dielectric priority"].default_value = 10
 
     # Subsurface sockets are wired from the manifest so users can enable them; weight stays 0.0
-    # here until calibrated in fusio-w6c.3.1 / fusio-w6c.3.2.
+    # until Octane's random-walk scatter is calibrated against the palette.
     t.links.new(base_col_out, surf.inputs["Subsurface color"])
     t.links.new(base_col_out, surf.inputs["Subsurface radius"])
     surf.inputs["Subsurface scale"].default_value = float(plastic["subsurface_radius_mm"]) / 1000.0
     surf.inputs["Subsurface weight"].default_value = 0.0
-    mat["subsurface_weight_manifest"] = float(plastic["subsurface_weight"])
 
     # Camera-adaptive roughness (folds lost grain slopes into top/wall roughness + UV-print override).
     printed_vec = tuple(float(p) for p in printed)
@@ -896,7 +975,9 @@ def style_material(name, cap_colour, inks, manifest, atlas_image):
 
     step_um = max(20.0, 250.0 / float(atlas["px_per_mm"]))
     set_osl_input(grain_osl, "ink_step_um", step_um)
-    if uv_height_um > 0.0 or seam_depth_um > 0.0:
+    # Only where there is an edge to see, as every lookup takes memory and time.
+    has_film, has_groove = any(printed) and uv_height_um > 0.0, not all(printed) and seam_depth_um > 0.0
+    if has_film or has_groove:
         for sock, suffix, offset in (
             ("cov_0", "Atlas_relief_0", (0.0, 0.0, 0.0)),
             ("cov_du", "Atlas_relief_u", (step_um, 0.0, 0.0)),
@@ -981,9 +1062,14 @@ def get_cap_material(cap, ctx):
     return ctx.material_cache[key], style["cap"]["finish"] == "metallic"
 
 
+def cap_seed_id(name):
+    """Deterministic integer cap seed in `[0, SEED_MOD)` packed into `GrainUV` `(floor(u), floor(v))`."""
+    return zlib.crc32(name.encode("utf-8")) % SEED_MOD
+
+
 def remap_cap_uvs(base_mesh, cap):
     """Clone the cap mesh and bake three UV layers:
-      - UV 1 (GrainUV, active): planar object-space tangent frame + per-cap seed in floor(u)
+      - UV 1 (GrainUV, active): planar object-space tangent frame + per-cap seed in (floor(u), floor(v))
       - UV 2 (AtlasUV): maps cap rect -> atlas rect in legends.png
       - UV 3 (ClipUV):  maps cap rect -> [10, 11]^2 so meshes without Fusio UVs fall back cleanly.
     """
@@ -1019,8 +1105,10 @@ def remap_cap_uvs(base_mesh, cap):
         np.c_[x * sign, y],
         np.where((axis == 1)[:, None], np.c_[-x * sign, z], np.c_[y * sign, z]),
     )
-    seed = float(zlib.crc32(cap["name"].encode("utf-8")) % 10000)
-    grain_uv = (frame + np.array([0.5 + seed, 0.5], dtype=np.float32)).astype(np.float32)
+    seed_id = cap_seed_id(cap["name"])
+    seed_u = float(seed_id % SEED_STRIDE)
+    seed_v = float(seed_id // SEED_STRIDE)
+    grain_uv = (frame + np.array([0.5 + seed_u, 0.5 + seed_v], dtype=np.float32)).astype(np.float32)
 
     atlas_uv = np.full((n, 2), -1.0, dtype=np.float32)
     clip_uv = np.full((n, 2), -1.0, dtype=np.float32)
@@ -1073,12 +1161,16 @@ def desk_material(colour):
 
 
 def backdrop_material(colour):
-    return emissive_material("Backdrop", colour["linear_rgb"], power=1.0, visible_on_diffuse=True)
+    return emissive_material(
+        "Backdrop", colour["linear_rgb"], power=1.0, visible_on_diffuse=True, visible_on_specular=True
+    )
 
 
 def holdout_material():
     """Opaque to shadows, emits pure green to camera only (zero diffuse/specular bounce)."""
-    return emissive_material("Holdout", (0.0, 1.0, 0.0), power=pi, visible_on_diffuse=False)
+    return emissive_material(
+        "Holdout", (0.0, 1.0, 0.0), power=pi, visible_on_diffuse=False, visible_on_specular=False
+    )
 
 
 def convert_case_materials(mesh):
@@ -1136,43 +1228,72 @@ def set_rig(scale):
         em.inputs["Power"].default_value = scale * pi * share / sin(radians(elevation))
 
 
-def add_suns(studio, light_pass_id=1, prefix=""):
+def add_sun(
+    collection,
+    name,
+    azimuth,
+    elevation,
+    angle,
+    mirrored,
+    power=1.0,
+    light_pass_id=SUN_LIGHT_PASS_ID,
+    data_name=None,
+    rig_sun=None,
+):
+    """Create a directional Octane sun bound to its own object transform."""
+    light = bpy.data.lights.new(data_name or name, "SUN")
+    if rig_sun is not None:
+        light["rig_sun"] = rig_sun
+    light.angle = radians(angle)
+    light.octane.octane_directional_light_type = "Directional"
+    light.use_nodes = True
+
+    sun = bpy.data.objects.new(name, light)
+    collection.objects.link(sun)
+    sun.location = to_light(azimuth, elevation)
+    sun.rotation_euler = sun.location.to_track_quat("Z", "Y").to_euler()
+
+    t = light.node_tree
+    t.nodes.clear()
+    out = t.nodes.new("ShaderNodeOutputLight")
+    dl = t.nodes.new("OctaneDirectionalLight")
+    dl.inputs["Light sample spread angle"].default_value = float(angle)
+    obj_data = t.nodes.new("OctaneObjectData")
+    obj_data.source_type = "Object"
+    obj_data.object_ptr = sun
+    t.links.new(obj_data.outputs[obj_data.TRANSFORM_OUT], dl.inputs["Light transform"])
+    em = t.nodes.new("OctaneTextureEmission")
+    em.name = "OctaneEmission"
+    rgb = t.nodes.new("OctaneRGBColor")
+    rgb.a_value = (1.0, 1.0, 1.0)
+    t.links.new(rgb.outputs[0], em.inputs["Texture"])
+    em.inputs["Power"].default_value = power
+    em.inputs["Surface brightness"].default_value = True
+    em.inputs["Visible on diffuse"].default_value = True
+    em.inputs["Visible on specular"].default_value = mirrored
+    em.inputs["Light pass ID"].default_value = light_pass_id
+    t.links.new(em.outputs[0], dl.inputs["Emission"])
+    t.links.new(dl.outputs[0], out.inputs["Surface"])
+    return sun
+
+
+def add_suns(studio, light_pass_id=SUN_LIGHT_PASS_ID, prefix=""):
     """Create per-scene directional suns so each scene binds its own OctaneObjectData.object_ptr
     and light_pass_id without cross-scene references."""
     for name, (azimuth, elevation, _, angle, mirrored) in RIG.items():
         data_name = f"{prefix}_{name}" if prefix else name
-        light = bpy.data.lights.new(data_name, "SUN")
-        light["rig_sun"] = name
-        light.angle = radians(angle)
-        light.octane.octane_directional_light_type = "Directional"
-        light.use_nodes = True
-
-        sun = bpy.data.objects.new(name, light)
-        studio.objects.link(sun)
-        sun.location = to_light(azimuth, elevation)
-        sun.rotation_euler = sun.location.to_track_quat("Z", "Y").to_euler()
-
-        t = light.node_tree
-        t.nodes.clear()
-        out = t.nodes.new("ShaderNodeOutputLight")
-        dl = t.nodes.new("OctaneDirectionalLight")
-        dl.inputs["Light sample spread angle"].default_value = float(angle)
-        obj_data = t.nodes.new("OctaneObjectData")
-        obj_data.source_type = "Object"
-        obj_data.object_ptr = sun
-        t.links.new(obj_data.outputs[obj_data.TRANSFORM_OUT], dl.inputs["Light transform"])
-        em = t.nodes.new("OctaneTextureEmission")
-        em.name = "OctaneEmission"
-        rgb = t.nodes.new("OctaneRGBColor")
-        rgb.a_value = (1.0, 1.0, 1.0)
-        t.links.new(rgb.outputs[0], em.inputs["Texture"])
-        em.inputs["Power"].default_value = 1.0
-        em.inputs["Surface brightness"].default_value = True
-        em.inputs["Visible on diffuse"].default_value = True
-        em.inputs["Visible on specular"].default_value = mirrored
-        em.inputs["Light pass ID"].default_value = light_pass_id
-        t.links.new(em.outputs[0], dl.inputs["Emission"])
-        t.links.new(dl.outputs[0], out.inputs["Surface"])
+        add_sun(
+            studio,
+            name,
+            azimuth,
+            elevation,
+            angle,
+            mirrored,
+            power=1.0,
+            light_pass_id=light_pass_id,
+            data_name=data_name,
+            rig_sun=name,
+        )
 
 
 def add_sheet(name, material, studio, block_suns=False):
@@ -1202,7 +1323,7 @@ def add_camera(name, entry, matrix, studio):
 
 def new_scene(name, manifest):
     scene = bpy.data.scenes.new(name)
-    scene["slug"], scene["flake_light"] = manifest["slug"], FLAKE_LIGHT
+    scene["slug"] = manifest["slug"]
     scene.unit_settings.length_unit = "MILLIMETERS"
     scene.render.engine = "octane"
     scene.display_settings.display_device = "sRGB"
@@ -1303,11 +1424,8 @@ def add_keyboard(placed, case, ctx):
 
 
 def set_flake_light(scenes, flake_light):
-    if not isinstance(scenes, (list, tuple, set)):
-        scenes = [scenes]
     seen = set()
     for scene in scenes:
-        scene["flake_light"] = flake_light
         for item in scene.objects:
             if "cap" not in item:
                 continue
@@ -1367,29 +1485,45 @@ def save_shadow_rgba(scene, raw_path, out_path, depth):
         bpy.data.images.remove(out_img)
 
 
-def render_still(scene, filepath, depth, color_mode="RGB"):
+def render_still(scene, filepath, depth):
+    check_octane_server()
+    filepath = Path(filepath)
     image = scene.render.image_settings
     image.file_format = "PNG"
     image.color_depth = depth
-    image.color_mode = color_mode
+    image.color_mode = "RGB"
     scene.render.filepath = str(filepath)
     try:
         bpy.ops.render.render(write_still=True, scene=scene.name)
     except RuntimeError as error:
+        filepath.unlink(missing_ok=True)
+        if _is_server_error(error):
+            raise Failure("octane-server-down", str(error).strip()) from error
         raise Failure("render-failed", str(error)) from error
 
 
 def render(scene, file, depth, samples, task):
     last = 0.0
     last_done = 0
+    unresponsive_since = None
+    cleanup = [Path(file)]
 
     def progress(stats, *_):
-        nonlocal last, last_done
+        nonlocal last, last_done, unresponsive_since
+        now = time.monotonic()
+        if "Octane Server is not responding" in stats:
+            if unresponsive_since is None:
+                unresponsive_since = now
+            elif _CLI_MODE and now - unresponsive_since >= UNRESPONSIVE_TIMEOUT_S:
+                _abort_server_down(
+                    "OctaneServer stopped responding during render", cleanup_paths=cleanup
+                )
+        else:
+            unresponsive_since = None
         sample = parse_sample_progress(stats)
         if not sample:
             return
         done, of = sample
-        now = time.monotonic()
         if done > 0 and (now - last > 1.0 or (done >= of and done != last_done)):
             last, last_done = now, done
             emit("progress", task=task, done=done, of=of)
@@ -1405,6 +1539,7 @@ def render(scene, file, depth, samples, task):
     try:
         if is_shadow:
             with tempfile.TemporaryDirectory() as tmp:
+                cleanup.append(Path(tmp))
                 raw = Path(tmp) / "raw_shadow.png"
                 render_still(scene, raw, "16")
                 save_shadow_rgba(scene, raw, file, depth)
@@ -1462,6 +1597,26 @@ def calibrate(kit_scenes, plan):
 # ------------------------------------------------------------------------------------ commands
 
 
+def keep_atlas(image, file):
+    """Give the .blend file its own copy of the atlas, as the next export may change the other one.
+    Saving makes the path relative to the .blend file."""
+    tmp_file = file.parent / f".{file.name}.{os.getpid()}.tmp"
+    try:
+        shutil.copyfile(image.filepath, tmp_file)
+        tmp_file.replace(file)
+    except Exception:
+        tmp_file.unlink(missing_ok=True)
+        raise
+    image.filepath = str(file)
+
+
+def check_atlas():
+    """Without its atlas a .blend file would render caps without legends, and no error."""
+    for image in bpy.data.images:
+        if image.get("fusio_atlas") and image.packed_file is None:
+            existing(Path(bpy.path.abspath(image.filepath, library=image.library)))
+
+
 def build(folder, colour_check):
     started = time.monotonic()
     folder = folder.resolve()
@@ -1471,9 +1626,11 @@ def build(folder, colour_check):
     staging = bpy.context.scene
     staging.render.engine = "octane"
     meshes, cases = import_meshes(folder, manifest)
+    # Not packed: Octane's add-on hands over a packed picture as floats, once for every lookup, which
+    # took 13 GB for a keyset of 215 caps. Of a file it only hands over the name.
     atlas_image = bpy.data.images.load(str(existing(folder / manifest["atlas"]["image"])))
     atlas_image.colorspace_settings.name = "Non-Color"
-    atlas_image.pack()
+    atlas_image["fusio_atlas"] = True
 
     ctx = BuildContext(
         manifest=manifest,
@@ -1482,7 +1639,7 @@ def build(folder, colour_check):
         clear_mat=clear_material(manifest["materials"]["clear"]),
     )
 
-    report = folder / "colour-report.txt"
+    report = folder / COLOUR_REPORT_FILE
     report.unlink(missing_ok=True)
     kit_scenes = add_kit_sheets(ctx) if manifest.get("kit_sheet") else []
     keyboard_scenes = [
@@ -1505,12 +1662,16 @@ def build(folder, colour_check):
         else:
             emit("warning", code="no-probes", message="no picture shows a colour to measure")
 
-    # Restore each scene's native camera resolution after calibration.
+    # Restore each scene's native camera resolution and final sample budget after calibration.
     for scene in scenes:
+        pt = kernel_of(scene)
+        pt.inputs["Max. samples"].default_value = PRESETS["final"]["samples"]
+        pt.inputs["Min. adaptive samples"].default_value = 64
         look_through(scene, cameras_of(scene)[0])
     bpy.context.window.scene = scenes[0]
     bpy.data.scenes.remove(staging)
     file = folder / f"{manifest['slug']}-octane.blend"
+    keep_atlas(atlas_image, folder / f"{manifest['slug']}-octane-legends.png")
     save_blend_atomic(file)
     emit(
         "built",
@@ -1545,24 +1706,23 @@ def render_pictures(blend, folder, cameras, placements, preset, samples):
         for scene in scenes:
             cast_shadows(scene, holdout)
 
-    run_render_pictures(
-        blend,
-        folder,
-        cameras,
-        placements,
-        preset,
-        samples,
-        look_through,
-        render,
-        prepare_shadows,
-        before_render_fn=check_octane_server,
-        emit_fn=emit,
+    hooks = RenderHooks(
+        look_through=look_through,
+        render=render,
+        prepare_shadows=prepare_shadows,
+        after_open=check_atlas,
+        before_render=check_octane_server,
+        emit=emit,
     )
+    run_render_pictures(blend, folder, cameras, placements, preset, samples, hooks)
 
 
 def main(arguments):
+    global _CLI_MODE
     parser = build_cli_parser("fusio_octane.py", __doc__.split("\n")[0])
     options = parser.parse_args(arguments)
+    _CLI_MODE = True
+    emit("ready")
     try:
         if bpy.app.version < OLDEST_BLENDER:
             oldest = ".".join(map(str, OLDEST_BLENDER))
@@ -1577,6 +1737,8 @@ def main(arguments):
             chosen = (options.camera, options.placement, options.preset, options.samples)
             render_pictures(options.blend, options.output, *chosen)
     except Failure as failure:
+        if failure.code == "octane-server-down":
+            _abort_server_down(str(failure))
         emit("error", code=failure.code, message=str(failure))
         sys.exit(1)
     except Exception as error:

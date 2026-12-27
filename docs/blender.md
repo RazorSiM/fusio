@@ -4,10 +4,13 @@
 `fusio_common.py`. Both run headless inside Blender and know nothing of Fusio but the files that
 `fusio export` writes. Blender is optional: nothing else in Fusio needs it.
 
-- `fusio_cycles.py` renders with Cycles inside Blender 5.3 or newer.
+- `fusio_cycles.py` renders with Cycles inside Blender 5.3 or newer, writing `<slug>.blend` and
+  `colour-report.txt`.
 - `fusio_octane.py` builds `<slug>-octane.blend` (one scene per kit-sheet camera, sharing kit
-  collections, plus one scene per keyboard placement) and renders with OctaneRender inside Blender
-  5.0 or newer with the OctaneRender addon enabled and `OctaneServer` running.
+  collections, plus one scene per keyboard placement) and `colour-report-octane.txt`, and renders
+  with OctaneRender inside Blender 5.0 or newer with the OctaneRender addon enabled and
+  `OctaneServer` running. The legends are in `<slug>-octane-legends.png`. If you move the `.blend`
+  file, take that picture along: packed into the file, it would take Octane gigabytes of memory.
 
 ## With `fusio`
 

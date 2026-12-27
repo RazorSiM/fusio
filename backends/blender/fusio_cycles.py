@@ -23,6 +23,7 @@ processor: that is slower, but keeps the card free for the screen and for other 
 Blender prints as it likes, so what a caller should read are the lines of standard output that
 start with `FUSIO `. The rest of such a line is a JSON object, and its `event` says what it is:
 
+    ready                                         the script is loaded, its files are not needed any more
     progress  {task, done, of}                    samples of the picture being rendered
     warning   {code, message}
     error     {code, message}                     the last one; the exit code is 1
@@ -34,16 +35,32 @@ A `pass` is `beauty` or `shadow` for a camera of the kit sheet. For a keyboard i
 and `camera` is the placement's name.
 """
 
+import importlib.util
 import sys
 import time
 import zlib
 from math import pi, radians, sin
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
 import bpy
 import numpy as np
+from mathutils import Matrix, Vector
+
+
+def _load_common():
+    """Load `fusio_common.py` from beside this script without putting its folder on `sys.path`
+    or reading `__pycache__` bytecode."""
+    if "fusio_common" in sys.modules:
+        return sys.modules["fusio_common"]
+    path = Path(__file__).resolve().parent / "fusio_common.py"
+    spec = importlib.util.spec_from_file_location("fusio_common", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fusio_common"] = module
+    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    return module
+
+
+_load_common()
 from fusio_common import (
     CAMERA_HEIGHT_MM,
     FLAKE_LIGHT,
@@ -54,6 +71,7 @@ from fusio_common import (
     RIG,
     SHEET_SIZE,
     Failure,
+    RenderHooks,
     add_object,
     build_cli_parser,
     cameras_of,
@@ -70,9 +88,8 @@ from fusio_common import (
     save_blend_atomic,
     srgb,
     to_light,
-    write_colour_report as _write_colour_report,
+    write_colour_report,
 )
-from mathutils import Matrix, Vector
 
 OLDEST_BLENDER = (5, 3)
 
@@ -689,12 +706,13 @@ def build(folder, colour_check, cpu):
     if colour_check and manifest.get("kit_sheet"):
         plan = who_sees(manifest["kit_sheet"]["probes"], scenes[0])
         if plan:
-            _write_colour_report(report, manifest["name"], *calibrate(scenes[0], plan), emit_fn=emit)
+            write_colour_report(report, manifest["name"], *calibrate(scenes[0], plan), emit_fn=emit)
         else:
             emit("warning", code="no-probes", message="no picture shows a colour to measure")
 
-    # As it should open: each scene ready to render the picture with most in it.
+    # As it should open: each scene ready to render the picture with most in it at final samples.
     for scene in scenes:
+        scene.cycles.samples = PRESETS["final"]["samples"]
         look_through(scene, max(cameras_of(scene), key=lambda camera: len(camera.get("kits", ""))))
     bpy.context.window.scene = scenes[0]
     bpy.data.scenes.remove(staging)
@@ -726,19 +744,14 @@ def cast_shadows(scene):
 
 
 def render_pictures(blend, folder, cameras, placements, preset, samples, cpu):
-    run_render_pictures(
-        blend,
-        folder,
-        cameras,
-        placements,
-        preset,
-        samples,
-        look_through,
-        render,
-        lambda scenes: [cast_shadows(scene) for scene in scenes],
-        after_open_fn=lambda: choose_device(cpu),
-        emit_fn=emit,
+    hooks = RenderHooks(
+        look_through=look_through,
+        render=render,
+        prepare_shadows=lambda scenes: [cast_shadows(scene) for scene in scenes],
+        after_open=lambda: choose_device(cpu),
+        emit=emit,
     )
+    run_render_pictures(blend, folder, cameras, placements, preset, samples, hooks)
 
 
 def main(arguments):
@@ -748,6 +761,7 @@ def main(arguments):
         lambda cmd: cmd.add_argument("--cpu", action="store_true", help="leave the graphics card alone"),
     )
     options = parser.parse_args(arguments)
+    emit("ready")
     try:
         if bpy.app.version < OLDEST_BLENDER:
             oldest = ".".join(map(str, OLDEST_BLENDER))

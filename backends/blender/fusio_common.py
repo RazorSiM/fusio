@@ -7,6 +7,7 @@ Python's standard library, `bpy`, `numpy`, and `mathutils`.
 """
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 import re
@@ -388,25 +389,24 @@ def write_colour_report(file, name, scale, results, label="", emit_fn=emit):
 # ----------------------------------------------------------------------- render & CLI helpers
 
 
-def run_render_pictures(
-    blend,
-    folder,
-    cameras,
-    placements,
-    preset,
-    samples,
-    look_through_fn,
-    render_fn,
-    prepare_shadows_fn,
-    after_open_fn=None,
-    before_render_fn=None,
-    emit_fn=emit,
-):
+@dataclass
+class RenderHooks:
+    """Backend-specific callbacks for `run_render_pictures`."""
+
+    look_through: object
+    render: object
+    prepare_shadows: object
+    after_open: object = None
+    before_render: object = None
+    emit: object = emit
+
+
+def run_render_pictures(blend, folder, cameras, placements, preset, samples, hooks):
     """Open `blend`, validate scene/camera names, and render kit beauty, keyboard, and shadow passes."""
     blend = existing(blend.resolve())
     bpy.ops.wm.open_mainfile(filepath=str(blend))
-    if after_open_fn is not None:
-        after_open_fn()
+    if hooks.after_open is not None:
+        hooks.after_open()
     folder = folder.resolve()
     folder.mkdir(parents=True, exist_ok=True)
     settings = PRESETS[preset]
@@ -415,9 +415,9 @@ def run_render_pictures(
     def take(camera, shown, name, n_samples):
         started = time.monotonic()
         scene = camera.users_scene[0]
-        look_through_fn(scene, camera, settings["percentage"])
+        hooks.look_through(scene, camera, settings["percentage"])
         file = folder / f"{scene['slug']}_{name}_{preset}.png"
-        render_fn(scene, file, settings["depth"], n_samples, f"{camera['name']} {shown}")
+        hooks.render(scene, file, settings["depth"], n_samples, f"{camera['name']} {shown}")
         fields = {
             "camera": camera["name"],
             "pass": shown,
@@ -425,7 +425,7 @@ def run_render_pictures(
             "samples": n_samples,
             "seconds": round(time.monotonic() - started, 1),
         }
-        emit_fn("rendered", file=str(file), **fields)
+        hooks.emit("rendered", file=str(file), **fields)
 
     found = [camera for scene in bpy.data.scenes for camera in cameras_of(scene)]
     for camera in found:
@@ -438,14 +438,14 @@ def run_render_pictures(
         cameras, placements = of_kits, of_keyboards
     of_kits = choose("camera", cameras, of_kits)
     of_keyboards = choose("placement", placements, of_keyboards)
-    if before_render_fn is not None:
-        before_render_fn()
+    if hooks.before_render is not None:
+        hooks.before_render()
     for camera in of_kits:
         take(camera, "beauty", camera["name"], samples)
     for camera in of_keyboards:
         take(camera, "keyboard", f"layout_{camera['name']}", samples)
     if of_kits:
-        prepare_shadows_fn({camera.users_scene[0] for camera in of_kits})
+        hooks.prepare_shadows({camera.users_scene[0] for camera in of_kits})
         for camera in of_kits:
             # Shadows are smooth, and soon free of noise.
             take(camera, "shadow", f"{camera['name']}_shadow", max(samples // 4, 1))
