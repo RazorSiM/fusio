@@ -315,6 +315,8 @@ fn only_what_is_missing_or_outdated_is_done_again() {
 fn another_blender_or_script_makes_everything_again() {
     let studio = Studio::new();
     studio.takes(&["--camera", "One"], &ONE);
+    assert!(studio.path("demo/build/fusio_cycles.py").is_file());
+    assert!(studio.path("demo/build/fusio_common.py").is_file());
     let blender = format!("{FAKE_BLENDER}# newer\n");
     studio.write_program("bin/blender", blender.as_bytes());
     studio.takes(&["--camera", "One"], &ONE);
@@ -322,7 +324,13 @@ fn another_blender_or_script_makes_everything_again() {
     let with_mine = ["--camera", "One", "--script", "mine.py"];
     studio.takes(&with_mine, &ONE);
     studio.takes(&with_mine, &[]);
-    assert_eq!(studio.calls().len(), 6);
+    // A sibling fusio_common.py beside --script is hashed into the build key.
+    fs::write(studio.path("fusio_common.py"), "# v1\n").unwrap();
+    studio.takes(&with_mine, &ONE);
+    studio.takes(&with_mine, &[]);
+    fs::write(studio.path("fusio_common.py"), "# v2\n").unwrap();
+    studio.takes(&with_mine, &ONE);
+    assert_eq!(studio.calls().len(), 10);
 }
 
 /// Another version of Fusio may export something else of the same project.

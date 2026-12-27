@@ -94,15 +94,16 @@ The grain is domes of three sizes that meet in creases, with no flat ground betw
 that is what a macro photograph of moulded caps shows. Single bumps on flat ground shade the other
 way round. The top's numbers are fitted to photographs of one set in low sun; the walls are judged
 by eye. Light travels inside the plastic, because legends looked as rough as the caps round them
-without it. The script uses Burley's method for that, because Blender's default one darkens the
-palette.
+without it. The Cycles script uses Burley's method for that, because Blender's default one darkens
+the palette; the Octane script wires the subsurface inputs and leaves their weight at zero until
+its random-walk scatter is calibrated.
 
-## Any renderer, and a thin backend for one
+## Any renderer, and thin backends for Blender
 
 The core knows no renderer. It exports standard `.glb` files, an image and a manifest with
-everything resolved. The Blender backend is one script that reads only these files, imports nothing
-of Fusio and builds no meshes. There is no Blender add-on, because those break with every new
-version of its interface.
+everything resolved. The Blender backends (`fusio_cycles.py` and `fusio_octane.py`, sharing
+`fusio_common.py`) read only these files, import nothing of Fusio and build no meshes. There is no
+Blender add-on, because those break with every new version of its interface.
 
 ## Bring your own keyboard
 

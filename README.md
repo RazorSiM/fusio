@@ -68,7 +68,7 @@ Using Fusio from other programs:
 - [Command line](docs/cli.md): every command and option, `--json`, exit codes.
 - [The export](docs/export.md): the manifest and the legend atlas, for any renderer.
 - [The Rust library](docs/library.md): examples for `fusio-core`.
-- [The Blender script](docs/blender.md): the Cycles script on its own.
+- [The Blender scripts](docs/blender.md): the Cycles and OctaneRender scripts on their own.
 
 Working on Fusio:
 

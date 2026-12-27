@@ -14,6 +14,12 @@ use serde::{Deserialize, Serialize};
 use super::record::{digest, identity};
 use crate::{Diagnostic, FusioError, files};
 
+/// Shared Python helpers imported by Blender backend scripts.
+const COMMON: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../backends/blender/fusio_common.py"
+));
+const COMMON_FILE: &str = "fusio_common.py";
 /// All that runs inside Blender.
 const SCRIPT: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -81,15 +87,22 @@ impl Program {
             );
             failure("missing-blender", &message, "")
         })?;
-        let text: Cow<[u8]> = match script {
+        let (text, common): (Cow<[u8]>, Cow<[u8]>) = match script {
             Some(file) => {
                 let text = fs::read(file).map_err(|error| FusioError::io(file, error))?;
-                text.into()
+                let sibling = file.parent().map(|dir| dir.join(COMMON_FILE));
+                let common = match sibling {
+                    Some(path) if path.is_file() => {
+                        fs::read(&path).map_err(|error| FusioError::io(&path, error))?
+                    }
+                    _ => Vec::new(),
+                };
+                (text.into(), common.into())
             }
-            None => SCRIPT.as_bytes().into(),
+            None => (SCRIPT.as_bytes().into(), COMMON.as_bytes().into()),
         };
         Ok(Self {
-            id: digest([identity(&blender)?.as_bytes(), &text]),
+            id: digest([identity(&blender)?.as_bytes(), &text, &common]),
             blender,
             script: script.map(Path::to_owned),
         })
@@ -113,6 +126,7 @@ impl Program {
         let script = if let Some(script) = &self.script {
             script.clone()
         } else {
+            files::save(&build.join(COMMON_FILE), COMMON.as_bytes())?;
             let file = build.join(SCRIPT_FILE);
             files::save(&file, SCRIPT.as_bytes())?;
             file

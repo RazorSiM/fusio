@@ -22,6 +22,8 @@ verify the schema freshness test passes. When touching `backends/blender/`, run:
 
 ```sh
 blender -b --factory-startup --python-exit-code 1 -P backends/blender/check_blender.py
+# When OctaneRender + OctaneServer are available and touching fusio_octane.py / fusio_common.py:
+blender -b --python-exit-code 1 -P backends/blender/check_octane.py
 ```
 
 Every fact has one place in the documents. When you change what Fusio does, change the document that

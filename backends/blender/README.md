@@ -1,6 +1,8 @@
-# The Blender backend
+# The Blender backends
 
-`fusio_cycles.py` turns an export of Fusio into colour-true Cycles renders, inside Blender 5.3 or
-newer. `check_blender.py` finds out in seconds whether a version of Blender does what that needs.
+`backends/blender/` holds Fusio's thin Blender scripts, sharing `fusio_common.py`:
 
-[The Blender script](../../docs/blender.md) says how to use both.
+- `fusio_cycles.py` — Cycles renders (`check_blender.py` verifies it).
+- `fusio_octane.py` — OctaneRender `.blend` scenes and renders (`check_octane.py` verifies it).
+
+[The Blender scripts](../../docs/blender.md) explains how to run and check both.
