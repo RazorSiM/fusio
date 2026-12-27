@@ -13,8 +13,8 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::Pictures;
 use super::program::{ColourCheck, Program};
+use super::{Pictures, Renderer};
 use crate::kit::load::names::unknown;
 use crate::manifest::{ATLAS_FILE, CAPS_FILE, Export};
 use crate::preview::kitsheet::Quality;
@@ -39,7 +39,27 @@ pub fn write(folder: &Path, record: &impl Serialize) -> Result<(), FusioError> {
 #[derive(Default, Serialize, Deserialize)]
 pub struct BuildRecord {
     pub export: Option<Exported>,
-    pub blend: Option<Built>,
+    /// The one for Cycles.
+    blend: Option<Built>,
+    /// The one for `OctaneRender`. Neither makes the other out of date.
+    octane: Option<Built>,
+}
+
+impl BuildRecord {
+    /// What was built for a renderer.
+    pub fn of(&self, renderer: Renderer) -> Option<&Built> {
+        match renderer {
+            Renderer::Cycles { .. } => self.blend.as_ref(),
+            Renderer::Octane => self.octane.as_ref(),
+        }
+    }
+
+    pub fn set(&mut self, renderer: Renderer, built: Option<Built>) {
+        match renderer {
+            Renderer::Cycles { .. } => self.blend = built,
+            Renderer::Octane => self.octane = built,
+        }
+    }
 }
 
 /// An export that was written.
@@ -61,7 +81,7 @@ impl Exported {
     }
 }
 
-/// A `.blend` file and its report on the colours.
+/// A `.blend` file, with what belongs to it and the report on its colours.
 #[derive(Serialize, Deserialize)]
 pub struct Built {
     pub key: String,

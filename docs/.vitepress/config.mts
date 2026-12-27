@@ -39,7 +39,7 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Command line', link: '/cli' },
       { text: 'The export', link: '/export' },
       { text: 'The Rust library', link: '/library' },
-      { text: 'The Blender script', link: '/blender' }
+      { text: 'The Blender scripts', link: '/blender' }
     ]
   },
   {

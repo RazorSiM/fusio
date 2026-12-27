@@ -11,18 +11,16 @@ use std::process::{Child, Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
+use super::Renderer;
 use super::record::{digest, identity};
 use crate::{Diagnostic, FusioError, files};
 
-/// All that runs inside Blender.
-const SCRIPT: &str = include_str!(concat!(
+/// Shared Python helpers imported by Blender backend scripts.
+const COMMON: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../backends/blender/fusio_cycles.py"
+    "/../../backends/blender/fusio_common.py"
 ));
-/// Its name in a `build/` folder, where Blender reads it.
-const SCRIPT_FILE: &str = "fusio_cycles.py";
-/// The oldest Blender that it runs in.
-const OLDEST_BLENDER: &str = "5.3";
+const COMMON_FILE: &str = "fusio_common.py";
 const DOWNLOADS: &str = "https://www.blender.org/download/";
 
 /// Ends Blender when its standard input does. Only this process has the other end of that, so
@@ -42,9 +40,10 @@ const LAST_LINES: usize = 20;
 /// Blender, with the script to run.
 pub struct Program {
     blender: PathBuf,
+    renderer: Renderer,
     /// A script to run instead of the usual one.
     script: Option<PathBuf>,
-    /// Another one if either is replaced.
+    /// Another one if either is replaced, or for another renderer.
     id: String,
 }
 
@@ -52,6 +51,7 @@ pub struct Program {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "event", rename_all = "kebab-case")]
 pub enum Line {
+    Ready,
     Progress { task: String, done: u32, of: u32 },
     Warning { code: String, message: String },
     Error { code: String, message: String },
@@ -70,27 +70,44 @@ pub struct ColourCheck {
 }
 
 impl Program {
-    pub fn find(script: Option<&Path>) -> Result<Self, FusioError> {
+    pub fn find(renderer: Renderer, script: Option<&Path>) -> Result<Self, FusioError> {
         let folders = env::var_os("PATH").unwrap_or_default();
         let name = format!("blender{}", env::consts::EXE_SUFFIX);
         let mut files = env::split_paths(&folders).map(|folder| folder.join(&name));
         let blender = files.find(|file| file.is_file()).ok_or_else(|| {
             let message = format!(
                 "Blender is not installed, or `blender` is not on the PATH: get version \
-                 {OLDEST_BLENDER} or a newer one from {DOWNLOADS}"
+                 {} or a newer one from {DOWNLOADS}",
+                renderer.oldest_blender()
             );
             failure("missing-blender", &message, "")
         })?;
-        let text: Cow<[u8]> = match script {
+        let (text, common): (Cow<[u8]>, Cow<[u8]>) = match script {
             Some(file) => {
                 let text = fs::read(file).map_err(|error| FusioError::io(file, error))?;
-                text.into()
+                let sibling = file.parent().map(|dir| dir.join(COMMON_FILE));
+                let common = match sibling {
+                    Some(path) if path.is_file() => {
+                        fs::read(&path).map_err(|error| FusioError::io(&path, error))?
+                    }
+                    _ => Vec::new(),
+                };
+                (text.into(), common.into())
             }
-            None => SCRIPT.as_bytes().into(),
+            None => (
+                renderer.script().1.as_bytes().into(),
+                COMMON.as_bytes().into(),
+            ),
         };
         Ok(Self {
-            id: digest([identity(&blender)?.as_bytes(), &text]),
+            id: digest([
+                identity(&blender)?.as_bytes(),
+                renderer.name().as_bytes(),
+                &text,
+                &common,
+            ]),
             blender,
+            renderer,
             script: script.map(Path::to_owned),
         })
     }
@@ -103,19 +120,25 @@ impl Program {
     /// Run the script, and pass on what it says. Returns the last lines of Blender's own output,
     /// for the case that the script has not done what it should.
     ///
-    /// The usual script is put into the `build` folder.
+    /// The usual script is put into a fresh temporary folder so files in a project's `build/`
+    /// folder can never shadow its imports.
     pub fn run(
         &self,
-        build: &Path,
         arguments: &[OsString],
         mut listener: impl FnMut(Line) -> Result<(), FusioError>,
     ) -> Result<String, FusioError> {
-        let script = if let Some(script) = &self.script {
-            script.clone()
+        let (mut staging, script) = if let Some(script) = &self.script {
+            (None, script.clone())
         } else {
-            let file = build.join(SCRIPT_FILE);
-            files::save(&file, SCRIPT.as_bytes())?;
-            file
+            let staging = tempfile::Builder::new()
+                .prefix("fusio-blender-")
+                .tempdir()
+                .map_err(|error| FusioError::io(env::temp_dir(), error))?;
+            files::save(&staging.path().join(COMMON_FILE), COMMON.as_bytes())?;
+            let (name, text) = self.renderer.script();
+            let file = staging.path().join(name);
+            files::save(&file, text.as_bytes())?;
+            (Some(staging), file)
         };
         let failed = |error| FusioError::io(&self.blender, error);
         let (mut blender, output) = self.start(&script, arguments).map_err(failed)?;
@@ -125,8 +148,19 @@ impl Program {
             let line = line.map_err(failed)?;
             let line = String::from_utf8_lossy(&line);
             match parse(&line) {
-                Some(Line::Error { code, message }) => problem = Some((code, message)),
-                Some(line) => listener(line)?,
+                Some(Line::Ready) => {
+                    // Blender has loaded both scripts; drop the temp folder now so stopping
+                    // this process (Ctrl-C or kill) leaves nothing behind.
+                    staging.take();
+                }
+                Some(Line::Error { code, message }) => {
+                    staging.take();
+                    problem = Some((code, message));
+                }
+                Some(line) => {
+                    staging.take();
+                    listener(line)?;
+                }
                 None if line.trim().is_empty() => {}
                 None => {
                     if last_lines.len() == LAST_LINES {
@@ -156,7 +190,10 @@ impl Program {
     ) -> io::Result<(Running, io::PipeReader)> {
         let (output, writer) = io::pipe()?;
         let child = Command::new(&self.blender)
-            .args(["-b", "--factory-startup", "--python-exit-code", "1"])
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .arg("-b")
+            .args(self.renderer.startup())
+            .args(["--python-exit-code", "1"])
             .args(["--python-expr", END_WITH_INPUT, "-P"])
             .arg(script)
             .arg("--")
@@ -175,6 +212,23 @@ impl Program {
                 let message = format!(
                     "{message}: get a newer one from {DOWNLOADS} and put it on the PATH before {}",
                     self.blender.display()
+                );
+                failure(code, &message, "")
+            }
+            "missing-octane" => {
+                let message = format!(
+                    "{message}: install OctaneRender for Blender, turn its add-on on in Blender's \
+                     preferences and save them"
+                );
+                failure(code, &message, "")
+            }
+            "octane-server-down" => {
+                let message = format!("{message}: start OctaneServer, and then run this again");
+                failure(code, &message, "")
+            }
+            "osl-compile-failed" => {
+                let message = format!(
+                    "{message}: OctaneServer and the add-on have to be of the same version"
                 );
                 failure(code, &message, "")
             }
@@ -219,13 +273,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_advice_names_the_blender_that_the_script_asks_for() {
-        let version = OLDEST_BLENDER.replace('.', ", ");
-        assert!(SCRIPT.contains(&format!("\nOLDEST_BLENDER = ({version})\n")));
-    }
-
-    #[test]
     fn only_whole_lines_of_the_script_count() {
+        assert!(matches!(
+            parse(r#"FUSIO {"event": "ready"}"#),
+            Some(Line::Ready)
+        ));
         assert!(matches!(
             parse(r#"FUSIO {"event": "built", "file": "a.blend", "caps": 3, "seconds": 1.5}"#),
             Some(Line::Built { .. })

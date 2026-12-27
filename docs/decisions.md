@@ -78,7 +78,7 @@ that nobody sees before the caps are made.
 ## Colours are what you would measure
 
 A palette colour is what a cap's top measures under white light, not a value to try out in a shader.
-The Blender backend checks this: it measures each render against the palette and calibrates its
+The Blender backends check this: they measure each render against the palette and calibrate their
 lights. The differences have to stay within a mean of 0.6 and a maximum of 1.0 (CIEDE2000), where
 people begin to see them.
 
@@ -94,15 +94,23 @@ The grain is domes of three sizes that meet in creases, with no flat ground betw
 that is what a macro photograph of moulded caps shows. Single bumps on flat ground shade the other
 way round. The top's numbers are fitted to photographs of one set in low sun; the walls are judged
 by eye. Light travels inside the plastic, because legends looked as rough as the caps round them
-without it. The script uses Burley's method for that, because Blender's default one darkens the
-palette.
+without it. The Cycles script uses Burley's method for that, because Blender's default one darkens
+the palette; the Octane script wires the subsurface inputs and leaves their weight at zero until
+its random-walk scatter is calibrated.
 
-## Any renderer, and a thin backend for one
+## Any renderer, and thin backends for Blender
 
 The core knows no renderer. It exports standard `.glb` files, an image and a manifest with
-everything resolved. The Blender backend is one script that reads only these files, imports nothing
-of Fusio and builds no meshes. There is no Blender add-on, because those break with every new
-version of its interface.
+everything resolved. The Blender backends (`fusio_cycles.py` and `fusio_octane.py`, sharing
+`fusio_common.py`) read only these files, import nothing of Fusio and add no cap geometry (Octane
+copies each cap's mesh only to attach its UV layers). There is no Blender add-on, because those
+break with every new version of its interface.
+
+Octane's metallic flake layer is energy-conserving and attenuates the diffuse plastic beneath it.
+To keep calibrated cap colours within `[0, 1]`, the layer's opacity is capped at `1 - max(rgb)`
+(with a floor of `0.02`), while the key-light glint lobe stays uncapped. Dark and mid-tone
+metallics are unaffected; very light metallic caps reflect less scene light in Octane than in
+Cycles, which adds its glossy flake lobe on top.
 
 ## Bring your own keyboard
 

@@ -1,8 +1,9 @@
-//! The optional Blender backend: a keyset's pictures, rendered by Cycles.
+//! The optional Blender backend: a keyset's pictures, rendered by Cycles or by `OctaneRender`.
 //!
 //! [`Backend::build`] exports a project to its `build/` folder and has Blender make a `.blend` file
 //! of it, with the colours calibrated. [`Backend::render`] has Blender take pictures of that, into
-//! `renders/`. All that runs inside Blender is one Python script, which this library carries.
+//! `renders/`. What runs inside Blender is a Python script for each [`Renderer`] and one that both
+//! share, which this library carries.
 //!
 //! Blender takes seconds to start and minutes to render, so both look first at what is there, and
 //! leave alone what would come out the same:
@@ -19,7 +20,8 @@
 //! deleted or changed is made again.
 //!
 //! Pictures from the graphics card and from the processor differ in their noise only, so it does not
-//! count which of them made what is there.
+//! count which of them made what is there. It does count which renderer did: each has a `.blend` file
+//! of its own, but their pictures have the same names, so those of the one replace the other's.
 //!
 //! One run at a time is at work on a project, and the others wait. So does whoever else writes to its
 //! `build/` folder and asks [`keep_out`] first. A `.blend` file whose export was changed while
@@ -30,6 +32,7 @@
 
 mod program;
 mod record;
+mod renderer;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -48,9 +51,8 @@ use program::{Line, Program, failure};
 use record::{BuildRecord, Built, Contents, Exported, Files, Picture, RenderRecord, Shot};
 
 pub use program::ColourCheck;
+pub use renderer::Renderer;
 
-/// What the script calls its report on the colours, next to the `.blend` file.
-const COLOUR_REPORT: &str = "colour-report.txt";
 /// Where pictures are until they are done, in the folder where they go then.
 const UNFINISHED: &str = ".unfinished";
 /// Locked by the run that is at work on a project, in its `build/` folder.
@@ -83,12 +85,11 @@ fn lock(file: File, path: &Path, waiting: impl FnOnce()) -> Result<File, FusioEr
 pub struct Backend<'a> {
     /// The project's folder, or the `keyset.json` in it.
     pub project: &'a Path,
-    /// A script to run instead of the one in this library.
+    pub renderer: Renderer,
+    /// A script to run instead of the renderer's one in this library.
     pub script: Option<&'a Path>,
     /// Make everything again, also what is up to date.
     pub force: bool,
-    /// Render on the processor, and leave the graphics card alone.
-    pub cpu: bool,
     /// What the caps are like from below.
     pub underside: Underside,
 }
@@ -218,7 +219,7 @@ struct Run<'a> {
     build: PathBuf,
     renders: PathBuf,
     force: bool,
-    cpu: bool,
+    renderer: Renderer,
     underside: Underside,
     program: Program,
     built: BuildRecord,
@@ -234,9 +235,9 @@ impl<'a> Run<'a> {
         Ok(Self {
             project: project.to_owned(),
             force: backend.force,
-            cpu: backend.cpu,
+            renderer: backend.renderer,
             underside: backend.underside,
-            program: Program::find(backend.script)?,
+            program: Program::find(backend.renderer, backend.script)?,
             built: record::read(&build),
             taken: record::read(&renders),
             done: Done::default(),
@@ -295,12 +296,12 @@ impl<'a> Run<'a> {
                 && (blend.colour_check || !colour_check)
                 && blend.files.are_in(&self.build)
         };
-        !self.force && self.built.blend.as_ref().is_some_and(is_current)
+        !self.force && self.built.of(self.renderer).is_some_and(is_current)
     }
 
     /// Be done with the `.blend` file that is there.
     fn keep_blend(&mut self) {
-        let blend = self.built.blend.iter();
+        let blend = self.built.of(self.renderer).into_iter();
         let files = blend.flat_map(|blend| blend.files.names());
         self.done.skipped = files.map(|name| self.build.join(name)).collect();
         self.recall_blend();
@@ -308,7 +309,7 @@ impl<'a> Run<'a> {
 
     /// Say again what the last build had to say.
     fn recall_blend(&mut self) {
-        if let Some(blend) = &self.built.blend {
+        if let Some(blend) = self.built.of(self.renderer) {
             for warning in &blend.warnings {
                 (self.listener)(&Event::Warning(warning.clone()));
             }
@@ -320,22 +321,20 @@ impl<'a> Run<'a> {
     /// Have Blender make the `.blend` file of the export.
     fn make_blend(&mut self, contents: &Contents, colour_check: bool) -> Result<(), FusioError> {
         // Whatever happens from here on, the last one does not count any more.
-        self.built.blend = None;
+        self.built.set(self.renderer, None);
         record::write(&self.build, &self.built)?;
 
         let mut arguments = vec![OsString::from("build"), absolute(&self.build)?.into()];
         if !colour_check {
             arguments.push("--no-colour-check".into());
         }
-        if self.cpu {
-            arguments.push("--cpu".into());
-        }
-        let file = format!("{}.blend", contents.slug);
+        arguments.extend(self.renderer.options().iter().map(OsString::from));
+        let file = self.renderer.blend(&contents.slug);
         let path = self.build.join(&file);
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let mut is_built = false;
         listener(&Event::Building);
-        let last_lines = self.program.run(&self.build, &arguments, |line| {
+        let last_lines = self.program.run(&arguments, |line| {
             let event = match line {
                 Line::Built { seconds } => {
                     is_built = true;
@@ -364,16 +363,22 @@ impl<'a> Run<'a> {
             );
             return Err(failure("export-changed", &message, ""));
         }
-        let report = done.colour.is_some().then(|| COLOUR_REPORT.to_owned());
-        let files = Files::now(&self.build, [file].into_iter().chain(report))?;
+        let report = done
+            .colour
+            .is_some()
+            .then(|| self.renderer.colour_report().to_owned());
+        let beside = self.renderer.beside_blend(&contents.slug);
+        let files = [Some(file), beside, report].into_iter().flatten();
+        let files = Files::now(&self.build, files)?;
         done.written = files.names().map(|name| self.build.join(name)).collect();
-        self.built.blend = Some(Built {
+        let built = Built {
             key: self.program.key(&contents.everything),
             colour_check,
             files,
             colour: done.colour.clone(),
             warnings: done.warnings.clone(),
-        });
+        };
+        self.built.set(self.renderer, Some(built));
         record::write(&self.build, &self.built)
     }
 
@@ -409,22 +414,20 @@ impl<'a> Run<'a> {
             .iter()
             .flat_map(|shot| shot.files.iter().map(|file| (file.as_str(), &shot.key)));
         let mut left: BTreeMap<&str, &String> = files.collect();
-        let blend = self.build.join(format!("{}.blend", contents.slug));
+        let blend = self.build.join(self.renderer.blend(&contents.slug));
         let unfinished = self.renders.join(UNFINISHED);
         remove(&unfinished)?; // of a run that was stopped
         let mut arguments = vec![OsString::from("render"), absolute(&blend)?.into()];
         arguments.extend(["-o".into(), absolute(&unfinished)?.into()]);
         arguments.extend(["--preset".into(), quality.as_str().into()]);
-        if self.cpu {
-            arguments.push("--cpu".into());
-        }
+        arguments.extend(self.renderer.options().iter().map(OsString::from));
         arguments.extend(shots.iter().map(|shot| shot.option.clone().into()));
 
         let (taken, renders) = (&mut self.taken, &self.renders);
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let pictures = left.len();
         listener(&Event::Rendering { pictures });
-        let ended = self.program.run(&self.build, &arguments, |line| {
+        let ended = self.program.run(&arguments, |line| {
             let Line::Rendered { file, seconds } = line else {
                 other_event(line, done).iter().for_each(&mut *listener);
                 return Ok(());

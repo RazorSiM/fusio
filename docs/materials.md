@@ -88,6 +88,7 @@ is a quarter opaque there, not refracting, so that every viewer shows it.
 
 The numbers behind the real materials, such as grain size, roughness and refractive index, are in
 physical units under `materials` in the manifest, so any renderer can use them. What each means is
-in `fusio schema manifest`. The Blender script builds its shaders from them. Then it compares the
-rendered colours with the palette at the manifest's `probes`, corrects its lights and writes the
-differences to `build/colour-report.txt`. [Pictures](pictures.md#renders) says how to run it.
+in `fusio schema manifest`. The Blender scripts build their shaders from them. Then they compare the
+rendered colours with the palette at the manifest's `probes`, correct their lights and write the
+differences to `build/colour-report.txt` (Cycles) or `build/colour-report-octane.txt`
+(OctaneRender). [Pictures](pictures.md#renders) says how to run them.

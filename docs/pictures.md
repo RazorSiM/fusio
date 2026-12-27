@@ -88,7 +88,33 @@ name, because the next build writes over the file.
 
 To turn caps over, add `--underside`: they then have their [undersides](profiles.md#undersides).
 
-[The backend's README](blender.md) is about the script itself. For another
+### OctaneRender
+
+If you have [OctaneRender](https://home.otoy.com/render/octane-render/) for Blender, it can take the
+pictures instead of Cycles:
+
+```sh
+fusio blender render my-keyset --octane
+```
+
+You need Blender 5.0 or newer, with the OctaneRender add-on turned on in the preferences and the
+preferences saved. Start OctaneServer first. It needs a graphics card, so there is no `--cpu`.
+
+The pictures have the same names, so they take the place of those from Cycles, and `fusio sheet` and
+`fusio web` work with them. Without `--octane`, the next `render` takes them with Cycles again.
+
+`fusio blender build my-keyset --octane` only makes the file, `build/<slug>-octane.blend`. It is
+beside the one for Cycles, and neither makes the other out of date. In it,
+
+- each camera of the kit sheet and each keyboard has a scene, ready to render,
+- each style has a material, `Style_<style>`. Its nodes with a name, such as `Cap colour`, `Top
+  roughness` and `Grain strength`, are there to be changed.
+
+Save your changes under another name in the same folder. The legends are a picture beside the file,
+`<slug>-octane-legends.png`: if you move the file, take that along. How true the colours are is in
+`build/colour-report-octane.txt`.
+
+[The Blender scripts](blender.md) is about the scripts themselves. For another
 renderer, start from [the export](export.md).
 
 ## Kit sheets

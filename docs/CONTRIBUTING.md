@@ -27,6 +27,13 @@ After a change in `backends/blender/`, also run the check of the script. It take
 blender -b --factory-startup --python-exit-code 1 -P backends/blender/check_blender.py
 ```
 
+When touching Octane (`fusio_octane.py` or `fusio_common.py`), also run the Octane check with
+`OctaneServer` active:
+
+```sh
+blender -b --python-exit-code 1 -P backends/blender/check_octane.py
+```
+
 After a change of a type in `crates/fusio-core/src/schema.rs`, write the schemas again:
 
 ```sh

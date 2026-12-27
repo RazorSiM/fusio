@@ -2,7 +2,8 @@
 # Copyright 2026 Fusio Contributors
 """Colour-true Cycles renders of a keyset, from the folder that `fusio export` writes.
 
-It runs inside Blender, headless, and needs nothing but this file and the export:
+It runs inside Blender, headless, and needs nothing but this file, `fusio_common.py` beside it, and
+the export:
 
     blender -b --factory-startup --python-exit-code 1 -P fusio_cycles.py -- build EXPORT
     blender -b --factory-startup --python-exit-code 1 -P fusio_cycles.py -- render BLEND -o DIR
@@ -22,6 +23,7 @@ processor: that is slower, but keeps the card free for the screen and for other 
 Blender prints as it likes, so what a caller should read are the lines of standard output that
 start with `FUSIO `. The rest of such a line is a JSON object, and its `event` says what it is:
 
+    ready                                         the script is loaded, its files are not needed any more
     progress  {task, done, of}                    samples of the picture being rendered
     warning   {code, message}
     error     {code, message}                     the last one; the exit code is 1
@@ -33,44 +35,67 @@ A `pass` is `beauty` or `shadow` for a camera of the kit sheet. For a keyboard i
 and `camera` is the placement's name.
 """
 
-import argparse
-import json
-import re
-import struct
+import importlib.util
 import sys
-import tempfile
 import time
-import unicodedata
 import zlib
-from math import cos, pi, radians, sin
+from math import pi, radians, sin
 from pathlib import Path
 
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
+
+def _load_common():
+    """Load `fusio_common.py` from beside this script without putting its folder on `sys.path`
+    or reading `__pycache__` bytecode."""
+    if "fusio_common" in sys.modules:
+        return sys.modules["fusio_common"]
+    path = Path(__file__).resolve().parent / "fusio_common.py"
+    spec = importlib.util.spec_from_file_location("fusio_common", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["fusio_common"] = module
+    try:
+        exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    except BaseException:
+        del sys.modules["fusio_common"]  # half a module is worse than none
+        raise
+    return module
+
+
+_load_common()
+from fusio_common import (
+    CAMERA_HEIGHT_MM,
+    FLAKE_LIGHT,
+    INKS,
+    INSIDE_FROM_U,
+    KEY_LIGHT,
+    PRESETS,
+    RIG,
+    SHEET_SIZE,
+    Failure,
+    RenderHooks,
+    add_object,
+    build_cli_parser,
+    cameras_of,
+    emit,
+    existing,
+    import_meshes as _import_meshes,
+    linear,
+    measure_probes,
+    new_collection,
+    parse_sample_progress,
+    read_manifest,
+    run_calibration,
+    run_render_pictures,
+    save_blend_atomic,
+    srgb,
+    to_light,
+    write_colour_report,
+)
+
 OLDEST_BLENDER = (5, 3)
-SCHEMA_VERSION = 1
-PRESETS = {
-    "preview": {"percentage": 50, "samples": 256, "depth": "8"},
-    "final": {"percentage": 100, "samples": 1024, "depth": "16"},
-}
-# What a file's name cannot have, or be, on one system or another.
-FORBIDDEN = '/\\:*?"<>|'
-DEVICES = {"CON", "PRN", "AUX", "NUL"}
-DEVICES |= {port + n for port in ("COM", "LPT") for n in "123456789¹²³"}
-
-
-class Failure(Exception):
-    """Something that the caller should hear about, with a stable code."""
-
-    def __init__(self, code, message):
-        super().__init__(message)
-        self.code = code
-
-
-def emit(event, **fields):
-    print("FUSIO", json.dumps({"event": event, **fields}), flush=True)
 
 
 # ------------------------------------------------------------------------------- shader graphs
@@ -196,12 +221,9 @@ class Graph:
 
 # ----------------------------------------------------------------------------------- materials
 
-INKS = ("legend", "sub", "sub2")  # as the atlas's red, green and blue
 ATLAS_PARTS = ("legend", "underside")  # what of a cap is in the atlas, each with a rectangle
-INSIDE_FROM_U = 1.5  # between the UVs of a cap's top and those of its inside, which start at 2
 INK_WINDOW = 0.1  # range of coverage over which an ink's edge turns from cap to ink
 INK_WANDER = 10.0  # features per mm along an ink's edge
-FLAKE_LIGHT = 1.0  # how strongly the kit sheet's key light shows in metallic flakes
 
 
 def ink_coverage(g, at, atlas, image, edge):
@@ -399,132 +421,15 @@ def backdrop_material(colour):
 # ---------------------------------------------------------------------------------------- caps
 
 
-def existing(file):
-    if not file.is_file():
-        raise Failure("missing-file", f"{file} is not there")
-    return file
-
-
-def check_name(name, source):
-    """A name that becomes part of a file's name must not lead to another folder, and has to do on
-    every system."""
-    is_fit = (
-        isinstance(name, str)
-        and name == name.strip()
-        and name != ""
-        and not name.endswith(".")
-        and not any(c in FORBIDDEN or unicodedata.category(c) == "Cc" for c in name)
-        and name.split(".")[0].rstrip().upper() not in DEVICES
-    )
-    if not is_fit:
-        raise Failure("unsafe-name", f"{source}: {name!r} cannot be part of a file's name")
-
-
-def check_path(name, folder):
-    """A file that the manifest names has to be in its folder, also if it is a link. `folder` is
-    resolved."""
-    is_inside = (
-        isinstance(name, str)
-        and not any(c in "\\:\0" for c in name)
-        and not name.startswith("/")
-        and ".." not in name.split("/")
-        and (folder / name).resolve().is_relative_to(folder)
-    )
-    if not is_inside:
-        message = f"{folder / 'manifest.json'}: {name!r} is not a file in the export's folder"
-        raise Failure("path-outside-export", message)
-
-
-def read_manifest(folder):
-    """The manifest in a resolved folder. Its paths stay in there, and its names can name files."""
-    file = existing(folder / "manifest.json")
-    try:
-        manifest = json.loads(file.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
-        raise Failure("unreadable-manifest", f"{file}: {error}") from error
-    version = manifest.get("schema_version")
-    if version != SCHEMA_VERSION:
-        message = f"{file} has schema version {version}, and this script reads {SCHEMA_VERSION}"
-        raise Failure("unknown-schema-version", message)
-    cameras = (manifest.get("kit_sheet") or {"cameras": []})["cameras"]
-    if not cameras and not manifest["placements"]:
-        raise Failure("nothing-to-show", f"{file} has neither a kit sheet nor a placement")
-    for name in (manifest["slug"], *(e["name"] for e in cameras + manifest["placements"])):
-        check_name(name, file)
-    cases = (placed["case"] for placed in manifest["placements"] if placed.get("case"))
-    for entry in (*manifest["meshes"].values(), *cases):
-        check_path(entry["file"], folder)
-    check_path(manifest["atlas"]["image"], folder)
-    return manifest
-
-
-def new_collection(name, parent):
-    collection = bpy.data.collections.new(name)
-    parent.children.link(collection)
-    return collection
-
-
-def add_object(name, data, matrix, collection):
-    """A new object where a matrix of the manifest has it, which is in millimetres."""
-    item = bpy.data.objects.new(name, data)
-    collection.objects.link(item)
-    matrix = Matrix(matrix)
-    matrix.translation /= 1000
-    item.matrix_world = matrix
-    return item
-
-
-def check_mesh_file(file):
-    """A mesh file has to be a GLB with everything in it. With a `uri` in its JSON, or as a .gltf,
-    it could have Blender read any other file."""
-
-    def without_uri(entry):
-        if "uri" in entry:
-            raise ValueError(f"it has something in another file, {entry['uri']!r}")
-        return entry
-
-    data = file.read_bytes()
-    try:
-        magic, version, size, length, kind = struct.unpack_from("<4sIII4s", data)
-        if (magic, version, size, kind) != (b"glTF", 2, len(data), b"JSON"):
-            raise ValueError("it is not a whole GLB file")
-        json.loads(str(data[20 : 20 + length], "utf-8"), object_hook=without_uri)
-    except (struct.error, ValueError) as error:
-        raise Failure("bad-mesh-file", f"{file} cannot be used: {error}") from error
-
-
-def import_nodes(file):
-    """The meshes of a glTF file, by their nodes' names. Blender turns glTF's y up into z up and
-    its UVs' v upwards, and glTF is in metres as a scene is."""
-    check_mesh_file(existing(file))
-    bpy.ops.import_scene.gltf(filepath=str(file))
-    nodes = {}
-    for imported in list(bpy.context.scene.objects):
-        nodes[imported.name] = imported.data
-        bpy.data.objects.remove(imported)
-    return nodes
-
-
-def node_of(nodes, entry):
-    mesh = nodes[entry["file"]].get(entry["node"])
-    if mesh is None:
-        raise Failure("missing-mesh", f"{entry['file']} has no node '{entry['node']}'")
-    return mesh
-
-
 def import_meshes(folder, manifest):
     """The caps' meshes by their id, and with their slots emptied for the caps' own materials. And
     the keyboards' cases by their placement's name, with the materials that they come in."""
-    entries = manifest["meshes"]
-    cases = {p["name"]: p["case"] for p in manifest["placements"] if p.get("case")}
-    files = dict.fromkeys(entry["file"] for entry in (*entries.values(), *cases.values()))
-    nodes = {file: import_nodes(folder / file) for file in files}
-    meshes = {name: node_of(nodes, entry) for name, entry in entries.items()}
+    meshes, cases = _import_meshes(folder, manifest)
     for name, mesh in meshes.items():
         mesh.name = name
         for slot in range(len(mesh.materials)):
             mesh.materials[slot] = None
-    return meshes, {name: node_of(nodes, entry) for name, entry in cases.items()}
+    return meshes, cases
 
 
 def add_cap(cap, manifest, meshes, materials, collection):
@@ -562,27 +467,7 @@ def add_cap(cap, manifest, meshes, materials, collection):
 
 # -------------------------------------------------------------------------------------- studio
 
-# The suns: azimuth (0 from the back, 90 from the right) and elevation in degrees,
-# share of the light on a flat top, angular size in degrees, and whether surfaces mirror it. The
-# first two light the plastic's own colour only, as through crossed polarisers, because colours are
-# measured without gloss. The last is so low that the tops mirror it away from the camera: it
-# draws the edges.
-KEY_LIGHT = (-40, 64)
-RIG = {
-    "Key": (*KEY_LIGHT, 0.58, 20, False),
-    "Fill": (145, 60, 0.30, 40, False),
-    "Rim": (60, 20, 0.12, 6, True),
-}
 RIG_SCALE = 1.03  # near what the calibration finds, as the plastic's gloss takes some light
-CAMERA_HEIGHT_MM = 1000
-SHEET_SIZE = 10.0  # m
-
-
-def to_light(azimuth, elevation):
-    """The direction a light comes from."""
-    level = cos(radians(elevation))
-    turn = radians(azimuth)
-    return Vector((sin(turn) * level, cos(turn) * level, sin(radians(elevation))))
 
 
 def set_rig(scale):
@@ -688,10 +573,6 @@ def new_scene(name, manifest):
     return scene
 
 
-def cameras_of(scene):
-    return [item for item in scene.objects if item.type == "CAMERA"]
-
-
 def look_through(scene, camera, percentage=100):
     """Get ready to take a camera's picture: its size, its grain and, on the kit sheet, its own
     kits alone."""
@@ -734,10 +615,10 @@ def render(scene, file, depth, samples, task):
 
     def progress(stats, *_):
         nonlocal last
-        sample = re.search(r"Sample (\d+)/(\d+)", stats)
+        sample = parse_sample_progress(stats)
         if sample and time.monotonic() - last > 1:
             last = time.monotonic()
-            emit("progress", task=task, done=int(sample[1]), of=int(sample[2]))
+            emit("progress", task=task, done=sample[0], of=sample[1])
 
     cycles, image = scene.cycles, scene.render.image_settings
     cycles.samples = samples
@@ -764,88 +645,7 @@ def render(scene, file, depth, samples, task):
 
 # ---------------------------------------------------------------------------------- calibration
 
-PROBE_PIXEL_MM = 0.3
-PROBE_REACH = 2  # pixels on each side of a probe that count as well
 PROBE_SAMPLES = 256
-MEAN_LIMIT, MAX_LIMIT = 0.6, 1.0  # of all differences: under 1, nobody sees them side by side
-
-
-def srgb(colour):
-    """`#RRGGBB` as gamma-encoded numbers, 0 to 1."""
-    return np.array([int(colour[i : i + 2], 16) for i in (1, 3, 5)]) / 255
-
-
-def linear(encoded):
-    return np.where(encoded <= 0.04045, encoded / 12.92, ((encoded + 0.055) / 1.055) ** 2.4)
-
-
-def lab(light):
-    """CIE Lab (D65) of linear light with sRGB primaries."""
-    to_xyz = [
-        [0.4124564, 0.3575761, 0.1804375],
-        [0.2126729, 0.7151522, 0.0721750],
-        [0.0193339, 0.1191920, 0.9503041],
-    ]
-    share = light @ np.transpose(to_xyz) / (0.95047, 1.0, 1.08883)
-    x, y, z = np.moveaxis(
-        np.where(share > 216 / 24389, np.cbrt(share), (24389 / 27 * share + 16) / 116), -1, 0
-    )
-    return 116 * y - 16, 500 * (x - y), 200 * (y - z)
-
-
-def delta_e(first, second):
-    """The CIEDE2000 difference of two colours, or of two arrays of them, in Lab."""
-
-    def saturation(chroma):
-        return np.sqrt(chroma**7 / (chroma**7 + 25.0**7))
-
-    (l1, a1, b1), (l2, a2, b2) = first, second
-    stretch = 1.5 - 0.5 * saturation((np.hypot(a1, b1) + np.hypot(a2, b2)) / 2)
-    c1, c2 = np.hypot(a1 * stretch, b1), np.hypot(a2 * stretch, b2)
-    h1 = np.degrees(np.arctan2(b1, a1 * stretch)) % 360
-    h2 = np.degrees(np.arctan2(b2, a2 * stretch)) % 360
-    turn = np.where(np.abs(h2 - h1) > 180, h2 - h1 - 360 * np.sign(h2 - h1), h2 - h1)
-    grey = c1 * c2 == 0
-    turn = np.where(grey, 0, turn)
-    hue = np.where(grey, h1 + h2, (h1 + turn / 2) % 360)
-    light, chroma = (l1 + l2) / 2 - 50, (c1 + c2) / 2
-
-    def wave(times, phase):
-        return np.cos(np.radians(times * hue + phase))
-
-    weight = 1 - 0.17 * wave(1, -30) + 0.24 * wave(2, 0) + 0.32 * wave(3, 6) - 0.20 * wave(4, -63)
-    dl = (l2 - l1) / (1 + 0.015 * light**2 / np.sqrt(20 + light**2))
-    dc = (c2 - c1) / (1 + 0.045 * chroma)
-    dh = 2 * np.sqrt(c1 * c2) * np.sin(np.radians(turn / 2)) / (1 + 0.015 * chroma * weight)
-    blue = np.radians(60 * np.exp(-(((hue - 275) / 25) ** 2)))
-    return np.sqrt(dl**2 + dc**2 + dh**2 - 2 * saturation(chroma) * np.sin(blue) * dc * dh)
-
-
-def measure(scene, camera, probes):
-    """The sRGB colours that a camera sees at some probes: the median of each one's patch."""
-    look_through(scene, camera)
-    low, high = np.array(camera["lo_mm"]), np.array(camera["hi_mm"])
-    size = np.ceil((high - low) / PROBE_PIXEL_MM).astype(int)
-    scene.render.resolution_x, scene.render.resolution_y = size.tolist()
-    with tempfile.TemporaryDirectory() as folder:
-        file = Path(folder) / "probes.png"
-        render(scene, file, "16", PROBE_SAMPLES, "colour check")
-        image = bpy.data.images.load(str(file))
-        # The numbers of the file, which are what a viewer gets to see.
-        image.colorspace_settings.name = "Non-Color"
-        width, height = image.size
-        pixels = np.empty(width * height * image.channels, np.float32)
-        image.pixels.foreach_get(pixels)
-        bpy.data.images.remove(image)
-    pixels = pixels.reshape(height, width, -1)[..., :3]
-    points = np.array([probe["point_mm"][:2] for probe in probes])
-    columns, rows = ((points - low) / (high - low) * (width, height)).astype(int).T
-    reach = PROBE_REACH
-    patches = [
-        pixels[y - reach : y + reach + 1, x - reach : x + reach + 1].reshape(-1, 3)
-        for x, y in zip(columns, rows)
-    ]
-    return np.array([np.median(patch, axis=0) for patch in patches], np.float64)
 
 
 def who_sees(probes, scene):
@@ -856,7 +656,7 @@ def who_sees(probes, scene):
         seen = [probe for probe in probes if kits[probe["cap"]] in list(camera["kits"])]
         probes = [probe for probe in probes if probe not in seen]
         if seen:
-            plan.append((camera, seen))
+            plan.append((scene, camera, seen))
     return plan
 
 
@@ -865,56 +665,16 @@ def calibrate(scene, plan):
     the scale it found and, for each probe: its cap, the colour wanted, the colour rendered, the
     CIEDE2000 difference and, on metallic plastic, the difference with the flakes' glints."""
     caps = {item["cap"]: item for item in scene.objects if "cap" in item}
-    names = [probe["cap"] for _, seen in plan for probe in seen]
-    wanted = [probe["reference"] for _, seen in plan for probe in seen]
-    metallic = [bool(caps[name]["cap_metallic"]) for name in names]
-    wanted_lab = lab(linear(np.array([srgb(colour) for colour in wanted])))
-
-    def rendered(flake_light):
-        scene["flake_light"] = flake_light
-        return np.concatenate([measure(scene, camera, seen) for camera, seen in plan])
-
     # A picture is as bright as its lights, so one tells how all others would come out.
-    factors = np.linspace(0.8, 1.25, 4501)
-    light = np.clip(linear(rendered(0.0)) * factors[:, None, None], 0, 1)
-    scale = RIG_SCALE * factors[np.argmin(delta_e(wanted_lab, lab(light)).mean(axis=1))]
-    set_rig(scale)
-    # The palette has the colour of the plastic itself, so that is what counts: without glints.
-    plain = rendered(0.0)
-    glinting = rendered(FLAKE_LIGHT) if any(metallic) else plain
-    scene["flake_light"] = FLAKE_LIGHT
-    off, off_glinting = (delta_e(wanted_lab, lab(linear(c))).tolist() for c in (plain, glinting))
-    with_glints = [d if m else None for d, m in zip(off_glinting, metallic)]
-    return scale, list(zip(names, wanted, plain, off, with_glints, strict=True))
-
-
-def write_colour_report(file, name, scale, results):
-    """Every probe, the worst first."""
-    results = sorted(results, key=lambda result: -result[3])
-    off = [result[3] for result in results]
-    mean, worst = sum(off) / len(off), off[0]
-    lines = [
-        f"{name}: rendered cap tops against their palette colours, CIEDE2000",
-        f"mean {mean:.2f}, max {worst:.2f} over {len(off)} caps, rig at {scale:.4f}",
-    ]
-    glints = [result[4] for result in results if result[4] is not None]
-    if glints:
-        average = sum(glints) / len(glints)
-        lines += [
-            f"The metallic ones ({len(glints)}) are measured without the glints of their flakes.",
-            f"Pictures show them, which lightens: mean {average:.2f}, max {max(glints):.2f}.",
-        ]
-    width = max(len(result[0]) for result in results)
-    lines += ["", f"{'cap':{width}}  wanted   rendered    dE" + "  with glints" * bool(glints)]
-    for cap, wanted, got, difference, glinting in results:
-        shown = "#" + "".join(f"{round(255 * channel):02X}" for channel in got)
-        line = f"{cap:{width}}  {wanted}  {shown}  {difference:5.2f}"
-        lines.append(line + (f"  {glinting:11.2f}" if glinting is not None else ""))
-    file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    emit("colour", mean=round(mean, 3), max=round(worst, 3), worst=results[0][0], file=str(file))
-    if mean > MEAN_LIMIT or worst > MAX_LIMIT:
-        message = f"the limits are a mean of {MEAN_LIMIT} and a maximum of {MAX_LIMIT}"
-        emit("warning", code="colours-off", message=message)
+    return run_calibration(
+        caps,
+        plan,
+        RIG_SCALE,
+        np.linspace(0.8, 1.25, 4501),
+        set_rig,
+        lambda value: scene.__setitem__("flake_light", value),
+        lambda s, cam, seen: measure_probes(s, cam, seen, PROBE_SAMPLES, look_through, render),
+    )
 
 
 # ------------------------------------------------------------------------------------ commands
@@ -950,18 +710,18 @@ def build(folder, colour_check, cpu):
     if colour_check and manifest.get("kit_sheet"):
         plan = who_sees(manifest["kit_sheet"]["probes"], scenes[0])
         if plan:
-            write_colour_report(report, manifest["name"], *calibrate(scenes[0], plan))
+            write_colour_report(report, manifest["name"], *calibrate(scenes[0], plan), emit_fn=emit)
         else:
             emit("warning", code="no-probes", message="no picture shows a colour to measure")
 
-    # As it should open: each scene ready to render the picture with most in it.
+    # As it should open: each scene ready to render the picture with most in it at final samples.
     for scene in scenes:
+        scene.cycles.samples = PRESETS["final"]["samples"]
         look_through(scene, max(cameras_of(scene), key=lambda camera: len(camera.get("kits", ""))))
     bpy.context.window.scene = scenes[0]
     bpy.data.scenes.remove(staging)
-    bpy.context.preferences.filepaths.save_version = 0
     file = folder / f"{manifest['slug']}.blend"
-    bpy.ops.wm.save_as_mainfile(filepath=str(file), compress=True)
+    save_blend_atomic(file)
     emit(
         "built",
         file=str(file),
@@ -987,75 +747,25 @@ def cast_shadows(scene):
     scene.objects["Backdrop"].data.materials.clear()
 
 
-def choose(kind, names, known):
-    for name in names:
-        if name not in known:
-            message = f"there is no {kind} '{name}' (there are: {', '.join(known) or 'none'})"
-            raise Failure(f"unknown-{kind}", message)
-    return [known[name] for name in names]
-
-
 def render_pictures(blend, folder, cameras, placements, preset, samples, cpu):
-    bpy.ops.wm.open_mainfile(filepath=str(existing(blend.resolve())))
-    choose_device(cpu)
-    folder = folder.resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    settings = PRESETS[preset]
-    samples = samples or settings["samples"]
-
-    def take(camera, shown, name, samples):
-        started = time.monotonic()
-        scene = camera.users_scene[0]
-        look_through(scene, camera, settings["percentage"])
-        file = folder / f"{scene['slug']}_{name}_{preset}.png"
-        render(scene, file, settings["depth"], samples, f"{camera['name']} {shown}")
-        fields = {
-            "camera": camera["name"],
-            "pass": shown,
-            "size_px": [side * settings["percentage"] // 100 for side in camera["size_px"]],
-            "samples": samples,
-            "seconds": round(time.monotonic() - started, 1),
-        }
-        emit("rendered", file=str(file), **fields)
-
-    found = [camera for scene in bpy.data.scenes for camera in cameras_of(scene)]
-    for camera in found:
-        # Anybody may have changed them since `build`.
-        for name in (camera.users_scene[0].get("slug"), camera.get("name")):
-            check_name(name, blend)
-    of_kits = {camera["name"]: camera for camera in found if "kits" in camera}
-    of_keyboards = {camera["name"]: camera for camera in found if "kits" not in camera}
-    if not cameras and not placements:
-        cameras, placements = of_kits, of_keyboards
-    of_kits = choose("camera", cameras, of_kits)
-    of_keyboards = choose("placement", placements, of_keyboards)
-    for camera in of_kits:
-        take(camera, "beauty", camera["name"], samples)
-    for camera in of_keyboards:
-        take(camera, "keyboard", f"layout_{camera['name']}", samples)
-    for scene in {camera.users_scene[0] for camera in of_kits}:
-        cast_shadows(scene)
-    for camera in of_kits:
-        # Shadows are smooth, and soon free of noise.
-        take(camera, "shadow", f"{camera['name']}_shadow", max(samples // 4, 1))
+    hooks = RenderHooks(
+        look_through=look_through,
+        render=render,
+        prepare_shadows=lambda scenes: [cast_shadows(scene) for scene in scenes],
+        after_open=lambda: choose_device(cpu),
+        emit=emit,
+    )
+    run_render_pictures(blend, folder, cameras, placements, preset, samples, hooks)
 
 
 def main(arguments):
-    parser = argparse.ArgumentParser(prog="fusio_cycles.py", description=__doc__.split("\n")[0])
-    commands = parser.add_subparsers(dest="command", required=True)
-    command = commands.add_parser("build", help="make a .blend file of an export")
-    command.add_argument("export", type=Path, help="the folder with manifest.json")
-    command.add_argument("--no-colour-check", action="store_true", help="do not calibrate")
-    command = commands.add_parser("render", help="render the pictures of a .blend file")
-    command.add_argument("blend", type=Path)
-    command.add_argument("-o", "--output", type=Path, required=True, metavar="DIR")
-    command.add_argument("--camera", action="append", default=[], metavar="NAME")
-    command.add_argument("--placement", action="append", default=[], metavar="NAME")
-    command.add_argument("--preset", choices=PRESETS, default="preview")
-    command.add_argument("--samples", type=int, metavar="N", help="instead of the preset's own")
-    for command in commands.choices.values():
-        command.add_argument("--cpu", action="store_true", help="leave the graphics card alone")
+    parser = build_cli_parser(
+        "fusio_cycles.py",
+        __doc__.split("\n")[0],
+        lambda cmd: cmd.add_argument("--cpu", action="store_true", help="leave the graphics card alone"),
+    )
     options = parser.parse_args(arguments)
+    emit("ready")
     try:
         if bpy.app.version < OLDEST_BLENDER:
             oldest = ".".join(map(str, OLDEST_BLENDER))

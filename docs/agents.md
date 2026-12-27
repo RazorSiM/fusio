@@ -92,7 +92,7 @@ A project can be valid and still be wrong. Look for
 | [Pictures](pictures.md) | previews, renders with Blender, kit sheets, files for the web |
 | [Your first keyset](getting-started.md) | the same way in small steps, for people |
 | [The export](export.md) | meshes, legend atlas and manifest for any renderer |
-| [The Blender script](blender.md) | the Cycles script on its own |
+| [The Blender scripts](blender.md) | the Cycles and OctaneRender scripts on their own |
 | [The Rust library](library.md) | examples for `fusio-core` |
 | [Install](install.md) | downloads, Nix, building it, and the optional programs |
 | [Glossary](glossary.md) | what the words mean |

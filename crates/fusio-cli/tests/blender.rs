@@ -17,15 +17,28 @@ use tempfile::TempDir;
 /// arguments, and `$MOOD` makes it go wrong.
 const FAKE_BLENDER: &str = r#"#!/bin/sh
 here=$(dirname "$0")
-while [ "$1" != -- ]; do shift; done
+script="" name=demo-octane report=colour-report-octane.txt
+while [ "$1" != -- ]; do
+    case $1 in
+    -P) script=$2; shift ;;
+    # Octane's add-on is only there with the user's own settings.
+    --factory-startup) name=demo report=colour-report.txt ;;
+    esac
+    shift
+done
 shift
 command=$1 folder=$2
 shift 2
+echo "$script" >> "$here/scripts"
 echo "$command" "$@" | sed "s|-o [^ ]* ||" >> "$here/calls"
+echo 'FUSIO {"event": "ready"}'
 echo "Fra:1 Mem:12M"
 echo "WARNING no such library" >&2
 case $MOOD in
 old) echo 'FUSIO {"event": "error", "code": "old-blender", "message": "this is Blender 4.2, and 5.3 is needed"}'; exit 1 ;;
+no-add-on) echo 'FUSIO {"event": "error", "code": "missing-octane", "message": "it is not enabled"}'; exit 1 ;;
+no-server) echo 'FUSIO {"event": "error", "code": "octane-server-down", "message": "it is not running"}'; exit 1 ;;
+no-shader) echo 'FUSIO {"event": "error", "code": "osl-compile-failed", "message": "it failed"}'; exit 1 ;;
 clumsy) echo 'Traceback'; echo 'FUSIO {"event": "error", "code": "internal", "message": "KeyError(3)"}'; exit 1 ;;
 crash) seq 30; kill -SEGV $$ ;;
 lazy) exit 0 ;;
@@ -37,9 +50,10 @@ if [ "$command" = build ]; then
     slow) touch "$here/building"; until [ -e "$here/go" ] || [ ! -d "$here" ]; do sleep 0.01; done ;;
     disturbed) echo '{}' > "$folder/manifest.json" ;;
     esac
-    date > "$folder/demo.blend"
+    date > "$folder/$name.blend"
+    if [ $name = demo-octane ]; then date > "$folder/$name-legends.png"; fi
     if [ "$1" != --no-colour-check ]; then
-        date > "$folder/colour-report.txt"
+        date > "$folder/$report"
         echo 'FUSIO {"event": "colour", "mean": 0.3, "max": 1.25, "worst": "base.Esc", "file": "x"}'
         echo 'FUSIO {"event": "warning", "code": "colours-off", "message": "the limits are 0.6 and 1"}'
     fi
@@ -47,7 +61,7 @@ if [ "$command" = build ]; then
     exit
 fi
 
-[ -f "$folder" ] || exit 1
+[ -f "$folder" ] && [ "${folder##*/}" = $name.blend ] || exit 1
 take() {
     echo 'FUSIO {"event": "progress", "task": "'$1'", "done": 0, "of": 256}'
     date > "$out/demo_$1_$preset.png"
@@ -137,6 +151,13 @@ impl Studio {
         let calls = fs::read_to_string(self.path("bin/calls")).unwrap_or_default();
         let _ = fs::remove_file(self.path("bin/calls"));
         calls.lines().map(str::to_owned).collect()
+    }
+
+    /// Which `-P` scripts Blender was asked to run since the last time.
+    fn scripts(&self) -> Vec<PathBuf> {
+        let scripts = fs::read_to_string(self.path("bin/scripts")).unwrap_or_default();
+        let _ = fs::remove_file(self.path("bin/scripts"));
+        scripts.lines().map(PathBuf::from).collect()
     }
 
     /// Run a `fusio blender` command that works. Returns its report and what it said to people.
@@ -315,6 +336,8 @@ fn only_what_is_missing_or_outdated_is_done_again() {
 fn another_blender_or_script_makes_everything_again() {
     let studio = Studio::new();
     studio.takes(&["--camera", "One"], &ONE);
+    assert!(!studio.path("demo/build/fusio_cycles.py").exists());
+    assert!(!studio.path("demo/build/fusio_common.py").exists());
     let blender = format!("{FAKE_BLENDER}# newer\n");
     studio.write_program("bin/blender", blender.as_bytes());
     studio.takes(&["--camera", "One"], &ONE);
@@ -322,7 +345,103 @@ fn another_blender_or_script_makes_everything_again() {
     let with_mine = ["--camera", "One", "--script", "mine.py"];
     studio.takes(&with_mine, &ONE);
     studio.takes(&with_mine, &[]);
-    assert_eq!(studio.calls().len(), 6);
+    // A sibling fusio_common.py beside --script is hashed into the build key.
+    fs::write(studio.path("fusio_common.py"), "# v1\n").unwrap();
+    studio.takes(&with_mine, &ONE);
+    studio.takes(&with_mine, &[]);
+    fs::write(studio.path("fusio_common.py"), "# v2\n").unwrap();
+    studio.takes(&with_mine, &ONE);
+    assert_eq!(studio.calls().len(), 10);
+}
+
+#[test]
+fn bundled_scripts_run_outside_build_and_ignore_planted_python_files() {
+    let studio = Studio::new();
+    let build = studio.path("demo/build");
+    fs::create_dir_all(build.join("__pycache__")).unwrap();
+    fs::write(build.join("numpy.py"), "raise RuntimeError('planted')").unwrap();
+    fs::write(
+        build.join("__pycache__/fusio_common.cpython-313.pyc"),
+        b"planted",
+    )
+    .unwrap();
+    studio.takes(&["--camera", "One"], &ONE);
+    let scripts = studio.scripts();
+    assert_eq!(scripts.len(), 2);
+    for script in &scripts {
+        assert!(!script.starts_with(&build), "ran from build/: {script:?}");
+        assert_eq!(
+            script.file_name().and_then(|n| n.to_str()),
+            Some("fusio_cycles.py")
+        );
+        // The temporary staging directory is removed once Blender exits.
+        assert!(!script.exists(), "staging file leaked: {script:?}");
+    }
+    // Custom --script still points directly at the user's file so it finds fusio_common.py beside it.
+    let custom = studio.path("custom/fusio_cycles.py");
+    fs::create_dir_all(custom.parent().unwrap()).unwrap();
+    fs::write(&custom, "pass").unwrap();
+    fs::write(custom.parent().unwrap().join("fusio_common.py"), "pass").unwrap();
+    studio.takes(
+        &["--camera", "One", "--script", "custom/fusio_cycles.py"],
+        &ONE,
+    );
+    assert_eq!(
+        studio.scripts(),
+        vec![
+            PathBuf::from("custom/fusio_cycles.py"),
+            PathBuf::from("custom/fusio_cycles.py"),
+        ]
+    );
+}
+
+#[test]
+fn a_ctrl_c_run_leaves_no_temporary_scripts() {
+    let mut studio = Studio::new();
+    let tmp = studio.path("tmp");
+    fs::create_dir(&tmp).unwrap();
+    let staged_dirs = || -> Vec<_> {
+        fs::read_dir(&tmp)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .starts_with("fusio-blender-")
+            })
+            .collect()
+    };
+
+    studio.mood = "slow";
+    let mut running = studio
+        .command(&["blender", "build"])
+        .env("TMPDIR", &tmp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(&studio.path("bin/building"));
+    // Once Blender has emitted `ready`, Fusio drops the staging directory while Blender is still
+    // running.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !staged_dirs().is_empty() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        staged_dirs().is_empty(),
+        "staging folder still exists while Blender runs"
+    );
+
+    let status = Command::new("kill")
+        .args(["-INT", &running.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let _ = running.wait().unwrap();
+    assert!(
+        staged_dirs().is_empty(),
+        "Ctrl-C left fusio-blender-* behind"
+    );
 }
 
 /// Another version of Fusio may export something else of the same project.
@@ -365,6 +484,110 @@ fn the_processor_can_do_it_all_and_its_pictures_count_as_well() {
     studio.takes(&["--camera=One"], &[]);
     studio.run(&["build", "--cpu"]);
     assert_eq!(studio.calls(), [""; 0]);
+}
+
+#[test]
+fn octane_has_a_blend_file_of_its_own_and_pictures_of_the_same_names() {
+    let studio = Studio::new();
+    let blend = json!(["demo/build/colour-report.txt", "demo/build/demo.blend"]);
+    let octane = json!([
+        "demo/build/colour-report-octane.txt",
+        "demo/build/demo-octane-legends.png",
+        "demo/build/demo-octane.blend",
+    ]);
+    let nothing = json!([]);
+    for (args, files, script) in [
+        (&["build"][..], &blend, "fusio_cycles.py"),
+        (&["build", "--octane"], &octane, "fusio_octane.py"),
+    ] {
+        let (report, _) = studio.run(args);
+        assert_eq!((&report["written"], &report["skipped"]), (files, &nothing));
+        let scripts = studio.scripts();
+        assert!(
+            scripts.len() == 1 && scripts[0].ends_with(script),
+            "{scripts:?}"
+        );
+    }
+    // Neither made the other out of date.
+    for (args, files) in [(&["build"][..], &blend), (&["build", "--octane"], &octane)] {
+        let (report, _) = studio.run(args);
+        assert_eq!((&report["written"], &report["skipped"]), (&nothing, files));
+    }
+    assert_eq!(studio.calls(), ["build", "build"]);
+
+    let one = ["--camera", "One"];
+    studio.takes(&one, &ONE);
+    studio.takes(&["--octane", "--camera", "One"], &ONE);
+    studio.takes(&["--octane", "--camera", "One"], &[]);
+    studio.takes(&one, &ONE);
+    let render = "render --preset preview --camera=One";
+    assert_eq!(studio.calls(), [render; 3], "both .blend files were there");
+
+    // Its legends are a part of the file.
+    fs::remove_file(studio.path("demo/build/demo-octane-legends.png")).unwrap();
+    studio.run(&["build"]);
+    assert_eq!(studio.calls(), [""; 0]);
+    studio.run(&["build", "--octane"]);
+    assert_eq!(studio.calls(), ["build"]);
+}
+
+#[test]
+fn a_build_from_before_octane_still_counts() {
+    let studio = Studio::new();
+    studio.run(&["build"]);
+    studio.edit("demo/build/.fusio.json", |record| {
+        let octane = record.as_object_mut().unwrap().remove("octane");
+        assert_eq!(octane, Some(Value::Null));
+    });
+    studio.run(&["build"]);
+    assert_eq!(studio.calls(), ["build"]);
+    studio.run(&["build", "--octane"]);
+    assert_eq!(studio.calls(), ["build"]);
+}
+
+#[test]
+fn octane_takes_a_script_but_not_the_processor() {
+    let studio = Studio::new();
+    fs::write(studio.path("mine.py"), "# mine\n").unwrap();
+    studio.run(&["build", "--octane", "--script", "mine.py"]);
+    assert_eq!(studio.scripts(), [Path::new("mine.py")]);
+    assert!(studio.path("demo/build/demo-octane.blend").is_file());
+    studio.calls();
+
+    for command in ["build", "render"] {
+        let mut fusio = studio.command(&["blender", command, "--octane", "--cpu"]);
+        let out = fusio.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let says = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            says.contains("--octane") && says.contains("--cpu"),
+            "{says}"
+        );
+    }
+    assert_eq!(studio.calls(), [""; 0]);
+}
+
+#[test]
+fn what_octane_needs_is_said_and_leaves_nothing() {
+    let mut studio = Studio::new();
+    for (mood, code, advice) in [
+        ("no-add-on", "missing-octane", "turn its add-on on"),
+        ("no-server", "octane-server-down", "start OctaneServer"),
+        ("no-shader", "osl-compile-failed", "the same version"),
+    ] {
+        studio.mood = mood;
+        for command in ["build", "render"] {
+            let error = studio.fail(&[command, "--octane"], 1);
+            assert_eq!(error["code"], code);
+            let message = error["message"].as_str().unwrap();
+            assert!(message.contains(advice), "{message}");
+            assert!(!studio.path("demo/build/demo-octane.blend").exists());
+        }
+    }
+    studio.calls();
+    studio.mood = "";
+    studio.takes(&["--octane", "--placement", "desk"], &DESK);
+    assert_eq!(studio.calls()[0], "build", "what went wrong does not count");
 }
 
 #[test]

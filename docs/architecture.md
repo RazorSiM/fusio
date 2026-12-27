@@ -2,8 +2,8 @@
 
 Fusio turns a keyset project into pictures, checks and meshes. It has two crates: `fusio-core` does
 all of the work, and `fusio`, in `crates/fusio-cli/`, is the program, which parses arguments and
-prints results. Rendering with Cycles is a separate script in `backends/blender/` that only knows
-the exported files.
+prints results. Rendering with Cycles (`fusio_cycles.py`) or OctaneRender (`fusio_octane.py`) is in
+`backends/blender/`, sharing `fusio_common.py` and knowing only the exported files.
 
 ```text
 keyset.json  --kit-->  Keyset  --preview-->  SVG and PNG of kits and keyboards
@@ -33,7 +33,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `layout` | seats, which cap each takes, coverage of one keyboard or of many, how a keyboard stands, the body round its keys, the example boards |
 | `manifest` | [the export](export.md) |
 | `preview` | 2D previews, kit sheet labels, finished kit sheets, WebP and AVIF |
-| `blender` | runs the Cycles script in Blender for what is out of date, and keeps track of that |
+| `blender` | runs a renderer's script in Blender for what is out of date, and keeps track of that |
 | `files` | writing files whole or not at all |
 
 [The Rust library](library.md) has examples, and `cargo doc --open` the rest. Good places to start
@@ -95,8 +95,8 @@ messages, and the compiler points at the places that have to handle it. Afterwar
   are laid out for the printed tops of Cherry caps, so look at them on the new ones. The KLE
   importer has its own list of profile names in `kit/kle.rs`.
 - **A finish:** a variant of `Finish` and its numbers in `material.rs`, how it looks in 2D in
-  `preview/render2d/light.rs` and in a `.glb` in `mesh/export/gltf.rs`, and its shader in
-  `backends/blender/fusio_cycles.py`.
+  `preview/render2d/light.rs` and in a `.glb` in `mesh/export/gltf.rs`, and its shaders in
+  `backends/blender/fusio_cycles.py` and `backends/blender/fusio_octane.py`.
 - **An icon:** a variant of `BuiltinIcon` and its drawing in `surface/icons/mod.rs`, and a line in
   `tests/golden/icons_ink.tsv`. For a modifier to print it, name it in
   `surface/legends/standard/words.rs`.
