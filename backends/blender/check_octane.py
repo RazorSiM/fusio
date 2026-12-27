@@ -9,10 +9,11 @@ Run with OctaneServer active:
 It makes a tiny export of its own, with two kit-sheet cameras (testing per-camera scenes with
 shared kit collections), a bright metallic cap, and a keyboard, has fusio_octane.py build and
 render that as it would a real one, and checks colours, separate colour-report file, final sample
-counts, the atlas and its lookups, backdrop reflections, max cap seed precision, grain strength and
-fade, wall grain share, ink-edge softening, UV-print texture fill and edge relief, doubleshot seam groove, weld lines,
-foreign-UV fallback, shadow cleanup, reopening, appending, and linking. The last line it prints
-says `ok`, or in plain words what is broken, and then the exit code is 1.
+counts, the atlas, its lookups and its place, a server that stops answering, backdrop reflections,
+max cap seed precision, grain strength and fade, wall grain share, ink-edge softening, UV-print
+texture fill and edge relief, doubleshot seam groove, weld lines, foreign-UV fallback, shadow
+cleanup, reopening, appending, and linking. The last line it prints says `ok`, or in plain words
+what is broken, and then the exit code is 1.
 """
 
 import sys
@@ -608,6 +609,100 @@ def check_atlas(blend, folder):
         )
     finally:
         away.rename(picture)
+    check_atlas_paths(blend, folder)
+
+
+def check_atlas_paths(blend, folder):
+    """Verify that a .blend file, which may come from somebody else, only gets its atlas from its own
+    folder. The same goes for one that it links."""
+    edited, linking = folder / "edited.blend", folder / "linking.blend"
+
+    def refused(code, what, file):
+        pictures = folder / "pictures"
+        cc.expect_refusal(code, what, octane.render_pictures, file, pictures, [], [], "preview", 1)
+
+    def link(library, file):
+        bpy.ops.wm.read_homefile(use_empty=True)
+        with bpy.data.libraries.load(str(library), link=True) as (_, wanted):
+            wanted.collections = ["kit"]
+        bpy.context.scene.collection.children.link(wanted.collections[0])
+        bpy.ops.wm.save_as_mainfile(filepath=str(file))
+
+    with common.temporary_folder() as elsewhere:
+        outside, inside = elsewhere / "outside.png", folder / "link.png"
+        outside.write_bytes((folder / "legends.png").read_bytes())
+        inside.symlink_to(outside)
+        paths = (f"//../{elsewhere.name}/{outside.name}", str(outside), f"//{inside.name}", "")
+        for path in paths:
+            bpy.ops.wm.open_mainfile(filepath=str(blend))
+            next(i for i in bpy.data.images if i.get("fusio_atlas")).filepath = path
+            bpy.ops.wm.save_as_mainfile(filepath=str(edited))
+            refused("path-outside-export", f"a .blend file with its atlas in '{path}'", edited)
+            if path == str(outside):
+                link(edited, linking)
+                refused("path-outside-export", "one that links such a file", linking)
+        link(blend, elsewhere / "own.blend")
+        bpy.ops.wm.open_mainfile(filepath=str(elsewhere / "own.blend"))
+        octane.check_atlas()  # a scene somewhere else may link a keyset, with the atlas beside that
+
+
+class _Ended(BaseException):
+    """Instead of the end of Blender."""
+
+
+def check_sudden_end(blend, folder):
+    """Verify what a render leaves when OctaneServer stops answering: an error, and no files."""
+    from octane import OctaneBlender
+
+    server, still, leave = OctaneBlender.is_server_connected, octane.render_still, octane.os._exit
+    patience, emit = octane.UNRESPONSIVE_TIMEOUT_S, octane.emit
+    events, left, codes = [], [], []
+
+    def silent(_scene, file, _depth):
+        Path(file).write_bytes(b"half a picture")
+        for _ in range(2):
+            bpy.app.handlers.render_stats[-1]("Octane Server is not responding")
+
+    def ended(code):
+        codes.append(code)
+        left.extend(path for path in watched if path.exists())
+        raise _Ended
+
+    try:
+        for connected in (True, False):
+            OctaneBlender.is_server_connected = lambda self, timeout=2000: (connected, "")
+            found = octane._is_server_error(RuntimeError("out of memory"))
+            cc.expect(found != connected, f"with connected={connected}, any error is blamed on the server: {found}")
+        OctaneBlender.is_server_connected = lambda self, timeout=2000: (True, "")
+        lost = RuntimeError("Cannot connect to Octane Server: localhost:50051")
+        cc.expect(octane._is_server_error(lost), "a lost connection is not taken for one")
+
+        octane.render_still, octane.os._exit, octane.UNRESPONSIVE_TIMEOUT_S = silent, ended, 0.0
+        octane.emit = lambda event, **fields: events.append({"event": event, **fields})
+        bpy.ops.wm.open_mainfile(filepath=str(blend))
+        scene = bpy.data.scenes[octane.kit_scene_name("Both")]
+        octane._CLI_MODE = True
+        for shadow in (False, True):
+            scene["shadow_pass"] = shadow
+            with common.temporary_folder() as probes:
+                picture = probes / "probes.png"
+                watched = [picture, probes, *common._temporary_folders]
+                try:
+                    octane.render(scene, picture, "8", 1, "sudden end")
+                except _Ended:
+                    pass
+                else:
+                    raise cc.Broken("a server that does not answer is waited for without an end")
+    finally:
+        OctaneBlender.is_server_connected = server
+        octane.render_still, octane.os._exit, octane.UNRESPONSIVE_TIMEOUT_S = still, leave, patience
+        octane.emit, octane._CLI_MODE = emit, False
+    cc.expect(codes == [1, 1], f"Blender ends with the exit codes {codes}, not with 1")
+    cc.expect(not left, f"a sudden end leaves {left}")
+    cc.expect(
+        [event.get("code") for event in events] == ["octane-server-down"] * 2,
+        f"a server that does not answer is reported as {events}",
+    )
 
 
 def check_shadow_cleanup(blend, folder):
@@ -687,6 +782,8 @@ def check(folder):
         check_surface_features(blend, folder)
     with cc.step("verifying the atlas beside the .blend file and how often it is looked up"):
         check_atlas(blend, folder)
+    with cc.step("verifying what a render leaves when OctaneServer stops answering"):
+        check_sudden_end(blend, folder)
     with cc.step("verifying append and link round-trips into fresh scenes"):
         check_append_and_link(blend, folder)
     with cc.step("verifying plain-plastic fallback on UV-less and foreign-UV meshes"):

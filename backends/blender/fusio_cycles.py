@@ -56,7 +56,11 @@ def _load_common():
     spec = importlib.util.spec_from_file_location("fusio_common", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["fusio_common"] = module
-    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    try:
+        exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    except BaseException:
+        del sys.modules["fusio_common"]  # half a module is worse than none
+        raise
     return module
 
 

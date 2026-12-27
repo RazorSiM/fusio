@@ -39,7 +39,6 @@ import importlib.util
 import os
 import shutil
 import sys
-import tempfile
 import time
 import zlib
 from math import pi, radians, sin
@@ -59,7 +58,11 @@ def _load_common():
     spec = importlib.util.spec_from_file_location("fusio_common", path)
     module = importlib.util.module_from_spec(spec)
     sys.modules["fusio_common"] = module
-    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    try:
+        exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)
+    except BaseException:
+        del sys.modules["fusio_common"]  # half a module is worse than none
+        raise
     return module
 
 
@@ -87,10 +90,12 @@ from fusio_common import (
     new_collection,
     parse_sample_progress,
     read_manifest,
+    remove_temporary_folders,
     run_calibration,
     run_render_pictures,
     save_blend_atomic,
     srgb,
+    temporary_folder,
     to_light,
     write_colour_report,
 )
@@ -133,15 +138,13 @@ def _is_server_error(error):
         return True
 
 
-def _abort_server_down(message, cleanup_paths=()):
-    """Clean up partial outputs, emit `octane-server-down`, and exit immediately so Blender
-    does not hang in the Octane add-on's `exit_octane_client()` shutdown hook."""
-    for path in cleanup_paths:
-        path = Path(path)
-        if path.is_dir():
-            shutil.rmtree(path, ignore_errors=True)
-        else:
-            path.unlink(missing_ok=True)
+def _abort_server_down(message, unfinished=None):
+    """Remove an unfinished picture and all temporary folders, emit `octane-server-down`, and exit
+    immediately so Blender does not hang in the Octane add-on's `exit_octane_client()` shutdown
+    hook."""
+    if unfinished is not None:
+        unfinished.unlink(missing_ok=True)
+    remove_temporary_folders()
     emit("error", code="octane-server-down", message=message)
     sys.stdout.flush()
     sys.stderr.flush()
@@ -1506,7 +1509,6 @@ def render(scene, file, depth, samples, task):
     last = 0.0
     last_done = 0
     unresponsive_since = None
-    cleanup = [Path(file)]
 
     def progress(stats, *_):
         nonlocal last, last_done, unresponsive_since
@@ -1515,9 +1517,7 @@ def render(scene, file, depth, samples, task):
             if unresponsive_since is None:
                 unresponsive_since = now
             elif _CLI_MODE and now - unresponsive_since >= UNRESPONSIVE_TIMEOUT_S:
-                _abort_server_down(
-                    "OctaneServer stopped responding during render", cleanup_paths=cleanup
-                )
+                _abort_server_down("OctaneServer stopped responding during render", Path(file))
         else:
             unresponsive_since = None
         sample = parse_sample_progress(stats)
@@ -1538,9 +1538,8 @@ def render(scene, file, depth, samples, task):
     bpy.app.handlers.render_stats.append(progress)
     try:
         if is_shadow:
-            with tempfile.TemporaryDirectory() as tmp:
-                cleanup.append(Path(tmp))
-                raw = Path(tmp) / "raw_shadow.png"
+            with temporary_folder() as folder:
+                raw = folder / "raw_shadow.png"
                 render_still(scene, raw, "16")
                 save_shadow_rgba(scene, raw, file, depth)
             return
@@ -1602,7 +1601,7 @@ def keep_atlas(image, file):
     Saving makes the path relative to the .blend file."""
     tmp_file = file.parent / f".{file.name}.{os.getpid()}.tmp"
     try:
-        shutil.copyfile(image.filepath, tmp_file)
+        shutil.copyfile(bpy.path.abspath(image.filepath), tmp_file)
         tmp_file.replace(file)
     except Exception:
         tmp_file.unlink(missing_ok=True)
@@ -1611,10 +1610,19 @@ def keep_atlas(image, file):
 
 
 def check_atlas():
-    """Without its atlas a .blend file would render caps without legends, and no error."""
+    """Without its atlas a .blend file would render caps without legends, and no error. And it has to
+    be in the folder of the .blend file that names it, also if it is a link: that file may come from
+    somebody else."""
     for image in bpy.data.images:
-        if image.get("fusio_atlas") and image.packed_file is None:
-            existing(Path(bpy.path.abspath(image.filepath, library=image.library)))
+        if not image.get("fusio_atlas") or image.packed_file is not None:
+            continue
+        blend = Path(bpy.path.abspath(image.library.filepath if image.library else bpy.data.filepath))
+        file = Path(bpy.path.abspath(image.filepath, library=image.library))
+        folder = blend.resolve().parent
+        if not image.filepath or not file.resolve().is_relative_to(folder):
+            message = f"{blend}: its legends, {image.filepath!r}, are not a file in its folder"
+            raise Failure("path-outside-export", message)
+        existing(file)
 
 
 def build(folder, colour_check):
@@ -1744,6 +1752,8 @@ def main(arguments):
     except Exception as error:
         emit("error", code="internal", message=repr(error))
         raise
+    finally:
+        _CLI_MODE = False
 
 
 if __name__ == "__main__":

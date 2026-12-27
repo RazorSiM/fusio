@@ -11,10 +11,12 @@ from dataclasses import dataclass
 import json
 import os
 import re
+import shutil
 import struct
 import tempfile
 import time
 import unicodedata
+from contextlib import contextmanager
 from math import cos, radians, sin
 from pathlib import Path
 
@@ -235,6 +237,27 @@ def load_pixels(path):
         bpy.data.images.remove(image)
 
 
+_temporary_folders = set()
+
+
+@contextmanager
+def temporary_folder():
+    """A folder for as long as it is needed. `remove_temporary_folders` is for a script that ends
+    without coming back here."""
+    with tempfile.TemporaryDirectory() as name:
+        folder = Path(name)
+        _temporary_folders.add(folder)
+        try:
+            yield folder
+        finally:
+            _temporary_folders.discard(folder)
+
+
+def remove_temporary_folders():
+    for folder in _temporary_folders:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def save_blend_atomic(file):
     """Write a compressed .blend file via a sibling temporary file and atomic rename."""
     bpy.context.preferences.filepaths.save_version = 0
@@ -317,8 +340,8 @@ def measure_probes(scene, camera, probes, samples, look_through_fn, render_fn):
     low, high = np.array(camera["lo_mm"]), np.array(camera["hi_mm"])
     size = np.ceil((high - low) / PROBE_PIXEL_MM).astype(int)
     scene.render.resolution_x, scene.render.resolution_y = size.tolist()
-    with tempfile.TemporaryDirectory() as folder:
-        file = Path(folder) / "probes.png"
+    with temporary_folder() as folder:
+        file = folder / "probes.png"
         render_fn(scene, file, "16", samples, "colour check")
         pixels = load_pixels(file)[..., :3]
     height, width = pixels.shape[:2]
