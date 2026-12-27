@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.6.0](https://github.com/RazorSiM/fusio/compare/v0.5.0...v0.6.0) (2026-12-27)
+
+
+### ⚠ BREAKING CHANGES
+
+* `blender::Backend` in the Rust library has `renderer` instead of `cpu`:
+* In the library, `manifest::Export::new`, `manifest::fingerprint` and `layout::scene::add_caps` take an `Underside`, and `blender::Backend` has one. `Underside::Closed` is what there was before.
+
+### Features
+
+* add OctaneRender backend for Blender ([7c09474](https://github.com/RazorSiM/fusio/commit/7c09474bdafdecc31aee73dac3e14c736f0c945c))
+* give caps an underside for who turns them over ([41fc95a](https://github.com/RazorSiM/fusio/commit/41fc95a094c960a20a385cc2ac0a3109942b86e7))
+* render with OctaneRender by fusio blender --octane ([313f6a5](https://github.com/RazorSiM/fusio/commit/313f6a5859abca77975a03c31e483e9c35167860))
+
+
+### Bug Fixes
+
+* align OctaneRender backend with Cycles parity and shared helpers ([a421bab](https://github.com/RazorSiM/fusio/commit/a421bab8ba6707e0fd9d5b214f429e065a59e296))
+* keep Octane's atlas in its folder, and leave nothing behind when its server hangs ([808f364](https://github.com/RazorSiM/fusio/commit/808f364a9e01d763f64ac8c35ef55bbd2427b76a))
+* keep the stems of wide stepped caps inside them ([c008583](https://github.com/RazorSiM/fusio/commit/c0085832e619d33237c30ba552d879f9295fae18))
+* run Blender's scripts outside of projects, and make Octane render whole keysets ([8506b76](https://github.com/RazorSiM/fusio/commit/8506b76dc110d55cfae71188bdbd6806b3b1d5e1))
+
 ## [0.5.0](https://github.com/RazorSiM/fusio/compare/v0.4.0...v0.5.0) (2026-12-26)
 
 
