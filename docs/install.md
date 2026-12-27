@@ -100,6 +100,7 @@ without one, set `MANIFOLD3D_LIB_DIR` to a folder that has the library already.
 | Program | For |
 | --- | --- |
 | [Blender](https://www.blender.org/download/) 5.3 or newer | [renders](pictures.md#renders) |
+| [OctaneRender](https://home.otoy.com/render/octane-render/) for Blender | [renders with Octane](pictures.md#octanerender) instead of Blender's own Cycles |
 | `avifenc` from [libavif](https://github.com/AOMediaCodec/libavif) | [AVIF files](pictures.md#for-the-web). The devenv has it |
 | [curl](https://curl.se) | [keyboards from QMK](layouts.md#importing-from-qmk). Windows, macOS and most Linux systems have it |
 

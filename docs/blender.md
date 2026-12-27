@@ -14,8 +14,12 @@
 
 ## With `fusio`
 
-`fusio blender build` and `fusio blender render` run `fusio_cycles.py`, which is part of the `fusio`
-program. [Pictures](pictures.md#renders) explains them.
+`fusio blender build` and `fusio blender render` run `fusio_cycles.py`, and with `--octane`
+`fusio_octane.py`. Both are part of the `fusio` program. [Pictures](pictures.md#renders) explains the
+commands.
+
+Cycles runs without your own settings of Blender, so that it renders the same everywhere. Octane runs
+with them, because its add-on is turned on there.
 
 ## By hand
 
@@ -47,10 +51,11 @@ The top of each script documents its options and the lines that it prints for ot
 they read is described in [The export](export.md). Both refuse an export or a `.blend` file whose
 paths or names lead to another folder, as either may come from somebody else.
 
-To work on the Cycles script, have Fusio run your copy:
+To work on a script, have Fusio run your copy:
 
 ```sh
 fusio blender build <project> --script backends/blender/fusio_cycles.py
+fusio blender build <project> --octane --script backends/blender/fusio_octane.py
 ```
 
 ## Upgrading Blender
@@ -69,6 +74,6 @@ blender -b --python-exit-code 1 -P backends/blender/check_octane.py
 ```
 
 If it ends with `ok`, build a project of yours and see what `fusio blender build` says about its
-colours: a mean difference of up to 0.6 and a largest one of up to 1.0 are fine. If the Cycles
-script now needs a newer Blender than before, change `OLDEST_BLENDER` in it. A test in
-`crates/fusio-core/src/blender/program.rs` then tells you to change it there as well.
+colours: a mean difference of up to 0.6 and a largest one of up to 1.0 are fine. If a script
+now needs a newer Blender than before, change `OLDEST_BLENDER` in it. A test in
+`crates/fusio-core/src/blender/renderer.rs` then tells you to change it there as well.

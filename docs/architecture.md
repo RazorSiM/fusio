@@ -33,7 +33,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `layout` | seats, which cap each takes, coverage of one keyboard or of many, how a keyboard stands, the body round its keys, the example boards |
 | `manifest` | [the export](export.md) |
 | `preview` | 2D previews, kit sheet labels, finished kit sheets, WebP and AVIF |
-| `blender` | runs the Cycles script in Blender for what is out of date, and keeps track of that |
+| `blender` | runs a renderer's script in Blender for what is out of date, and keeps track of that |
 | `files` | writing files whole or not at all |
 
 [The Rust library](library.md) has examples, and `cargo doc --open` the rest. Good places to start

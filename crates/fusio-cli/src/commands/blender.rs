@@ -1,11 +1,11 @@
-//! `fusio blender`: the optional headless Blender/Cycles backend.
+//! `fusio blender`: the optional headless Blender backend, with Cycles or `OctaneRender`.
 
 use std::io::{IsTerminal, stderr};
 use std::path::PathBuf;
 
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use clap::{Args as ClapArgs, Subcommand};
-use fusio_core::blender::{Backend, ColourCheck, Done, Event, Pictures};
+use fusio_core::blender::{Backend, ColourCheck, Done, Event, Pictures, Renderer};
 use fusio_core::preview::kitsheet::Quality;
 
 use super::export;
@@ -30,7 +30,7 @@ pub enum Command {
         #[command(flatten)]
         shared: Shared,
     },
-    /// Render the project's pictures with Cycles, into its renders folder.
+    /// Render the project's pictures with Cycles or Octane, into its renders folder.
     ///
     /// Needs `blender` on the PATH. Builds the project first if that is out of date, and takes only
     /// the pictures that are missing or out of date. Without --camera or --placement that is any
@@ -58,9 +58,8 @@ pub struct Shared {
     /// Make everything again, even if nothing has changed.
     #[arg(long)]
     pub force: bool,
-    /// Render on the processor, and leave the graphics card alone. That is slower.
-    #[arg(long)]
-    pub cpu: bool,
+    #[command(flatten)]
+    pub renderer: RendererArgs,
     /// Make the caps hollow, with stems and ribs, to turn them over in Blender.
     #[arg(long)]
     pub underside: bool,
@@ -69,13 +68,34 @@ pub struct Shared {
     pub script: Option<PathBuf>,
 }
 
+/// What renders, and on what.
+#[derive(Debug, ClapArgs)]
+pub struct RendererArgs {
+    /// Use Octane instead of Cycles. Its add-on has to be on in Blender, and its server running.
+    #[arg(long, conflicts_with = "cpu")]
+    pub octane: bool,
+    /// Render on the processor, and leave the graphics card alone. That is slower.
+    #[arg(long)]
+    pub cpu: bool,
+}
+
+impl RendererArgs {
+    fn renderer(&self) -> Renderer {
+        if self.octane {
+            Renderer::Octane
+        } else {
+            Renderer::Cycles { cpu: self.cpu }
+        }
+    }
+}
+
 impl Shared {
     fn backend(&self) -> Backend<'_> {
         Backend {
             project: &self.project,
+            renderer: self.renderer.renderer(),
             script: self.script.as_deref(),
             force: self.force,
-            cpu: self.cpu,
             underside: export::underside(self.underside),
         }
     }

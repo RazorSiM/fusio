@@ -91,4 +91,4 @@ physical units under `materials` in the manifest, so any renderer can use them. 
 in `fusio schema manifest`. The Blender scripts build their shaders from them. Then they compare the
 rendered colours with the palette at the manifest's `probes`, correct their lights and write the
 differences to `build/colour-report.txt` (Cycles) or `build/colour-report-octane.txt`
-(OctaneRender). [Pictures](pictures.md#renders) says how to run Cycles.
+(OctaneRender). [Pictures](pictures.md#renders) says how to run them.

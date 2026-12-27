@@ -17,8 +17,8 @@ it, draws it, tells which keyboards it covers, and makes the caps in 3D.
   by the board's name, and from KLE.
 - **Models** every cap and exports meshes (`.glb`, `.obj`, `.stl`), a legend texture and a manifest
   for any renderer.
-- **Renders** pictures with measured colours in Blender's Cycles, if you have Blender, and finishes
-  them as labelled kit sheets.
+- **Renders** pictures with measured colours in Blender, with Cycles or OctaneRender, if you have
+  them, and finishes them as labelled kit sheets.
 
 It comes with the Cherry profile, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
 legends, and twelve example keyboards of common shapes, from 40% to full size, Alice and split.

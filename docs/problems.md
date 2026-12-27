@@ -216,9 +216,12 @@ These come with a finished import, as `notes`. They say what to look at:
 | Code | Meaning and remedy |
 | --- | --- |
 | `missing-blender` | There is no `blender` on the `PATH` |
-| `old-blender` | It is older than 5.3 |
+| `old-blender` | It is older than 5.3, or than 5.0 with `--octane` |
 | `blender-crashed` | Blender itself crashed. Try `--cpu` to see whether it is the graphics card's driver |
-| `render-failed` | Cycles could not render the picture, not even on the processor |
+| `render-failed` | Cycles could not render the picture, not even on the processor, or OctaneRender could not |
+| `missing-octane` | The OctaneRender add-on is not turned on in Blender's preferences, or they were not saved, see [OctaneRender](pictures.md#octanerender) |
+| `octane-server-down` | OctaneServer is not running, or went away during the run. Start it, and run the command again |
+| `osl-compile-failed` | Octane did not take one of Fusio's shaders. OctaneServer and the add-on have to be of the same version |
 | `unfinished` | Blender ended without the file it should have made |
 | `export-changed` | Another program wrote to `build/` while Blender was reading it. Run the command again |
 | `missing-socket` `invalid-link` | This version of Blender has changed something that the script uses, see [Upgrading Blender](blender.md#upgrading-blender) |
@@ -232,7 +235,7 @@ Warnings, with which the command goes on:
 | Code | Meaning and remedy |
 | --- | --- |
 | `gpu-failed` | The graphics card gave up, so the processor did the rest. Close other programs that use the card |
-| `colours-off` | The rendered colours are further from the palette than they should be, see `build/colour-report.txt` |
+| `colours-off` | The rendered colours are further from the palette than they should be, see `build/colour-report.txt`, or `build/colour-report-octane.txt` with `--octane` |
 | `no-probes` | No picture shows a colour that could be measured |
 
 If the screen freezes while the graphics card renders, its driver has stopped. That can happen if

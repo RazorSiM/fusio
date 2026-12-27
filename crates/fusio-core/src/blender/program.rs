@@ -11,6 +11,7 @@ use std::process::{Child, Command, Stdio};
 
 use serde::{Deserialize, Serialize};
 
+use super::Renderer;
 use super::record::{digest, identity};
 use crate::{Diagnostic, FusioError, files};
 
@@ -20,15 +21,6 @@ const COMMON: &str = include_str!(concat!(
     "/../../backends/blender/fusio_common.py"
 ));
 const COMMON_FILE: &str = "fusio_common.py";
-/// The Cycles script that runs inside Blender (with `COMMON` beside it).
-const SCRIPT: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../backends/blender/fusio_cycles.py"
-));
-/// Its name in a temporary folder, where Blender reads it.
-const SCRIPT_FILE: &str = "fusio_cycles.py";
-/// The oldest Blender that it runs in.
-const OLDEST_BLENDER: &str = "5.3";
 const DOWNLOADS: &str = "https://www.blender.org/download/";
 
 /// Ends Blender when its standard input does. Only this process has the other end of that, so
@@ -48,9 +40,10 @@ const LAST_LINES: usize = 20;
 /// Blender, with the script to run.
 pub struct Program {
     blender: PathBuf,
+    renderer: Renderer,
     /// A script to run instead of the usual one.
     script: Option<PathBuf>,
-    /// Another one if either is replaced.
+    /// Another one if either is replaced, or for another renderer.
     id: String,
 }
 
@@ -77,14 +70,15 @@ pub struct ColourCheck {
 }
 
 impl Program {
-    pub fn find(script: Option<&Path>) -> Result<Self, FusioError> {
+    pub fn find(renderer: Renderer, script: Option<&Path>) -> Result<Self, FusioError> {
         let folders = env::var_os("PATH").unwrap_or_default();
         let name = format!("blender{}", env::consts::EXE_SUFFIX);
         let mut files = env::split_paths(&folders).map(|folder| folder.join(&name));
         let blender = files.find(|file| file.is_file()).ok_or_else(|| {
             let message = format!(
                 "Blender is not installed, or `blender` is not on the PATH: get version \
-                 {OLDEST_BLENDER} or a newer one from {DOWNLOADS}"
+                 {} or a newer one from {DOWNLOADS}",
+                renderer.oldest_blender()
             );
             failure("missing-blender", &message, "")
         })?;
@@ -100,11 +94,20 @@ impl Program {
                 };
                 (text.into(), common.into())
             }
-            None => (SCRIPT.as_bytes().into(), COMMON.as_bytes().into()),
+            None => (
+                renderer.script().1.as_bytes().into(),
+                COMMON.as_bytes().into(),
+            ),
         };
         Ok(Self {
-            id: digest([identity(&blender)?.as_bytes(), &text, &common]),
+            id: digest([
+                identity(&blender)?.as_bytes(),
+                renderer.name().as_bytes(),
+                &text,
+                &common,
+            ]),
             blender,
+            renderer,
             script: script.map(Path::to_owned),
         })
     }
@@ -132,8 +135,9 @@ impl Program {
                 .tempdir()
                 .map_err(|error| FusioError::io(env::temp_dir(), error))?;
             files::save(&staging.path().join(COMMON_FILE), COMMON.as_bytes())?;
-            let file = staging.path().join(SCRIPT_FILE);
-            files::save(&file, SCRIPT.as_bytes())?;
+            let (name, text) = self.renderer.script();
+            let file = staging.path().join(name);
+            files::save(&file, text.as_bytes())?;
             (Some(staging), file)
         };
         let failed = |error| FusioError::io(&self.blender, error);
@@ -187,7 +191,9 @@ impl Program {
         let (output, writer) = io::pipe()?;
         let child = Command::new(&self.blender)
             .env("PYTHONDONTWRITEBYTECODE", "1")
-            .args(["-b", "--factory-startup", "--python-exit-code", "1"])
+            .arg("-b")
+            .args(self.renderer.startup())
+            .args(["--python-exit-code", "1"])
             .args(["--python-expr", END_WITH_INPUT, "-P"])
             .arg(script)
             .arg("--")
@@ -206,6 +212,23 @@ impl Program {
                 let message = format!(
                     "{message}: get a newer one from {DOWNLOADS} and put it on the PATH before {}",
                     self.blender.display()
+                );
+                failure(code, &message, "")
+            }
+            "missing-octane" => {
+                let message = format!(
+                    "{message}: install OctaneRender for Blender, turn its add-on on in Blender's \
+                     preferences and save them"
+                );
+                failure(code, &message, "")
+            }
+            "octane-server-down" => {
+                let message = format!("{message}: start OctaneServer, and then run this again");
+                failure(code, &message, "")
+            }
+            "osl-compile-failed" => {
+                let message = format!(
+                    "{message}: OctaneServer and the add-on have to be of the same version"
                 );
                 failure(code, &message, "")
             }
@@ -248,12 +271,6 @@ pub fn failure(code: impl Into<Cow<'static, str>>, message: &str, last_lines: &s
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_advice_names_the_blender_that_the_script_asks_for() {
-        let version = OLDEST_BLENDER.replace('.', ", ");
-        assert!(SCRIPT.contains(&format!("\nOLDEST_BLENDER = ({version})\n")));
-    }
 
     #[test]
     fn only_whole_lines_of_the_script_count() {

@@ -17,9 +17,13 @@ use tempfile::TempDir;
 /// arguments, and `$MOOD` makes it go wrong.
 const FAKE_BLENDER: &str = r#"#!/bin/sh
 here=$(dirname "$0")
-script=""
+script="" name=demo-octane report=colour-report-octane.txt
 while [ "$1" != -- ]; do
-    if [ "$1" = -P ]; then script=$2; shift; fi
+    case $1 in
+    -P) script=$2; shift ;;
+    # Octane's add-on is only there with the user's own settings.
+    --factory-startup) name=demo report=colour-report.txt ;;
+    esac
     shift
 done
 shift
@@ -32,6 +36,9 @@ echo "Fra:1 Mem:12M"
 echo "WARNING no such library" >&2
 case $MOOD in
 old) echo 'FUSIO {"event": "error", "code": "old-blender", "message": "this is Blender 4.2, and 5.3 is needed"}'; exit 1 ;;
+no-add-on) echo 'FUSIO {"event": "error", "code": "missing-octane", "message": "it is not enabled"}'; exit 1 ;;
+no-server) echo 'FUSIO {"event": "error", "code": "octane-server-down", "message": "it is not running"}'; exit 1 ;;
+no-shader) echo 'FUSIO {"event": "error", "code": "osl-compile-failed", "message": "it failed"}'; exit 1 ;;
 clumsy) echo 'Traceback'; echo 'FUSIO {"event": "error", "code": "internal", "message": "KeyError(3)"}'; exit 1 ;;
 crash) seq 30; kill -SEGV $$ ;;
 lazy) exit 0 ;;
@@ -43,9 +50,10 @@ if [ "$command" = build ]; then
     slow) touch "$here/building"; until [ -e "$here/go" ] || [ ! -d "$here" ]; do sleep 0.01; done ;;
     disturbed) echo '{}' > "$folder/manifest.json" ;;
     esac
-    date > "$folder/demo.blend"
+    date > "$folder/$name.blend"
+    if [ $name = demo-octane ]; then date > "$folder/$name-legends.png"; fi
     if [ "$1" != --no-colour-check ]; then
-        date > "$folder/colour-report.txt"
+        date > "$folder/$report"
         echo 'FUSIO {"event": "colour", "mean": 0.3, "max": 1.25, "worst": "base.Esc", "file": "x"}'
         echo 'FUSIO {"event": "warning", "code": "colours-off", "message": "the limits are 0.6 and 1"}'
     fi
@@ -53,7 +61,7 @@ if [ "$command" = build ]; then
     exit
 fi
 
-[ -f "$folder" ] || exit 1
+[ -f "$folder" ] && [ "${folder##*/}" = $name.blend ] || exit 1
 take() {
     echo 'FUSIO {"event": "progress", "task": "'$1'", "done": 0, "of": 256}'
     date > "$out/demo_$1_$preset.png"
@@ -476,6 +484,110 @@ fn the_processor_can_do_it_all_and_its_pictures_count_as_well() {
     studio.takes(&["--camera=One"], &[]);
     studio.run(&["build", "--cpu"]);
     assert_eq!(studio.calls(), [""; 0]);
+}
+
+#[test]
+fn octane_has_a_blend_file_of_its_own_and_pictures_of_the_same_names() {
+    let studio = Studio::new();
+    let blend = json!(["demo/build/colour-report.txt", "demo/build/demo.blend"]);
+    let octane = json!([
+        "demo/build/colour-report-octane.txt",
+        "demo/build/demo-octane-legends.png",
+        "demo/build/demo-octane.blend",
+    ]);
+    let nothing = json!([]);
+    for (args, files, script) in [
+        (&["build"][..], &blend, "fusio_cycles.py"),
+        (&["build", "--octane"], &octane, "fusio_octane.py"),
+    ] {
+        let (report, _) = studio.run(args);
+        assert_eq!((&report["written"], &report["skipped"]), (files, &nothing));
+        let scripts = studio.scripts();
+        assert!(
+            scripts.len() == 1 && scripts[0].ends_with(script),
+            "{scripts:?}"
+        );
+    }
+    // Neither made the other out of date.
+    for (args, files) in [(&["build"][..], &blend), (&["build", "--octane"], &octane)] {
+        let (report, _) = studio.run(args);
+        assert_eq!((&report["written"], &report["skipped"]), (&nothing, files));
+    }
+    assert_eq!(studio.calls(), ["build", "build"]);
+
+    let one = ["--camera", "One"];
+    studio.takes(&one, &ONE);
+    studio.takes(&["--octane", "--camera", "One"], &ONE);
+    studio.takes(&["--octane", "--camera", "One"], &[]);
+    studio.takes(&one, &ONE);
+    let render = "render --preset preview --camera=One";
+    assert_eq!(studio.calls(), [render; 3], "both .blend files were there");
+
+    // Its legends are a part of the file.
+    fs::remove_file(studio.path("demo/build/demo-octane-legends.png")).unwrap();
+    studio.run(&["build"]);
+    assert_eq!(studio.calls(), [""; 0]);
+    studio.run(&["build", "--octane"]);
+    assert_eq!(studio.calls(), ["build"]);
+}
+
+#[test]
+fn a_build_from_before_octane_still_counts() {
+    let studio = Studio::new();
+    studio.run(&["build"]);
+    studio.edit("demo/build/.fusio.json", |record| {
+        let octane = record.as_object_mut().unwrap().remove("octane");
+        assert_eq!(octane, Some(Value::Null));
+    });
+    studio.run(&["build"]);
+    assert_eq!(studio.calls(), ["build"]);
+    studio.run(&["build", "--octane"]);
+    assert_eq!(studio.calls(), ["build"]);
+}
+
+#[test]
+fn octane_takes_a_script_but_not_the_processor() {
+    let studio = Studio::new();
+    fs::write(studio.path("mine.py"), "# mine\n").unwrap();
+    studio.run(&["build", "--octane", "--script", "mine.py"]);
+    assert_eq!(studio.scripts(), [Path::new("mine.py")]);
+    assert!(studio.path("demo/build/demo-octane.blend").is_file());
+    studio.calls();
+
+    for command in ["build", "render"] {
+        let mut fusio = studio.command(&["blender", command, "--octane", "--cpu"]);
+        let out = fusio.output().unwrap();
+        assert_eq!(out.status.code(), Some(2), "{out:?}");
+        let says = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            says.contains("--octane") && says.contains("--cpu"),
+            "{says}"
+        );
+    }
+    assert_eq!(studio.calls(), [""; 0]);
+}
+
+#[test]
+fn what_octane_needs_is_said_and_leaves_nothing() {
+    let mut studio = Studio::new();
+    for (mood, code, advice) in [
+        ("no-add-on", "missing-octane", "turn its add-on on"),
+        ("no-server", "octane-server-down", "start OctaneServer"),
+        ("no-shader", "osl-compile-failed", "the same version"),
+    ] {
+        studio.mood = mood;
+        for command in ["build", "render"] {
+            let error = studio.fail(&[command, "--octane"], 1);
+            assert_eq!(error["code"], code);
+            let message = error["message"].as_str().unwrap();
+            assert!(message.contains(advice), "{message}");
+            assert!(!studio.path("demo/build/demo-octane.blend").exists());
+        }
+    }
+    studio.calls();
+    studio.mood = "";
+    studio.takes(&["--octane", "--placement", "desk"], &DESK);
+    assert_eq!(studio.calls()[0], "build", "what went wrong does not count");
 }
 
 #[test]

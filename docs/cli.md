@@ -171,10 +171,11 @@ Exports the project to `build/` and makes a calibrated `.blend` file there, see
 
 - `--no-colour-check` skips the calibration, which is quicker. `render` still does it.
 - `--force` builds even if nothing has changed.
-- `--cpu` renders on the processor, not on the graphics card.
+- `--octane` makes the file for [OctaneRender](pictures.md#octanerender) instead of Cycles.
+- `--cpu` renders on the processor, not on the graphics card. Not with `--octane`.
 - `--underside` makes the caps hollow, to turn them over in Blender. Without it, the next run makes
   them solid again.
-- `--script` runs another copy of the Cycles script, to work on it.
+- `--script` runs another copy of the renderer's script, to work on it.
 
 `--json`: `written`, `skipped`, `warnings`, and `colour` with `mean`, `max` and `worst`.
 
@@ -189,6 +190,7 @@ Takes the pictures that are missing or out of date, into `renders/`. Builds firs
 - `--camera` takes this picture of the kit sheet, `--placement` that keyboard. Both can be given
   several times. Without either it is all pictures.
 - `--preset` is `preview` or `final`.
+- `--octane` renders with [OctaneRender](pictures.md#octanerender) instead of Cycles.
 - `--force`, `--cpu`, `--underside` and `--script` are as for `build`.
 
 `--json`: as for `build`.
