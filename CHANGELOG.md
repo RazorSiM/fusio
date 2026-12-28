@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/RazorSiM/fusio/compare/v0.6.0...v0.7.0) (2026-12-28)
+
+
+### Features
+
+* compare the colourways of a keyset in one picture ([20b1be1](https://github.com/RazorSiM/fusio/commit/20b1be1fa6708c2499e3fa0d579aa54e5ea27121))
+
+
+### Bug Fixes
+
+* keep an @ in the name of a seat that has no cap ([98e9e82](https://github.com/RazorSiM/fusio/commit/98e9e82153d4781d50a2244bc84993c5e6dfe5ba))
+* let the backdrop of a preview reach its last pixels ([e7ad345](https://github.com/RazorSiM/fusio/commit/e7ad34549274f244fdd7bf61e68fb83e1e29c7a6))
+
 ## [0.6.0](https://github.com/RazorSiM/fusio/compare/v0.5.0...v0.6.0) (2026-12-27)
 
 

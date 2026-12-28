@@ -95,8 +95,8 @@ fusio validate my-keyset
 Checks the whole project and reports every problem at once, including seats of a
 [placement](layouts.md#placements) that no kit covers.
 
-`--json`: `ok`, `name`, `keys`, `distinct_caps`, `distinct_legends`, and `kits` with `kit`, `name`
-and `keys` each.
+`--json`: `ok`, `name`, `keys`, `distinct_caps`, `distinct_legends`, `kits` with `kit`, `name` and
+`keys` each, and `colourways` with their names if the keyset has any.
 
 ## `fusio coverage`
 
@@ -138,6 +138,7 @@ With `--qmk`, `--refresh` fetches QMK's repository again, to have its newest boa
 ```sh
 fusio preview my-keyset -o previews
 fusio preview my-keyset -o previews --kit base
+fusio preview my-keyset -o previews --compare
 ```
 
 Draws kits and keyboards as SVG and PNG, see [Previews](pictures.md#previews).
@@ -145,9 +146,13 @@ Draws kits and keyboards as SVG and PNG, see [Previews](pictures.md#previews).
 - `--out` (`-o`) is the folder to write to.
 - `--kit` draws only that kit.
 - `--layout` draws only a keyboard: a placement's name, a layout file or a built-in example.
+- `--colourway` chooses one or more [colourways](format.md#colourways) (`default` for the base
+  palette). Can be given several times.
+- `--compare` draws only the `compare_*` comparison pictures, without each colourway's own folder.
 
-`--json`: `name`, and `previews` with `svg`, `png`, `size_mm`, `size_px`, `bytes` and `kits` each. A
-keyboard also has `layout`, `placement` and `totals`.
+`--json`: `name`, and `previews` with `svg`, `png`, `size_mm`, `size_px`, `bytes` and `kits` each.
+A keyboard also has `layout`, `placement` and `totals`. With colourways, each individual picture
+also has `colourway`, and each comparison picture has `colourways`.
 
 ## `fusio export`
 

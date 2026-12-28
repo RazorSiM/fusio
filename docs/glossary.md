@@ -12,8 +12,8 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
   list)*
 - **Base kit:** The primary kit covering standard boards up to TKL (alphas, modifiers, and
   accents). *(Avoid: main kit, core kit)*
-- **Colourway:** An assignment of palette colours to styles; a keyset may support multiple
-  colourways by mixing kits. *(Avoid: theme, variant)*
+- **Colourway:** A named colour scheme for a keyset (`colourways` in `keyset.json`), or an
+  assignment of palette colours to styles by mixing kits. *(Avoid: theme, variant)*
 - **Inverted kit:** A kit repeating one style's caps in another style's cap colour (e.g. inverted
   mods or inverted alphas), legends unchanged. *(Avoid: alt kit, reverse kit)*
 - **Accent:** A cap in a highlight colour (e.g. Esc, Enter), shared across colourways.

@@ -1,23 +1,31 @@
 //! A whole keyset project, loaded and checked.
 
-use std::collections::{BTreeSet, HashSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::kit::{Key, Kit, Style};
+use super::kit::{Key, KeyArt, Kit, Style};
 use super::load::load;
 use super::load::names::unknown;
+use super::load::styles::novelty_inks;
 use crate::layout::ExampleBoard;
+use crate::material::InkProcess;
 use crate::profile::bottom_row::Rows;
 use crate::profile::spec::CapSpec;
 use crate::profile::{ProfileId, SculptRow};
 use crate::schema::{KeyboardCamera, LayoutFile, NameMap, PaletteColour, ResolvedColour};
+use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
 use crate::{Diagnostic, ValidationError};
 
 /// The name of a project's main file.
 pub const KEYSET_FILE: &str = "keyset.json";
+
+/// The name under which a keyset's own `palette`, `styles` and `backdrop` are addressed when
+/// choosing or comparing colourways.
+pub const DEFAULT_COLOURWAY: &str = "default";
 
 /// A keyset with all of its files, everything that they name looked up. There is only one that has
 /// no problems.
@@ -33,6 +41,8 @@ pub struct Keyset {
     pub palette: NameMap<PaletteColour>,
     /// In the file's order.
     pub styles: Vec<Arc<Style>>,
+    /// Named colourways from `keyset.json`, in the file's order (not including `default`).
+    pub colourways: Vec<Colourway>,
     /// What the keys' forms are drawn from.
     pub context: LegendContext,
     /// In the file's order.
@@ -46,6 +56,23 @@ pub struct Keyset {
     /// The least backdrop round the kits in a picture, in units.
     pub margin: f64,
     pub placements: Vec<Placement>,
+    /// Explicit ink-process overrides per style (matching `styles`), for re-resolving novelties.
+    pub(crate) processes: Vec<BTreeMap<InkChannel, InkProcess>>,
+    /// The `default` colourway of a keyset that is in another one.
+    pub(crate) own: Option<Arc<Colourway>>,
+}
+
+/// A named colourway of the keyset: its merged palette, resolved styles and backdrop.
+#[derive(Debug, Clone)]
+pub struct Colourway {
+    pub name: String,
+    pub palette: NameMap<PaletteColour>,
+    /// In the keyset's style order (matching [`Keyset::styles`]).
+    pub styles: Vec<Arc<Style>>,
+    /// Explicit ink-process overrides per style (matching `styles`), for re-resolving novelties.
+    pub(crate) processes: Vec<BTreeMap<InkChannel, InkProcess>>,
+    /// The colour behind the caps on a kit sheet.
+    pub backdrop: ResolvedColour,
 }
 
 /// A picture of the kit sheet.
@@ -107,6 +134,132 @@ impl Keyset {
     #[must_use]
     pub fn kit(&self, id: &str) -> Option<&Kit> {
         self.kits.iter().find(|kit| kit.id == id)
+    }
+
+    /// A named colourway from `keyset.json`.
+    #[must_use]
+    pub fn colourway(&self, name: &str) -> Option<&Colourway> {
+        self.colourways.iter().find(|cw| cw.name == name)
+    }
+
+    /// Every colourway name that [`Keyset::with_colourway`] accepts: `default` first, then the
+    /// named colourways in the file's order.
+    #[must_use]
+    pub fn colourway_names(&self) -> Vec<&str> {
+        std::iter::once(DEFAULT_COLOURWAY)
+            .chain(self.colourways.iter().map(|cw| cw.name.as_str()))
+            .collect()
+    }
+
+    /// This keyset resolved in one of its colourways, whichever it is in: `default` borrows a
+    /// keyset that is in it already; any other replaces its palette, styles, backdrop, novelty inks
+    /// and placement fills.
+    pub fn with_colourway(&self, name: &str) -> Result<Cow<'_, Self>, Diagnostic> {
+        if name == DEFAULT_COLOURWAY {
+            return Ok(match &self.own {
+                Some(own) => Cow::Owned(self.in_colours_of(own, None)),
+                None => Cow::Borrowed(self),
+            });
+        }
+        let cw = self.colourway(name).ok_or_else(|| {
+            let known = self.colourway_names();
+            Diagnostic::new(
+                "",
+                "",
+                "unknown-colourway",
+                unknown("colourway", name, known.into_iter()),
+            )
+        })?;
+        let own = self.own.clone().unwrap_or_else(|| {
+            Arc::new(Colourway {
+                name: DEFAULT_COLOURWAY.to_owned(),
+                palette: self.palette.clone(),
+                styles: self.styles.clone(),
+                processes: self.processes.clone(),
+                backdrop: self.backdrop.clone(),
+            })
+        });
+        Ok(Cow::Owned(self.in_colours_of(cw, Some(own))))
+    }
+
+    /// This keyset with the colours of `cw`. `own` is its `default` colourway, if that is another.
+    fn in_colours_of(&self, cw: &Colourway, own: Option<Arc<Colourway>>) -> Self {
+        let by_name: HashMap<&str, (&Arc<Style>, &BTreeMap<InkChannel, InkProcess>)> = cw
+            .styles
+            .iter()
+            .zip(&cw.processes)
+            .map(|(style, processes)| (style.name.as_str(), (style, processes)))
+            .collect();
+        let kits = self
+            .kits
+            .iter()
+            .map(|kit| {
+                let keys = kit
+                    .keys
+                    .iter()
+                    .map(|key| {
+                        let (style, processes) = by_name[key.style.name.as_str()];
+                        let art = key.art.as_ref().map(|art| KeyArt {
+                            inks: novelty_inks(&art.novelty, &cw.palette, style, Some(processes)),
+                            novelty: Arc::clone(&art.novelty),
+                        });
+                        Key {
+                            index: key.index,
+                            cap: key.cap,
+                            rect: key.rect,
+                            rotation_deg: key.rotation_deg,
+                            legend: key.legend.clone(),
+                            style: Arc::clone(style),
+                            form: Arc::clone(&key.form),
+                            art,
+                        }
+                    })
+                    .collect();
+                Kit {
+                    id: kit.id.clone(),
+                    file: kit.file.clone(),
+                    name: kit.name.clone(),
+                    at: kit.at,
+                    profile: kit.profile,
+                    options: kit.options.clone(),
+                    legends: Arc::clone(&kit.legends),
+                    keys,
+                }
+            })
+            .collect();
+        let placements = self
+            .placements
+            .iter()
+            .map(|placement| Placement {
+                name: placement.name.clone(),
+                layout: placement.layout.clone(),
+                kits: placement.kits.clone(),
+                fill: placement
+                    .fill
+                    .as_ref()
+                    .map(|fill| Arc::clone(by_name[fill.name.as_str()].0)),
+                swap: placement.swap.clone(),
+                camera: placement.camera,
+            })
+            .collect();
+        Self {
+            folder: self.folder.clone(),
+            name: self.name.clone(),
+            profile: self.profile,
+            bottom_row: self.bottom_row,
+            palette: cw.palette.clone(),
+            styles: cw.styles.clone(),
+            colourways: self.colourways.clone(),
+            context: self.context.clone(),
+            kits,
+            backdrop: cw.backdrop.clone(),
+            cameras: self.cameras.clone(),
+            size: self.size,
+            margin: self.margin,
+            placements,
+            processes: cw.processes.clone(),
+            own,
+        }
     }
 
     /// The kit that a command names. If there is none, the problem says which may be meant.

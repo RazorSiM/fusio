@@ -47,6 +47,10 @@ pub struct KeysetFile {
     pub palette: NameMap<PaletteColour>,
     /// The styles, by name: which colours a key's cap and legends have.
     pub styles: NameMap<Style>,
+    /// Other colour schemes for the same kits, by name: new or overridden colours, styles and
+    /// backdrop. The keyset's own palette is `default`, which cannot be used as a name here.
+    #[serde(default, skip_serializing_if = "NameMap::is_empty")]
+    pub colourways: NameMap<Colourway>,
     /// The faces legends are set in.
     #[serde(default, skip_serializing_if = "is_default")]
     pub fonts: Fonts,
@@ -303,6 +307,23 @@ impl Style {
         };
         self.process.get(&ink).copied().unwrap_or(usual)
     }
+}
+
+/// A colourway: new or overridden palette colours, styles and backdrop on top of the keyset's own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Colourway {
+    /// Palette colours to add (for this colourway's styles or backdrop) or override by name.
+    #[serde(default, skip_serializing_if = "NameMap::is_empty")]
+    pub palette: NameMap<PaletteColour>,
+    /// Styles to replace, by style name. Left-out styles keep the keyset's own definition,
+    /// resolved against this colourway's palette.
+    #[serde(default, skip_serializing_if = "NameMap::is_empty")]
+    pub styles: NameMap<Style>,
+    /// The colour behind the caps on a kit sheet (left out: the keyset's `backdrop`, resolved
+    /// against this colourway's palette).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backdrop: Option<ColourRef>,
 }
 
 // ------------------------------------------------------------------------------------ legends

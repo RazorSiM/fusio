@@ -46,7 +46,9 @@ Problems of the input end a command with exit code 2, those at run time with 1.
 
 | Code | Meaning and remedy |
 | --- | --- |
-| `unknown-colour` `unknown-style` `unknown-kit` `unknown-layout` `unknown-camera` `unknown-placement` | Nothing has this name. The message lists what there is |
+| `unknown-colour` `unknown-style` `unknown-kit` `unknown-layout` `unknown-camera` `unknown-placement` `unknown-colourway` | Nothing has this name. The message lists what there is |
+| `not-enough-colourways` | `--compare` needs at least two colourways: add `colourways` in `keyset.json`, or pass at least two with `--colourway` |
+| `unused-colour` | A colourway's palette has a colour that is not in the keyset's, and its own `styles` and `backdrop` do not use it. Look for a typing mistake, or take it out |
 | `bad-colour-name` | A palette colour's name is empty or starts with `#` |
 | `bad-kit-name` | A kit is named by its file in `kits/`, without a folder or `.json`, and the file's name has to be [fit for every system](#names-of-files) |
 | `bad-name` | The name becomes part of a file's name, and it is [not fit for that](#names-of-files) |

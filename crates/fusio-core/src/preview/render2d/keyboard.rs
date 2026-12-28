@@ -7,7 +7,7 @@ use glam::DVec2;
 use kurbo::{Rect, RoundedRect, Vec2};
 
 use super::cap::{FOOT_CORNER, grown, shadow};
-use super::elements::{Elements, OWN, rounded};
+use super::elements::{Elements, OWN, rounded, title_element};
 use super::light::hex;
 use super::scene::{Group, Piece, Place, Scene, page_round};
 use crate::FusioError;
@@ -20,7 +20,6 @@ use crate::layout::stand::PITCH;
 use crate::surface::InkChannel;
 use crate::surface::fonts::BundledFont;
 use crate::surface::legends::standard;
-use crate::surface::legends::svg::escaped;
 
 /// How far a plain board reaches beyond the seats, in millimetres.
 const RIM: f64 = 8.0;
@@ -105,10 +104,9 @@ impl<'a> Scene<'a> {
             // Writing to a string never fails.
             let _ = writeln!(
                 under,
-                r#"<g transform="{}"><title>{} has no cap ({})</title>{ghost}</g>"#,
+                r#"<g transform="{}">{}{ghost}</g>"#,
                 place(missing.seat),
-                escaped(&missing.seat.id),
-                missing.cap,
+                title_element(&format!("{} has no cap ({})", missing.seat.id, missing.cap)),
             );
         }
         let caps = placed.caps.iter().map(|worn| piece(worn, place(worn.seat)));

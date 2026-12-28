@@ -5,6 +5,28 @@
       "enum": ["tl", "tc", "tr", "ml", "mc", "mr", "bl", "bc", "br"],
       "type": "string"
     },
+    "Colourway": {
+      "additionalProperties": false,
+      "description": "A colourway: new or overridden palette colours, styles and backdrop on top of the keyset's own.",
+      "properties": {
+        "backdrop": {
+          "description": "The colour behind the caps on a kit sheet (left out: the keyset's `backdrop`, resolved against this colourway's palette).",
+          "pattern": "^(#[0-9A-Fa-f]{6}|[^#].*)$",
+          "type": "string"
+        },
+        "palette": {
+          "additionalProperties": {"$ref": "#/$defs/PaletteColour"},
+          "description": "Palette colours to add (for this colourway's styles or backdrop) or override by name.",
+          "type": "object"
+        },
+        "styles": {
+          "additionalProperties": {"$ref": "#/$defs/Style"},
+          "description": "Styles to replace, by style name. Left-out styles keep the keyset's own definition, resolved against this colourway's palette.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "Finish": {
       "description": "The plastic of a palette colour.\n\n- `solid`: Textured ABS in one opaque colour.\n- `metallic`: The same ABS with aluminium flakes in the resin.",
       "enum": ["solid", "metallic"],
@@ -372,6 +394,11 @@
     "cameras": {
       "additionalProperties": {"items": {"type": "string"}, "type": "array"},
       "description": "The kit sheet's pictures: a name, and the kits it shows. Left out: one for each kit, under the kit's name, and `Overview` with all of them if there are several.",
+      "type": "object"
+    },
+    "colourways": {
+      "additionalProperties": {"$ref": "#/$defs/Colourway"},
+      "description": "Other colour schemes for the same kits, by name: new or overridden colours, styles and backdrop. The keyset's own palette is `default`, which cannot be used as a name here.",
       "type": "object"
     },
     "fonts": {"$ref": "#/$defs/Fonts", "description": "The faces legends are set in."},

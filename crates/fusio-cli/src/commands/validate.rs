@@ -28,15 +28,28 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
         keyset.caps().len(),
         keyset.forms().len(),
     );
-    let text = format!(
-        "{} is valid: {}, {}, {} and {}.",
-        keyset.name,
-        count(kits.len(), "kit"),
-        count(keys, "key"),
-        count(caps, "different cap"),
-        count(legends, "different legend"),
-    );
-    let report = json!({
+    let colourways: Vec<_> = keyset.colourways.iter().map(|cw| &cw.name).collect();
+    let text = if colourways.is_empty() {
+        format!(
+            "{} is valid: {}, {}, {} and {}.",
+            keyset.name,
+            count(kits.len(), "kit"),
+            count(keys, "key"),
+            count(caps, "different cap"),
+            count(legends, "different legend"),
+        )
+    } else {
+        format!(
+            "{} is valid: {}, {}, {}, {} and {}.",
+            keyset.name,
+            count(kits.len(), "kit"),
+            count(keys, "key"),
+            count(caps, "different cap"),
+            count(legends, "different legend"),
+            count(colourways.len(), "colourway"),
+        )
+    };
+    let mut report = json!({
         "ok": true,
         "name": keyset.name,
         "kits": kits,
@@ -44,6 +57,9 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
         "distinct_caps": caps,
         "distinct_legends": legends,
     });
+    if !colourways.is_empty() {
+        report["colourways"] = json!(colourways);
+    }
     Outcome::new(&report, text)
 }
 

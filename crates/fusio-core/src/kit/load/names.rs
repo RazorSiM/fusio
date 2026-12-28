@@ -34,6 +34,18 @@ impl<T> Names<T> {
         self.entries.iter().any(|(known, _)| known == name)
     }
 
+    pub fn get(&self, name: &str) -> Option<&T> {
+        self.entries
+            .iter()
+            .find(|(known, _)| known == name)?
+            .1
+            .as_ref()
+    }
+
+    pub fn names(&self) -> impl Iterator<Item = &str> + Clone {
+        self.entries.iter().map(|(known, _)| known.as_str())
+    }
+
     /// The entries that have a value.
     pub fn into_values(self) -> impl Iterator<Item = T> {
         self.entries.into_iter().filter_map(|(_, value)| value)

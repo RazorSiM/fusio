@@ -27,6 +27,7 @@
 //! ```
 
 mod cap;
+mod compare;
 mod elements;
 mod keyboard;
 mod light;
@@ -45,6 +46,7 @@ use crate::kit::keyset::Keyset;
 use crate::kit::kit::Kit;
 use crate::layout::names::Names;
 use crate::layout::place::Placed;
+use crate::surface::legends::context::LegendContext;
 
 /// What to draw.
 #[derive(Debug, Clone, Copy)]
@@ -59,11 +61,39 @@ pub enum Subject<'a> {
     Keyboard(&'a Placed<'a>),
 }
 
+/// One named colourway of a subject to place in a comparison picture.
+#[derive(Debug, Clone, Copy)]
+pub struct Panel<'a> {
+    pub label: &'a str,
+    pub keyset: &'a Keyset,
+    pub subject: Subject<'a>,
+}
+
+/// A picture to draw in a batch with [`draw_many`].
+#[derive(Debug, Clone)]
+pub enum Request<'a> {
+    /// One subject in one colourway. `name` is the file stem (may include a subfolder prefix such
+    /// as `night/kit_base`).
+    Single {
+        name: String,
+        keyset: &'a Keyset,
+        subject: Subject<'a>,
+    },
+    /// Several colourways of one subject arranged in a grid.
+    Compare {
+        name: String,
+        title: String,
+        panels: Vec<Panel<'a>>,
+    },
+}
+
 /// A picture.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preview {
     /// What to call its files, without an extension. No other picture that was drawn with it has
-    /// this name. See [`Subject::name`].
+    /// this name. [`draw`] names it after its subject, see [`Subject::name`], and [`draw_many`] as
+    /// its [`Request`] says: that may put it into a folder, such as `night/kit_base`, which has to
+    /// be there before its files are written. [`files::save`](crate::files::save) makes it.
     pub name: String,
     /// The size of its page, in millimetres: the caps on it are as large as real ones.
     pub size_mm: [f64; 2],
@@ -75,21 +105,51 @@ pub struct Preview {
 /// Draw pictures of a keyset, in the order of their subjects. The same input always gives the same
 /// bytes.
 pub fn draw(keyset: &Keyset, subjects: &[Subject]) -> Result<Vec<Preview>, FusioError> {
-    let scenes = subjects.iter().map(|subject| match subject {
-        Subject::Kit(kit) => Ok(Scene::of_kits(keyset, &[*kit])),
-        Subject::Sheet => Ok(Scene::of_kits(
-            keyset,
-            &keyset.kits.iter().collect::<Vec<_>>(),
-        )),
-        Subject::Keyboard(placed) => Scene::of_keyboard(keyset, placed),
-    });
-    let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
-    let stock = Stock::of(&scenes, &keyset.context)?;
-    let mut names = Names::default();
-    let names: Vec<_> = subjects
+    let requests: Vec<_> = subjects
         .iter()
-        .map(|subject| names.unique(&subject.name()))
+        .map(|&subject| Request::Single {
+            name: subject.name(),
+            keyset,
+            subject,
+        })
         .collect();
+    draw_many(&keyset.context, &requests)
+}
+
+/// Draw a batch of single and comparison pictures, sharing cap, shadow and legend drawing across
+/// all of them. The same input always gives the same bytes.
+pub fn draw_many(
+    context: &LegendContext,
+    requests: &[Request<'_>],
+) -> Result<Vec<Preview>, FusioError> {
+    let mut scenes = Vec::with_capacity(requests.len());
+    let mut names = Names::default();
+    let mut unique_names = Vec::with_capacity(requests.len());
+    for request in requests {
+        match request {
+            Request::Single {
+                name,
+                keyset,
+                subject,
+            } => {
+                scenes.push(scene_of(keyset, *subject)?);
+                unique_names.push(names.unique(name));
+            }
+            Request::Compare {
+                name,
+                title,
+                panels,
+            } => {
+                let mut built = Vec::with_capacity(panels.len());
+                for panel in panels {
+                    built.push((panel.label, scene_of(panel.keyset, panel.subject)?));
+                }
+                scenes.push(compare::compose(title.clone(), built, context)?);
+                unique_names.push(names.unique(name));
+            }
+        }
+    }
+    let stock = Stock::of(&scenes, context)?;
     let (svgs, pngs) = rayon::join(
         || {
             let pages = scenes.par_iter().zip(&stock.scenes);
@@ -99,7 +159,7 @@ pub fn draw(keyset: &Keyset, subjects: &[Subject]) -> Result<Vec<Preview>, Fusio
         },
         || raster::pngs(&scenes, &stock),
     );
-    let previews = names.into_iter().zip(&scenes).zip(svgs).zip(pngs?);
+    let previews = unique_names.into_iter().zip(&scenes).zip(svgs).zip(pngs?);
     let previews = previews.map(|(((name, scene), svg), (size_px, png))| Preview {
         name,
         size_mm: scene.size(),
@@ -108,6 +168,17 @@ pub fn draw(keyset: &Keyset, subjects: &[Subject]) -> Result<Vec<Preview>, Fusio
         png,
     });
     Ok(previews.collect())
+}
+
+fn scene_of<'a>(keyset: &'a Keyset, subject: Subject<'a>) -> Result<Scene<'a>, FusioError> {
+    match subject {
+        Subject::Kit(kit) => Ok(Scene::of_kits(keyset, &[kit])),
+        Subject::Sheet => Ok(Scene::of_kits(
+            keyset,
+            &keyset.kits.iter().collect::<Vec<_>>(),
+        )),
+        Subject::Keyboard(placed) => Scene::of_keyboard(keyset, placed),
+    }
 }
 
 impl Subject<'_> {

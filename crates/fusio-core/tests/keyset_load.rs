@@ -5,7 +5,7 @@ use fusio_core::kit::keyset::{Keyset, PlacementLayout};
 use fusio_core::kit::kit::Key;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::material::{Finish, InkProcess};
-use fusio_core::profile::{CapShape, Homing, SculptRow};
+use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
 use fusio_core::schema::KeyboardCamera;
 use fusio_core::surface::InkChannel;
 use kurbo::{Point, Rect};
@@ -98,6 +98,22 @@ fn a_keyset_says_which_row_is_at_the_bottom() {
         assert_eq!(rows(more), Ok(row), "{profile}");
     }
     let keys = json!([key(0.0, "A")]);
+    // In other colours, the caps are the same.
+    let more = json!({
+        "profile": "sa",
+        "bottom_row": "R4",
+        "colourways": {"night": {"palette": {"Chalk": "#222222"}}},
+    });
+    let files = [
+        ("keyset.json", keyset(more)),
+        ("kits/base.json", kit("Base", &keys)),
+    ];
+    let own = load(&files).unwrap();
+    let night = own.with_colourway("night").unwrap();
+    assert_eq!(night.rows(), own.rows());
+    assert_eq!(night.kits[0].profile, ProfileId::Sa);
+    assert_eq!(night.kits[0].keys[0].cap, own.kits[0].keys[0].cap);
+
     let wrong = |row: &str| found_in(json!({"profile": "sa", "bottom_row": row}), &keys);
     is(
         &wrong("R5"),
@@ -636,4 +652,284 @@ fn what_pictures_are_named_after_can_name_a_file() {
         &found(&files(json!({}))),
         &[("kits/base.json", "name", "bad-name")],
     );
+}
+
+#[test]
+fn colourways_resolve_palette_styles_backdrop_novelties_and_fills() {
+    let wave = svg(
+        "sub",
+        r#"data-colour="Rust"><rect x="1" y="1" width="2" height="2"/>"#,
+    );
+    let keys = json!([
+        key(0.0, "A"),
+        key_with("Tab", json!({"x": 1, "style": "mod"})),
+        key_with("Esc", json!({"x": 2, "art": "wave"})),
+    ]);
+    let more = json!({
+        "backdrop": "Slate",
+        "placements": {
+            "desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "mod"},
+        },
+        "colourways": {
+            "night": {
+                "palette": {
+                    "Charcoal": "#2B3038",
+                    "Midnight": "#1D2127",
+                    "Cream": "#E6E1D6",
+                    "Amber": {"hex": "#E8963A", "finish": "metallic"},
+                },
+                "styles": {
+                    "alpha": {"cap": "Charcoal", "legend": "Cream"},
+                    "mod": {"cap": "Midnight", "legend": "Amber"},
+                },
+                "backdrop": "#14171B",
+            },
+            "rust": {
+                "palette": {
+                    "Rust": "#A83B24",
+                    "Slate": "#22262B",
+                },
+            },
+        },
+    });
+    let keyset = load(&[
+        ("keyset.json", keyset(more)),
+        ("kits/base.json", kit("Base", &keys)),
+        ("novelties/wave.svg", wave),
+    ])
+    .unwrap();
+
+    assert_eq!(keyset.colourway_names(), ["default", "night", "rust"]);
+
+    // `default` borrows the keyset without cloning.
+    let base = keyset.with_colourway("default").unwrap();
+    assert!(matches!(base, std::borrow::Cow::Borrowed(_)));
+
+    // `night` replaces styles, backdrop, and placement fill; omitted `sub` on `mod` follows `legend`.
+    let night = keyset.with_colourway("night").unwrap();
+    assert_eq!(night.backdrop.hex.to_string(), "#14171B");
+    assert_eq!(night.backdrop.name, None);
+    let night_keys = &night.kits[0].keys;
+    assert_eq!(night_keys[0].style.cap.hex.to_string(), "#2B3038");
+    assert_eq!(
+        night_keys[0].style.inks.legend.colour.hex.to_string(),
+        "#E6E1D6"
+    );
+    assert_eq!(night_keys[1].style.cap.hex.to_string(), "#1D2127");
+    assert_eq!(
+        night_keys[1].style.inks.legend.colour.finish,
+        Finish::Metallic
+    );
+    // `mod` in `night` omitted `sub`, so it defaults to `legend` (Amber) instead of leaking `Chalk`.
+    assert_eq!(
+        night_keys[1].style.inks.sub.colour.name.as_deref(),
+        Some("Amber")
+    );
+    assert_eq!(night_keys[1].style.inks.sub.process, InkProcess::Doubleshot);
+    // Placement fill picks up `night`'s `mod` style.
+    assert_eq!(
+        night.placements[0]
+            .fill
+            .as_ref()
+            .unwrap()
+            .cap
+            .hex
+            .to_string(),
+        "#1D2127"
+    );
+
+    // `rust` overrides `Rust` (to solid) and `Slate`, which `backdrop` and `wave`'s `data-colour` follow.
+    let rust = keyset.with_colourway("rust").unwrap();
+    assert_eq!(rust.backdrop.hex.to_string(), "#22262B");
+    assert_eq!(rust.backdrop.name.as_deref(), Some("Slate"));
+    let rust_keys = &rust.kits[0].keys;
+    assert_eq!(rust_keys[1].style.cap.hex.to_string(), "#22262B");
+    assert_eq!(
+        rust_keys[1].style.inks.legend.colour.hex.to_string(),
+        "#A83B24"
+    );
+    assert_eq!(rust_keys[1].style.inks.legend.colour.finish, Finish::Solid);
+    // Novelty `wave` bound `data-colour="Rust"` -> follows `#A83B24`.
+    assert_eq!(rust_keys[2].inks().sub.colour.hex.to_string(), "#A83B24");
+
+    // Unknown colourway gives a diagnostic with a typo hint.
+    let err = keyset.with_colourway("nigt").unwrap_err();
+    assert_eq!(err.code, "unknown-colourway");
+    assert!(
+        err.message.contains("did you mean 'night'?"),
+        "{}",
+        err.message
+    );
+}
+
+#[test]
+fn colourway_problems_are_all_reported_at_once() {
+    let keys = json!([key(0.0, "A")]);
+    let more = json!({
+        "colourways": {
+            "default": {"palette": {"Chalk": "#FFFFFF"}},
+            "Night": {"palette": {"Chalk": "#222222"}},
+            "night": {"palette": {"Chalk": "#111111"}},
+            "bad/name": {"palette": {"Chalk": "#333333"}},
+            "typos": {
+                "palette": {
+                    "#Bad": "#123456",
+                    "Chlk": "#DDDDDD",
+                    "Pine": "#354F3E",
+                },
+                "styles": {
+                    "alhpa": {"cap": "Pine", "legend": "Nope"},
+                    "mod": {"cap": "Slat", "legend": "Chalk"},
+                },
+                "backdrop": "Missing",
+            },
+            "broken_hex": {
+                "palette": {"Chalk": "#12"},
+            },
+        },
+    });
+    is(
+        &found_in(more, &keys),
+        &[
+            (
+                "keyset.json",
+                "colourways.broken_hex.palette.Chalk",
+                "invalid-value",
+            ),
+            ("keyset.json", "colourways[\"bad/name\"]", "bad-name"),
+            ("keyset.json", "colourways.default", "bad-name"),
+            ("keyset.json", "colourways.night", "bad-name"),
+            (
+                "keyset.json",
+                "colourways.typos.palette[\"#Bad\"]",
+                "bad-colour-name",
+            ),
+            (
+                "keyset.json",
+                "colourways.typos.palette.Chlk",
+                "unused-colour",
+            ),
+            (
+                "keyset.json",
+                "colourways.typos.styles.alhpa",
+                "unknown-style",
+            ),
+            (
+                "keyset.json",
+                "colourways.typos.styles.alhpa.legend",
+                "unknown-colour",
+            ),
+            (
+                "keyset.json",
+                "colourways.typos.styles.mod.cap",
+                "unknown-colour",
+            ),
+            ("keyset.json", "colourways.typos.backdrop", "unknown-colour"),
+        ],
+    );
+}
+
+#[test]
+fn a_colourway_has_all_of_its_problems_beside_those_of_the_base_styles() {
+    let more = json!({
+        "styles": {
+            "alpha": {"cap": "Chalk", "legend": "Slate", "shine": 1},
+            "mod": {"cap": "Slate", "legend": "Chalk"},
+        },
+        "colourways": {
+            "night": {"styles": {"alpha": {"cap": "Nope", "legend": "Slate"}}},
+        },
+    });
+    is(
+        &found_in(more, &json!([key(0.0, "A")])),
+        &[
+            ("keyset.json", "styles.alpha.shine", "unknown-field"),
+            (
+                "keyset.json",
+                "colourways.night.styles.alpha.cap",
+                "unknown-colour",
+            ),
+        ],
+    );
+}
+
+#[test]
+fn a_new_colour_that_a_colourway_does_not_use_is_said_to_be_unused() {
+    let of_palette = |palette: Value| {
+        let more = json!({"colourways": {"night": {"palette": palette}}});
+        message(&[
+            ("keyset.json", keyset(more)),
+            ("kits/base.json", kit("Base", &json!([key(0.0, "A")]))),
+        ])
+    };
+    assert_eq!(
+        of_palette(json!({"Chlk": "#222222"})),
+        "nothing uses the colour 'Chlk': did you mean 'Chalk'?"
+    );
+    assert_eq!(
+        of_palette(json!({"Midnight": "#222222"})),
+        "nothing uses the colour 'Midnight': it is not in the keyset's palette, nor in this \
+         colourway's styles or backdrop"
+    );
+}
+
+#[test]
+fn default_brings_a_keyset_back_from_another_colourway() {
+    let wave = svg(
+        "sub",
+        r#"data-colour="Rust"><rect x="1" y="1" width="2" height="2"/>"#,
+    );
+    let keys = json!([
+        key(0.0, "A"),
+        key_with("Tab", json!({"x": 1, "style": "mod"})),
+        key_with("Esc", json!({"x": 2, "art": "wave"})),
+    ]);
+    let more = json!({
+        "backdrop": "Slate",
+        "styles": {
+            "alpha": {"cap": "Chalk", "legend": "Slate", "process": {"sub": "doubleshot"}},
+            "mod": {"cap": "Slate", "legend": "Rust", "sub": "Chalk"},
+        },
+        "placements": {
+            "desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "mod"},
+        },
+        "colourways": {
+            "night": {
+                "palette": {"Chalk": "#2B3038", "Slate": "#E6E1D6", "Rust": "#E8963A"},
+                "styles": {"alpha": {"cap": "Chalk", "legend": "Slate"}},
+                "backdrop": "#14171B",
+            },
+            "rust": {"palette": {"Rust": "#A83B24"}},
+        },
+    });
+    let keyset = load(&[
+        ("keyset.json", keyset(more)),
+        ("kits/base.json", kit("Base", &keys)),
+        ("novelties/wave.svg", wave),
+    ])
+    .unwrap();
+    let colours = |keyset: &Keyset| {
+        let keys = keyset.keys();
+        let keys: Vec<_> = keys
+            .map(|(_, key)| (key.style.clone(), key.inks().clone()))
+            .collect();
+        let palette: Vec<_> = keyset.palette.iter().map(|(_, c)| c.hex).collect();
+        let (styles, backdrop) = (keyset.styles.clone(), keyset.backdrop.clone());
+        let placements = keyset.placements.clone();
+        (keys, palette, styles, backdrop, placements)
+    };
+    let night = keyset.with_colourway("night").unwrap();
+    assert_ne!(colours(&night), colours(&keyset));
+    // Whichever way it went.
+    let rust = night.with_colourway("rust").unwrap();
+    assert_eq!(
+        colours(&rust),
+        colours(&keyset.with_colourway("rust").unwrap())
+    );
+    for elsewhere in [&night, &rust] {
+        let back = elsewhere.with_colourway("default").unwrap();
+        assert_eq!(colours(&back), colours(&keyset));
+        let again = back.with_colourway("default").unwrap();
+        assert!(matches!(again, std::borrow::Cow::Borrowed(_)));
+    }
 }

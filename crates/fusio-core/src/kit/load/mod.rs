@@ -8,6 +8,7 @@
 //!   [`novelties`]: what keys refer to.
 //! - [`kits`], [`keys`] and [`views`] (cameras and placements): the keyset itself.
 
+mod colourways;
 mod keys;
 pub(crate) mod kits;
 pub(crate) mod names;
@@ -15,7 +16,7 @@ mod novelties;
 mod partly;
 mod print;
 pub(crate) mod sources;
-mod styles;
+pub(crate) mod styles;
 mod views;
 
 use std::borrow::Cow;
@@ -87,11 +88,14 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
     let kits = loader.load_kits();
     loader.check_the_rest();
     let backdrop = loader.colour(&file.backdrop, &at(&["backdrop"]));
+    let colourways = loader.colourways();
     let cameras = loader.cameras(&kits);
     let placements = loader.placements(&kits);
     let Loader {
         styles, problems, ..
     } = loader;
+    let processes = file.styles.iter().map(|(_, style)| style.process.clone());
+    let processes = processes.collect();
 
     in_order(problems).into_result(Keyset {
         folder: folder.to_owned(),
@@ -100,6 +104,7 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
         bottom_row: rows.bottom,
         palette: file.palette,
         styles: styles.into_values().collect(),
+        colourways,
         context: sources.context,
         kits,
         backdrop,
@@ -107,6 +112,8 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
         size: file.size,
         margin: file.margin,
         placements,
+        processes,
+        own: None,
     })
 }
 
