@@ -16,6 +16,7 @@ use kurbo::Vec2;
 pub use self::words::literal;
 
 use self::scripts::Scripts;
+use super::enters::everywhere;
 use super::latin::{
     ALTGR_LETTERS, INTERNATIONAL_NUMBER_ROW, INTERNATIONAL_PUNCTUATION_KEYS, JIS_NUMBER_ROW,
     JIS_PUNCTUATION_KEYS, Key, LETTERS, NUMBER_ROW, PUNCTUATION_KEYS,
@@ -29,7 +30,7 @@ use crate::surface::Anchor;
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::legends::ModifierForm;
 use crate::surface::legends::context::LegendContext;
-use crate::surface::legends::model::{Form, Item, Legend, LegendSet, SpecialCap, Typeface};
+use crate::surface::legends::model::{Form, Item, Legend, LegendSet, Typeface};
 
 /// How tall letters are, and the numpad's digits.
 const LETTER: f64 = 5.9;
@@ -55,14 +56,6 @@ const COLUMN: f64 = 2.6;
 const LETTER_BESIDE: (f64, f64) = (4.4, 2.3);
 /// How tall each of two characters at the left is.
 const PAIR_BESIDE: f64 = 3.5;
-
-/// How far right of the middle of its box an Enter's own middle is: that of its lower or its upper
-/// row, whichever is the narrower.
-const ISO_SHIFT: f64 = 2.38;
-const BIG_ENTER_SHIFT: f64 = 7.14;
-/// How wide that row is, in units.
-const ISO_ROW: f64 = 1.25;
-const BIG_ENTER_ROW: f64 = 1.5;
 
 /// The bundled face at a weight.
 pub fn bundled(weight: u16) -> Typeface {
@@ -177,25 +170,6 @@ fn add_numpad(insert: &mut impl FnMut(&str, Form) -> Option<Legend>, faces: &Fac
 }
 
 // ---------------------------------------------------------------------------- what is printed
-
-/// A legend as it is on every cap: on an Enter of two rows, in the middle of the narrower one, as on
-/// a cap of that width.
-pub fn everywhere(legend: impl Into<Legend>) -> Legend {
-    let legend = legend.into();
-    let row = |units, by| moved(legend.for_width(units).clone(), Vec2::new(by, 0.0));
-    let iso = row(ISO_ROW, ISO_SHIFT);
-    let big_enter = row(BIG_ENTER_ROW, BIG_ENTER_SHIFT);
-    legend
-        .on(SpecialCap::Iso, iso)
-        .on(SpecialCap::BigEnter, big_enter)
-}
-
-fn moved(mut form: Form, by: Vec2) -> Form {
-    for item in &mut form.items {
-        item.offset += by;
-    }
-    form
-}
 
 /// Text in the middle of the cap, whose capitals are this tall.
 fn in_middle(face: &Type, text: impl Into<String>, cap: f64) -> Item {

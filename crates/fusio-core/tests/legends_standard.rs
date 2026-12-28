@@ -199,6 +199,14 @@ const MODIFIERS: &[&str] = &[
     "Ctrl", "Control", "Super", "Win", "Alt", "AltGr", "Option", "Command", "Menu", "App", "Fn",
     "System", "Code", "Lower", "Raise", "Muhenkan", "Henkan", "Kana", "Eisu", "Kana Mac",
 ];
+/// The words of Japanese keys on the two Enters that are an L, where all of them have room.
+const ON_ENTERS: &[(&str, &[&str])] = &[
+    ("R3 1.5x2u iso", JAPANESE),
+    ("R2 2.25x2u big-enter", JAPANESE),
+];
+const JAPANESE: &[&str] = &[
+    "Muhenkan", "Henkan", "Kana", "Eisu", "Kana Mac", "JIS Caps", "Zenkaku", "F1", "F12", "F24",
+];
 /// The same on caps that few have them on, but where they have room on SA caps.
 const SA_KEYS: &[(&str, &[&str])] = &[
     (
@@ -211,14 +219,16 @@ const SA_KEYS: &[(&str, &[&str])] = &[
     ),
     ("R3 1u releg", MODIFIERS),
     ("R3 1.5x2u iso", MODIFIERS),
-    ("R3 1.5x2u iso", &["Zenkaku", "JIS Caps", "A", "1"]),
+    ("R3 1.5x2u iso", &["A", "1"]),
     ("R2 2.25x2u big-enter", MODIFIERS),
-    ("R2 2.25x2u big-enter", &["Zenkaku", "JIS Caps", "A", "1"]),
+    ("R2 2.25x2u big-enter", &["A", "1"]),
 ];
 /// The keys that only sets with Hangul have.
 const KOREAN_KEYS: &[(&str, &[&str])] = &[
     ("R4 1u", &["Han/Yeong", "Hanja"]),
     ("R4 1.25u", &["Han/Yeong", "Hanja"]),
+    ("R3 1.5x2u iso", &["Han/Yeong", "Hanja"]),
+    ("R2 2.25x2u big-enter", &["Han/Yeong", "Hanja"]),
 ];
 
 fn options(json: &Value) -> LegendOptions {
@@ -380,7 +390,10 @@ fn every_set_prints_every_key() {
         } else {
             &[]
         };
-        let keys = KEYS.iter().chain(korean).chain(own);
+        // As an icon, JIS Caps is where that of Caps Lock is.
+        let is_icon = json["mods"] == "icon";
+        let on_enters = ON_ENTERS.iter().filter(|_| !is_icon);
+        let keys = KEYS.iter().chain(korean).chain(on_enters).chain(own);
         for (cap_name, id) in keys.flat_map(|(cap, ids)| ids.iter().map(move |id| (*cap, *id))) {
             let on = cap_of(profile, cap_name);
             let place = format!("{profile} {name}: {id} on {cap_name}");

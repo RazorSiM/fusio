@@ -2,10 +2,7 @@
 
 use kurbo::Vec2;
 
-use super::{
-    BIG_ENTER_ROW, BIG_ENTER_SHIFT, Faces, ISO_ROW, ISO_SHIFT, TRACKING, WORD, everywhere, letter,
-    moved,
-};
+use super::{Faces, TRACKING, WORD, letter};
 use crate::profile::ProfileId;
 use crate::surface::Anchor;
 use crate::surface::fonts::FontError;
@@ -13,6 +10,9 @@ use crate::surface::icons::BuiltinIcon;
 use crate::surface::legends::ModifierForm;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::{Form, Item, Legend, LegendSet, SpecialCap};
+use crate::surface::legends::standard::enters::{
+    BIG_ENTER_ROW, BIG_ENTER_SHIFT, ISO_ROW, ISO_SHIFT, everywhere, moved,
+};
 use crate::surface::legends::standard::typeset::Type;
 use crate::surface::legends::standard::words::{ARROWS, KeyIcon, WORDS, Word, function_keys};
 

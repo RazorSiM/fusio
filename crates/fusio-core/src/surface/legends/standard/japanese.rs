@@ -1,12 +1,16 @@
 //! The keys only Japanese layouts have: input modes in kanji and kana.
 
-use super::centred::{self, everywhere};
+use super::centred;
+use super::enters::{everywhere, on_enters};
 use super::numbers::{TRACKING, WIDE, WIDE_INSET, WORD_INSET, WORD_RISE};
 use super::typeset::Type;
+use super::words::{BIG_ENTER_PLACE, ISO_PLACE};
 use crate::surface::Anchor;
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::icons::BuiltinIcon;
-use crate::surface::legends::model::{Form, Item, Legend, LegendSet, MODIFIER_CAP, Typeface};
+use crate::surface::legends::model::{
+    Form, Item, Legend, LegendSet, MODIFIER_CAP, SpecialCap, Typeface,
+};
 
 /// The keys that print Japanese words: their name, the word, what it means.
 pub const WORDS: [(&str, &str, &str); 5] = [
@@ -39,10 +43,11 @@ pub fn add(set: &mut LegendSet, latin: &Type) -> Result<(), FontError> {
     };
     let kanji = Kanji::new(latin, bold)?;
     for (id, word, _) in WORDS {
-        set.insert(id.to_owned(), kanji.words(word));
+        set.insert(id.to_owned(), everywhere(kanji.words(word)));
     }
     set.insert(CAPS_LOCK.to_owned(), kanji.caps_lock(latin));
-    set.insert(ZENKAKU.to_owned(), kanji.zenkaku().into());
+    let zenkaku = on_enters(kanji.zenkaku().into(), &kanji.zenkaku_centred().into());
+    set.insert(ZENKAKU.to_owned(), zenkaku);
     Ok(())
 }
 
@@ -132,7 +137,10 @@ impl<'a> Kanji<'a> {
         ]
         .map(|item| item.at(Anchor::MiddleLeft));
         let form = |inset| Form::new(items.clone()).inset(inset, 0.0).spacing(TRACKING);
-        Legend::from(form(WORD_INSET)).wide(WIDE, form(WIDE_INSET))
+        Legend::from(form(WORD_INSET))
+            .wide(WIDE, form(WIDE_INSET))
+            .on(SpecialCap::Iso, form(ISO_PLACE.0))
+            .on(SpecialCap::BigEnter, form(BIG_ENTER_PLACE.0))
     }
 
     /// 半 at the top left and 全 at the bottom right, with a stroke between them.

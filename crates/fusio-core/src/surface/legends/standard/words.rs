@@ -9,9 +9,10 @@ use crate::surface::legends::model::{Form, Item, Legend, LegendSet, MODIFIER_CAP
 
 /// From one baseline of a word in two lines to the next.
 const LINE_PITCH: f64 = 4.19;
-/// How far words are from the left edge of an ISO Enter and of a Big Enter.
-const ISO_INSET: f64 = 8.30;
-const BIG_ENTER_INSET: f64 = 19.91;
+/// Where words are on an ISO Enter and on a Big Enter: how far from the left edge, and the capital line
+/// of one from the back edge.
+pub const ISO_PLACE: (f64, f64) = (8.30, 15.18);
+pub const BIG_ENTER_PLACE: (f64, f64) = (19.91, 16.29);
 /// The widths in units from which a longer word, or an icon with a word, may fit.
 const STEPS: [f64; 6] = [1.25, 1.5, 1.75, 2.0, 2.25, 2.75];
 /// How many keys the F row can have.
@@ -157,8 +158,8 @@ pub fn words(latin: &Type, text: &str, rise: f64) -> Legend {
     let form = |inset| words_left(latin, text, inset, rise);
     Legend::from(form(WORD_INSET))
         .wide(WIDE, form(WIDE_INSET))
-        .on(SpecialCap::Iso, form(ISO_INSET))
-        .on(SpecialCap::BigEnter, form(BIG_ENTER_INSET))
+        .on(SpecialCap::Iso, form(ISO_PLACE.0))
+        .on(SpecialCap::BigEnter, form(BIG_ENTER_PLACE.0))
 }
 
 /// Words, their ink this far from the left edge and their middle this far above the top's.
@@ -200,7 +201,7 @@ fn in_text(latin: &Type, word: &Word) -> Legend {
         }
         None => legend,
     };
-    let at = |left, top| words_at(latin, word.short, (left, top));
+    let at = |place| words_at(latin, word.short, place);
     match word.icon {
         Some(KeyIcon::CapsLock) => {
             let text = latin.text(word.short, latin.size(MODIFIER_CAP)).pitch(3.88);
@@ -217,9 +218,9 @@ fn in_text(latin: &Type, word: &Word) -> Legend {
             let left = |inset| words_left(latin, word.short, inset, word.rise);
             Legend::from(left(1.55))
                 .wide(WIDE, left(2.20))
-                .on(SpecialCap::Iso, at(ISO_INSET, 15.18))
-                .on(SpecialCap::BigEnter, at(BIG_ENTER_INSET, 16.29))
-                .on(SpecialCap::Tall, at(1.28, 15.26))
+                .on(SpecialCap::Iso, at(ISO_PLACE))
+                .on(SpecialCap::BigEnter, at(BIG_ENTER_PLACE))
+                .on(SpecialCap::Tall, at((1.28, 15.26)))
         }
         _ => legend,
     }

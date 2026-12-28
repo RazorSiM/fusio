@@ -12,6 +12,7 @@
 
 mod alphabets;
 mod centred;
+mod enters;
 mod hangul;
 mod japanese;
 mod kana;

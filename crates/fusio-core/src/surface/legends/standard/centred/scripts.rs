@@ -5,14 +5,15 @@
 //! if the script has something on enough of them. So the keys of a row look alike.
 
 use super::{
-    Faces, Key, LETTER, PAIR_BESIDE, PAIR_RISE, TRACKING, WORD, at_left, at_right, everywhere,
-    in_middle, letter_beside, letter_of, pair_beside, sign, up,
+    Faces, Key, LETTER, PAIR_BESIDE, PAIR_RISE, TRACKING, WORD, at_left, at_right, in_middle,
+    letter_beside, letter_of, pair_beside, sign, up,
 };
 use crate::schema::LegendOptions;
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::icons::{BuiltinIcon, DOTTED_BOX, DOTTED_CELL};
 use crate::surface::legends::model::{Form, IconItem, Item, LegendSet, Typeface};
 use crate::surface::legends::standard::alphabets::{Alphabet, CYRILLIC, GREEK, GREEK_FULL};
+use crate::surface::legends::standard::enters::everywhere;
 use crate::surface::legends::standard::latin::{NUMBER_ROW, PUNCTUATION_KEYS, Row};
 use crate::surface::legends::standard::numpad::DIGITS;
 use crate::surface::legends::standard::typeset::Type;

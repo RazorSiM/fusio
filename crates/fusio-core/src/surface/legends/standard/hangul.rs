@@ -7,11 +7,11 @@ use super::numbers::{
     LETTER, LETTER_BASELINE, PUNCTUATION, PUNCTUATION_DROP, WIDE, WIDE_INSET, WORD_INSET,
 };
 use super::typeset::Type;
-use super::words::words_at;
+use super::words::{BIG_ENTER_PLACE, ISO_PLACE, words_at};
 use crate::surface::fonts::{BundledFont, Condense, FontError};
 use crate::surface::legends::Script;
 use crate::surface::legends::model::{
-    CondensedGlyph, Content, DEFAULT_INSET, Form, Item, Legend, LegendSet, MODIFIER_CAP,
+    CondensedGlyph, Content, DEFAULT_INSET, Form, Item, Legend, LegendSet, MODIFIER_CAP, SpecialCap,
 };
 use crate::surface::{Anchor, InkChannel};
 
@@ -186,17 +186,20 @@ impl<'a> Jamo<'a> {
     fn language_key(&self, latin: &Type, words: [&str; 2], own: &str) -> Legend {
         let kanji = self.face.ink("한자", 1.0, 0.0);
         let size = LANGUAGE_HEIGHT / kanji.height();
-        let top = LANGUAGE_TOP + MODIFIER_CAP + LANGUAGE_GAP;
-        let form = |word, inset, right| {
+        let form = |word, (left, top), right| {
             let own = self.face.text(own, size);
-            let (at, baseline) = (Anchor::TopRight, top - kanji.y0 * size);
+            let under = top + MODIFIER_CAP + LANGUAGE_GAP;
+            let (at, baseline) = (Anchor::TopRight, under - kanji.y0 * size);
             let own = self.face.on_baseline(own, size, at, right, baseline);
-            let mut form = words_at(latin, word, (inset, LANGUAGE_TOP));
+            let mut form = words_at(latin, word, (left, top));
             form.items.push(own.ink(InkChannel::Sub));
             form
         };
-        Legend::from(form(words[0], WORD_INSET, LANGUAGE_INSETS[0]))
-            .wide(WIDE, form(words[1], WIDE_INSET, LANGUAGE_INSETS[1]))
+        let [narrow, wide] = LANGUAGE_INSETS;
+        Legend::from(form(words[0], (WORD_INSET, LANGUAGE_TOP), narrow))
+            .wide(WIDE, form(words[1], (WIDE_INSET, LANGUAGE_TOP), wide))
+            .on(SpecialCap::Iso, form(words[1], ISO_PLACE, wide))
+            .on(SpecialCap::BigEnter, form(words[1], BIG_ENTER_PLACE, wide))
     }
 
     // -------------------------------------------------------------- the bundled face's jamo

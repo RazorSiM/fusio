@@ -9,12 +9,14 @@ use super::numbers::{
     WIDE_INSET, WORD_INSET,
 };
 use super::typeset::Type;
-use super::words::function_keys;
+use super::words::{BIG_ENTER_PLACE, ISO_PLACE, function_keys};
 use super::{add_sub, numpad};
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::icons::{BuiltinIcon, DOTTED_BOX, DOTTED_CELL, ESCAPE_RADIUS};
 use crate::surface::legends::Script;
-use crate::surface::legends::model::{DEFAULT_INSET, Form, IconItem, Item, Legend, LegendSet};
+use crate::surface::legends::model::{
+    DEFAULT_INSET, Form, IconItem, Item, Legend, LegendSet, SpecialCap,
+};
 use crate::surface::{Anchor, InkChannel};
 
 /// Each key's kana, and what it prints with Shift.
@@ -143,7 +145,7 @@ pub fn add(set: &mut LegendSet, latin: &Type, style: Style) -> Result<(), FontEr
         }
     }
     if style.katakana {
-        set.insert(ZENKAKU.to_owned(), kana.words("半/全").into());
+        set.insert(ZENKAKU.to_owned(), kana.words("半/全"));
         if style.only {
             add_numerals(set, latin, &kana);
         }
@@ -287,12 +289,15 @@ impl<'a> KanaType<'a> {
         self.face.on_baseline(text, size, at, inset, baseline)
     }
 
-    /// Kanji from the left edge, a little above the middle, as the F row's words.
-    fn words(&self, kanji: &str) -> Form {
+    /// Kanji where the F row's words are: from the left edge, a little above the middle.
+    fn words(&self, kanji: &str) -> Legend {
         let size = KANJI / self.face.ink(KANJI_SAMPLE, 1.0, 0.0).height();
         let words = Item::new(self.face.text(kanji, size));
         let words = words.at(Anchor::MiddleLeft).offset(0.0, -FUNCTION_RISE);
-        Form::from(words).inset(WORD_INSET, 0.0)
+        let form = |inset| Form::from(words.clone()).inset(inset, 0.0);
+        Legend::from(form(WORD_INSET))
+            .on(SpecialCap::Iso, form(ISO_PLACE.0))
+            .on(SpecialCap::BigEnter, form(BIG_ENTER_PLACE.0))
     }
 }
 
@@ -341,7 +346,7 @@ fn mark(icon: BuiltinIcon, scale: f64, column: f64, top: f64) -> Item {
 /// Print the F row and the numpad's digits in kanji.
 fn add_numerals(set: &mut LegendSet, latin: &Type, kana: &KanaType) {
     for (id, number) in function_keys().zip(1..) {
-        set.insert(id, kana.words(&numeral(number)).into());
+        set.insert(id, kana.words(&numeral(number)));
     }
     let face = &kana.face;
     let sample = face.ink(KANJI_SAMPLE, 1.0, 0.0);
