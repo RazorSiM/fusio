@@ -227,7 +227,7 @@ pub static SA: Profile = Profile {
         boss: Boss {
             foot_inset: all(0.8),
             foot_radius: 2.25,
-            top_inset: all(2.64),
+            top_inset: all(2.39),
             height: 11.4,
             bevel: 0.21,
             corners: corners(0.9),

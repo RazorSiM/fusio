@@ -501,6 +501,54 @@ fn ink_beside_a_top_that_narrows_is_off_it() {
     assert_eq!(block.check(&cap("sa R3 1u"), &back), Ok(()));
 }
 
+/// Each edge is named once, with all of the way back onto the top.
+#[test]
+fn ink_past_the_box_and_a_side_that_comes_in_is_told_once() {
+    let block = block();
+    let past = |left: f64| {
+        let message = message(
+            &block,
+            "sa R1 1u",
+            &on_key(Anchor::TopLeft, [left - 2.0, -0.8]),
+        );
+        let (_, past) = message.split_once("): ").unwrap();
+        let by = past.strip_suffix(" mm past the left edge").unwrap();
+        by.parse::<f64>().unwrap()
+    };
+    let beside = past(0.0);
+    assert!((0.3..0.7).contains(&beside), "{beside}");
+    assert!((past(-1.0) - beside - 1.0).abs() < 0.03, "{}", past(-1.0));
+}
+
+/// The sides of long spherical tops come in as well, and so do those of an L.
+#[test]
+fn ink_beside_an_l_that_narrows_is_off_it() {
+    let block = block();
+    let check = |spec: &str, at: Anchor, offset: [f64; 2]| -> Option<String> {
+        let error = block.check(&cap(spec), &on_key(at, offset)).err()?;
+        let message = &error.diagnostics[0].message;
+        Some(message.split_once("): ").unwrap().1.to_owned())
+    };
+    // Its ink ends at the right side of the box, 2.2 mm from the back.
+    let right = [6.0, -0.8];
+    for spec in ["sa R3 1x2u", "sa R3 1.5x2u iso", "sa R2 2.25x2u big-enter"] {
+        let past = check(spec, Anchor::TopRight, right).unwrap_or_else(|| panic!("{spec}"));
+        assert!(past.ends_with("mm past the right edge"), "{spec}: {past}");
+        // Half a millimetre further in, it is on the top.
+        assert_eq!(check(spec, Anchor::TopRight, [5.5, -0.8]), None, "{spec}");
+    }
+    // The left side of the box is only there beside the wider row. The other one has its own.
+    let left = |at, down| check("sa R3 1.5x2u iso", at, [-2.0, down]);
+    let past = left(Anchor::TopLeft, -0.8).unwrap();
+    assert!(past.ends_with("mm past the left edge"), "{past}");
+    let past = left(Anchor::BottomLeft, 0.0).unwrap();
+    assert!(
+        past.ends_with("the L leaves out at the front (lower) left"),
+        "{past}"
+    );
+    assert!(!past.contains("left edge"), "{past}");
+}
+
 /// What is checked is where it is drawn.
 #[test]
 fn a_novelty_hangs_by_its_page_on_every_anchor() {

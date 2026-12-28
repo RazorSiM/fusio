@@ -49,6 +49,41 @@ fn message(files: &[(&str, String)]) -> String {
     problems.diagnostics[0].message.clone()
 }
 
+/// Nobody puts tall caps beside low ones.
+#[test]
+fn all_kits_have_the_profile_of_the_keyset() {
+    let project = |keyset_profile: &str, more: Value| {
+        let mut base: Value = serde_json::from_str(&kit("Base", &json!([key(0.0, "A")]))).unwrap();
+        base.as_object_mut()
+            .unwrap()
+            .extend(more.as_object().unwrap().clone());
+        [
+            ("keyset.json", keyset(json!({"profile": keyset_profile}))),
+            ("kits/base.json", base.to_string()),
+        ]
+    };
+    for (profile, other) in [("cherry", "sa"), ("sa", "cherry")] {
+        assert!(load(&project(profile, json!({}))).is_ok());
+        assert!(load(&project(profile, json!({"profile": profile}))).is_ok());
+        let mixed = project(profile, json!({"profile": other}));
+        is(
+            &found(&mixed),
+            &[("kits/base.json", "profile", "mixed-profiles")],
+        );
+        let message = message(&mixed);
+        assert!(
+            message.contains(&format!("caps are {other}, and the keyset's are {profile}")),
+            "{message}"
+        );
+    }
+    // What is wrong with the keyset's own profile is told there.
+    let unknown = project("flat", json!({"profile": "sa"}));
+    is(
+        &found(&unknown),
+        &[("keyset.json", "profile", "invalid-value")],
+    );
+}
+
 // ------------------------------------------------------------------------- what a key comes to
 
 #[test]

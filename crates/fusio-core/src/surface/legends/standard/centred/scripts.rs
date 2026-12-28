@@ -5,8 +5,8 @@
 //! if the script has something on enough of them. So the keys of a row look alike.
 
 use super::{
-    Faces, Key, LETTER, PAIR_BESIDE, PAIR_RISE, WORD, at_left, at_right, everywhere, in_middle,
-    letter_beside, letter_of, pair_beside, sign, up,
+    Faces, Key, LETTER, PAIR_BESIDE, PAIR_RISE, TRACKING, WORD, at_left, at_right, everywhere,
+    in_middle, letter_beside, letter_of, pair_beside, sign, up,
 };
 use crate::schema::LegendOptions;
 use crate::surface::fonts::{BundledFont, FontError};
@@ -151,12 +151,12 @@ impl<'a> Scripts<'a> {
                     let word = in_middle(&self.faces.words, word.to_uppercase(), WORD);
                     let own = words.words(own, height).ink(InkChannel::Sub);
                     let form = Form::new([up(word, apart), up(own, -apart)]);
-                    set.insert(key.to_owned(), everywhere(form));
+                    set.insert(key.to_owned(), everywhere(form.spacing(TRACKING)));
                 }
             }
             Some(Kind::Kana { beside, kanji, .. }) if kanji.is_katakana => {
                 let zenkaku = kanji.words("半/全", NUMERAL);
-                set.insert(japanese::ZENKAKU.to_owned(), everywhere(zenkaku.into()));
+                set.insert(japanese::ZENKAKU.to_owned(), everywhere(zenkaku));
                 if self.only {
                     kanji.add_function_numerals(set);
                     beside.add_numpad_numerals(set);
@@ -359,7 +359,7 @@ impl<'a> Kana<'a> {
     /// Print the F row in kanji.
     fn add_function_numerals(&self, set: &mut LegendSet) {
         for (id, number) in function_keys().zip(1..) {
-            let legend = everywhere(self.words(&kana::numeral(number), NUMERAL).into());
+            let legend = everywhere(self.words(&kana::numeral(number), NUMERAL));
             set.insert(id, legend);
         }
     }
@@ -374,7 +374,7 @@ impl<'a> Kana<'a> {
             } else {
                 NUMPAD_NUMERAL
             };
-            let legend = everywhere(self.words(&kanji, height).into());
+            let legend = everywhere(self.words(&kanji, height));
             set.insert(format!("Num {digits}"), legend);
         }
     }

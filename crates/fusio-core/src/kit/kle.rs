@@ -23,10 +23,9 @@ use self::styles::{Colours, Styles};
 use super::footprint::Spare;
 use super::import::labels::{LegendIndex, Lines, Printed, script_of};
 use super::import::{Cap, Key, accepted, caps, note_overlaps, seated, tidy};
-use super::kit::usual_homing;
 use crate::ValidationError;
 use crate::colour::HexColour;
-use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
+use crate::profile::{ProfileId, SculptRow};
 use crate::schema::{KeyEntry, KeyHoming, KitFile, LegendOptions, NameMap, PaletteColour, Style};
 use crate::surface::legends::standard::TEXT;
 
@@ -39,6 +38,8 @@ pub struct Kle {
     file: String,
     /// The name in its metadata.
     name: Option<String>,
+    /// The profile that it names. Caps of no profile that Fusio has are those of the default one.
+    profile: Option<ProfileId>,
     keys: Vec<Labelled>,
     /// What reading it left out.
     notes: Vec<Note>,
@@ -59,7 +60,7 @@ impl Kle {
     /// Read a KLE file, strict JSON or the editor's raw data. `file` names it in problems.
     ///
     /// Their codes are `not-json`, `not-kle`, `no-keys`, `invalid-value`, `misplaced-rotation`,
-    /// `unknown-cap-shape` and those of [`SpecError`](crate::profile::spec::SpecError).
+    /// `unknown-cap-shape`, `mixed-profiles` and those of [`SpecError`](crate::profile::spec::SpecError).
     pub fn read(text: &str, file: &str) -> Result<Self, ValidationError> {
         let mut kle = read::read(text, file)?;
         file.clone_into(&mut kle.file);
@@ -95,15 +96,11 @@ impl Kle {
         let marks_homing = caps.iter().any(|cap| cap.key.homing);
         let keys = caps.iter().enumerate().zip(of_keys);
         let keys = keys.map(|((index, cap), style)| {
-            let usual = usual_homing(cap.spec.profile(), cap.legend(), cap.spec.shape(), &options);
+            let usual = cap.usual_homing(&options);
             let homing = match (marks_homing, cap.key.homing) {
                 (false, _) => usual,
                 (true, false) => None,
-                (true, true) => usual.or_else(|| {
-                    let scoop = options.script.is_some() && cap.spec.shape() == CapShape::Plain;
-                    let homing = if scoop { Homing::Scoop } else { Homing::Bar };
-                    cap.homing(index, homing, &mut notes)
-                }),
+                (true, true) => usual.or_else(|| cap.marked_homing(index, &options, &mut notes)),
             };
             let rect = turned(cap.key);
             KeyEntry {
@@ -123,11 +120,10 @@ impl Kle {
             }
         });
         let keys = keys.collect();
-        let named = self.keys.iter().find_map(|labelled| labelled.key.profile);
         Ok(KitImport {
             kit: KitFile {
                 name: name.to_owned(),
-                profile: named,
+                profile: self.profile,
                 legends: options,
                 keys,
                 ..KitFile::default()
@@ -167,7 +163,8 @@ impl Kle {
         let index = LegendIndex::new(&options)?;
         let printed = lines.iter().map(|lines| index.read(lines)).collect();
         let keys = self.keys.iter().map(|labelled| &labelled.key).collect();
-        let (caps, inferred) = caps(keys, printed, &self.file, &mut notes)?;
+        let profile = self.profile.unwrap_or_default();
+        let (caps, inferred) = caps(keys, printed, profile, &self.file, &mut notes)?;
         self.note_rows(inferred, &mut notes);
         note_labels(&caps, &mut notes);
         Ok((options, caps, notes))
@@ -187,7 +184,7 @@ impl Kle {
             let message = format!(
                 "there is no profile '{other}' here: the keys are {} caps, and their sculpt rows go by \
                  their places",
-                ProfileId::default()
+                self.profile.unwrap_or_default()
             );
             notes.push(Note::new(None, "", "other-profile", message));
         }

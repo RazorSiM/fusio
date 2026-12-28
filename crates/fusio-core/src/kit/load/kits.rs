@@ -132,6 +132,14 @@ impl Loader<'_> {
         }
 
         let profile = read.profile.unwrap_or(self.file.profile);
+        if profile != self.file.profile && !self.lost.any_of("profile") {
+            let message = format!(
+                "this kit's caps are {profile}, and the keyset's are {}: all kits of a keyset have \
+                 its profile",
+                self.file.profile
+            );
+            self.report(&file, self::at(&["profile"]), "mixed-profiles", message);
+        }
         let legends = self
             .printer
             .legends(&read.legends, profile, &file, &mut self.problems);

@@ -42,6 +42,8 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 | `rx`, `ry` | that point | 0 |
 | `id` | its name in reports | its first legend |
 
+A seat in `R0` or `R5` has no SA cap, so a layout with one is only for keysets of the Cherry profile.
+
 ## Importing from QMK
 
 [QMK](https://qmk.fm) is firmware for keyboards, and its repository has the layouts of some 3,000 of

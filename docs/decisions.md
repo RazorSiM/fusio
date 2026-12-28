@@ -81,6 +81,9 @@ Caps of a profile look right only with the legends and the rows that people know
 profile also says where standard legends are, in which face, which homing F and J have, and that the
 bottom row of SA is an R3. A keyset that wants something else says so itself.
 
+All kits of a keyset have its profile. SA caps are much taller than Cherry ones, so nobody puts both on
+one keyboard, and a kit of the other profile is far more likely a mistake.
+
 Layouts know nothing of this. A keyboard is the same whatever caps are on it, so its bottom row is
 always called R4, and the profile translates.
 

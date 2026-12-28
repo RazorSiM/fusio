@@ -94,12 +94,12 @@ fn the_guide_shows_the_top_of_every_cap() {
         let outline = edge.bounding_box();
         let off = outline - top.to_rect();
         // The sides of a tilted spherical top are not parallel: it is wider at its low end.
-        let sway = match cap.profile() {
-            ProfileId::Cherry => 0.1,
-            ProfileId::Sa => 0.65,
+        let [sides, ends] = match cap.profile() {
+            ProfileId::Cherry => [0.1, 0.1],
+            ProfileId::Sa => [0.65, 0.2],
         };
         assert!(
-            off.x0.abs().max(off.x1.abs()) < sway && off.y0.abs().max(off.y1.abs()) < 0.2,
+            off.x0.abs().max(off.x1.abs()) < sides && off.y0.abs().max(off.y1.abs()) < ends,
             "{cap}: {outline:?} on {top}"
         );
         assert!(Shape::from(edge.clone()).covers());

@@ -134,8 +134,8 @@ workflow, run `devenv shell -- actionlint`.
 
 - Code that is yours to give under the Apache License 2.0, with `SPDX-License-Identifier:
   Apache-2.0` at the top of scripts that are used on their own.
-- Fonts under the SIL Open Font License 1.1, whole, with the text of the licence next to them, a
-  test in `crates/fusio-core/tests/assets.rs` and an entry in [NOTICE](../NOTICE).
+- Fonts under the SIL Open Font License 1.1 or the MIT License, whole, with the text of the licence
+  next to them, a test in `crates/fusio-core/tests/assets.rs` and an entry in [NOTICE](../NOTICE).
 - Original artwork and keyboards. No models of products, no names or colours of keysets that
   somebody sells.
 - New dependencies need a free licence that goes with Apache 2.0.

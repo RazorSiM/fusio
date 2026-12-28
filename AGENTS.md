@@ -51,8 +51,8 @@ says so: tests in `crates/fusio-cli/tests/docs.rs` compare them with the program
 - **Keep Blender thin:** No Blender GUI addon, no mesh/boolean code in Blender, and zero imports
   of Rust/Python `fusio` packages inside `backends/blender/`. Blender consumes only `manifest.json`,
   `.glb`, and `legends.png`.
-- **OSS licenses only:** Code is Apache-2.0 (with `NOTICE`); bundled fonts are SIL OFL 1.1. Never
-  commit non-OSI (`CC BY-NC-*`), commercial, or unattributed assets.
+- **OSS licenses only:** Code is Apache-2.0 (with `NOTICE`); bundled fonts are SIL OFL 1.1 or MIT.
+  Never commit non-OSI (`CC BY-NC-*`), commercial, or unattributed assets.
 - **Agent-friendly CLI contract:** Every CLI command must support `--json` (valid JSON on stdout,
   human diagnostics on stderr), structured validation errors (`file`, `path`, `code`, `message`),
   and deterministic exit codes (`0` ok, `1` runtime error, `2` validation error).

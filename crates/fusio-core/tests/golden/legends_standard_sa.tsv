@@ -144,9 +144,9 @@ text	J	R3 1u bar	legend	3.855	3.080	8.205	9.077
 text	F	R3 1u scoop	legend	4.212	3.080	7.848	8.980
 text	J	R3 1u scoop	legend	3.855	3.080	8.205	9.077
 text	Caps Lock	R3 1.25u	legend	3.358	2.977	13.464	9.083
-text	JIS Caps	R3 1.25u	legend	3.229	2.442	13.594	9.728
+text	JIS Caps	R3 1.25u	legend	3.454	2.442	13.369	9.728
 text	Caps Lock	R3 1.75u	legend	2.445	4.677	23.903	7.383
-text	JIS Caps	R3 1.75u	legend	7.991	2.442	18.356	9.728
+text	JIS Caps	R3 1.75u	legend	8.216	2.442	18.131	9.728
 text	Ctrl	R3 1.75u	legend	4.443	4.677	21.905	7.383
 text	Control	R3 1.75u	legend	4.443	4.677	21.905	7.383
 text	Caps Lock	R3 1.75u stepped	legend	3.358	2.977	13.464	9.083
@@ -1386,14 +1386,14 @@ hangul	N	R4 1u	legend	1.742	1.483	5.118	5.883
 hangul	N	R4 1u	sub	5.973	7.660	11.287	10.660
 hangul	M	R4 1u	legend	1.263	1.483	5.597	5.883
 hangul	M	R4 1u	sub	5.971	8.270	11.289	8.773
-hangul	Han/Yeong	R4 1u	legend	2.437	2.555	9.623	5.193
-hangul	Han/Yeong	R4 1u	sub	2.316	6.391	9.744	10.022
-hangul	Hanja	R4 1u	legend	1.266	2.530	10.794	5.236
-hangul	Hanja	R4 1u	sub	2.862	6.391	9.198	9.691
-hangul	Han/Yeong	R4 1.25u	legend	4.818	2.555	12.004	5.193
-hangul	Han/Yeong	R4 1.25u	sub	4.698	6.391	12.125	10.022
-hangul	Hanja	R4 1.25u	legend	3.647	2.530	13.176	5.236
-hangul	Hanja	R4 1.25u	sub	5.243	6.391	11.580	9.691
+hangul	Han/Yeong	R4 1u	legend	2.587	2.555	9.473	5.193
+hangul	Han/Yeong	R4 1u	sub	2.466	6.391	9.594	10.022
+hangul	Hanja	R4 1u	legend	1.491	2.530	10.569	5.236
+hangul	Hanja	R4 1u	sub	2.937	6.391	9.123	9.691
+hangul	Han/Yeong	R4 1.25u	legend	4.968	2.555	11.854	5.193
+hangul	Han/Yeong	R4 1.25u	sub	4.848	6.391	11.975	10.022
+hangul	Hanja	R4 1.25u	legend	3.872	2.530	12.951	5.236
+hangul	Hanja	R4 1.25u	sub	5.318	6.391	11.505	9.691
 hangul-only	Q	R2 1u	legend	2.313	1.274	10.954	9.333
 hangul-only	W	R2 1u	legend	2.081	1.207	11.333	9.375
 hangul-only	E	R2 1u	legend	2.310	1.288	10.943	9.305
@@ -1428,14 +1428,14 @@ hangul-only	V	R4 1u	legend	2.642	3.399	9.418	8.719
 hangul-only	B	R4 1u	legend	1.502	4.415	10.558	9.466
 hangul-only	N	R4 1u	legend	1.506	4.429	10.554	9.470
 hangul-only	M	R4 1u	legend	1.502	5.516	10.558	6.209
-hangul-only	Han/Yeong	R4 1u	legend	2.437	2.555	9.623	5.193
-hangul-only	Han/Yeong	R4 1u	sub	2.316	6.391	9.744	10.022
-hangul-only	Hanja	R4 1u	legend	1.266	2.530	10.794	5.236
-hangul-only	Hanja	R4 1u	sub	2.862	6.391	9.198	9.691
-hangul-only	Han/Yeong	R4 1.25u	legend	4.818	2.555	12.004	5.193
-hangul-only	Han/Yeong	R4 1.25u	sub	4.698	6.391	12.125	10.022
-hangul-only	Hanja	R4 1.25u	legend	3.647	2.530	13.176	5.236
-hangul-only	Hanja	R4 1.25u	sub	5.243	6.391	11.580	9.691
+hangul-only	Han/Yeong	R4 1u	legend	2.587	2.555	9.473	5.193
+hangul-only	Han/Yeong	R4 1u	sub	2.466	6.391	9.594	10.022
+hangul-only	Hanja	R4 1u	legend	1.491	2.530	10.569	5.236
+hangul-only	Hanja	R4 1u	sub	2.937	6.391	9.123	9.691
+hangul-only	Han/Yeong	R4 1.25u	legend	4.968	2.555	11.854	5.193
+hangul-only	Han/Yeong	R4 1.25u	sub	4.848	6.391	11.975	10.022
+hangul-only	Hanja	R4 1.25u	legend	3.872	2.530	12.951	5.236
+hangul-only	Hanja	R4 1.25u	sub	5.318	6.391	11.505	9.691
 cyrillic	`	R1 1u	legend	2.215	2.810	4.645	8.070
 cyrillic	`	R1 1u	sub	7.324	6.053	9.936	10.882
 cyrillic	1	R1 1u	legend	2.999	1.417	3.861	10.318

@@ -25,8 +25,8 @@ key: `row`, `w`, `h`, `shape`, `homing` and `window`.
 | `cherry` | low, with straight walls | scooped from side to side | [at the back left](surface.md#where-standard-legends-are) |
 | `sa` | tall, with walls that bulge | hollow like a sphere | [in the middle](surface.md#where-standard-legends-are) |
 
-A keyset has one, the `profile` in `keyset.json`, and a kit can have another. `fusio init --profile
-sa` starts a keyset of SA caps.
+A keyset has one, the `profile` in `keyset.json`, for all of its kits. A kit that names another is the
+error `mixed-profiles`. `fusio init --profile sa` starts a keyset of SA caps.
 
 ## Rows
 
@@ -54,6 +54,10 @@ the right:
 | `R2` | Q row | 13.79 mm |
 | `R3` | home row, bottom row and spacebar | 12.54 mm |
 | `R4` | lower letters and Shift | 13.79 mm |
+
+These are the usual rows. A key of a kit can have any row of its profile, wherever it is, so a kit with
+all caps in `R3` is fine. [Coverage](layouts.md#coverage) only tells which caps are sculpted for
+another row than their seat.
 
 ### The bottom row
 

@@ -12,7 +12,7 @@ use super::text::{NotRows, rows};
 use super::{Kle, Named, Note};
 use crate::kit::import::{Key, Turn};
 use crate::profile::spec::CapSpec;
-use crate::profile::{CapShape, SculptRow};
+use crate::profile::{CapShape, ProfileId, SculptRow};
 use crate::{Diagnostic, JsonPath, ValidationError};
 
 /// How many labels a key has: three rows of three on its top, and three on its front.
@@ -162,6 +162,7 @@ pub fn read(text: &str, file: &str) -> Result<Kle, ValidationError> {
         file,
         state: State::new(),
         kle: Kle::default(),
+        other: None,
         problems: ValidationError::new(),
     };
     for (index, row) in rows.iter().enumerate() {
@@ -180,6 +181,13 @@ pub fn read(text: &str, file: &str) -> Result<Kle, ValidationError> {
             other => reader.invalid(path, format!("{other} is not a row of keys")),
         }
     }
+    if let (Some(first), Some((path, other))) = (reader.kle.profile, reader.other.take()) {
+        let message = format!(
+            "this cap is {other}, but the file named {first} before: all caps of a file have one \
+             profile"
+        );
+        reader.report(path, "mixed-profiles", message);
+    }
     let Reader {
         kle, mut problems, ..
     } = reader;
@@ -194,6 +202,8 @@ struct Reader<'a> {
     file: &'a str,
     state: State,
     kle: Kle,
+    /// The first key of another profile than the ones before it.
+    other: Option<(JsonPath, ProfileId)>,
     problems: ValidationError,
 }
 
@@ -364,7 +374,12 @@ impl Reader<'_> {
         }
 
         let named = Named::parse(&state.profile);
-        let profile = named.profile.unwrap_or_default();
+        if let Some(own) = named.profile
+            && *self.kle.profile.get_or_insert(own) != own
+        {
+            self.other.get_or_insert((path.clone(), own));
+        }
+        let profile = self.kle.profile.unwrap_or_default();
         let Drawn {
             shape,
             rect,
@@ -404,7 +419,6 @@ impl Reader<'_> {
         self.kle.keys.push(Labelled {
             key: Key {
                 path,
-                profile: named.profile,
                 row: named.row,
                 shape,
                 rect,

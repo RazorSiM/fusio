@@ -93,6 +93,7 @@ rustPlatform.buildRustPackage {
     homepage = "https://fusio.raz.wtf";
     license = with lib.licenses; [
       asl20
+      mit
       ofl
     ];
     mainProgram = "fusio";

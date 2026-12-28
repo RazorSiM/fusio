@@ -2,7 +2,10 @@
 
 use kurbo::Vec2;
 
-use super::{BIG_ENTER_SHIFT, Faces, ISO_SHIFT, WORD, everywhere, letter, moved};
+use super::{
+    BIG_ENTER_ROW, BIG_ENTER_SHIFT, Faces, ISO_ROW, ISO_SHIFT, TRACKING, WORD, everywhere, letter,
+    moved,
+};
 use crate::profile::ProfileId;
 use crate::surface::Anchor;
 use crate::surface::fonts::FontError;
@@ -15,8 +18,6 @@ use crate::surface::legends::standard::words::{ARROWS, KeyIcon, WORDS, Word, fun
 
 /// From one baseline of a word in two lines to the next.
 const LINE_PITCH: f64 = 3.4;
-/// Less space between letters: the bundled face is wider than the one on real caps.
-const TRACKING: f64 = -0.15;
 /// The least room at both sides of a word. One that has less is smaller.
 const MARGIN: f64 = 0.6;
 /// The same for a longer word that is there to choose.
@@ -27,9 +28,6 @@ const SMALLEST: f64 = 0.8;
 const STEPS: [f64; 6] = [1.25, 1.5, 1.75, 2.0, 2.25, 2.75];
 /// The width of the raised part of a stepped Caps Lock.
 const RAISED: f64 = 1.25;
-/// The width of the narrower row of an ISO Enter, and of a Big Enter.
-const ISO_ROW: f64 = 1.25;
-const BIG_ENTER_ROW: f64 = 1.5;
 /// Between an icon and its word.
 const GAP: f64 = 1.0;
 
@@ -83,7 +81,7 @@ pub fn literal(
     let faces = Faces::new(context, profile)?;
     let mut characters = text.chars();
     Ok(match (characters.next(), characters.next()) {
-        (Some(character), None) => everywhere(letter(&faces.letters, character).into()),
+        (Some(character), None) => everywhere(letter(&faces.letters, character)),
         _ => words(&faces.words, text),
     })
 }
@@ -91,7 +89,7 @@ pub fn literal(
 /// Add the words, the arrows and the F row to a set, each word in the form that `form` says.
 pub fn add(set: &mut LegendSet, face: &Type, form: impl Fn(&Word) -> ModifierForm) {
     for (id, icon, _) in ARROWS {
-        set.insert(id.to_owned(), everywhere(icon_at(icon, 0.0).into()));
+        set.insert(id.to_owned(), everywhere(icon_at(icon, 0.0)));
     }
     for id in function_keys() {
         let legend = words(face, &id);

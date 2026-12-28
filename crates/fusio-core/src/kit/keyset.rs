@@ -25,7 +25,7 @@ pub struct Keyset {
     /// The folder of its files.
     pub folder: PathBuf,
     pub name: String,
-    /// The profile of the kits that name none.
+    /// The profile of all its caps.
     pub profile: ProfileId,
     pub palette: NameMap<PaletteColour>,
     /// In the file's order.

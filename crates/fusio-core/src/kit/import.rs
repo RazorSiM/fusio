@@ -18,11 +18,11 @@ use serde::Serialize;
 
 use self::labels::Printed;
 use super::footprint::{Footprint, Spare, each_overlap};
-use super::kit::usual_shape;
+use super::kit::{usual_homing, usual_shape};
 use crate::profile::bottom_row::{self, Place};
 use crate::profile::spec::CapSpec;
 use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
-use crate::schema::{LayoutFile, SchemaVersion, SeatEntry};
+use crate::schema::{LayoutFile, LegendOptions, SchemaVersion, SeatEntry};
 use crate::{Diagnostic, JsonPath, ValidationError};
 
 /// Something that an import guessed or left out.
@@ -157,7 +157,6 @@ pub fn layout(
         .enumerate()
         .map(|(index, key)| Key {
             path: seats.index(index),
-            profile: None,
             row: None,
             shape: key.shape,
             rect: key.rect,
@@ -165,7 +164,8 @@ pub fn layout(
             homing: false,
         })
         .collect();
-    let (caps, inferred) = caps(own.iter().collect(), printed, file, &mut notes)?;
+    let profile = ProfileId::default();
+    let (caps, inferred) = caps(own.iter().collect(), printed, profile, file, &mut notes)?;
     if inferred > 0 {
         let message = "the keys come without sculpt rows: they go by the places of the keys";
         notes.push(Note::new(None, "", "rows-inferred", message));
@@ -257,8 +257,7 @@ pub fn accepted_right_of_space(legend: &str) -> Vec<String> {
 pub(super) struct Key {
     /// Where it is, for notes and problems.
     pub path: JsonPath,
-    /// Its profile and its sculpt row, if they are said.
-    pub profile: Option<ProfileId>,
+    /// Its sculpt row, if it is said.
     pub row: Option<SculptRow>,
     /// The shape it is drawn in.
     pub shape: CapShape,
@@ -267,6 +266,17 @@ pub(super) struct Key {
     pub turn: Turn,
     /// Whether it is a homing key.
     pub homing: bool,
+}
+
+impl Key {
+    /// Where it is, in a row.
+    fn in_row(&self, row: SculptRow) -> Place {
+        Place {
+            rect: self.rect,
+            turn: self.turn.affine(),
+            row,
+        }
+    }
 }
 
 /// A rotation about a point, in degrees clockwise as seen from above.
@@ -311,9 +321,23 @@ impl Cap<'_> {
         (shape != usual_shape(self.legend())).then_some(shape)
     }
 
-    /// A homing feature, if the cap can have it. `index` is its place among the caps.
-    pub fn homing(&self, index: usize, homing: Homing, notes: &mut Vec<Note>) -> Option<Homing> {
+    /// The homing that its legend has by itself in a kit that prints like this.
+    pub fn usual_homing(&self, options: &LegendOptions) -> Option<Homing> {
         let spec = &self.spec;
+        usual_homing(spec.profile(), self.legend(), spec.shape(), options)
+    }
+
+    /// The homing of a key that is marked as a homing key and has none by itself: as F has it there,
+    /// if the cap can. `index` is its place among the caps.
+    pub fn marked_homing(
+        &self,
+        index: usize,
+        options: &LegendOptions,
+        notes: &mut Vec<Note>,
+    ) -> Option<Homing> {
+        let spec = &self.spec;
+        let homing = usual_homing(spec.profile(), "F", spec.shape(), options);
+        let homing = homing.unwrap_or(Homing::Bar);
         let size = [spec.width(), spec.height()];
         let with = CapSpec::new(
             spec.profile(),
@@ -338,21 +362,21 @@ impl Cap<'_> {
     }
 }
 
-/// Find out what is not said about keys that print this, and how many of their sculpt rows go by
-/// where they are.
+/// Find out what is not said about keys that print this, for caps of a profile, and how many of their
+/// sculpt rows go by where they are.
 pub(super) fn caps<'a>(
     keys: Vec<&'a Key>,
     printed: Vec<Printed>,
+    profile: ProfileId,
     file: &str,
     notes: &mut Vec<Note>,
 ) -> Result<(Vec<Cap<'a>>, usize), ValidationError> {
     let printed = by_place(&keys, printed, notes);
-    let (rows, inferred) = rows(&keys, &printed);
+    let (rows, inferred) = rows(&keys, &printed, profile);
     let mut problems = ValidationError::new();
     let mut caps = Vec::with_capacity(keys.len());
     for ((key, printed), row) in keys.into_iter().zip(printed).zip(rows) {
         let size = [key.rect.width(), key.rect.height()];
-        let profile = key.profile.unwrap_or_default();
         let cap = |shape| CapSpec::new(profile, row, size, shape, None, false);
         // A Space has its usual shape if there is one of its size.
         let usual = usual_shape(&printed.legend);
@@ -414,13 +438,15 @@ fn placed<'a>(keys: &[&'a Key], printed: &'a [Printed]) -> Vec<(&'a Key, &'a str
 
 /// Every key's sculpt row: the one it is said to have, else by where it is. And how many are the
 /// latter.
-fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
+fn rows(keys: &[&Key], printed: &[Printed], profile: ProfileId) -> (Vec<SculptRow>, usize) {
+    let numbers = profile.profile();
     let placed = placed(keys, printed);
-    let by_place = by_place_on(keys, place::rows(&placed));
+    let in_rows = keys.iter().zip(place::rows(&placed));
+    let in_rows: Vec<Place> = in_rows.map(|(key, row)| key.in_row(row)).collect();
+    let by_place = bottom_row::sculpted(profile, &in_rows);
     let mut inferred = 0;
     let rows = placed.into_iter().zip(by_place);
     let rows = rows.map(|((key, legend), by_place)| {
-        let numbers = key.profile.unwrap_or_default().profile();
         let is_space = key.shape == CapShape::Convex || legend == "Space";
         if let Some(l_shape) = numbers.l_shape(key.shape) {
             l_shape.row
@@ -435,26 +461,6 @@ fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
     });
     let rows = rows.collect();
     (rows, inferred)
-}
-
-/// The rows that keys have by where they are, each for caps of its own profile.
-fn by_place_on(keys: &[&Key], rows: Vec<SculptRow>) -> Vec<SculptRow> {
-    let places = keys.iter().zip(&rows).map(|(key, row)| Place {
-        rect: key.rect,
-        turn: key.turn.affine(),
-        row: *row,
-    });
-    let places: Vec<Place> = places.collect();
-    let mut rows = rows;
-    for profile in ProfileId::ALL {
-        let sculpted = bottom_row::sculpted(*profile, &places);
-        for ((key, row), sculpted) in keys.iter().zip(&mut rows).zip(sculpted) {
-            if key.profile.unwrap_or_default() == *profile {
-                *row = sculpted;
-            }
-        }
-    }
-    rows
 }
 
 /// Say which caps are in each other's way.
@@ -488,15 +494,18 @@ pub(super) fn seated(
     typing_angle_deg: f64,
     mut notes: Vec<Note>,
 ) -> LayoutImport {
+    let options = LegendOptions::default();
     let seats = caps.iter().enumerate().map(|(index, cap)| {
         let Key { rect, turn, .. } = cap.key;
-        let homing = cap.key.homing.then_some(Homing::Bar);
+        // What a seat's legend has by itself is up to the kit.
+        let is_marked = cap.key.homing && cap.usual_homing(&options).is_none();
+        let homing = is_marked.then(|| cap.marked_homing(index, &options, &mut notes));
         SeatEntry {
             w: tidy(rect.width()),
             h: tidy(rect.height()),
             accepted_legends: accepted(index),
             shape: cap.own_shape(),
-            homing: homing.and_then(|homing| cap.homing(index, homing, &mut notes)),
+            homing: homing.flatten(),
             rotation_deg: turn.degrees,
             rx: turn.pivot.x,
             ry: turn.pivot.y,

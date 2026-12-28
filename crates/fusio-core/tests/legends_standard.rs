@@ -199,6 +199,22 @@ const MODIFIERS: &[&str] = &[
     "Ctrl", "Control", "Super", "Win", "Alt", "AltGr", "Option", "Command", "Menu", "App", "Fn",
     "System", "Code", "Lower", "Raise", "Muhenkan", "Henkan", "Kana", "Eisu", "Kana Mac",
 ];
+/// The same on caps that few have them on, but where they have room on SA caps.
+const SA_KEYS: &[(&str, &[&str])] = &[
+    (
+        "R3 1u releg",
+        &[
+            "Esc", "F12", "1", "8", "0", "Q", "W", "M", "Q @", "Å", "[", ";", ",", ".", "/", "'",
+            "- _", ", ;", ". :", "< > |", "JIS ;", "JIS :", "Shift", "Ctrl", "Up", "Zenkaku",
+            "JIS Caps",
+        ],
+    ),
+    ("R3 1u releg", MODIFIERS),
+    ("R3 1.5x2u iso", MODIFIERS),
+    ("R3 1.5x2u iso", &["Zenkaku", "JIS Caps", "A", "1"]),
+    ("R2 2.25x2u big-enter", MODIFIERS),
+    ("R2 2.25x2u big-enter", &["Zenkaku", "JIS Caps", "A", "1"]),
+];
 /// The keys that only sets with Hangul have.
 const KOREAN_KEYS: &[(&str, &[&str])] = &[
     ("R4 1u", &["Han/Yeong", "Hanja"]),
@@ -359,7 +375,12 @@ fn every_set_prints_every_key() {
         }
         let hangul = name.starts_with("hangul");
         let korean = if hangul { KOREAN_KEYS } else { &[] };
-        let keys = KEYS.iter().chain(korean);
+        let own = if profile == ProfileId::Sa {
+            SA_KEYS
+        } else {
+            &[]
+        };
+        let keys = KEYS.iter().chain(korean).chain(own);
         for (cap_name, id) in keys.flat_map(|(cap, ids)| ids.iter().map(move |id| (*cap, *id))) {
             let on = cap_of(profile, cap_name);
             let place = format!("{profile} {name}: {id} on {cap_name}");
@@ -368,7 +389,7 @@ fn every_set_prints_every_key() {
             let inks = inks(&set, id, &on, &context);
             assert_eq!(inks.is_empty(), ["Space", "Blank"].contains(&id), "{place}");
             // The corners of SA caps are rounder.
-            let margin = if profile == ProfileId::Sa {
+            let margin = if profile == ProfileId::Sa && !cap_name.ends_with("releg") {
                 0.3
             } else {
                 MARGIN

@@ -68,6 +68,7 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `overlapping-kits` | Two kits lie on each other on the kit sheet. Change an `at` |
 | `cap-size-not-allowed` | The shape does not come in this size, see [Shapes](profiles.md#shapes) |
 | `wrong-cap-row` | The shape only comes in another row |
+| `mixed-profiles` | A kit names another [profile](profiles.md#profiles) than its keyset. Change one of the two, or make a keyset of its own for the kit |
 | `row-not-in-profile` | The [profile](profiles.md#rows) does not have this row, such as `R0` in SA |
 | `homing-not-allowed` | The shape cannot have this homing |
 | `window-not-allowed` | The shape cannot have a window |
@@ -183,6 +184,7 @@ These come with a finished import, as `notes`. They say what to look at:
 | `no-keys` | It has no keys |
 | `misplaced-rotation` | Only the first key of a row can start a rotation |
 | `unknown-cap-shape` | A key has an outline that no cap has |
+| `mixed-profiles` | The file has Cherry and SA caps. Import them from a file each |
 | `angle-on-kit` | A kit has no typing angle. Leave out `--angle` |
 
 These come with a finished import, as `notes`. They say what to look at:

@@ -1,5 +1,6 @@
 //! The keys only Japanese layouts have: input modes in kanji and kana.
 
+use super::centred::{self, everywhere};
 use super::numbers::{TRACKING, WIDE, WIDE_INSET, WORD_INSET, WORD_RISE};
 use super::typeset::Type;
 use crate::surface::Anchor;
@@ -53,14 +54,14 @@ pub fn add_centred(set: &mut LegendSet, latin: &Type, caps: Item) -> Result<(), 
         ..Kanji::new(latin, BundledFont::RoundedMplus)?
     };
     for (id, word, _) in WORDS {
-        set.insert(id.to_owned(), kanji.words(word));
+        set.insert(id.to_owned(), everywhere(kanji.words(word)));
     }
     // The middles of the two are as far from each other as those of any two lines.
     let ink = kanji.face.ink("英数", kanji.size, 0.0);
     let under = kanji.in_middle("英数", kanji.size, LINE_PITCH / 2.0 - ink.center().y);
-    let two = Form::new([caps.offset(0.0, -LINE_PITCH / 2.0), under]);
-    set.insert(CAPS_LOCK.to_owned(), two.into());
-    set.insert(ZENKAKU.to_owned(), kanji.zenkaku_centred().into());
+    let two = Form::new([caps.offset(0.0, -LINE_PITCH / 2.0), under]).spacing(centred::TRACKING);
+    set.insert(CAPS_LOCK.to_owned(), everywhere(two));
+    set.insert(ZENKAKU.to_owned(), everywhere(kanji.zenkaku_centred()));
     Ok(())
 }
 

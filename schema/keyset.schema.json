@@ -406,7 +406,7 @@
     "profile": {
       "$ref": "#/$defs/ProfileId",
       "default": "cherry",
-      "description": "The profile of every kit that names none."
+      "description": "The profile of all its caps."
     },
     "schema_version": {
       "const": 1,

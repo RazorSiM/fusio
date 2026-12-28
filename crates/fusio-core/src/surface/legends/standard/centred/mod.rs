@@ -39,6 +39,8 @@ const PAIR: f64 = 3.9;
 const PAIR_RISE: f64 = 2.7;
 /// How tall words are.
 const WORD: f64 = 2.62;
+/// Less space between the letters of words: the bundled face is wider than the one on real caps.
+pub const TRACKING: f64 = -0.15;
 
 /// The weights of the bundled face for these sizes. Letters that share the cap are smaller, and have
 /// that of the pairs.
@@ -58,6 +60,9 @@ const PAIR_BESIDE: f64 = 3.5;
 /// row, whichever is the narrower.
 const ISO_SHIFT: f64 = 2.38;
 const BIG_ENTER_SHIFT: f64 = 7.14;
+/// How wide that row is, in units.
+const ISO_ROW: f64 = 1.25;
+const BIG_ENTER_ROW: f64 = 1.5;
 
 /// The bundled face at a weight.
 pub fn bundled(weight: u16) -> Typeface {
@@ -173,11 +178,14 @@ fn add_numpad(insert: &mut impl FnMut(&str, Form) -> Option<Legend>, faces: &Fac
 
 // ---------------------------------------------------------------------------- what is printed
 
-/// A form as it is on every cap: on an Enter of two rows, in the middle of the narrower one.
-fn everywhere(form: Form) -> Legend {
-    let shifted = |by| moved(form.clone(), Vec2::new(by, 0.0));
-    let (iso, big_enter) = (shifted(ISO_SHIFT), shifted(BIG_ENTER_SHIFT));
-    Legend::from(form)
+/// A legend as it is on every cap: on an Enter of two rows, in the middle of the narrower one, as on
+/// a cap of that width.
+pub fn everywhere(legend: impl Into<Legend>) -> Legend {
+    let legend = legend.into();
+    let row = |units, by| moved(legend.for_width(units).clone(), Vec2::new(by, 0.0));
+    let iso = row(ISO_ROW, ISO_SHIFT);
+    let big_enter = row(BIG_ENTER_ROW, BIG_ENTER_SHIFT);
+    legend
         .on(SpecialCap::Iso, iso)
         .on(SpecialCap::BigEnter, big_enter)
 }

@@ -90,4 +90,5 @@ Working on Fusio:
 ## Licence
 
 Fusio is under the [Apache License 2.0](LICENSE). The fonts in `assets/fonts/` are under the SIL
-Open Font License 1.1. [NOTICE](NOTICE) names the authors of the fonts and libraries.
+Open Font License 1.1, except Fusio Gorton, which is under the MIT License. [NOTICE](NOTICE) names the
+authors of the fonts and libraries.

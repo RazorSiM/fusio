@@ -34,7 +34,7 @@ pub struct KeysetFile {
     pub schema_version: SchemaVersion,
     /// The keyset's name.
     pub name: String,
-    /// The profile of every kit that names none.
+    /// The profile of all its caps.
     #[serde(default, skip_serializing_if = "is_default")]
     #[schemars(extend("default" = ProfileId::default()))]
     pub profile: ProfileId,

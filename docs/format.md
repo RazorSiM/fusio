@@ -124,7 +124,7 @@ in units, 0.5 if left out.
 | --- | --- | --- |
 | `schema_version`, `name` | the version of the format, and the kit's name | required |
 | `keys` | its keys | required |
-| `profile` | the profile of its caps | the keyset's |
+| `profile` | the profile of its caps, which is always the keyset's | the keyset's |
 | `legends` | [how it prints the standard legends](surface.md#options-of-a-kit) | as words, without a script |
 
 A key is one cap:
