@@ -25,6 +25,9 @@
 //! }
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
+//!
+//! A program with a window needs no files. [`draw_rgba`] gives it the pixels of the same pictures, at
+//! any scale, and [`draw_sprites`] those of each cap alone, to be moved without drawing them again.
 
 mod cap;
 mod compare;
@@ -168,6 +171,118 @@ pub fn draw_many(
         png,
     });
     Ok(previews.collect())
+}
+
+/// The pixels of a picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bitmap {
+    /// See [`Subject::name`].
+    pub name: String,
+    /// Where the picture's top left corner is, in millimetres: from the kit sheet's origin, or from
+    /// the layout's.
+    pub origin_mm: [f64; 2],
+    /// The size of what it shows, in millimetres.
+    pub size_mm: [f64; 2],
+    pub size_px: [u32; 2],
+    /// Red, green, blue and full cover of each pixel, row by row from the top left.
+    pub rgba: Vec<u8>,
+}
+
+/// Draw pictures of a keyset as pixels only, so many to the millimetre. That is fewer in a picture
+/// that would get wider or taller than 8192 pixels.
+pub fn draw_rgba(
+    keyset: &Keyset,
+    subjects: &[Subject],
+    px_per_mm: f64,
+) -> Result<Vec<Bitmap>, FusioError> {
+    check_scale(px_per_mm)?;
+    let scenes = subjects.iter().map(|&subject| scene_of(keyset, subject));
+    let scenes = scenes.collect::<Result<Vec<_>, _>>()?;
+    let stock = Stock::of(&scenes, &keyset.context)?;
+    let drawn = raster::bitmaps(&scenes, &stock, px_per_mm)?;
+    let bitmaps = subjects.iter().zip(&scenes).zip(drawn);
+    let bitmaps = bitmaps.map(|((subject, scene), (size_px, rgba))| Bitmap {
+        name: subject.name(),
+        origin_mm: [scene.area.x0, scene.area.y0],
+        size_mm: scene.size(),
+        size_px,
+        rgba,
+    });
+    Ok(bitmaps.collect())
+}
+
+/// The caps of all kits, each as a few layers to put on each other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KitSprites {
+    pub px_per_mm: f64,
+    /// Each different one once.
+    pub sprites: Vec<CapSprite>,
+    /// The keys, kit by kit in the keyset's order.
+    pub keys: Vec<KeySprites>,
+}
+
+/// A layer that some caps have.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CapSprite {
+    /// Where its top left corner goes, in pixels from the middle of the cap's footprint. That of a
+    /// shadow is further to the right and down, as the shadow falls.
+    pub corner_px: [i32; 2],
+    pub size_px: [u32; 2],
+    /// Red, green, blue and cover of each pixel, row by row from the top left. The colours are not
+    /// multiplied by the cover.
+    pub rgba: Vec<u8>,
+}
+
+/// What a key's cap is put together from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeySprites {
+    /// The id of its kit.
+    pub kit: String,
+    /// Its place in the `keys` of the kit's file.
+    pub key: usize,
+    pub layers: CapLayers,
+}
+
+/// The places among the sprites of a cap's layers, from the bottom up. All shadows lie under all
+/// caps. A turned key's are turned already: the lamp stays where it is, so its cap looks different.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapLayers {
+    pub shadow: usize,
+    pub cap: usize,
+    /// `None` for a blank cap.
+    pub legend: Option<usize>,
+    /// The clear parts over the legend, if it has any.
+    pub clear: Option<usize>,
+}
+
+/// Draw the caps of a keyset's kits one by one, with so many pixels to the millimetre. Where a cap
+/// lies makes no difference to its layers, so it can be moved without drawing them again.
+pub fn draw_sprites(keyset: &Keyset, px_per_mm: f64) -> Result<KitSprites, FusioError> {
+    check_scale(px_per_mm)?;
+    let scene = scene_of(keyset, Subject::Sheet)?;
+    let stock = Stock::of(std::slice::from_ref(&scene), &keyset.context)?;
+    let (sprites, layers) = raster::sprites(&scene, &stock, px_per_mm)?;
+    let keys = keyset
+        .keys()
+        .zip(layers)
+        .map(|((kit, key), layers)| KeySprites {
+            kit: kit.id.clone(),
+            key: key.index,
+            layers,
+        });
+    Ok(KitSprites {
+        px_per_mm,
+        keys: keys.collect(),
+        sprites,
+    })
+}
+
+fn check_scale(px_per_mm: f64) -> Result<(), FusioError> {
+    if px_per_mm.is_finite() && px_per_mm > 0.0 {
+        return Ok(());
+    }
+    let message = format!("a preview cannot have {px_per_mm} pixels to the millimetre");
+    Err(FusioError::runtime(message))
 }
 
 fn scene_of<'a>(keyset: &'a Keyset, subject: Subject<'a>) -> Result<Scene<'a>, FusioError> {
