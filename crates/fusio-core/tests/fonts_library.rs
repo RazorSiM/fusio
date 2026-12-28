@@ -113,6 +113,39 @@ fn every_missing_character_is_reported_once_per_family_with_its_texts() {
 }
 
 #[test]
+fn fusio_gorton_covers_all_standard_scripts_and_has_normal_spacing() {
+    let library = FontLibrary::new();
+    let gorton = library.bundled(BundledFont::FusioGorton);
+    let samples = [
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
+        "!@#$%^&*()-_=+[]{}|\\;:'\",.<>/?`~",
+        "×÷−ÄÖÜÅÆØÑÇßẞ€£¥₩₽µ°§½²³¤´¨",
+        "ЁЙЦУКЕНГШЩЗХЪФЫВАПРОЛДЖЭЯЧСМИТЬБЮ№",
+        "ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩς΄",
+        "CAPS LOCK NUM LOCK SCROLL LOCK",
+    ];
+    assert_eq!(
+        missing_glyphs(samples.into_iter().map(|text| (gorton, text))),
+        []
+    );
+    let space = gorton.advance(" ", 1.0, 0.0).unwrap();
+    assert!((0.25..0.5).contains(&space), "space advance = {space}");
+
+    // Variable weight axis 400..=700 grows stroke ink smoothly while keeping cap height stable
+    let regular = gorton.at_weight(400).unwrap();
+    let medium = gorton.at_weight(550).unwrap();
+    let bold = gorton.at_weight(700).unwrap();
+    assert_eq!(
+        gorton.at_weight(800).unwrap_err().code(),
+        "font-weight-out-of-range"
+    );
+    let area = |face: &Face| face.glyph('H').unwrap().outline.area().abs();
+    assert!(area(&medium) > area(&regular) * 1.15);
+    assert!(area(&bold) > area(&medium) * 1.15);
+    assert_eq!(bold.metrics(), regular.metrics());
+}
+
+#[test]
 fn text_with_missing_characters_is_never_drawn() {
     let library = FontLibrary::new();
     let latin = library.bundled(BundledFont::FusioSans);

@@ -34,6 +34,8 @@ registry! {
     pub enum BundledFont ("font") {
         /// Latin, Cyrillic and Greek legends.
         FusioSans = "Fusio Sans",
+        /// Monolinear rounded legends for spherical keycaps.
+        FusioGorton = "Fusio Gorton",
         /// Labels on kit sheets and previews.
         Jost = "Jost",
         /// Hiragana and Japanese words.
@@ -59,6 +61,7 @@ impl BundledFont {
     fn data(self) -> &'static [u8] {
         match self {
             Self::FusioSans => bundled_font!("FusioSans/FusioSans-Bold.otf"),
+            Self::FusioGorton => bundled_font!("FusioGorton/FusioGorton[wght].ttf"),
             Self::Jost => bundled_font!("Jost/Jost[wght].ttf"),
             Self::NotoSansJp => bundled_font!("NotoSansJP/NotoSansJP[wght].ttf"),
             Self::NotoSansKr => bundled_font!("NotoSansKR/NotoSansKR[wght].ttf"),
@@ -73,7 +76,7 @@ impl BundledFont {
         match self {
             Self::NotoSansJp => Some(450),
             Self::NotoSansKr => Some(610),
-            Self::FusioSans | Self::Jost | Self::RoundedMplus => None,
+            Self::FusioSans | Self::FusioGorton | Self::Jost | Self::RoundedMplus => None,
         }
     }
 

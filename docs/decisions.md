@@ -156,8 +156,8 @@ Profiles, plastics and rows have neutral names: Cherry profile, textured ABS, `R
 The code is under the Apache License 2.0. It is a free licence with a grant of patents, keeps the
 name Fusio out of the grant, asks others to pass on the [NOTICE](../NOTICE), and goes together with
 version 3 of the GPL, which matters for a script that runs in Blender. The bundled fonts are under
-the SIL Open Font License 1.1, which allows building them into a program. Everything in the
-repository is original or under a free licence.
+the SIL Open Font License 1.1 or the MIT License, both of which allow building them into a program.
+Everything in the repository is original or under a free licence.
 
 ## One file to download
 

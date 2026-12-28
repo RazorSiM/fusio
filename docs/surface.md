@@ -155,9 +155,10 @@ With the icons and the artwork of the sections below, the kit then has these cap
 
 ## Fonts
 
-Bundled are Fusio Sans (Latin, Cyrillic and Greek legends), Noto Sans JP (hiragana and Japanese
-words), Rounded Mplus 1c (katakana), Noto Sans KR (hangul) and Jost (labels on kit sheets). Fonts of
-your own are files of the project:
+Bundled are Fusio Sans (Latin, Cyrillic and Greek legends), Fusio Gorton (monolinear rounded
+legends for spherical caps), Noto Sans JP (hiragana and Japanese words), Rounded Mplus 1c
+(katakana), Noto Sans KR (hangul) and Jost (labels on kit sheets). Fonts of your own are files of
+the project:
 
 ```json
 {
