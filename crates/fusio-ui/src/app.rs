@@ -1,0 +1,575 @@
+//! What the window knows, and what happens in it.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use fusio_core::ValidationError;
+use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
+use fusio_core::kit::keyset::Keyset;
+use fusio_core::kit::kit::{Key, Kit};
+use fusio_core::schema::{self, KeyEntry, KitFile};
+use iced::keyboard::{self, key::Named};
+use iced::widget::canvas;
+use iced::{Element, Size, Subscription, Task, window};
+use kurbo::{Rect, Vec2};
+
+use crate::canvas::camera::Camera;
+use crate::jobs::{Board, Done, Job, Sheet};
+use crate::spatial::{self, KeyAt};
+use crate::theme::{FONTS, SANS, Tokens};
+use crate::views;
+
+/// How far apart the lines of the grid are that keys stop on, in units.
+pub const GRID: f64 = 0.25;
+
+/// A millimetre of a cap in units.
+pub const UNIT_MM: f64 = 19.05;
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// Show the sheet, the keyboard, or both.
+    Show(Shown),
+    /// The kit sheet's part of the window has this size.
+    SheetSized(Size),
+    BoardSized(Size),
+    /// The kit sheet was zoomed or moved.
+    Look(Camera),
+    /// See all of the kit sheet.
+    Fit,
+    /// See a kit, and work on it.
+    ShowKit(usize),
+    Select(Vec<KeyAt>),
+    /// Move the selected keys by so much from where they were when this began, in units.
+    Drag(Vec2),
+    /// Leave them there.
+    Drop,
+    Undo,
+    Redo,
+    Drawn(Done),
+    /// So many pixels of the screen are one of the window.
+    Scaled(f32),
+}
+
+/// What the middle of the window shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Split,
+    Sheet,
+    Keyboard,
+}
+
+/// Keys that were moved together.
+#[derive(Debug, Clone, PartialEq)]
+struct Moved {
+    keys: Vec<KeyAt>,
+    by: Vec2,
+}
+
+pub struct Studio {
+    pub tokens: &'static Tokens,
+    pub keyset: Arc<Keyset>,
+    /// The kits as their files have them, for what a loaded key does not say.
+    files: Vec<Option<KitFile>>,
+    pub shown: Shown,
+    /// In their order on the sheet, each once.
+    pub selected: Vec<KeyAt>,
+    /// The kit that is worked on.
+    pub kit: usize,
+    /// The keys that lie on another one.
+    pub overlapping: BTreeSet<KeyAt>,
+    drag: Option<Vec2>,
+    undo: Vec<Moved>,
+    redo: Vec<Moved>,
+
+    /// How the sheet is looked at. `None` until it is known how large it is on the screen.
+    pub camera: Option<Camera>,
+    /// Whether that is the usual way, which goes on when the window changes its size.
+    fitted: bool,
+    pub scale: f32,
+    sheet_size: Size,
+    board_size: Size,
+    pub sheet: Option<Arc<Sheet>>,
+    pub board: Option<Arc<Board>>,
+    drawing_sheet: bool,
+    drawing_board: bool,
+    pub failed: Option<String>,
+    /// The caps on the sheet, until one of them moves.
+    pub caps: canvas::Cache,
+}
+
+/// Open the window.
+pub fn run(studio: Studio) -> iced::Result {
+    let studio = std::cell::Cell::new(Some(studio));
+    let boot = move || {
+        let studio = studio.take().expect("a window opens once");
+        let scale = window::latest().and_then(window::scale_factor);
+        (studio, scale.map(Message::Scaled))
+    };
+    let mut app = iced::application(boot, Studio::update, Studio::view)
+        .title(|studio: &Studio| format!("{} · Fusio Studio", studio.keyset.name))
+        .theme(|studio: &Studio| studio.tokens.theme())
+        .subscription(subscription)
+        .default_font(SANS)
+        .antialiasing(true)
+        .window_size(Size::new(1440.0, 900.0));
+    for font in FONTS {
+        app = app.font(font);
+    }
+    app.run()
+}
+
+impl Studio {
+    pub fn new(keyset: Keyset, tokens: &'static Tokens) -> Self {
+        let files = keyset.kits.iter().map(|kit| {
+            let text = std::fs::read_to_string(keyset.folder.join(&kit.file)).ok()?;
+            schema::read(&text, &kit.file, &mut ValidationError::new())
+        });
+        let mut studio = Self {
+            tokens,
+            files: files.collect(),
+            keyset: Arc::new(keyset),
+            shown: Shown::Split,
+            selected: Vec::new(),
+            kit: 0,
+            overlapping: BTreeSet::new(),
+            drag: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            camera: None,
+            fitted: true,
+            scale: 1.0,
+            sheet_size: Size::ZERO,
+            board_size: Size::ZERO,
+            sheet: None,
+            board: None,
+            drawing_sheet: false,
+            drawing_board: false,
+            failed: None,
+            caps: canvas::Cache::new(),
+        };
+        studio.find_overlaps();
+        studio
+    }
+
+    pub fn view(&self) -> Element<'_, Message> {
+        views::kits::view(self)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        self.change(message);
+        let jobs = std::iter::from_fn(|| self.next_job());
+        let tasks: Vec<_> = jobs
+            .map(|job| Task::perform(async move { job.run() }, Message::Drawn))
+            .collect();
+        Task::batch(tasks)
+    }
+
+    fn change(&mut self, message: Message) {
+        match message {
+            Message::Show(shown) => self.shown = shown,
+            Message::SheetSized(size) => {
+                self.sheet_size = size;
+                if self.fitted || self.camera.is_none() {
+                    self.fit();
+                }
+            }
+            Message::BoardSized(size) => self.board_size = size,
+            Message::Look(camera) => {
+                self.fitted = false;
+                self.look(camera);
+            }
+            Message::Fit => self.fit(),
+            Message::ShowKit(kit) => {
+                self.kit = kit;
+                self.selected.clear();
+                let kit = &self.keyset.kits[kit];
+                let area = kit.bounds() + kit.at.to_vec2();
+                self.fitted = false;
+                self.look(Camera::on(
+                    area.inflate(1.75, 0.75),
+                    self.sheet_size,
+                    self.scale,
+                ));
+            }
+            Message::Select(mut keys) => {
+                keys.sort_unstable();
+                keys.dedup();
+                if let Some(first) = keys.first() {
+                    self.kit = first.kit;
+                }
+                self.selected = keys;
+            }
+            Message::Drag(by) => {
+                let before = self.drag.replace(by).unwrap_or_default();
+                let keys = self.selected.clone();
+                self.shift(&keys, by - before);
+            }
+            Message::Drop => {
+                if let Some(by) = self.drag.take().filter(|by| *by != Vec2::ZERO) {
+                    let keys = self.selected.clone();
+                    self.undo.push(Moved { keys, by });
+                    self.redo.clear();
+                }
+            }
+            Message::Undo if self.drag.is_none() => {
+                if let Some(moved) = self.undo.pop() {
+                    self.shift(&moved.keys, -moved.by);
+                    self.selected.clone_from(&moved.keys);
+                    self.redo.push(moved);
+                }
+            }
+            Message::Redo if self.drag.is_none() => {
+                if let Some(moved) = self.redo.pop() {
+                    self.shift(&moved.keys, moved.by);
+                    self.selected.clone_from(&moved.keys);
+                    self.undo.push(moved);
+                }
+            }
+            Message::Undo | Message::Redo => {}
+            Message::Drawn(done) => self.drawn(done),
+            Message::Scaled(scale) => {
+                self.scale = scale;
+                self.caps.clear();
+                if self.fitted {
+                    self.fit();
+                }
+            }
+        }
+    }
+
+    fn drawn(&mut self, done: Done) {
+        let failed = match done {
+            Done::Sheet(sheet) => {
+                self.drawing_sheet = false;
+                self.caps.clear();
+                sheet.map(|sheet| self.sheet = Some(sheet))
+            }
+            Done::Board(board) => {
+                self.drawing_board = false;
+                board.map(|board| self.board = Some(board))
+            }
+        };
+        if let Err(error) = failed {
+            self.failed = Some(error);
+        }
+    }
+
+    /// Something that shows and is not drawn as it should be, if nobody draws it yet.
+    fn next_job(&mut self) -> Option<Job> {
+        if self.failed.is_some() {
+            return None;
+        }
+        let is =
+            |drawn: Option<f64>, wanted: f64| drawn.is_some_and(|px| (px - wanted).abs() < 1e-6);
+        if !self.drawing_sheet
+            && let Some(camera) = &self.camera
+        {
+            let wanted = camera.px_per_mm(self.scale);
+            if !is(self.sheet.as_ref().map(|sheet| sheet.px_per_mm), wanted) {
+                self.drawing_sheet = true;
+                return Some(Job::Sheet(Arc::clone(&self.keyset), wanted));
+            }
+        }
+        if !self.drawing_board && !self.keyset.placements.is_empty() && self.board_size.width > 0.0
+        {
+            let drawn = self.board.as_ref();
+            // How large the keyboard is shows when it is drawn for the first time.
+            let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
+            if !is(drawn.map(|board| board.px_per_mm), wanted) {
+                self.drawing_board = true;
+                return Some(Job::Board(Arc::clone(&self.keyset), 0, wanted));
+            }
+        }
+        None
+    }
+
+    /// How many pixels a millimetre of the keyboard has, so that all of it is in its place.
+    fn board_scale(&self, board: &Board) -> f64 {
+        let size = [self.board_size.width, self.board_size.height];
+        let fits = size.map(|side| f64::from(side * self.scale));
+        let [across, down] = [0, 1].map(|n| fits[n] / board.size_mm[n]);
+        across.min(down).max(0.1)
+    }
+
+    fn look(&mut self, camera: Camera) {
+        self.camera = Some(camera);
+        self.caps.clear();
+    }
+
+    fn fit(&mut self) {
+        self.fitted = true;
+        if self.sheet_size.width > 0.0 {
+            self.look(Camera::on(
+                self.sheet_area().inflate(0.75, 0.4),
+                self.sheet_size,
+                self.scale,
+            ));
+        }
+    }
+
+    /// What the kits lie on, with the keyset's margin round them, in units.
+    pub fn sheet_area(&self) -> Rect {
+        let kits = self.keyset.kits.iter();
+        let boxes = kits.map(|kit| kit.bounds() + kit.at.to_vec2());
+        let area = boxes.reduce(|a, b| a.union(b)).unwrap_or_default();
+        area.inflate(self.keyset.margin, self.keyset.margin)
+    }
+
+    pub fn key(&self, at: KeyAt) -> (&Kit, &Key) {
+        let kit = &self.keyset.kits[at.kit];
+        (kit, &kit.keys[at.key])
+    }
+
+    /// The key as its file has it, but for its place.
+    pub fn entry(&self, at: KeyAt) -> Option<&KeyEntry> {
+        let (_, key) = self.key(at);
+        self.files[at.kit].as_ref()?.keys.get(key.index)
+    }
+
+    pub fn is_changed(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    fn shift(&mut self, keys: &[KeyAt], by: Vec2) {
+        if by == Vec2::ZERO {
+            return;
+        }
+        let keyset = Arc::make_mut(&mut self.keyset);
+        for at in keys {
+            let key = &mut keyset.kits[at.kit].keys[at.key];
+            key.rect = key.rect + by;
+        }
+        self.caps.clear();
+        self.find_overlaps();
+    }
+
+    fn find_overlaps(&mut self) {
+        let (keys, footprints): (Vec<KeyAt>, Vec<Footprint>) = spatial::keys(&self.keyset)
+            .map(|(at, kit, key)| (at, key.footprint().moved(kit.at.to_vec2())))
+            .unzip();
+        self.overlapping.clear();
+        each_overlap(&footprints, Spare::ON_SHEET, |a, b| {
+            self.overlapping.extend([keys[a], keys[b]]);
+        });
+    }
+}
+
+fn subscription(_: &Studio) -> Subscription<Message> {
+    let window = iced::event::listen_with(|event, _, _| match event {
+        iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
+        _ => None,
+    });
+    Subscription::batch([keyboard::listen().filter_map(shortcut), window])
+}
+
+fn shortcut(event: keyboard::Event) -> Option<Message> {
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(Named::Escape) => Some(Message::Select(Vec::new())),
+        keyboard::Key::Character(letter) if modifiers.command() => {
+            match (&*letter.to_lowercase(), modifiers.shift()) {
+                ("z", false) => Some(Message::Undo),
+                ("z", true) | ("y", false) => Some(Message::Redo),
+                ("0", _) => Some(Message::Fit),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+pub mod tests {
+    use std::path::{Path, PathBuf};
+
+    use iced::{Settings, Vector, mouse};
+    use iced_test::Simulator;
+    use kurbo::Point;
+
+    use super::*;
+    use crate::theme::{DARK, LIGHT};
+
+    const WINDOW: Size = Size::new(1440.0, 900.0);
+
+    pub fn demo() -> Keyset {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+        Keyset::load(&folder).unwrap()
+    }
+
+    fn window(studio: &Studio) -> Simulator<'_, Message> {
+        let settings = Settings {
+            fonts: FONTS.map(Into::into).to_vec(),
+            default_font: SANS,
+            ..Settings::default()
+        };
+        Simulator::with_size(settings, WINDOW, studio.view())
+    }
+
+    /// Let the window go on until there is nothing left to draw.
+    fn settle(studio: &mut Studio) {
+        loop {
+            let mut ui = window(studio);
+            // Every event tells the canvases how large they are.
+            ui.simulate([iced::Event::Window(window::Event::Focused)]);
+            for message in ui.into_messages().collect::<Vec<_>>() {
+                studio.change(message);
+            }
+            let Some(job) = studio.next_job() else {
+                return;
+            };
+            studio.change(Message::Drawn(job.run()));
+        }
+    }
+
+    fn opened(tokens: &'static Tokens) -> Studio {
+        let mut studio = Studio::new(demo(), tokens);
+        // Pictures of tests have two pixels for one of the window.
+        studio.change(Message::Scaled(2.0));
+        settle(&mut studio);
+        studio
+    }
+
+    /// A picture of the window, for whoever wants to look at it: `FUSIO_STUDIO_PICTURES` names a
+    /// folder without older ones.
+    fn picture(studio: &Studio, name: &str) {
+        let Some(folder) = std::env::var_os("FUSIO_STUDIO_PICTURES") else {
+            return;
+        };
+        let snapshot = window(studio).snapshot(&studio.tokens.theme()).unwrap();
+        let file = PathBuf::from(folder).join(name);
+        assert!(snapshot.matches_image(file).unwrap());
+    }
+
+    fn named(studio: &Studio, legend: &str) -> KeyAt {
+        let mut keys = spatial::keys(&studio.keyset);
+        let found = keys.find(|(_, _, key)| key.legend == legend);
+        found.map(|(at, _, _)| at).unwrap()
+    }
+
+    #[test]
+    fn the_window_draws_the_sheet_and_the_keyboard_at_the_size_they_show() {
+        for (tokens, name) in [(&DARK, "dark.png"), (&LIGHT, "light.png")] {
+            let mut studio = opened(tokens);
+            assert_eq!(studio.failed, None);
+            let camera = studio.camera.unwrap();
+            let sheet = studio.sheet.as_ref().unwrap();
+            assert!((sheet.px_per_mm - camera.px_per_mm(2.0)).abs() < 1e-6);
+            let keys = sheet.keys.iter().map(Vec::len);
+            assert!(keys.eq(studio.keyset.kits.iter().map(|kit| kit.keys.len())));
+            let board = studio.board.as_ref().unwrap();
+            assert!((board.px_per_mm - studio.board_scale(board)).abs() < 1e-6);
+            assert_eq!(board.totals.missing, 0);
+            studio.change(Message::ShowKit(0));
+            settle(&mut studio);
+            picture(&studio, &format!("near-{name}"));
+            studio.change(Message::Fit);
+
+            studio.change(Message::Select(vec![named(&studio, "Caps Lock")]));
+            settle(&mut studio);
+            picture(&studio, name);
+        }
+    }
+
+    #[test]
+    fn a_drag_is_one_step_back_and_leaves_the_files_alone() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "Caps Lock");
+        let start = studio.key(at).1.rect;
+        studio.change(Message::Select(vec![at]));
+        for by in [0.25, 0.5, 1.0] {
+            studio.change(Message::Drag(Vec2::new(by, 0.0)));
+        }
+        studio.change(Message::Drop);
+        assert_eq!(studio.key(at).1.rect, start + Vec2::new(1.0, 0.0));
+        assert!(studio.overlapping.contains(&at), "it lies on its neighbour");
+        assert!(studio.is_changed());
+
+        studio.change(Message::Undo);
+        assert_eq!(studio.key(at).1.rect, start);
+        assert!(studio.overlapping.is_empty() && !studio.can_undo());
+        studio.change(Message::Redo);
+        assert_eq!(studio.key(at).1.rect, start + Vec2::new(1.0, 0.0));
+        assert_eq!(demo().kits[at.kit].keys[at.key].rect, start);
+    }
+
+    /// Do something with the pointer over the sheet, beginning and ending at places on it.
+    fn point(studio: &mut Studio, button: mouse::Button, places: &[Point]) {
+        let camera = studio.camera.unwrap();
+        let size = studio.sheet_size;
+        let mut ui = window(studio);
+        let title = format!("KIT SHEET · {}", studio.keyset.kits[studio.kit].file);
+        let title = ui.find(title.as_str()).unwrap().bounds();
+        // The sheet is below the title, in the same column.
+        let corner = Vector::new(269.0, title.center_y() + 19.0);
+        ui.simulate([iced::Event::Window(window::Event::Focused)]);
+        for (n, &place) in places.iter().enumerate() {
+            let at = camera.to_screen(place, size) + corner;
+            ui.point_at(at);
+            ui.simulate([iced::Event::Mouse(mouse::Event::CursorMoved {
+                position: at,
+            })]);
+            if n == 0 {
+                ui.simulate([iced::Event::Mouse(mouse::Event::ButtonPressed(button))]);
+            }
+        }
+        ui.simulate([iced::Event::Mouse(mouse::Event::ButtonReleased(button))]);
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            studio.change(message);
+        }
+    }
+
+    #[test]
+    fn the_pointer_selects_drags_and_draws_boxes() {
+        let mut studio = opened(&DARK);
+        let left = mouse::Button::Left;
+        let escape = named(&studio, "Esc");
+        let place = Point::new(0.4, 0.6);
+        point(&mut studio, left, &[place]);
+        assert_eq!(studio.selected, [escape]);
+        assert!(!studio.is_changed());
+
+        // It stops on the grid, whatever the pointer does.
+        let start = studio.key(escape).1.rect;
+        point(
+            &mut studio,
+            left,
+            &[
+                place,
+                place + Vec2::new(0.1, 0.0),
+                place + Vec2::new(0.55, -0.6),
+            ],
+        );
+        assert_eq!(studio.key(escape).1.rect, start + Vec2::new(0.5, -0.5));
+        studio.change(Message::Undo);
+        assert_eq!(studio.key(escape).1.rect, start);
+
+        // From the left of the first kit over the first four of its number row.
+        point(
+            &mut studio,
+            left,
+            &[Point::new(-0.3, 1.4), Point::new(3.5, 2.0)],
+        );
+        assert_eq!(studio.selected.len(), 4);
+        point(&mut studio, left, &[Point::new(-0.3, 1.4)]);
+        assert_eq!(studio.selected, []);
+
+        let before = studio.camera.unwrap();
+        point(
+            &mut studio,
+            mouse::Button::Middle,
+            &[place, place + Vec2::new(2.0, 1.0)],
+        );
+        let moved = before.middle - studio.camera.unwrap().middle;
+        assert!((moved - Vec2::new(2.0, 1.0)).hypot() < 0.01, "{moved:?}");
+    }
+}

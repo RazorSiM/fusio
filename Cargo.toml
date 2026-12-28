@@ -3,7 +3,10 @@ resolver = "2"
 members = [
     "crates/fusio-core",
     "crates/fusio-cli",
+    "crates/fusio-ui",
 ]
+# Fusio Studio needs the libraries of a desktop, and the command line does not: name it to build it.
+default-members = ["crates/fusio-core", "crates/fusio-cli"]
 
 [workspace.package]
 version = "0.8.0"
@@ -46,6 +49,19 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"
+# Fusio Studio's window. "web-colors" mixes colours as browsers do, and leaves those of caps alone.
+iced = { version = "0.14", default-features = false, features = [
+    "advanced",
+    "canvas",
+    "image-without-codecs",
+    "thread-pool",
+    "tiny-skia",
+    "wayland",
+    "web-colors",
+    "wgpu",
+    "x11",
+] }
+iced_test = "0.14"
 
 # Rasterising, booleans and font parsing are unusably slow unoptimised: optimise the dependencies
 # fully (built once) and Fusio's own code lightly, so `cargo test` stays quick.

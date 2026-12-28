@@ -23,6 +23,14 @@ the MIT License (`LICENSE`), and the others are under the SIL Open Font License
                      Copyright 2021 The M+ FONTS Project Authors
                      (https://github.com/coz-m/MPLUS_FONTS)
 
+Those in crates/fusio-ui/assets/fonts/ are under the SIL Open Font License 1.1
+(`OFL.txt`) too. Only the fusio-studio program has them built in.
+
+  Instrument Sans    Copyright 2022 The Instrument Sans Project Authors
+                     (https://github.com/Instrument/instrument-sans)
+  JetBrains Mono     Copyright 2020 The JetBrains Mono Project Authors
+                     (https://github.com/JetBrains/JetBrainsMono)
+
 
 Libraries in the fusio program
 

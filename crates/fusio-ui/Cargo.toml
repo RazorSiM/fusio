@@ -1,0 +1,29 @@
+[package]
+name = "fusio-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Fusio Studio: a desktop window on a keyset project"
+homepage.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories = ["graphics", "gui"]
+
+[[bin]]
+name = "fusio-studio"
+path = "src/main.rs"
+
+[dependencies]
+fusio-core.workspace = true
+iced.workspace = true
+kurbo.workspace = true
+resvg.workspace = true
+
+[dev-dependencies]
+iced_test.workspace = true
+png.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,174 @@
+//! Which cap is where, in units: x to the right and y down, as kits and layouts count.
+
+use fusio_core::kit::keyset::Keyset;
+use fusio_core::kit::kit::{Key, Kit};
+use kurbo::{Affine, Point, Rect, Vec2};
+
+/// A key by the places of its kit and of itself in a loaded keyset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeyAt {
+    pub kit: usize,
+    pub key: usize,
+}
+
+/// Every key of a keyset, in the order that they are painted in.
+pub fn keys(keyset: &Keyset) -> impl DoubleEndedIterator<Item = (KeyAt, &Kit, &Key)> {
+    let kits = keyset.kits.iter().enumerate();
+    kits.flat_map(|(n, kit)| {
+        let keys = kit.keys.iter().enumerate();
+        keys.map(move |(key, found)| (KeyAt { kit: n, key }, kit, found))
+    })
+}
+
+/// The box round a key before it is turned, on the kit sheet.
+pub fn rect(kit: &Kit, key: &Key) -> Rect {
+    key.rect + kit.at.to_vec2()
+}
+
+/// How a key is turned on the kit sheet.
+fn turn(kit: &Kit, key: &Key) -> Affine {
+    Affine::rotate_about(key.rotation_deg.to_radians(), rect(kit, key).center())
+}
+
+/// The key at a place on the kit sheet, the uppermost if there are several: one of the `selected`
+/// ones, which lie on the others.
+pub fn key_at(keyset: &Keyset, selected: &[KeyAt], place: Point) -> Option<KeyAt> {
+    let there = keys(keyset).rev().filter(|(_, kit, key)| {
+        let place = turn(kit, key).inverse() * place;
+        let place = place - rect(kit, key).origin().to_vec2();
+        let mut cells = key.cap.cells().into_iter();
+        cells.any(|cell| cell.contains(place))
+    });
+    let mut there = there.map(|(at, _, _)| at).peekable();
+    let uppermost = there.peek().copied();
+    there.find(|at| selected.contains(at)).or(uppermost)
+}
+
+/// The keys that an upright box on the kit sheet touches.
+pub fn keys_in(keyset: &Keyset, area: Rect) -> Vec<KeyAt> {
+    let area = [
+        Point::new(area.x0, area.y0),
+        Point::new(area.x1, area.y0),
+        Point::new(area.x1, area.y1),
+        Point::new(area.x0, area.y1),
+    ];
+    let touched = keys(keyset).filter(|(_, kit, key)| {
+        let footprint = key.footprint().moved(kit.at.to_vec2());
+        footprint.cells().any(|cell| touch(&cell, &area))
+    });
+    touched.map(|(at, _, _)| at).collect()
+}
+
+/// Whether two rectangles have some area in common. If not, one of their sides has all of the
+/// other beyond it.
+fn touch(a: &[Point; 4], b: &[Point; 4]) -> bool {
+    let sides = [a[1] - a[0], a[3] - a[0], b[1] - b[0], b[3] - b[0]];
+    sides.into_iter().all(|side| {
+        let reach = |corners: &[Point; 4]| {
+            let along = corners.map(|corner| corner.to_vec2().dot(side));
+            let start = along.into_iter().fold(f64::INFINITY, f64::min);
+            (start, along.into_iter().fold(f64::NEG_INFINITY, f64::max))
+        };
+        let (own, other) = (reach(a), reach(b));
+        own.0 < other.1 && other.0 < own.1
+    })
+}
+
+/// The corners of what a key covers, going round it: four, or an L's six.
+pub fn outline(kit: &Kit, key: &Key) -> Vec<Point> {
+    let cells = key.cap.cells();
+    let mut levels: Vec<f64> = cells.iter().flat_map(|cell| [cell.y0, cell.y1]).collect();
+    levels.sort_by(f64::total_cmp);
+    levels.dedup();
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    for band in levels.windows(2) {
+        let middle = f64::midpoint(band[0], band[1]);
+        let across = cells
+            .iter()
+            .filter(|cell| cell.y0 < middle && middle < cell.y1);
+        let across = across
+            .copied()
+            .reduce(|a, b| a.union(b))
+            .unwrap_or_default();
+        left.extend([
+            Point::new(across.x0, band[0]),
+            Point::new(across.x0, band[1]),
+        ]);
+        right.extend([
+            Point::new(across.x1, band[0]),
+            Point::new(across.x1, band[1]),
+        ]);
+    }
+    left.reverse();
+    let corners = right.into_iter().chain(left);
+    let mut corners: Vec<Point> = corners.collect();
+    corners.dedup();
+    let straight = |n: usize| {
+        let of = |n: usize| corners[n % corners.len()];
+        let (before, after) = (of(n + corners.len() - 1), of(n + 1));
+        (of(n) - before).cross(after - of(n)).abs() < 1e-9
+    };
+    let kept = (0..corners.len()).filter(|&n| !straight(n));
+    let place = turn(kit, key) * Affine::translate(rect(kit, key).origin().to_vec2());
+    kept.map(|n| place * corners[n]).collect()
+}
+
+/// How far to move something at `from`, dragged by `by`, so that it stops on a grid. `None`: it
+/// stops anywhere.
+pub fn snapped(from: Point, by: Vec2, step: Option<f64>) -> Vec2 {
+    let Some(step) = step else { return by };
+    let on_grid = |at: f64| (at / step).round() * step;
+    let to = from + by;
+    Point::new(on_grid(to.x), on_grid(to.y)) - from
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::demo;
+
+    /// The demo with its first kit's first key turned into another one, at the origin.
+    fn with(shape: &str, w: f64, h: f64, rotation_deg: f64) -> Keyset {
+        let mut keyset = demo();
+        let cap = format!("cherry R3 {w}x{h}u {shape}").parse();
+        let kit = &mut keyset.kits[0];
+        kit.keys.truncate(1);
+        let key = &mut kit.keys[0];
+        key.cap = cap.unwrap();
+        key.rect = Rect::new(0.0, 0.0, w, h);
+        key.rotation_deg = rotation_deg;
+        keyset.kits.truncate(1);
+        keyset
+    }
+
+    const FIRST: Option<KeyAt> = Some(KeyAt { kit: 0, key: 0 });
+
+    #[test]
+    fn an_iso_enter_lacks_its_front_left_corner() {
+        let keyset = with("iso", 1.5, 2.0, 0.0);
+        assert_eq!(key_at(&keyset, &[], Point::new(0.1, 0.5)), FIRST);
+        assert_eq!(key_at(&keyset, &[], Point::new(0.1, 1.5)), None);
+        assert_eq!(key_at(&keyset, &[], Point::new(0.4, 1.5)), FIRST);
+        let corners = outline(&keyset.kits[0], &keyset.kits[0].keys[0]);
+        assert_eq!(corners.len(), 6, "{corners:?}");
+    }
+
+    #[test]
+    fn a_turned_key_is_where_it_shows() {
+        let keyset = with("plain", 2.0, 1.0, 90.0);
+        // Its middle is at (1, 0.5), so it now reaches from -0.5 to 1.5 downwards.
+        assert_eq!(key_at(&keyset, &[], Point::new(1.0, 1.4)), FIRST);
+        assert_eq!(key_at(&keyset, &[], Point::new(0.1, 0.5)), None);
+        assert_eq!(keys_in(&keyset, Rect::new(0.9, 1.3, 3.0, 3.0)).len(), 1);
+        assert_eq!(keys_in(&keyset, Rect::new(-1.0, 0.0, 0.4, 1.0)).len(), 0);
+    }
+
+    #[test]
+    fn keys_stop_on_the_grid_and_not_the_way_they_went() {
+        let from = Point::new(0.1, 1.0);
+        let by = Vec2::new(0.55, -0.1);
+        let to = from + snapped(from, by, Some(0.25));
+        assert!((to - Point::new(0.75, 1.0)).hypot() < 1e-9, "{to:?}");
+        assert_eq!(snapped(from, by, None), by);
+    }
+}
