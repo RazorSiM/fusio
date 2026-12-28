@@ -112,12 +112,18 @@ the next one, as a [Conventional Commit](https://www.conventionalcommits.org):
 What can break is all that others build on: the JSON files, the arguments and answers of the program,
 the export and the Rust library.
 
+A pull request becomes one commit on `main`: its title is the first line, and its description the rest.
+So the title is a Conventional Commit, which the workflow Title checks, and `BREAKING CHANGE:` belongs
+at the end of the description. If there is more for the changelog than the title says, add a paragraph
+for each at the end, such as `fix: keep the last pixels of a preview`. These have no `!`: release-please
+would miss them.
+
 To make a release, merge the pull request called `chore(main): release ...`. The workflow Release
 opens it and keeps it up to date with the version and `CHANGELOG.md`. After the merge it runs all the
 checks, builds the programs, and publishes the release when both are done. If something fails, the
 release stays a draft. Run the failed jobs again if the fault was GitHub's. If it is in the code,
 delete the draft and release the fix as the next version. For another version, such as the step to
-1.0.0, end a commit's message with `Release-As: 1.0.0`.
+1.0.0, end the description of a pull request with `Release-As: 1.0.0`.
 
 On that pull request, the checks wait until you approve them there, because a workflow opened it.
 Once a month, Dependabot opens pull requests with updates. They make no release.
