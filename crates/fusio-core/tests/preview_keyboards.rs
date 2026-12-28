@@ -425,6 +425,32 @@ fn is_drawn_as_it_is(change: Change, pieces: usize) {
 }
 
 #[test]
+fn the_backdrop_reaches_the_ends_of_a_page_that_is_no_whole_number_of_pixels() {
+    const PX_PER_MM: f64 = 192.0 / 19.05;
+    let (_folder, mut keyset) = split();
+    keyset.backdrop.hex = HexColour::new(255, 255, 255);
+    let layout = Layout::of(&keyset.placements[0].layout, keyset.profile).unwrap();
+    let mut ends_within_a_pixel = [false; 2];
+    for step in 0..12 {
+        keyset.margin = 1.0 + f64::from(step) * 0.05;
+        let placed = place(&keyset, &layout, None);
+        let preview = draw(&keyset, &[Subject::Keyboard(&placed)])
+            .unwrap()
+            .remove(0);
+        let [width, height] = preview.size_px.map(f64::from);
+        // The last pixel is in the last row and in the last column.
+        let mm = preview.size_mm[0] / width;
+        let last = Point::new((width - 0.5) * mm, (height - 0.5) * mm);
+        let seen = Image::of(&preview).at(last);
+        assert_eq!(seen, keyset.backdrop.hex, "margin {}", keyset.margin);
+        for (seen, mm) in ends_within_a_pixel.iter_mut().zip(preview.size_mm) {
+            *seen |= (0.5..0.75).contains(&(mm * PX_PER_MM).fract());
+        }
+    }
+    assert_eq!(ends_within_a_pixel, [true; 2], "no page tests this");
+}
+
+#[test]
 fn only_a_cap_from_another_row_has_a_mark() {
     let (_folder, keyset) = split();
     let layout = Layout::of(&keyset.placements[0].layout, keyset.profile).unwrap();
