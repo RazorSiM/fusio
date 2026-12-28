@@ -33,7 +33,7 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 | Field | What it is | If left out |
 | --- | --- | --- |
 | `x`, `y` | its left and back edge in units, from any origin | required |
-| `row` | the [row](profiles.md#rows) of the cap that belongs there. The bottom row is `R4`, also for [SA caps](profiles.md#the-bottom-row) | required |
+| `row` | the [row](profiles.md#rows) of the cap that belongs there. In [the bottom row](profiles.md#the-bottom-row), that of the keyset counts instead | required |
 | `accepted_legends` | the legends it takes, the first choice first | required |
 | `w`, `h` | the size of its cap in units | 1 |
 | `shape` | the [shape](profiles.md#shapes) of its cap | `convex` for a Space, else `plain` |
@@ -42,7 +42,8 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 | `rx`, `ry` | that point | 0 |
 | `id` | its name in reports | its first legend |
 
-A seat in `R0` or `R5` has no SA cap, so a layout with one is only for keysets of the Cherry profile.
+There are no SA caps for a seat in `R0`, or in `R5` outside the bottom row, so a layout with one is
+only for keysets of the Cherry profile.
 
 ## Importing from QMK
 

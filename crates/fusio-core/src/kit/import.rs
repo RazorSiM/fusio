@@ -443,7 +443,7 @@ fn rows(keys: &[&Key], printed: &[Printed], profile: ProfileId) -> (Vec<SculptRo
     let placed = placed(keys, printed);
     let in_rows = keys.iter().zip(place::rows(&placed));
     let in_rows: Vec<Place> = in_rows.map(|(key, row)| key.in_row(row)).collect();
-    let by_place = bottom_row::sculpted(profile, &in_rows);
+    let by_place = bottom_row::sculpted(profile.into(), &in_rows);
     let mut inferred = 0;
     let rows = placed.into_iter().zip(by_place);
     let rows = rows.map(|((key, legend), by_place)| {

@@ -27,7 +27,7 @@ pub fn layouts(keyset: &Keyset) -> Result<Vec<(&Placement, Layout)>, ValidationE
     let mut problems = ValidationError::new();
     let mut layouts = Vec::new();
     for placement in &keyset.placements {
-        match Layout::of(&placement.layout, keyset.profile) {
+        match Layout::of(&placement.layout, keyset.rows()) {
             Ok(layout) => layouts.push((placement, layout)),
             Err(wrong) => problems.extend(wrong),
         }
@@ -201,7 +201,7 @@ mod tests {
         let layout = |change: fn(&mut LayoutFile)| {
             let mut file = ExampleBoard::Hhkb7u.layout();
             change(&mut file);
-            Layout::new(&file, "layout.json", keyset.profile).unwrap()
+            Layout::new(&file, "layout.json", keyset.rows()).unwrap()
         };
         let layouts = [
             layout(|_| {}),

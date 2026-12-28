@@ -171,7 +171,8 @@ pub struct SeatEntry {
     )]
     #[schemars(extend("default" = 1, "exclusiveMinimum" = 0))]
     pub h: f64,
-    /// The sculpt row of the cap that belongs here.
+    /// The sculpt row of the cap that belongs here. In front of the lower letters, a keyset's own
+    /// `bottom_row` counts instead.
     pub row: SculptRow,
     /// The legend ids it accepts, the first choice first: `["Win", "Super"]`.
     #[serde(deserialize_with = "at_least_one")]

@@ -9,7 +9,7 @@ use super::board::{Board, BoardLayout, Boards};
 use super::import;
 use crate::layout::model::Layout;
 use crate::layout::survey::{Candidate, Keyboard};
-use crate::profile::ProfileId;
+use crate::profile::bottom_row::Rows;
 use crate::{Diagnostic, FusioError};
 
 /// The fewest keys of a keyboard. What has less is a numpad or a macro pad, and so is a layout of
@@ -27,15 +27,16 @@ pub struct Keyboards {
 }
 
 impl Keyboards {
-    /// All of them, with layouts for caps of this profile.
+    /// All of them, with layouts for a keyset's caps, or for the usual ones of a profile.
     #[must_use]
-    pub fn new(archive: &Archive, profile: ProfileId) -> Self {
+    pub fn new(archive: &Archive, rows: impl Into<Rows>) -> Self {
+        let rows = rows.into();
         let all = Boards::new(archive).all().into_par_iter();
         let all = all.filter_map(|(name, board)| match board {
             Ok(board) => {
                 let layouts = board.layouts.iter();
                 let layouts = layouts.filter(|layout| layout.keys.len() >= LEAST_KEYS);
-                let layouts = layouts.map(|layout| candidate(archive, &board, layout, profile));
+                let layouts = layouts.map(|layout| candidate(archive, &board, layout, rows));
                 let keyboard = Keyboard {
                     name: name.to_owned(),
                     is_split: board.layouts.iter().any(|layout| board.is_split(layout)),
@@ -73,15 +74,10 @@ fn design(name: &str) -> &str {
     end.map_or(name, |(end, _)| &name[..end])
 }
 
-fn candidate(
-    archive: &Archive,
-    board: &Board,
-    layout: &BoardLayout,
-    profile: ProfileId,
-) -> Candidate {
+fn candidate(archive: &Archive, board: &Board, layout: &BoardLayout, rows: Rows) -> Candidate {
     match import::layout(archive, board, layout, 0.0) {
         Ok(import) => Candidate {
-            layout: Layout::new(&import.layout, &layout.name, profile),
+            layout: Layout::new(&import.layout, &layout.name, rows),
             is_guessed: import
                 .notes
                 .iter()

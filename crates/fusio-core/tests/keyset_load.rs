@@ -5,7 +5,7 @@ use fusio_core::kit::keyset::{Keyset, PlacementLayout};
 use fusio_core::kit::kit::Key;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::material::{Finish, InkProcess};
-use fusio_core::profile::{CapShape, Homing};
+use fusio_core::profile::{CapShape, Homing, SculptRow};
 use fusio_core::schema::KeyboardCamera;
 use fusio_core::surface::InkChannel;
 use kurbo::{Point, Rect};
@@ -81,6 +81,31 @@ fn all_kits_have_the_profile_of_the_keyset() {
     is(
         &found(&unknown),
         &[("keyset.json", "profile", "invalid-value")],
+    );
+}
+
+#[test]
+fn a_keyset_says_which_row_is_at_the_bottom() {
+    let rows = |more: Value| {
+        let kit = kit("Base", &json!([key(0.0, "A")]));
+        let files = [("keyset.json", keyset(more)), ("kits/base.json", kit)];
+        load(&files).map(|keyset| keyset.bottom_row)
+    };
+    assert_eq!(rows(json!({})), Ok(SculptRow::R4));
+    assert_eq!(rows(json!({"profile": "sa"})), Ok(SculptRow::R3));
+    for (profile, row) in [("sa", SculptRow::R4), ("cherry", SculptRow::R5)] {
+        let more = json!({"profile": profile, "bottom_row": row});
+        assert_eq!(rows(more), Ok(row), "{profile}");
+    }
+    let keys = json!([key(0.0, "A")]);
+    let wrong = |row: &str| found_in(json!({"profile": "sa", "bottom_row": row}), &keys);
+    is(
+        &wrong("R5"),
+        &[("keyset.json", "bottom_row", "row-not-in-profile")],
+    );
+    is(
+        &wrong("R9"),
+        &[("keyset.json", "bottom_row", "invalid-value")],
     );
 }
 

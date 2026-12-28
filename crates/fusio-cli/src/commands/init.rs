@@ -5,11 +5,11 @@ use std::path::{Path, PathBuf};
 use clap::Args as ClapArgs;
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use fusio_core::kit::templates::ProjectTemplate;
-use fusio_core::profile::ProfileId;
+use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::{Diagnostic, ValidationError, files};
 use serde_json::json;
 
-use super::profiles;
+use super::{profiles, rows, sculpt_rows};
 use crate::output::{CommandResult, Context, Outcome};
 
 #[derive(Debug, ClapArgs)]
@@ -22,6 +22,10 @@ pub struct Args {
     /// The profile of its caps.
     #[arg(long, default_value_t, value_parser = profiles())]
     pub profile: ProfileId,
+    /// The row of the caps in front of the lower letters, if not the usual one of the profile: R4 for
+    /// cherry and R3 for sa.
+    #[arg(long, value_name = "ROW", ignore_case = true, value_parser = sculpt_rows())]
+    pub bottom_row: Option<SculptRow>,
 }
 
 fn templates() -> impl TypedValueParser<Value = ProjectTemplate> {
@@ -32,7 +36,9 @@ fn templates() -> impl TypedValueParser<Value = ProjectTemplate> {
 
 pub fn run(args: &Args, _context: Context) -> CommandResult {
     let name = name_of(&args.dir);
-    let project = args.template.files(&name, args.profile)?;
+    let project = args
+        .template
+        .files(&name, rows(args.profile, args.bottom_row)?)?;
     // Before anything is written, so that there is a whole project or none.
     let there = project.iter().map(|(file, _)| args.dir.join(file));
     let there = there.filter(|path| path.symlink_metadata().is_ok());

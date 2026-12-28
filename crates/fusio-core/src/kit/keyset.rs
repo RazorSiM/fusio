@@ -8,8 +8,9 @@ use super::kit::{Key, Kit, Style};
 use super::load::load;
 use super::load::names::unknown;
 use crate::layout::ExampleBoard;
-use crate::profile::ProfileId;
+use crate::profile::bottom_row::Rows;
 use crate::profile::spec::CapSpec;
+use crate::profile::{ProfileId, SculptRow};
 use crate::schema::{KeyboardCamera, LayoutFile, NameMap, PaletteColour, ResolvedColour};
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
@@ -27,6 +28,8 @@ pub struct Keyset {
     pub name: String,
     /// The profile of all its caps.
     pub profile: ProfileId,
+    /// The row of the caps in front of the lower letters.
+    pub bottom_row: SculptRow,
     pub palette: NameMap<PaletteColour>,
     /// In the file's order.
     pub styles: Vec<Arc<Style>>,
@@ -83,6 +86,15 @@ pub enum PlacementLayout {
 }
 
 impl Keyset {
+    /// What the rows of its caps are, for the layouts that they go on.
+    #[must_use]
+    pub fn rows(&self) -> Rows {
+        Rows {
+            profile: self.profile,
+            bottom: self.bottom_row,
+        }
+    }
+
     /// Load a project, given its folder or the `keyset.json` in it.
     ///
     /// Everything about all of its files is checked in one go. The problems come file by file,

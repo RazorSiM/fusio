@@ -128,7 +128,7 @@ impl Loader<'_> {
         match text {
             Ok(text) => {
                 let layout = schema::read(&text, file, &mut self.problems)?;
-                if let Err(wrong) = Layout::new(&layout, file, self.file.profile) {
+                if let Err(wrong) = Layout::new(&layout, file, self.rows) {
                     self.problems.extend(wrong);
                 }
                 let file = file.clone();

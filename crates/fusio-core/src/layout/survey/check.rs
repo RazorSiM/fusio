@@ -150,7 +150,7 @@ mod tests {
             let keyset = Keyset::load(folder.path()).unwrap();
             let layouts = ExampleBoard::ALL.iter().map(|board| {
                 let layout = LayoutRef::Example(*board);
-                Layout::load(&layout, keyset.profile).unwrap()
+                Layout::load(&layout, keyset.rows()).unwrap()
             });
             let layouts: Vec<Layout> = layouts.collect();
             let mut patterns = Patterns::default();

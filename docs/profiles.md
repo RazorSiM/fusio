@@ -61,10 +61,16 @@ another row than their seat.
 
 ### The bottom row
 
-The keys in front of the lower letters are `R4` in the Cherry profile and `R3` in SA, as SA sets have
-them. Give them that row in the kits of an SA keyset. `fusio kit scaffold` does so with
-`--profile sa`. A [layout](layouts.md) is the same for all profiles and calls these seats `R4`. With
-an SA keyset, they want caps of `R3`.
+The keys in front of the lower letters are usually `R4` in the Cherry profile and `R3` in SA. Some
+makers have an `R4` there on SA caps too. If your keyset does, say so in `keyset.json`:
+
+```json
+{"profile": "sa", "bottom_row": "R4"}
+```
+
+`bottom_row` can be any row that the profile has. It says which caps the seats there want, whichever
+row a [layout](layouts.md) gives them, so a layout is good for all keysets. The caps are those of your
+kits: `fusio init` and `fusio kit scaffold` write them with this row if you add `--bottom-row R4`.
 
 ## Shapes
 

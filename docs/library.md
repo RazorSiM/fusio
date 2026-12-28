@@ -94,7 +94,7 @@ use fusio_core::schema::LayoutRef;
 fn main() -> Result<(), FusioError> {
     let keyset = Keyset::load(Path::new("my-keyset"))?;
     let board = LayoutRef::Example(ExampleBoard::Hhkb7u);
-    let layout = Layout::load(&board, keyset.profile)?;
+    let layout = Layout::load(&board, keyset.rows())?;
     let coverage = Coverage::new(&place(&keyset, &layout, None));
     println!("{} seats have no cap", coverage.totals.missing);
     Ok(())

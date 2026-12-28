@@ -79,13 +79,14 @@ and gets a hollow with stems and ribs:
 
 Caps of a profile look right only with the legends and the rows that people know on them. So the
 profile also says where standard legends are, in which face, which homing F and J have, and that the
-bottom row of SA is an R3. A keyset that wants something else says so itself.
+bottom row of SA is usually an R3. A keyset that wants something else says so itself.
 
 All kits of a keyset have its profile. SA caps are much taller than Cherry ones, so nobody puts both on
 one keyboard, and a kit of the other profile is far more likely a mistake.
 
-Layouts know nothing of this. A keyboard is the same whatever caps are on it, so its bottom row is
-always called R4, and the profile translates.
+Makers do not agree on that row, so a keyset has a setting for it. It is not in the layout, because a
+keyboard is the same whatever caps are on it. Fusio finds the bottom row by where the keys are, and so
+a layout that was written for other caps is good as well.
 
 A row that a profile does not have is an error. The nearest one would fit, but nobody would notice
 that it is not what was asked for.

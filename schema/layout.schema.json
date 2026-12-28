@@ -72,7 +72,7 @@
         },
         "row": {
           "$ref": "#/$defs/SculptRow",
-          "description": "The sculpt row of the cap that belongs here."
+          "description": "The sculpt row of the cap that belongs here. In front of the lower letters, a keyset's own `bottom_row` counts instead."
         },
         "rx": {"default": 0, "description": "The pivot's x, in units.", "type": "number"},
         "ry": {"default": 0, "description": "The pivot's y, in units.", "type": "number"},

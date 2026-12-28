@@ -324,6 +324,11 @@
       "enum": ["cherry", "sa"],
       "type": "string"
     },
+    "SculptRow": {
+      "description": "A sculpt row: the height and tilt of a cap's top.\n\n- `R0`: Tall extra above R1.\n- `R1`: Function and number rows.\n- `R2`: QWERTY row.\n- `R3`: Home row.\n- `R4`: Bottom alpha and modifier rows.\n- `R5`: Tall extra below R4.",
+      "enum": ["R0", "R1", "R2", "R3", "R4", "R5"],
+      "type": "string"
+    },
     "Style": {
       "additionalProperties": false,
       "description": "A style: the palette colours of a cap and its inks, and how each ink is made.",
@@ -359,6 +364,10 @@
       "description": "The colour behind the caps on a kit sheet: a palette colour's name, or `#RRGGBB`.",
       "pattern": "^(#[0-9A-Fa-f]{6}|[^#].*)$",
       "type": "string"
+    },
+    "bottom_row": {
+      "$ref": "#/$defs/SculptRow",
+      "description": "The sculpt row of the caps in front of the lower letters, one that the profile has (left out: the usual one, R4 for `cherry` and R3 for `sa`). A layout's seats there want caps of it."
     },
     "cameras": {
       "additionalProperties": {"items": {"type": "string"}, "type": "array"},

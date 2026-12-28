@@ -11,6 +11,7 @@ use fusio_core::layout::body::Well;
 use fusio_core::layout::coverage::{Coverage, Totals};
 use fusio_core::layout::model::{Layout, Seat};
 use fusio_core::layout::place::place;
+use fusio_core::profile::bottom_row::Rows;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{self, LayoutFile, SeatEntry};
 use glam::{DVec2, DVec3};
@@ -468,10 +469,11 @@ fn a_builder_lays_out_rows_that_are_turned() {
     assert!((first - expected).hypot() < 1e-9, "{first} {expected}");
 }
 
-/// What a new project of a profile with these kits has for a board.
-fn coverage(profile: ProfileId, presets: &[KitPreset], board: &LayoutFile) -> Totals {
+/// What a new project with such caps and these kits has for a board.
+fn coverage(rows: impl Into<Rows>, presets: &[KitPreset], board: &LayoutFile) -> Totals {
+    let rows = rows.into();
     let folder = tempfile::tempdir().unwrap();
-    let files = ProjectTemplate::Minimal.files("Test", profile).unwrap();
+    let files = ProjectTemplate::Minimal.files("Test", rows).unwrap();
     let keyset = files.iter().find(|(file, _)| file == "keyset.json");
     let mut keyset: Value = serde_json::from_str(&keyset.unwrap().1).unwrap();
     let kits = presets.iter().zip(0..);
@@ -481,10 +483,11 @@ fn coverage(profile: ProfileId, presets: &[KitPreset], board: &LayoutFile) -> To
     fs::create_dir(folder.path().join("kits")).unwrap();
     for preset in presets {
         let file = folder.path().join(format!("kits/{preset}.json"));
-        fs::write(file, schema::write(&preset.kit_of(profile)).unwrap()).unwrap();
+        fs::write(file, schema::write(&preset.kit_of(rows)).unwrap()).unwrap();
     }
     let keyset = Keyset::load(folder.path()).unwrap_or_else(|problems| panic!("{problems}"));
-    let layout = Layout::new(board, "board.json", profile).unwrap();
+    assert_eq!(keyset.rows(), rows);
+    let layout = Layout::new(board, "board.json", keyset.rows()).unwrap();
     Coverage::new(&place(&keyset, &layout, None)).totals
 }
 
@@ -506,9 +509,15 @@ fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
             covered: seats,
             ..Totals::default()
         };
-        for profile in ProfileId::ALL {
-            let totals = coverage(*profile, kits, &board);
-            assert_eq!(totals, all, "{} with {kits:?} of {profile}", board.name);
+        let usual = ProfileId::ALL.iter().map(|profile| Rows::from(*profile));
+        let own = [
+            (ProfileId::Sa, SculptRow::R4),
+            (ProfileId::Cherry, SculptRow::R5),
+        ];
+        let own = own.map(|(profile, bottom)| Rows::new(profile, Some(bottom)).unwrap());
+        for rows in usual.chain(own) {
+            let totals = coverage(rows, kits, &board);
+            assert_eq!(totals, all, "{} with {kits:?} and {rows:?}", board.name);
         }
         // It takes all of them.
         for left_out in 0..kits.len() {
@@ -518,6 +527,28 @@ fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
                 let totals = coverage(ProfileId::Cherry, &fewer, &board);
                 assert!(totals.covered < seats, "{} with {fewer:?}", board.name);
             }
+        }
+    }
+}
+
+/// Whichever caps a layout was written for, it is good for all.
+#[test]
+fn a_layout_written_for_other_caps_wants_those_of_the_keyset() {
+    let written = |profile: ProfileId| {
+        let mut board = ExampleBoard::TklAnsi.layout();
+        let seats = Layout::new(&board, "board.json", profile).unwrap().seats;
+        for (entry, seat) in board.seats.iter_mut().zip(seats) {
+            entry.row = seat.cap.row();
+        }
+        board
+    };
+    let [cherry, sa] = [ProfileId::Cherry, ProfileId::Sa].map(written);
+    assert_ne!(cherry, sa);
+    let kits = &[KitPreset::TklBase];
+    let sa_with_r4 = Rows::new(ProfileId::Sa, Some(SculptRow::R4)).unwrap();
+    for rows in [ProfileId::Cherry.into(), ProfileId::Sa.into(), sa_with_r4] {
+        for board in [&cherry, &sa] {
+            assert_eq!(coverage(rows, kits, board).wrong_row, 0, "{rows:?}");
         }
     }
 }

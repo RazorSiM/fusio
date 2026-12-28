@@ -81,6 +81,7 @@ Snippets in other documents add to this project, unless they name another folder
 | `styles` | styles by name | required |
 | `kits` | the kits, each with its file name `kit` and its place `at` on the kit sheet | required |
 | `profile` | the [profile](profiles.md) of its caps | `cherry` |
+| `bottom_row` | the row of the caps in [the bottom row](profiles.md#the-bottom-row) | `R4` for `cherry`, `R3` for `sa` |
 | `legends` | [legends of your own](surface.md#your-own-legends) | only the standard ones |
 | `fonts` | the [faces](surface.md#fonts) legends are set in | the bundled ones |
 | `icons`, `glyphs` | [icons, and other shapes for characters](surface.md#icons-and-glyphs) | the built-in ones |

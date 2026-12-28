@@ -37,6 +37,53 @@ fn every_template_is_a_valid_project() {
     }
 }
 
+/// The setting is in the keyset, and the kits have the caps for it.
+#[test]
+fn the_row_at_the_bottom_can_be_chosen() {
+    let parent = tempfile::tempdir().unwrap();
+    let read = |file: &Path| -> Value {
+        serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap()
+    };
+    let space = |kit: &Value| {
+        let keys = kit["keys"].as_array().unwrap();
+        let space = keys.iter().find(|key| key["legend"] == "Space");
+        space.unwrap()["row"].clone()
+    };
+    let cases: [(&str, &[&str], Value, &str); 3] = [
+        ("usual", &[], Value::Null, "R3"),
+        ("same", &["--bottom-row", "R3"], Value::Null, "R3"),
+        ("own", &["--bottom-row", "r4"], "R4".into(), "R4"),
+    ];
+    for (name, more, setting, row) in cases {
+        let folder = parent.path().join(name);
+        let args = |command: &[&'static str]| [command, &["--profile", "sa"], more].concat();
+        assert_eq!(fusio(&args(&["init"]), &folder).status.code(), Some(0));
+        assert_eq!(read(&folder.join("keyset.json"))["bottom_row"], setting);
+        assert_eq!(space(&read(&folder.join("kits/base.json"))), row, "{name}");
+
+        let kit = folder.join("kits/more.json");
+        let args = args(&["kit", "scaffold", "hhkb"]);
+        let out = fusio(&[&args[..], &["--out"]].concat(), &kit);
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(space(&read(&kit)), row, "{name}");
+
+        // Neither the bottom row nor any other is of another seat.
+        let out = fusio(
+            &["coverage", "--layout", "example:hhkb-7u", "--json"],
+            &folder,
+        );
+        assert_eq!(json(&out)["reports"][0]["totals"]["wrong_row"], 0, "{name}");
+    }
+    let folder = parent.path().join("none");
+    let out = fusio(
+        &["init", "--profile", "sa", "--bottom-row", "R5", "--json"],
+        &folder,
+    );
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(json(&out)["errors"][0]["code"], "row-not-in-profile");
+    assert!(!folder.exists());
+}
+
 #[test]
 fn it_says_what_to_do_next() {
     let parent = tempfile::tempdir().unwrap();
