@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.8.0](https://github.com/RazorSiM/fusio/compare/v0.7.0...v0.8.0) (2026-12-28)
+
+
+### ⚠ BREAKING CHANGES
+
+* in the Rust library, standard legends, homing, kit presets, project templates and layouts now take a profile, and `Profile`, `Keyset` and `KeysetFile` have new fields.
+* a layout with R5 in front of the lower letters wants R4 caps there, unless the keyset has `"bottom_row": "R5"`.
+
+### Features
+
+* add the SA profile ([#23](https://github.com/RazorSiM/fusio/issues/23)) ([4ce2680](https://github.com/RazorSiM/fusio/commit/4ce2680897877e0c37eb2eb1143ef9681bac5a7c))
+* bundle Fusio Gorton, a variable font for spherical keycaps ([4ce2680](https://github.com/RazorSiM/fusio/commit/4ce2680897877e0c37eb2eb1143ef9681bac5a7c))
+* let a keyset choose the row of its bottom row ([4ce2680](https://github.com/RazorSiM/fusio/commit/4ce2680897877e0c37eb2eb1143ef9681bac5a7c))
+
+
+### Bug Fixes
+
+* keep Japanese and Korean words on L-shaped Cherry Enters ([4ce2680](https://github.com/RazorSiM/fusio/commit/4ce2680897877e0c37eb2eb1143ef9681bac5a7c))
+* leave the homing of F, J and Num 5 in imported layouts to the kit ([4ce2680](https://github.com/RazorSiM/fusio/commit/4ce2680897877e0c37eb2eb1143ef9681bac5a7c))
+
 ## [0.7.0](https://github.com/RazorSiM/fusio/compare/v0.6.0...v0.7.0) (2026-12-28)
 
 
