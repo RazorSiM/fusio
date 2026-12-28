@@ -7,10 +7,17 @@ use kurbo::{BezPath, PathEl};
 
 use super::light::encoded;
 use crate::colour::HexColour;
+use crate::surface::legends::svg::escaped;
 
 /// Stands for the name of the symbol in the names of its gradients, until a page gives it one. It
 /// is not used for anything else in elements.
 pub const OWN: char = '@';
+
+/// The title of an element among those of a symbol: it may have an [`OWN`] in it, as any text.
+pub fn title_element(text: &str) -> String {
+    let text = escaped(text).replace(OWN, "&#64;");
+    format!("<title>{text}</title>")
+}
 
 /// A length as it is written: to a micrometre, which is finer than any picture shows and keeps the
 /// file short.

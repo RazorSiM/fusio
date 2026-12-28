@@ -451,6 +451,23 @@ fn the_backdrop_reaches_the_ends_of_a_page_that_is_no_whole_number_of_pixels() {
 }
 
 #[test]
+fn an_at_sign_in_a_seats_name_stays_one() {
+    let (_folder, keyset) = split();
+    let layout = json!({
+        "schema_version": 1, "name": "One", "case": false, "seats": [seat(0.0, "@", json!({}))],
+    });
+    let layout: LayoutFile = serde_json::from_value(layout).unwrap();
+    let layout = Layout::new(&layout, "layout.json", keyset.profile).unwrap();
+    let placed = place(&keyset, &layout, None);
+    let preview = draw(&keyset, &[Subject::Keyboard(&placed)])
+        .unwrap()
+        .remove(0);
+    let document = Document::parse(&preview.svg).unwrap();
+    let mut titles = document.descendants().filter_map(|node| node.text());
+    assert!(titles.any(|title| title == "@ has no cap (cherry R3 1u)"));
+}
+
+#[test]
 fn only_a_cap_from_another_row_has_a_mark() {
     let (_folder, keyset) = split();
     let layout = Layout::of(&keyset.placements[0].layout, keyset.profile).unwrap();
