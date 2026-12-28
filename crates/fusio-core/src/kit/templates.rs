@@ -447,6 +447,7 @@ fn keyset(name: &str, kits: Vec<KitEntry>) -> KeysetFile {
         ]
         .into_iter()
         .collect(),
+        colourways: NameMap::default(),
         fonts: Fonts::default(),
         glyphs: NameMap::default(),
         icons: NameMap::default(),

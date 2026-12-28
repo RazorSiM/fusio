@@ -53,6 +53,31 @@ fn a_good_project_is_counted() {
 }
 
 #[test]
+fn a_project_with_colourways_lists_them() {
+    let keys = json!([key(0.0, "A"), key(1.0, "B")]);
+    let colourways = json!({
+        "night": {"palette": {"Chalk": "#2B3038"}},
+        "moss": {"palette": {"Slate": "#354F3E"}},
+    });
+    let folder = project(&[
+        ("keyset.json", keyset(json!({ "colourways": colourways }))),
+        ("kits/base.json", kit("Base", &keys)),
+    ]);
+    let out = validate(folder.path(), &["--json"]);
+    assert_eq!(out.status.code(), Some(0));
+    let report = json(&out);
+    assert_eq!(report["colourways"], json!(["moss", "night"]));
+
+    let out = validate(folder.path(), &[]);
+    assert_eq!(out.status.code(), Some(0));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(
+        text.trim_end(),
+        "Test is valid: 1 kit, 2 keys, 1 different cap, 2 different legends and 2 colourways."
+    );
+}
+
+#[test]
 fn every_problem_is_in_one_report() {
     let folder = project(&broken());
     let out = validate(folder.path(), &["--json"]);

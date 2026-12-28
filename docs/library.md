@@ -76,7 +76,9 @@ fn main() -> Result<(), FusioError> {
 }
 ```
 
-Nothing but `files` and the functions that say so writes to the disk.
+Nothing but `files` and the functions that say so writes to the disk. To resolve another colourway
+use `Keyset::with_colourway`, and `preview::render2d::draw_many` draws individual and side-by-side
+comparison pictures in one batch.
 
 ## Check a keyboard
 

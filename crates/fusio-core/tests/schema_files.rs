@@ -34,6 +34,17 @@ const KEYSET: &str = r##"{
     "kana": {"cap": "Sand", "legend": "Coal", "sub": "Brass", "process": {"sub": "doubleshot"}},
     "accent": {"cap": "Brass", "legend": "Sand", "sub2": "Coal"}
   },
+  "colourways": {
+    "night": {
+      "palette": {"Charcoal": "#2B3038", "Copper": {"hex": "#A9623F", "finish": "metallic"}},
+      "styles": {
+        "alpha": {"cap": "Charcoal", "legend": "Sand"},
+        "accent": {"cap": "Copper", "legend": "Sand"}
+      },
+      "backdrop": "#14171B"
+    },
+    "rust": {"palette": {"Brass": "#A8522E"}}
+  },
   "fonts": {
     "faces": {"Harbour Sans": {"file": "fonts/HarbourSans.ttf", "weight": 650}},
     "default": "Harbour Sans",
@@ -204,6 +215,23 @@ fn a_keyset_round_trips() {
         Finish::Metallic
     );
     assert_eq!(keyset.backdrop, ColourRef::Name("Coal".into()));
+    let colourways: Vec<_> = keyset.colourways.names().collect();
+    assert_eq!(colourways, ["night", "rust"], "in the file's order");
+    assert_eq!(
+        keyset
+            .colourways
+            .get("night")
+            .unwrap()
+            .palette
+            .get("Copper")
+            .unwrap()
+            .finish,
+        Finish::Metallic
+    );
+    assert_eq!(
+        keyset.colourways.get("night").unwrap().backdrop,
+        Some(ColourRef::Hex("#14171B".parse().unwrap()))
+    );
     assert_eq!(
         keyset.glyphs.get("shift"),
         Some(&Glyph::File("icons/arrow.svg".into()))
