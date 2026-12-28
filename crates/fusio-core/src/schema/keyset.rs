@@ -15,7 +15,7 @@ use super::common::{
 use super::layout::LayoutRef;
 use crate::colour::{HexColour, ParseHexColourError};
 use crate::material::{Finish, InkProcess};
-use crate::profile::ProfileId;
+use crate::profile::{ProfileId, SculptRow};
 use crate::registry::registry;
 use crate::surface::legends::Script;
 use crate::surface::{Anchor, InkChannel};
@@ -34,10 +34,14 @@ pub struct KeysetFile {
     pub schema_version: SchemaVersion,
     /// The keyset's name.
     pub name: String,
-    /// The profile of every kit that names none.
+    /// The profile of all its caps.
     #[serde(default, skip_serializing_if = "is_default")]
     #[schemars(extend("default" = ProfileId::default()))]
     pub profile: ProfileId,
+    /// The sculpt row of the caps in front of the lower letters, one that the profile has (left out: the
+    /// usual one, R4 for `cherry` and R3 for `sa`). A layout's seats there want caps of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bottom_row: Option<SculptRow>,
     /// The colours, by name (which does not start with `#`): what a cap's top measures, and its
     /// plastic.
     pub palette: NameMap<PaletteColour>,

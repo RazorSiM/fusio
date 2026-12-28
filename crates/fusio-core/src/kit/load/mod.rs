@@ -35,6 +35,7 @@ use super::keyset::{KEYSET_FILE, Keyset};
 use super::kit::Style;
 use crate::colour::HexColour;
 use crate::material::Finish;
+use crate::profile::bottom_row::Rows;
 use crate::schema::{ColourRef, KeysetFile, LegendOptions, ResolvedColour, SCHEMA_VERSION};
 use crate::{Diagnostic, JsonPath, ValidationError};
 
@@ -62,9 +63,20 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
     let styles = styles::styles(&file, &lost, &colours, &mut problems);
     let sources = sources::read(folder, KEYSET_FILE, file.clone(), &lost, &mut problems);
     let kits_open = lost.field("kits") || lost.entries("kits").any(|kit| id_of(kit).is_none());
+    let rows = Rows::new(file.profile, file.bottom_row).unwrap_or_else(|error| {
+        let path = at(&["bottom_row"]);
+        problems.push(Diagnostic::new(
+            KEYSET_FILE,
+            path,
+            error.code(),
+            error.to_string(),
+        ));
+        file.profile.into()
+    });
     let mut loader = Loader {
         folder,
         file: &file,
+        rows,
         lost: &lost,
         colours,
         styles,
@@ -88,7 +100,8 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
     in_order(problems).into_result(Keyset {
         folder: folder.to_owned(),
         name: file.name,
-        profile: file.profile,
+        profile: rows.profile,
+        bottom_row: rows.bottom,
         palette: file.palette,
         styles: styles.into_values().collect(),
         colourways,
@@ -107,6 +120,7 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
 struct Loader<'a> {
     folder: &'a Path,
     file: &'a KeysetFile,
+    rows: Rows,
     lost: &'a Lost,
     colours: Names<ResolvedColour>,
     styles: Names<Arc<Style>>,
@@ -150,8 +164,12 @@ impl Loader<'_> {
     /// Check what is in the project's folder but on no key.
     fn check_the_rest(&mut self) {
         // The keyset's own legends are checked with those of a kit. This does it if there is none.
-        self.printer
-            .legends(&LegendOptions::default(), KEYSET_FILE, &mut self.problems);
+        self.printer.legends(
+            &LegendOptions::default(),
+            self.file.profile,
+            KEYSET_FILE,
+            &mut self.problems,
+        );
         self.novelties.check_unused(&mut self.problems);
     }
 }

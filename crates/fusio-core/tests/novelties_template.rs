@@ -86,17 +86,20 @@ fn a_shape_drawn_in_a_template_prints_where_it_was_drawn() {
 /// The guide's edge is the printed top: a rectangle with round corners, or an L.
 #[test]
 fn the_guide_shows_the_top_of_every_cap() {
-    for cap in catalogue(ProfileId::Cherry) {
+    for cap in ProfileId::ALL.iter().copied().flat_map(catalogue) {
         let svg = template(&cap);
         let document = Document::parse(&svg).unwrap_or_else(|e| panic!("{cap}: {e}"));
         let edge = edge(guide(&document));
         let top = cap.top_rect().size();
         let outline = edge.bounding_box();
         let off = outline - top.to_rect();
+        // The sides of a tilted spherical top are not parallel: it is wider at its low end.
+        let [sides, ends] = match cap.profile() {
+            ProfileId::Cherry => [0.1, 0.1],
+            ProfileId::Sa => [0.65, 0.2],
+        };
         assert!(
-            [off.x0, off.y0, off.x1, off.y1]
-                .iter()
-                .all(|e| e.abs() < 0.1),
+            off.x0.abs().max(off.x1.abs()) < sides && off.y0.abs().max(off.y1.abs()) < ends,
             "{cap}: {outline:?} on {top}"
         );
         assert!(Shape::from(edge.clone()).covers());

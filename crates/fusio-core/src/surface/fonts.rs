@@ -34,14 +34,20 @@ registry! {
     pub enum BundledFont ("font") {
         /// Latin, Cyrillic and Greek legends.
         FusioSans = "Fusio Sans",
+        /// Monolinear rounded legends for spherical keycaps.
+        FusioGorton = "Fusio Gorton",
         /// Labels on kit sheets and previews.
         Jost = "Jost",
         /// Hiragana and Japanese words.
         NotoSansJp = "Noto Sans JP",
         /// Hangul.
         NotoSansKr = "Noto Sans KR",
-        /// Katakana and kanji beside them.
+        /// Katakana and kanji beside them, in Bold.
         RoundedMplus = "Rounded Mplus 1c",
+        /// Kana beside the letters of spherical keycaps.
+        RoundedMplusMedium = "Rounded Mplus 1c Medium",
+        /// Kana alone on spherical keycaps.
+        RoundedMplusRegular = "Rounded Mplus 1c Regular",
     }
 }
 
@@ -59,10 +65,17 @@ impl BundledFont {
     fn data(self) -> &'static [u8] {
         match self {
             Self::FusioSans => bundled_font!("FusioSans/FusioSans-Bold.otf"),
+            Self::FusioGorton => bundled_font!("FusioGorton/FusioGorton[wght].ttf"),
             Self::Jost => bundled_font!("Jost/Jost[wght].ttf"),
             Self::NotoSansJp => bundled_font!("NotoSansJP/NotoSansJP[wght].ttf"),
             Self::NotoSansKr => bundled_font!("NotoSansKR/NotoSansKR[wght].ttf"),
             Self::RoundedMplus => bundled_font!("RoundedMplus1c/MPLUSRounded1c-Bold.ttf"),
+            Self::RoundedMplusMedium => {
+                bundled_font!("RoundedMplus1c/MPLUSRounded1c-Medium.ttf")
+            }
+            Self::RoundedMplusRegular => {
+                bundled_font!("RoundedMplus1c/MPLUSRounded1c-Regular.ttf")
+            }
         }
     }
 
@@ -73,8 +86,22 @@ impl BundledFont {
         match self {
             Self::NotoSansJp => Some(450),
             Self::NotoSansKr => Some(610),
-            Self::FusioSans | Self::Jost | Self::RoundedMplus => None,
+            Self::FusioSans
+            | Self::FusioGorton
+            | Self::Jost
+            | Self::RoundedMplus
+            | Self::RoundedMplusMedium
+            | Self::RoundedMplusRegular => None,
         }
+    }
+
+    /// Whether it is Rounded Mplus 1c, in any of its weights.
+    #[must_use]
+    pub const fn is_rounded_mplus(self) -> bool {
+        matches!(
+            self,
+            Self::RoundedMplus | Self::RoundedMplusMedium | Self::RoundedMplusRegular
+        )
     }
 
     /// A stem that runs on past the font's own outline of a character. Rounded Mplus 1c closes the
@@ -93,6 +120,30 @@ impl BundledFont {
                 right: 796.0,
                 top: 50.0,
                 bottom: -72.0,
+            }),
+            (Self::RoundedMplusMedium, 'ヨ') => Some(Tail {
+                left: 748.0,
+                right: 860.0,
+                top: 50.0,
+                bottom: -60.0,
+            }),
+            (Self::RoundedMplusMedium, 'ョ') => Some(Tail {
+                left: 685.0,
+                right: 792.0,
+                top: 40.0,
+                bottom: -66.0,
+            }),
+            (Self::RoundedMplusRegular, 'ヨ') => Some(Tail {
+                left: 772.0,
+                right: 853.0,
+                top: 50.0,
+                bottom: -52.0,
+            }),
+            (Self::RoundedMplusRegular, 'ョ') => Some(Tail {
+                left: 708.0,
+                right: 786.0,
+                top: 35.0,
+                bottom: -59.0,
             }),
             _ => None,
         }

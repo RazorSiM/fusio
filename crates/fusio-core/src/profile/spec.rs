@@ -106,6 +106,9 @@ pub enum SpecError {
         row: SculptRow,
         expected: SculptRow,
     },
+    /// A row that the profile does not have.
+    #[error("{profile} caps have no row {row} (allowed: {})", rows(*profile))]
+    NoSuchRow { profile: ProfileId, row: SculptRow },
     /// A homing style that the shape has no place for.
     #[error("{shape} caps cannot have a homing {homing} (allowed: {})", homings(*shape))]
     NoHoming { shape: CapShape, homing: Homing },
@@ -125,10 +128,19 @@ impl SpecError {
             Self::Repeated { .. } => "repeated-cap-word",
             Self::SizeNotAllowed { .. } => "cap-size-not-allowed",
             Self::WrongRow { .. } => "wrong-cap-row",
+            Self::NoSuchRow { .. } => "row-not-in-profile",
             Self::NoHoming { .. } => "homing-not-allowed",
             Self::NoWindow { .. } => "window-not-allowed",
         }
     }
+}
+
+/// The rows that a profile has, for people.
+fn rows(profile: ProfileId) -> String {
+    let rows = SculptRow::ALL.iter();
+    let rows = rows.filter(|row| profile.profile().row(**row).is_some());
+    let names: Vec<_> = rows.map(|row| row.as_str()).collect();
+    names.join(", ")
 }
 
 /// Whether a shape can carry a homing style. A stepped, L-shaped or relegendable cap has one dish
@@ -195,6 +207,9 @@ impl CapSpec {
         window: bool,
     ) -> Result<Self, SpecError> {
         let numbers = profile.profile();
+        if numbers.row(row).is_none() {
+            return Err(SpecError::NoSuchRow { profile, row });
+        }
         let [width, height] = checked_size(numbers, shape, size)?;
         if let Some(l) = numbers.l_shape(shape)
             && l.row != row
@@ -496,14 +511,19 @@ const SPECIALS: [&str; 13] = [
 /// common width and as a vertical cap if it has one, the spacebars, and every special shape.
 #[must_use]
 pub fn catalogue(profile: ProfileId) -> Vec<CapSpec> {
+    let numbers = profile.profile();
     let mut names = Vec::new();
     for row in SculptRow::ALL {
+        let Some(design) = numbers.row(*row) else {
+            continue;
+        };
         names.extend(WIDTHS.map(|width| format!("{row} {width}u")));
-        if profile.profile().row(*row).tall.is_some() {
+        if design.tall.is_some() {
             names.push(format!("{row} 1x2u"));
         }
     }
-    names.extend(SPACEBARS.map(|width| format!("R4 {width}u convex")));
+    let row = numbers.bottom_row;
+    names.extend(SPACEBARS.map(|width| format!("{row} {width}u convex")));
     names.extend(SPECIALS.map(str::to_owned));
     names
         .iter()

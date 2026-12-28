@@ -10,6 +10,7 @@ use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::manifest::{ATLAS_FILE, CAPS_FILE, Export, MANIFEST_FILE, Target, Underside};
 use fusio_core::material::Grain;
 use fusio_core::mesh::{self, CapMesh, Detail, Slot};
+use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{self, CapInstance, KitCamera, KitSheet, Manifest, MaterialSlot};
 use fusio_core::{ValidationError, files};
@@ -27,7 +28,10 @@ const PITCH: f64 = 19.05;
 
 fn template(template: ProjectTemplate) -> TempDir {
     let folder = tempfile::tempdir().unwrap();
-    for (file, text) in template.files("Night Shift (v2)").unwrap() {
+    for (file, text) in template
+        .files("Night Shift (v2)", ProfileId::default())
+        .unwrap()
+    {
         files::create(&folder.path().join(file), text.as_bytes()).unwrap();
     }
     folder

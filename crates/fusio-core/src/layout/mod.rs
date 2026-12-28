@@ -23,7 +23,7 @@
 //! use fusio_core::mesh::Detail;
 //!
 //! let keyset = Keyset::load(Path::new("my-keyset"))?;
-//! let layout = Layout::load(&"example:hhkb-7u".parse()?, keyset.profile)?;
+//! let layout = Layout::load(&"example:hhkb-7u".parse()?, keyset.rows())?;
 //! let placed = place(&keyset, &layout, None);
 //! println!("{}", Coverage::new(&placed));
 //! let stand = layout.stand(layout.pins());

@@ -10,16 +10,38 @@
 use glam::DVec2;
 
 use super::CapShape;
-use super::design::{Profile, Stabilisers, UndersideRule};
+use super::design::{Profile, Ribs, Stabilisers, Stem, UndersideRule};
 use super::params::{
     AnyLoft, CapParams, Dish, Hollow, Inside, Loft, Op, PolyParams, PolyVertex, Post, ResolvedCap,
-    Rib, Sides,
+    Rib, Sides, bulged,
 };
 use super::spec::CapSpec;
 
 /// How much further in the front and back walls of a stepped cap's ledge are than those of its raised
 /// part, on the inside. Two walls in one plane would leave slivers where the two are joined.
 const TUCK: f64 = 0.01;
+
+/// Stems for MX-style switches and the stabilisers that go with them, and walls to match.
+pub(super) const MX: UndersideRule = UndersideRule {
+    wall: 1.5,
+    roof: 1.5,
+    lining: 0.9,
+    stem: Stem {
+        foot: 0.4,
+        radius: 2.75,
+        cross: DVec2::new(2.05, 0.585),
+    },
+    rib: Ribs {
+        foot: 2.3,
+        half: 0.4,
+    },
+    stabilisers: Stabilisers {
+        from: 2.0,
+        short_reach: 11.938,
+        long: 3.0,
+        longest: 8.0,
+    },
+};
 
 impl CapSpec {
     /// What makes it hollow, for [`mesh::build_hollow`](crate::mesh::build_hollow).
@@ -156,6 +178,8 @@ impl AnyLoft {
 struct Walls {
     /// The sharp corners of the inside's foot and of its top edge, counter-clockwise.
     corners: [Vec<DVec2>; 2],
+    /// How far its walls bulge.
+    bulge: Sides,
     dish: Dish,
 }
 
@@ -174,11 +198,13 @@ impl Walls {
                         .map(DVec2::from)
                         .to_vec()
                 }),
+                bulge: cap.bulge,
                 dish: cap.dish,
             },
             AnyLoft::Poly(cap) => Self {
                 corners: [&cap.foot, &cap.top]
                     .map(|outline| outline.iter().map(|corner| corner.at).collect()),
+                bulge: cap.bulge,
                 dish: cap.dish,
             },
         }
@@ -197,6 +223,23 @@ impl Walls {
         let nearest = faces.min_by(|&a, &b| ahead(foot, a).total_cmp(&ahead(foot, b)));
         let wall = nearest.expect("stems are inside the walls");
         [ahead(foot, wall), ahead(top, wall)]
+    }
+
+    /// How far the wall that is this way bulges at a share of its height.
+    fn bulge(&self, way: DVec2, share: f64) -> f64 {
+        let Sides {
+            left,
+            right,
+            front,
+            back,
+        } = self.bulge;
+        let half_way = match (way.x > 0.5, way.x < -0.5, way.y > 0.5) {
+            (true, ..) => right,
+            (_, true, _) => left,
+            (_, _, true) => back,
+            _ => front,
+        };
+        half_way * bulged(share)
     }
 
     /// The dish that is this far up in the roof.
@@ -222,7 +265,8 @@ impl Walls {
         let [foot, edge] = self.ahead(stem, way);
         // The wall leans inwards on its way up.
         let share = rule.rib.foot / self.dish.z(stem + way * edge);
-        let [low, high] = [foot + (edge - foot) * share, edge].map(|wall| wall + rule.wall / 2.0);
+        let low = foot + (edge - foot) * share + self.bulge(way, share);
+        let [low, high] = [low, edge].map(|wall| wall + rule.wall / 2.0);
         // From between the arms of the cross and the stem's outside.
         let start = f64::midpoint(rule.stem.cross.x, rule.stem.radius);
         let corner = |along: f64, aside: f64| stem + way * along + way.perp() * aside;

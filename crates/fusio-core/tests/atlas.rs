@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 
+use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::LegendUv;
 use fusio_core::surface::InkChannel;
@@ -31,7 +32,13 @@ fn top(cap: &str) -> Size {
 
 fn set(options: &Value) -> LegendSet {
     let options = serde_json::from_value(options.clone()).unwrap();
-    standard(&options, &LegendContext::default(), "kit.json").unwrap()
+    standard(
+        &options,
+        ProfileId::Cherry,
+        &LegendContext::default(),
+        "kit.json",
+    )
+    .unwrap()
 }
 
 /// A block of ink on a top of a size, `at` from its back left corner.

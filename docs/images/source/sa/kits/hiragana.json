@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "name": "Hiragana",
+  "legends": {"script": "hiragana"},
+  "keys": [
+    {"x": 0, "y": 0, "row": "R2", "style": "alpha", "legend": "Q"},
+    {"x": 1, "y": 0, "row": "R2", "style": "alpha", "legend": "W"},
+    {"x": 2, "y": 0, "row": "R2", "style": "alpha", "legend": "E"}
+  ]
+}

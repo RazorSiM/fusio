@@ -60,7 +60,7 @@ fn on_layout(project: &Path, layout: &str) -> CommandResult {
         .parse()
         .map_err(|message: String| Diagnostic::new("", "", "unknown-layout", message))?;
     let keyset = Keyset::load(project)?;
-    let layout = Layout::load(&named, keyset.profile)?;
+    let layout = Layout::load(&named, keyset.rows())?;
     let placements = placements_on(&keyset, &named);
     let placements = if placements.is_empty() {
         vec![None]
@@ -95,7 +95,7 @@ fn on_qmk(project: &Path, refresh: bool) -> CommandResult {
     let Keyboards {
         keyboards,
         standard,
-    } = Keyboards::new(&archive, keyset.profile);
+    } = Keyboards::new(&archive, keyset.rows());
     let survey = Survey::new(&keyset, &keyboards, &standard);
     let text = format!(
         "{} on the keyboards of QMK with {LEAST_KEYS} keys or more, as of {}.\n\n{survey}\n\

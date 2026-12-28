@@ -2,15 +2,18 @@
 
 use std::collections::BTreeMap;
 
+use kurbo::{Affine, Rect};
+
 use super::keyset::KEYSET_FILE;
 use super::kit::KitBuilder;
 use crate::FusioError;
 use crate::colour::HexColour;
+use crate::profile::CapShape;
 use crate::profile::SculptRow::{R1, R2, R3, R4};
-use crate::profile::{CapShape, ProfileId};
+use crate::profile::bottom_row::{self, Place, Rows};
 use crate::registry::registry;
 use crate::schema::{
-    self, ColourRef, Fonts, KeysetFile, KitEntry, KitFile, NameMap, SchemaVersion, Style,
+    self, ColourRef, Fonts, KeyEntry, KeysetFile, KitEntry, KitFile, NameMap, SchemaVersion, Style,
 };
 
 /// The style of letters, digits and the Space.
@@ -50,7 +53,53 @@ registry! {
     }
 }
 
+/// What is in front of the lower letters, in kits that only have some keys of a keyboard: there, the
+/// places of the keys do not say it.
+const BOTTOM_ROW: [&str; 7] = ["Ctrl", "Win", "Alt", "Menu", "Fn", "Space", "Enter"];
+
 impl KitPreset {
+    /// The kit for a profile, or for a keyset with another row at the bottom: its keys have the rows
+    /// that such caps have in their places.
+    #[must_use]
+    pub fn kit_of(self, rows: impl Into<Rows>) -> KitFile {
+        let caps = rows.into();
+        let mut kit = self.kit();
+        let places = kit.keys.iter().map(|key| Place {
+            rect: Rect::new(key.x, key.y, key.x + key.w, key.y + key.h),
+            turn: Affine::IDENTITY,
+            row: key.row,
+        });
+        let rows = bottom_row::sculpted(caps, &places.collect::<Vec<_>>());
+        if !matches!(self, Self::Tsangan | Self::Alice | Self::Split) {
+            for (key, row) in kit.keys.iter_mut().zip(rows) {
+                key.row = row;
+            }
+            return kit;
+        }
+        let mut before = String::new();
+        for key in &mut kit.keys {
+            // The key after a short Shift is beside it on the keyboard too.
+            if key.row == R4 && BOTTOM_ROW.contains(&key.legend.as_str()) && before != "Shift" {
+                key.row = caps.bottom;
+            }
+            before.clone_from(&key.legend);
+        }
+        // One Alice has its second Fn beside the Shift, the other in the bottom row. Where those are
+        // not of one row, that takes a cap more.
+        let second = kit.keys.iter().rev().find(|key| key.legend == "Fn");
+        if let Some(second) = second.filter(|key| self == Self::Alice && key.row != R4) {
+            let right = kit.keys.iter().filter(|key| (key.y - second.y).abs() < 0.5);
+            let right = right.map(|key| key.x + key.w).fold(0.0, f64::max);
+            let more = KeyEntry {
+                x: right,
+                ..second.clone()
+            };
+            kit.keys.push(more);
+        }
+        kit
+    }
+
+    /// The kit for Cherry profile caps, whose rows are the names that layouts have for places.
     #[must_use]
     pub fn kit(self) -> KitFile {
         match self {
@@ -393,8 +442,14 @@ registry! {
 }
 
 impl ProjectTemplate {
-    /// The project's files, by their path in its folder, for a keyset of this name.
-    pub fn files(self, name: &str) -> Result<Vec<(String, String)>, FusioError> {
+    /// The project's files, by their path in its folder, for a keyset of this name and profile, which
+    /// can have another row at the bottom.
+    pub fn files(
+        self,
+        name: &str,
+        rows: impl Into<Rows>,
+    ) -> Result<Vec<(String, String)>, FusioError> {
+        let rows = rows.into();
         let kits: &[(&str, KitPreset, [f64; 2])] = match self {
             Self::Minimal => &[("base", KitPreset::Hhkb, [0.0, 0.0])],
             Self::Tkl => &[
@@ -407,17 +462,20 @@ impl ProjectTemplate {
             kit: (*id).to_owned(),
             at: *at,
         });
-        let keyset = keyset(name, entries.collect());
+        let keyset = keyset(name, rows, entries.collect());
         let mut files = vec![(KEYSET_FILE.to_owned(), schema::write(&keyset)?)];
         for (id, preset, _) in kits {
-            files.push((format!("kits/{id}.json"), schema::write(&preset.kit())?));
+            files.push((
+                format!("kits/{id}.json"),
+                schema::write(&preset.kit_of(rows))?,
+            ));
         }
         Ok(files)
     }
 }
 
 /// Light letters, blue-green modifiers and a warm accent, on a dark backdrop.
-fn keyset(name: &str, kits: Vec<KitEntry>) -> KeysetFile {
+fn keyset(name: &str, rows: Rows, kits: Vec<KitEntry>) -> KeysetFile {
     let colours = [
         ("Oat", HexColour::new(0xE6, 0xDF, 0xD1)),
         ("Soot", HexColour::new(0x2C, 0x30, 0x34)),
@@ -435,7 +493,8 @@ fn keyset(name: &str, kits: Vec<KitEntry>) -> KeysetFile {
         schema: None,
         schema_version: SchemaVersion,
         name: name.to_owned(),
-        profile: ProfileId::default(),
+        profile: rows.profile,
+        bottom_row: rows.own_bottom(),
         palette: colours
             .map(|(name, hex)| (name, hex.into()))
             .into_iter()

@@ -292,7 +292,7 @@ fn find_keyboards(keyset: &Keyset, named: &str) -> Result<Vec<Keyboard>, FusioEr
     })?;
     let matched = placements_on(keyset, &named);
     if matched.is_empty() {
-        Ok(vec![(Layout::load(&named, keyset.profile)?, None)])
+        Ok(vec![(Layout::load(&named, keyset.rows())?, None)])
     } else {
         let indices: Vec<usize> = matched
             .into_iter()
@@ -313,7 +313,7 @@ fn with_layouts(
     indices: impl IntoIterator<Item = usize>,
 ) -> Result<Vec<Keyboard>, FusioError> {
     let with_layout = |index: usize| {
-        let layout = Layout::of(&keyset.placements[index].layout, keyset.profile)?;
+        let layout = Layout::of(&keyset.placements[index].layout, keyset.rows())?;
         Ok((layout, Some(index)))
     };
     indices.into_iter().map(with_layout).collect()

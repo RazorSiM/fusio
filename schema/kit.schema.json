@@ -143,8 +143,8 @@
       "type": "object"
     },
     "ProfileId": {
-      "description": "A parametric family of keycap shapes.\n\n- `cherry`: Cherry profile: sculpted, cylindrical tops.",
-      "enum": ["cherry"],
+      "description": "A parametric family of keycap shapes.\n\n- `cherry`: Cherry profile: sculpted, cylindrical tops.\n- `sa`: SA profile: tall and sculpted, with spherical tops.",
+      "enum": ["cherry", "sa"],
       "type": "string"
     },
     "Script": {
@@ -171,7 +171,7 @@
     "name": {"description": "The kit's name.", "type": "string"},
     "profile": {
       "$ref": "#/$defs/ProfileId",
-      "description": "The profile of its caps (left out: the keyset's)."
+      "description": "The profile of its caps: the keyset's, also if it is left out."
     },
     "schema_version": {
       "const": 1,

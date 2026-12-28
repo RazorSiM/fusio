@@ -4,6 +4,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+use fusio_core::profile::ProfileId;
 use fusio_core::profile::params::Solid;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::LegendOptions;
@@ -198,10 +199,36 @@ const MODIFIERS: &[&str] = &[
     "Ctrl", "Control", "Super", "Win", "Alt", "AltGr", "Option", "Command", "Menu", "App", "Fn",
     "System", "Code", "Lower", "Raise", "Muhenkan", "Henkan", "Kana", "Eisu", "Kana Mac",
 ];
+/// The words of Japanese keys on the two Enters that are an L, where all of them have room.
+const ON_ENTERS: &[(&str, &[&str])] = &[
+    ("R3 1.5x2u iso", JAPANESE),
+    ("R2 2.25x2u big-enter", JAPANESE),
+];
+const JAPANESE: &[&str] = &[
+    "Muhenkan", "Henkan", "Kana", "Eisu", "Kana Mac", "JIS Caps", "Zenkaku", "F1", "F12", "F24",
+];
+/// The same on caps that few have them on, but where they have room on SA caps.
+const SA_KEYS: &[(&str, &[&str])] = &[
+    (
+        "R3 1u releg",
+        &[
+            "Esc", "F12", "1", "8", "0", "Q", "W", "M", "Q @", "Å", "[", ";", ",", ".", "/", "'",
+            "- _", ", ;", ". :", "< > |", "JIS ;", "JIS :", "Shift", "Ctrl", "Up", "Zenkaku",
+            "JIS Caps",
+        ],
+    ),
+    ("R3 1u releg", MODIFIERS),
+    ("R3 1.5x2u iso", MODIFIERS),
+    ("R3 1.5x2u iso", &["A", "1"]),
+    ("R2 2.25x2u big-enter", MODIFIERS),
+    ("R2 2.25x2u big-enter", &["A", "1"]),
+];
 /// The keys that only sets with Hangul have.
 const KOREAN_KEYS: &[(&str, &[&str])] = &[
     ("R4 1u", &["Han/Yeong", "Hanja"]),
     ("R4 1.25u", &["Han/Yeong", "Hanja"]),
+    ("R3 1.5x2u iso", &["Han/Yeong", "Hanja"]),
+    ("R2 2.25x2u big-enter", &["Han/Yeong", "Hanja"]),
 ];
 
 fn options(json: &Value) -> LegendOptions {
@@ -209,11 +236,28 @@ fn options(json: &Value) -> LegendOptions {
 }
 
 fn set(json: &Value, context: &LegendContext) -> LegendSet {
-    standard(&options(json), context, "kit.json").unwrap()
+    set_of(ProfileId::Cherry, json, context)
+}
+
+fn set_of(profile: ProfileId, json: &Value, context: &LegendContext) -> LegendSet {
+    standard(&options(json), profile, context, "kit.json").unwrap()
 }
 
 fn cap(cap: &str) -> CapSpec {
-    format!("cherry {cap}").parse().unwrap()
+    cap_of(ProfileId::Cherry, cap)
+}
+
+fn cap_of(profile: ProfileId, cap: &str) -> CapSpec {
+    format!("{profile} {cap}").parse().unwrap()
+}
+
+/// The golden values of a profile's legends: the set, the legend, the cap, the ink, and the box round
+/// that from the top's back left corner.
+fn golden(profile: ProfileId) -> &'static str {
+    match profile {
+        ProfileId::Cherry => include_str!("golden/legends_standard.tsv"),
+        ProfileId::Sa => include_str!("golden/legends_standard_sa.tsv"),
+    }
 }
 
 /// The ink of a legend on a cap, as boxes on its printed top.
@@ -235,16 +279,19 @@ fn inks(
 fn ink_is_where_it_should_be() {
     const TOLERANCE: f64 = 0.01;
     let context = LegendContext::default();
-    for (name, json) in sets() {
-        let set = set(&json, &context);
-        let rows = include_str!("golden/legends_standard.tsv").lines();
+    let sets = ProfileId::ALL
+        .iter()
+        .flat_map(|profile| sets().map(|(name, json)| (*profile, name, json)));
+    for (profile, name, json) in sets {
+        let set = set_of(profile, &json, &context);
+        let rows = golden(profile).lines();
         let rows: Vec<Vec<&str>> = rows
             .map(|row| row.split('\t').collect::<Vec<_>>())
             .filter(|fields| fields[0] == name)
             .collect();
-        assert!(!rows.is_empty(), "no golden values for {name}");
+        assert!(!rows.is_empty(), "no golden values for {profile} {name}");
         for fields in rows {
-            let inks = inks(&set, fields[1], &cap(fields[2]), &context);
+            let inks = inks(&set, fields[1], &cap_of(profile, fields[2]), &context);
             let ink = inks.iter().find(|(ink, _)| ink.as_str() == fields[3]);
             let (_, ink) = ink.unwrap_or_else(|| panic!("{fields:?} is not printed"));
             let edges = [ink.x0, ink.y0, ink.x1, ink.y1];
@@ -328,22 +375,39 @@ fn every_set_prints_every_key() {
     /// The least there is between ink and the edge of the top (mm).
     const MARGIN: f64 = 0.15;
     let context = LegendContext::default();
-    for (name, json) in sets() {
-        let set = set(&json, &context);
+    let sets = ProfileId::ALL
+        .iter()
+        .flat_map(|profile| sets().map(|(name, json)| (*profile, name, json)));
+    for (profile, name, json) in sets {
+        let set = set_of(profile, &json, &context);
         for (id, legend) in &set {
-            assert_eq!(legend.problems(&context), [], "{name}: {id}");
+            assert_eq!(legend.problems(&context), [], "{profile} {name}: {id}");
         }
         let hangul = name.starts_with("hangul");
         let korean = if hangul { KOREAN_KEYS } else { &[] };
-        let keys = KEYS.iter().chain(korean);
+        let own = if profile == ProfileId::Sa {
+            SA_KEYS
+        } else {
+            &[]
+        };
+        // As an icon, JIS Caps is where that of Caps Lock is.
+        let is_icon = json["mods"] == "icon";
+        let on_enters = ON_ENTERS.iter().filter(|_| !is_icon);
+        let keys = KEYS.iter().chain(korean).chain(on_enters).chain(own);
         for (cap_name, id) in keys.flat_map(|(cap, ids)| ids.iter().map(move |id| (*cap, *id))) {
-            let on = cap(cap_name);
-            let place = format!("{name}: {id} on {cap_name}");
+            let on = cap_of(profile, cap_name);
+            let place = format!("{profile} {name}: {id} on {cap_name}");
             assert!(set.contains_key(id), "{place}");
             let top = on.top_rect().size();
             let inks = inks(&set, id, &on, &context);
             assert_eq!(inks.is_empty(), ["Space", "Blank"].contains(&id), "{place}");
-            let edge = top.to_rect().inset(-MARGIN);
+            // The corners of SA caps are rounder.
+            let margin = if profile == ProfileId::Sa && !cap_name.ends_with("releg") {
+                0.3
+            } else {
+                MARGIN
+            };
+            let edge = top.to_rect().inset(-margin);
             let outline = corners(&on);
             for (_, ink) in inks {
                 assert!(edge.contains_rect(ink), "{place}: {ink:?} on {top:?}");
@@ -396,7 +460,12 @@ fn words_line_up() {
 
 /// What is wrong with them as `path code`.
 fn wrong(json: &Value) -> Vec<String> {
-    let result = standard(&options(json), &LegendContext::default(), "kit.json");
+    let result = standard(
+        &options(json),
+        ProfileId::Cherry,
+        &LegendContext::default(),
+        "kit.json",
+    );
     let problems = result.err().unwrap_or_default().into_iter();
     problems
         .map(|problem| {
@@ -477,7 +546,7 @@ fn a_key_s_form_comes_before_that_of_all_modifiers() {
 fn a_key_names_a_legend_or_any_text() {
     let context = LegendContext::default();
     let set = set(&json!({ "script": "hiragana" }), &context);
-    let found = |id: &str| find(&set, id, &context);
+    let found = |id: &str| find(&set, id, ProfileId::Cherry, &context);
     assert!(matches!(found("A"), Ok(Cow::Borrowed(legend)) if *legend == set["A"]));
     // Text that is a legend's name is that legend; other text prints as it is.
     assert!(matches!(found("text:A"), Ok(Cow::Borrowed(legend)) if *legend == set["A"]));
@@ -525,4 +594,81 @@ fn the_names_are_those_of_every_set() {
         .collect();
     assert_eq!(listed_once, ids);
     assert!(has_icon("Shift") && has_icon("Return") && !has_icon("Esc"));
+}
+
+/// On spherical caps, a legend is in the middle, whatever is on the cap and however wide that is.
+#[test]
+fn legends_of_spherical_caps_are_in_the_middle() {
+    let context = LegendContext::default();
+    let sa = |json: &Value| set_of(ProfileId::Sa, json, &context);
+    let ink = |set: &LegendSet, id: &str, on: &str| {
+        let on = cap_of(ProfileId::Sa, on);
+        let inks = inks(set, id, &on, &context);
+        let whole = inks.iter().map(|(_, ink)| *ink).reduce(|a, b| a.union(b));
+        let middle = on.top_rect().size().to_rect().center();
+        (whole.unwrap(), whole.unwrap().center() - middle)
+    };
+    let text = sa(&json!({}));
+    for (id, on, height) in [
+        ("H", "R3 1u", 5.9),
+        ("H", "R3 2u", 5.9),
+        ("Num 7", "R2 1u", 5.9),
+        ("Shift", "R4 2.25u", 2.62),
+        ("Shift", "R4 2.75u", 2.62),
+        ("Tab", "R2 1.5u", 2.62),
+        ("F1", "R1 1u", 2.62),
+        ("7", "R1 1u", 9.3),
+        ("Num Lock", "R1 1u", 6.02),
+    ] {
+        let (ink, off) = ink(&text, id, on);
+        assert!(off.hypot() < 0.15, "{id} on {on}: off by {off:?}");
+        assert!(
+            (ink.height() - height).abs() < 0.15,
+            "{id} on {on}: {ink:?}"
+        );
+    }
+    // An Enter of two rows has it where both rows are.
+    let shift = |on: &str| ink(&text, "Enter", on).1.x;
+    assert!((shift("R3 1.5x2u iso") - 2.38).abs() < 0.01);
+    assert!((shift("R2 2.25x2u big-enter") - 7.14).abs() < 0.01);
+    // With a script, the letter is at the back left, and the script's at the front right.
+    let beside = sa(&json!({ "script": "cyrillic" }));
+    let on = cap_of(ProfileId::Sa, "R2 1u");
+    let [(InkChannel::Legend, latin), (InkChannel::Sub, sub)] =
+        inks(&beside, "Q", &on, &context)[..]
+    else {
+        panic!("a letter and one of the script");
+    };
+    assert!(latin.x1 < sub.x1 && latin.y1 < sub.y1);
+    let alone = sa(&json!({ "script": "cyrillic", "script_only": true }));
+    let (alone, off) = ink(&alone, "W", "R2 1u");
+    assert!(off.x.abs() < 0.01 && alone.height() > 5.8, "{alone:?}");
+}
+
+#[test]
+fn words_of_spherical_caps_are_in_capitals() {
+    let context = LegendContext::default();
+    let set = set_of(ProfileId::Sa, &json!({}), &context);
+    let printed = |id: &str, on: &str| {
+        let items = &set[id].for_cap(&cap_of(ProfileId::Sa, on)).items;
+        let Content::Text(text) = &items[0].content else {
+            panic!("{id} prints a word");
+        };
+        text.text.clone()
+    };
+    for (id, on, word) in [
+        ("Shift", "R4 2.25u", "SHIFT"),
+        ("Caps Lock", "R3 1.75u", "CAPS LOCK"),
+        ("Caps Lock", "R3 1.75u stepped", "CAPS\nLOCK"),
+        ("Caps Lock", "R3 1.25u", "CAPS\nLOCK"),
+        ("Backspace", "R1 2u", "BACKSPACE"),
+        ("Backspace", "R1 1.5u", "BACK\nSPACE"),
+        ("Ctrl", "R3 1.25u", "CTRL"),
+        ("Control", "R3 1.5u", "CONTROL"),
+        ("PgUp", "R1 1u", "PGUP"),
+        ("Page Down", "R2 1u", "PGDN"),
+        ("Return", "R3 2.25u", "ENTER"),
+    ] {
+        assert_eq!(printed(id, on), word, "{id} on {on}");
+    }
 }

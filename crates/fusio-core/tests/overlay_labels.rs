@@ -8,6 +8,7 @@ use std::path::Path;
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
 use fusio_core::preview::kitsheet::KitSheets;
 use fusio_core::preview::overlay::{self, LegendInk};
+use fusio_core::profile::ProfileId;
 use fusio_core::schema::{self, KitCamera, Manifest};
 use kitsheet_project::{build, template};
 use resvg::usvg::roxmltree::{Document, Node};
@@ -196,7 +197,9 @@ fn no_label_touches_a_legend() {
         ("kana", [0.0, 5.0], kana()),
     ]));
     for preset in presets {
-        let mut files = ProjectTemplate::Minimal.files("Test").unwrap();
+        let mut files = ProjectTemplate::Minimal
+            .files("Test", ProfileId::default())
+            .unwrap();
         files[1].1 = schema::write(&preset.kit()).unwrap();
         projects.push(build(&files));
     }
@@ -325,7 +328,9 @@ fn labels_stand_out_from_what_they_are_on() {
     for hex in [
         "#000000", "#2C3034", "#B5522E", "#8A8F98", "#E6DFD1", "#FFFFFF",
     ] {
-        let mut files = ProjectTemplate::Tkl.files("Test").unwrap();
+        let mut files = ProjectTemplate::Tkl
+            .files("Test", ProfileId::default())
+            .unwrap();
         let mut keyset: Value = serde_json::from_str(&files[0].1).unwrap();
         keyset["palette"]["Lagoon"] = json!(hex);
         keyset["backdrop"] = json!("Lagoon");

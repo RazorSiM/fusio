@@ -6,17 +6,17 @@ use super::add_sub;
 use super::numbers::{
     LETTER, LETTER_BASELINE, PUNCTUATION, PUNCTUATION_DROP, WIDE, WIDE_INSET, WORD_INSET,
 };
-use super::typeset::{Type, top_width};
-use super::words::words_at;
+use super::typeset::Type;
+use super::words::{BIG_ENTER_PLACE, ISO_PLACE, words_at};
 use crate::surface::fonts::{BundledFont, Condense, FontError};
 use crate::surface::legends::Script;
 use crate::surface::legends::model::{
-    CondensedGlyph, Content, DEFAULT_INSET, Form, Item, Legend, LegendSet, MODIFIER_CAP,
+    CondensedGlyph, Content, DEFAULT_INSET, Form, Item, Legend, LegendSet, MODIFIER_CAP, SpecialCap,
 };
 use crate::surface::{Anchor, InkChannel};
 
 /// Each letter key's jamo, and the one it types with Shift.
-const KEYS: [(&str, char, Option<char>); 26] = [
+pub const KEYS: [(&str, char, Option<char>); 26] = [
     ("Q", 'ㅂ', Some('ㅃ')),
     ("W", 'ㅈ', Some('ㅉ')),
     ("E", 'ㄷ', Some('ㄸ')),
@@ -53,7 +53,7 @@ pub const LANGUAGE_KEYS: [(&str, [&str; 2], &str); 2] = [
 ];
 
 /// Jamo that fill the box that consonants are drawn in.
-const CONSONANTS: &str = "ㄴㄷㅁㅂ";
+pub const CONSONANTS: &str = "ㄴㄷㅁㅂ";
 /// How tall that box is beside a letter.
 const HEIGHT: f64 = 2.86;
 /// How far from the right edge the jamo beside a letter are centred.
@@ -85,7 +85,7 @@ const LANGUAGE_INSETS: [f64; 2] = [2.18, 1.33];
 
 /// Print Hangul on a set, beside the Latin letters or instead of them.
 pub fn add(set: &mut LegendSet, latin: &Type, only: bool) -> Result<(), FontError> {
-    let face = Type::script(latin.context, Script::Hangul, BundledFont::NotoSansKr)?;
+    let face = latin.script(Script::Hangul, BundledFont::NotoSansKr)?;
     let jamo = Jamo::new(face);
     for (key, plain, shifted) in KEYS {
         if only {
@@ -148,7 +148,7 @@ impl<'a> Jamo<'a> {
             // The widest letters and jamo would touch in the middle of the cap.
             let letter = latin.ink(letter, latin.size(LETTER), 0.0).width();
             let clear = DEFAULT_INSET.x + letter + GAP;
-            let left = top_width(1.0) - COLUMN - self.width(&content) / 2.0;
+            let left = latin.top_width(1.0) - COLUMN - self.width(&content) / 2.0;
             let bottom = LETTER_BASELINE - (LETTER - HEIGHT) / 2.0;
             item(content, bottom).offset((clear - left).max(0.0), 0.0)
         }));
@@ -186,17 +186,20 @@ impl<'a> Jamo<'a> {
     fn language_key(&self, latin: &Type, words: [&str; 2], own: &str) -> Legend {
         let kanji = self.face.ink("한자", 1.0, 0.0);
         let size = LANGUAGE_HEIGHT / kanji.height();
-        let top = LANGUAGE_TOP + MODIFIER_CAP + LANGUAGE_GAP;
-        let form = |word, inset, right| {
+        let form = |word, (left, top), right| {
             let own = self.face.text(own, size);
-            let (at, baseline) = (Anchor::TopRight, top - kanji.y0 * size);
+            let under = top + MODIFIER_CAP + LANGUAGE_GAP;
+            let (at, baseline) = (Anchor::TopRight, under - kanji.y0 * size);
             let own = self.face.on_baseline(own, size, at, right, baseline);
-            let mut form = words_at(latin, word, (inset, LANGUAGE_TOP));
+            let mut form = words_at(latin, word, (left, top));
             form.items.push(own.ink(InkChannel::Sub));
             form
         };
-        Legend::from(form(words[0], WORD_INSET, LANGUAGE_INSETS[0]))
-            .wide(WIDE, form(words[1], WIDE_INSET, LANGUAGE_INSETS[1]))
+        let [narrow, wide] = LANGUAGE_INSETS;
+        Legend::from(form(words[0], (WORD_INSET, LANGUAGE_TOP), narrow))
+            .wide(WIDE, form(words[1], (WIDE_INSET, LANGUAGE_TOP), wide))
+            .on(SpecialCap::Iso, form(words[1], ISO_PLACE, wide))
+            .on(SpecialCap::BigEnter, form(words[1], BIG_ENTER_PLACE, wide))
     }
 
     // -------------------------------------------------------------- the bundled face's jamo

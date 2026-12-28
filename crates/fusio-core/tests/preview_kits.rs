@@ -4,6 +4,7 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kit::Kit;
 use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::preview::render2d::{Preview, Subject, draw};
+use fusio_core::profile::ProfileId;
 use kurbo::{Point, Vec2};
 use serde_json::{Value, json};
 
@@ -16,7 +17,7 @@ mod preview_page;
 
 fn template(template: ProjectTemplate) -> Keyset {
     let folder = tempfile::tempdir().unwrap();
-    for (file, text) in template.files("Test").unwrap() {
+    for (file, text) in template.files("Test", ProfileId::default()).unwrap() {
         fusio_core::files::save(&folder.path().join(file), text.as_bytes()).unwrap();
     }
     Keyset::load(folder.path()).unwrap()

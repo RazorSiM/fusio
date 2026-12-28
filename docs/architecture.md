@@ -26,7 +26,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `error` | `Diagnostic`: file, path, code and message of a problem, and lists of them |
 | `kit` | loads a project (`Keyset::load`) and finds all problems, ready-made kits, KLE import, and what every import has to find out |
 | `qmk` | QMK's repository: fetching and reading its archive, its boards, their legends, all that as a layout, and all boards for a survey |
-| `profile` | a cap's name (`CapSpec`), a profile's design numbers, and the rules that make a cap and its underside from them |
+| `profile` | a cap's name (`CapSpec`), the profiles' design numbers, and the rules that make a cap and its underside from them |
 | `mesh` | cap meshes, booleans for caps of several parts, `.glb`, `.obj` and `.stl` |
 | `surface` | fonts, icons, legends, novelties, and the legend atlas |
 | `material`, `colour` | what plastics and inks look like, and colour maths |
@@ -91,9 +91,12 @@ messages, and the compiler points at the places that have to handle it. Afterwar
 --write schema`: a test compares the committed schemas with the code.
 
 - **A profile:** a variant of `ProfileId` in `profile/mod.rs`, a file with its design numbers like
-  `profile/cherry.rs`, and its arm in `ProfileId::profile` in `profile/rules.rs`. Standard legends
-  are laid out for the printed tops of Cherry caps, so look at them on the new ones. The KLE
-  importer has its own list of profile names in `kit/kle.rs`.
+  `profile/cherry.rs` or, for spherical tops, `profile/sa.rs`, and its arm in `ProfileId::profile` in
+  `profile/rules.rs`. The numbers say what kind of dish it has, which rows, how the walls bulge, which
+  row is in front of the lower letters, the usual homing, and whether legends are in the corner or in
+  the middle. Both styles of legends have the sizes of the tops they were made for, so look at them on
+  the new ones. The tests go through all profiles by themselves and want golden values for the new
+  one. The KLE importer reads the profile's name, and has others for it in `kit/kle.rs`.
 - **A finish:** a variant of `Finish` and its numbers in `material.rs`, how it looks in 2D in
   `preview/render2d/light.rs` and in a `.glb` in `mesh/export/gltf.rs`, and its shaders in
   `backends/blender/fusio_cycles.py` and `backends/blender/fusio_octane.py`.

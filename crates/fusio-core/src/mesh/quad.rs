@@ -23,9 +23,7 @@ use glam::{DVec2, DVec3};
 use kurbo::Rect;
 
 use super::shape::{CapSurface, Rib, SurfacePoint};
-use crate::profile::params::{
-    AnyLoft, Axis, CapParams, Capsule, Inside, PolyOutline, PolyParams, Prism, Solid,
-};
+use crate::profile::params::{AnyLoft, Axis, CapParams, Capsule, Inside, PolyParams, Prism, Solid};
 
 /// The UV of every corner that is not on the printed top. No legend reaches out here.
 pub const UNPRINTED: DVec2 = DVec2::splat(-0.01);
@@ -468,6 +466,14 @@ struct Levels {
 }
 
 impl Levels {
+    /// The same for walls that bulge, which need more rows to look round.
+    const fn for_bulge(self) -> Self {
+        Self {
+            wall: 2 * self.wall,
+            ..self
+        }
+    }
+
     const OUTER: Self = Self {
         bevel: 6,
         wall: 3,
@@ -578,8 +584,13 @@ impl Builder {
 
     /// The bevel and the wall below a dish, down to the foot, whose ring it returns. `rim` is the
     /// ring of the dish's outermost vertices, one per rib.
-    fn skirt(&mut self, ribs: &[Rib], rim: Vec<Vertex>) -> Vec<Vertex> {
-        let Levels { bevel, wall, below } = self.levels;
+    fn skirt(&mut self, surface: &CapSurface, ribs: &[Rib], rim: Vec<Vertex>) -> Vec<Vertex> {
+        let levels = if surface.bulges() {
+            self.levels.for_bulge()
+        } else {
+            self.levels
+        };
+        let Levels { bevel, wall, below } = levels;
         let [bevels, rows] = [bevel, wall].map(|n| self.detail.times(n));
         let share = |row: usize| row as f64 / rows as f64;
         let height = |rib: &Rib, row: usize| match row {
@@ -778,12 +789,12 @@ fn cells(params: &CapParams, surface: &CapSurface, detail: Detail) -> [usize; 2]
 impl Builder {
     /// From now on, faces are on the inside of a cap.
     fn go_inside(&mut self, inside: &Inside) {
-        let (top, bevel) = match &inside.loft {
-            AnyLoft::Cap(within) => (within.top_rect(), within.bevel),
-            AnyLoft::Poly(within) => (within.top_rect(), within.bevel),
+        let roof = match &inside.loft {
+            AnyLoft::Cap(within) => within.top_box(),
+            AnyLoft::Poly(within) => within.top_box(),
         };
         self.side = Side::Inner {
-            roof: top.inflate(bevel.dish, bevel.dish),
+            roof,
             lining: inside.lining,
             is_under_legend: inside.is_under_legend,
         };
@@ -841,7 +852,7 @@ impl Builder {
         let rim = ring_nodes(0, columns, rows)
             .map(|node| grid[at(node)])
             .collect();
-        self.skirt(&ribs, rim)
+        self.skirt(surface, &ribs, rim)
     }
 
     /// The dish and the walls of an L-shaped loft. Returns the ring of the foot, and where in it each
@@ -850,7 +861,7 @@ impl Builder {
         let surface = CapSurface::from(params);
         let detail = self.detail;
         let curvature = surface.dish_curvature(params.top_rect());
-        let grid = LineGrid::new(&params.top, curvature, detail);
+        let grid = LineGrid::new(params, curvature, detail);
 
         let nodes: Vec<_> = grid
             .nodes()
@@ -894,7 +905,7 @@ impl Builder {
             let to = anchors[(i + 1) % anchors.len()];
             self.stitch(&run(&rim, from[0], to[0]), &run(&edge, from[1], to[1]));
         }
-        (self.skirt(&ribs, rim), corners)
+        (self.skirt(&surface, &ribs, rim), corners)
     }
 }
 
@@ -939,12 +950,15 @@ struct LineGrid {
 }
 
 impl LineGrid {
-    fn new(top: &PolyOutline, curvature: DVec2, detail: Detail) -> Self {
+    fn new(params: &PolyParams, curvature: DVec2, detail: Detail) -> Self {
         /// How far inside the top's edge it stops.
         const MARGIN: f64 = 1.2;
+        let top = &params.top;
+        // The edge comes in at the corners where the sides sway.
+        let margin = MARGIN + 2.0 * params.narrowing();
         let along = |i: usize| (top[(i + 1) % 6].at - top[i % 6].at).normalize();
         let outline =
-            std::array::from_fn(|i| top[i].at + (along(i + 5).perp() + along(i).perp()) * MARGIN);
+            std::array::from_fn(|i| top[i].at + (along(i + 5).perp() + along(i).perp()) * margin);
         Self {
             outline,
             x: grid_lines(outline.map(|p| p.x), detail.spacing(curvature.x)),

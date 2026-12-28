@@ -16,7 +16,8 @@ cargo about --color never generate --fail --locked --config licences/about.toml 
     --manifest-path crates/fusio-cli/Cargo.toml licences/about.hbs
 part
 cat licences/manifold.txt
-for text in assets/fonts/*/OFL.txt; do
+for text in assets/fonts/*/OFL.txt assets/fonts/*/LICENSE; do
+    [ -f "$text" ] || continue
     part
     echo "The font $(basename "$(dirname "$text")")"
     echo

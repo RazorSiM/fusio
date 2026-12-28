@@ -7,6 +7,7 @@ use std::sync::Arc;
 use super::Problem;
 use super::names::did_you_mean;
 use super::sources::Sources;
+use crate::profile::ProfileId;
 use crate::schema::{LegendEntry, LegendOptions};
 use crate::surface::legends::ModifierForm;
 use crate::surface::legends::context::LegendContext;
@@ -33,6 +34,8 @@ pub struct Printer<'a> {
 pub struct KitLegends {
     /// The options that they are printed by: the kit's, but for those that are wrong.
     pub options: LegendOptions,
+    /// The profile of the kit's caps.
+    pub profile: ProfileId,
     pub set: Arc<LegendSet>,
 }
 
@@ -51,14 +54,15 @@ impl<'a> Printer<'a> {
         &self.sources.context
     }
 
-    /// The legends of a kit with these options, which are in `file`.
+    /// The legends of a kit of this profile with these options, which are in `file`.
     pub fn legends(
         &mut self,
         options: &LegendOptions,
+        profile: ProfileId,
         file: &str,
         problems: &mut ValidationError,
     ) -> KitLegends {
-        let wrong = match self.try_legends(options, file, problems) {
+        let wrong = match self.try_legends(options, profile, file, problems) {
             Ok(legends) => return legends,
             Err(wrong) => wrong,
         };
@@ -69,9 +73,10 @@ impl<'a> Printer<'a> {
         };
         [only_script, LegendOptions::default()]
             .iter()
-            .find_map(|options| self.try_legends(options, file, problems).ok())
+            .find_map(|options| self.try_legends(options, profile, file, problems).ok())
             .unwrap_or_else(|| KitLegends {
                 options: LegendOptions::default(),
+                profile,
                 set: Arc::default(),
             })
     }
@@ -79,15 +84,18 @@ impl<'a> Printer<'a> {
     fn try_legends(
         &mut self,
         options: &LegendOptions,
+        profile: ProfileId,
         file: &str,
         problems: &mut ValidationError,
     ) -> Result<KitLegends, ValidationError> {
-        if let Some(made) = self.sets.iter().find(|made| made.options == *options) {
+        let is_same = |made: &&KitLegends| made.options == *options && made.profile == profile;
+        if let Some(made) = self.sets.iter().find(is_same) {
             return Ok(made.clone());
         }
-        let set = standard(options, self.context(), file)?;
+        let set = standard(options, profile, self.context(), file)?;
         let made = KitLegends {
             options: options.clone(),
+            profile,
             set: Arc::new(self.with_own(set, problems)),
         };
         self.sets.push(made.clone());
@@ -138,7 +146,7 @@ impl<'a> Printer<'a> {
             return Ok(None);
         }
         let set = &legends.set;
-        let error = match find(set, id, self.context()) {
+        let error = match find(set, id, legends.profile, self.context()) {
             Ok(legend) => return Ok(Some(legend)),
             Err(error) => error,
         };
@@ -211,7 +219,7 @@ impl<'a> Printer<'a> {
         };
         // Any problem in it is in the kit's own as well.
         let mut told = ValidationError::new();
-        Ok(self.legends(&options, "", &mut told))
+        Ok(self.legends(&options, legends.profile, "", &mut told))
     }
 
     /// A form to print, shared by all the keys that print the same.

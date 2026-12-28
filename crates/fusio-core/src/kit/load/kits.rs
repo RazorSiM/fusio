@@ -131,12 +131,21 @@ impl Loader<'_> {
             self.report(&file, self::at(&["keys"]), "empty-list", message);
         }
 
+        let profile = read.profile.unwrap_or(self.file.profile);
+        if profile != self.file.profile && !self.lost.any_of("profile") {
+            let message = format!(
+                "this kit's caps are {profile}, and the keyset's are {}: all kits of a keyset have \
+                 its profile",
+                self.file.profile
+            );
+            self.report(&file, self::at(&["profile"]), "mixed-profiles", message);
+        }
         let legends = self
             .printer
-            .legends(&read.legends, &file, &mut self.problems);
+            .legends(&read.legends, profile, &file, &mut self.problems);
         let context = KitContext {
             file,
-            profile: read.profile.unwrap_or(self.file.profile),
+            profile,
             options_known: !lost.any_of("legends") && legends.options.script == read.legends.script,
             legends,
         };
@@ -150,6 +159,7 @@ impl Loader<'_> {
             file: context.file,
             name: read.name,
             at,
+            profile,
             options: context.legends.options,
             legends: context.legends.set,
             keys,

@@ -9,17 +9,18 @@ use super::numbers::{
     WIDE_INSET, WORD_INSET,
 };
 use super::typeset::Type;
-use super::words::function_keys;
+use super::words::{BIG_ENTER_PLACE, ISO_PLACE, function_keys};
 use super::{add_sub, numpad};
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::icons::{BuiltinIcon, DOTTED_BOX, DOTTED_CELL, ESCAPE_RADIUS};
 use crate::surface::legends::Script;
-use crate::surface::legends::context::LegendContext;
-use crate::surface::legends::model::{DEFAULT_INSET, Form, IconItem, Item, Legend, LegendSet};
+use crate::surface::legends::model::{
+    DEFAULT_INSET, Form, IconItem, Item, Legend, LegendSet, SpecialCap,
+};
 use crate::surface::{Anchor, InkChannel};
 
 /// Each key's kana, and what it prints with Shift.
-const KEYS: &[(&str, char, Option<char>)] = &[
+pub const KEYS: &[(&str, char, Option<char>)] = &[
     ("`", 'ろ', None),
     ("1", 'ぬ', None),
     ("2", 'ふ', None),
@@ -87,7 +88,7 @@ const KEYS: &[(&str, char, Option<char>)] = &[
 ];
 
 /// The key that prints ¥ above its kana, unless the small kana are there too.
-const YEN_KEY: &str = "\\";
+pub const YEN_KEY: &str = "\\";
 
 /// How far from the right edge the kana are centred, on every cap.
 const COLUMN: f64 = 3.04;
@@ -106,7 +107,7 @@ const BRACKET: f64 = 4.165;
 
 /// How tall the ink of kanji words is, that of these two as a whole.
 const KANJI: f64 = 3.0;
-const KANJI_SAMPLE: &str = "半全";
+pub const KANJI_SAMPLE: &str = "半全";
 /// The kanji of the digits.
 const NUMERALS: [char; 10] = ['〇', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
 
@@ -122,7 +123,7 @@ pub struct Style {
 
 /// Print kana on a set, beside the Latin legends or instead of them.
 pub fn add(set: &mut LegendSet, latin: &Type, style: Style) -> Result<(), FontError> {
-    let kana = KanaType::new(latin.context, style.katakana)?;
+    let kana = KanaType::new(latin, style.katakana)?;
     for &(key, sign, shifted) in KEYS {
         let row = Row::of(key);
         if style.only {
@@ -144,7 +145,7 @@ pub fn add(set: &mut LegendSet, latin: &Type, style: Style) -> Result<(), FontEr
         }
     }
     if style.katakana {
-        set.insert(ZENKAKU.to_owned(), kana.words("半/全").into());
+        set.insert(ZENKAKU.to_owned(), kana.words("半/全"));
         if style.only {
             add_numerals(set, latin, &kana);
         }
@@ -187,13 +188,13 @@ struct KanaType<'a> {
 }
 
 impl<'a> KanaType<'a> {
-    fn new(context: &'a LegendContext, katakana: bool) -> Result<Self, FontError> {
+    fn new(latin: &Type<'a>, katakana: bool) -> Result<Self, FontError> {
         let (script, bundled) = if katakana {
             (Script::Katakana, BundledFont::RoundedMplus)
         } else {
             (Script::Hiragana, BundledFont::NotoSansJp)
         };
-        let face = Type::script(context, script, bundled)?;
+        let face = latin.script(script, bundled)?;
         let metrics = *face.face.metrics();
         let (height, alone, natural, sink) = if katakana {
             (4.82, 4.62, metrics.katakana, sink(&face))
@@ -281,30 +282,35 @@ impl<'a> KanaType<'a> {
     /// A kana on a baseline, `inset` from the edge it hangs from. The height is that of most kana.
     fn on_baseline(&self, kana: char, height: f64, at: Anchor, inset: f64, baseline: f64) -> Item {
         let size = height / self.natural;
-        let text = self.face.text(self.written(kana), size);
+        let text = self
+            .face
+            .text(written(kana, self.katakana, &self.face), size);
         let baseline = baseline - self.sink * size;
         self.face.on_baseline(text, size, at, inset, baseline)
     }
 
-    /// Kanji from the left edge, a little above the middle, as the F row's words.
-    fn words(&self, kanji: &str) -> Form {
+    /// Kanji where the F row's words are: from the left edge, a little above the middle.
+    fn words(&self, kanji: &str) -> Legend {
         let size = KANJI / self.face.ink(KANJI_SAMPLE, 1.0, 0.0).height();
         let words = Item::new(self.face.text(kanji, size));
         let words = words.at(Anchor::MiddleLeft).offset(0.0, -FUNCTION_RISE);
-        Form::from(words).inset(WORD_INSET, 0.0)
+        let form = |inset| Form::from(words.clone()).inset(inset, 0.0);
+        Legend::from(form(WORD_INSET))
+            .on(SpecialCap::Iso, form(ISO_PLACE.0))
+            .on(SpecialCap::BigEnter, form(BIG_ENTER_PLACE.0))
     }
+}
 
-    /// A kana, given as hiragana, in this script.
-    fn written(&self, kana: char) -> char {
-        /// Unicode has the katakana in the same order as the hiragana.
-        const KATAKANA: u32 = 'ア' as u32 - 'あ' as u32;
-        match kana {
-            _ if !self.katakana => kana,
-            'ー' => kana,
-            // The kanji of the same square shape, with feet, as heavy as the kana.
-            'ろ' if self.face.is(BundledFont::RoundedMplus) => '口',
-            _ => char::from_u32(u32::from(kana) + KATAKANA).unwrap_or(kana),
-        }
+/// A kana, given as hiragana, in either script.
+pub fn written(kana: char, katakana: bool, face: &Type) -> char {
+    /// Unicode has the katakana in the same order as the hiragana.
+    const KATAKANA: u32 = 'ア' as u32 - 'あ' as u32;
+    match kana {
+        _ if !katakana => kana,
+        'ー' => kana,
+        // The kanji of the same square shape, with feet, as heavy as the kana.
+        'ろ' if face.is_rounded_mplus() => '口',
+        _ => char::from_u32(u32::from(kana) + KATAKANA).unwrap_or(kana),
     }
 }
 
@@ -340,7 +346,7 @@ fn mark(icon: BuiltinIcon, scale: f64, column: f64, top: f64) -> Item {
 /// Print the F row and the numpad's digits in kanji.
 fn add_numerals(set: &mut LegendSet, latin: &Type, kana: &KanaType) {
     for (id, number) in function_keys().zip(1..) {
-        set.insert(id, kana.words(&numeral(number)).into());
+        set.insert(id, kana.words(&numeral(number)));
     }
     let face = &kana.face;
     let sample = face.ink(KANJI_SAMPLE, 1.0, 0.0);
@@ -362,12 +368,12 @@ fn add_numerals(set: &mut LegendSet, latin: &Type, kana: &KanaType) {
     }
 }
 
-fn kanji_digit(digit: char) -> Option<char> {
+pub fn kanji_digit(digit: char) -> Option<char> {
     NUMERALS.get(digit.to_digit(10)? as usize).copied()
 }
 
 /// A number below 100 as it is said: 二十四 is two tens and four.
-fn numeral(number: usize) -> String {
+pub fn numeral(number: usize) -> String {
     let (tens, ones) = (number / 10, number % 10);
     let mut kanji = String::new();
     if tens > 1 {

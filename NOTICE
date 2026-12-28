@@ -6,11 +6,15 @@ This product includes software developed by the Fusio project.
 
 Fonts
 
-The fonts in assets/fonts/ are not under Fusio's licence but under the SIL Open
-Font License 1.1, whose text is beside each of them as OFL.txt. The fusio
-program has them built in.
+The fonts in assets/fonts/ are not under Fusio's licence: Fusio Gorton is under
+the MIT License (`LICENSE`), and the others are under the SIL Open Font License
+1.1 (`OFL.txt`). The fusio program has them built in.
 
   Fusio Sans         Copyright 2026 The Fusio Project Authors
+  Fusio Gorton       Copyright 2020 Dakota Felder (Open Gorton,
+                     https://github.com/dakotafelder/open-gorton)
+                     Copyright 2026 The Fusio Project Authors
+                     MIT License
   Jost               Copyright 2020 The Jost Project Authors
                      (https://github.com/indestructible-type/Jost)
   Noto Sans JP       Copyright 2014-2021 Adobe (http://www.adobe.com/),

@@ -1,9 +1,11 @@
 //! Keycap profiles: design numbers, the rules that turn them into caps, and cap identity.
 
+pub mod bottom_row;
 pub mod cherry;
 pub mod design;
 pub mod params;
 pub mod rules;
+pub mod sa;
 pub mod spec;
 pub mod underside;
 
@@ -16,6 +18,8 @@ registry! {
         /// Cherry profile: sculpted, cylindrical tops.
         #[default]
         Cherry = "cherry" | "CHE",
+        /// SA profile: tall and sculpted, with spherical tops.
+        Sa = "sa",
     }
 }
 
@@ -62,7 +66,7 @@ registry! {
     pub enum Homing ("homing") {
         /// A raised bar near the front of the dish.
         Bar = "bar",
-        /// A small dome in the middle of the dish.
+        /// A small dome on the dish.
         Nub = "nub",
         /// A deeper dish.
         Scoop = "scoop",

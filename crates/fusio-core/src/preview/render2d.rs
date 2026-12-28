@@ -18,7 +18,7 @@
 //! use fusio_core::preview::render2d::{Subject, draw};
 //!
 //! let keyset = Keyset::load(Path::new("my-keyset"))?;
-//! let layout = Layout::load(&"example:hhkb-7u".parse()?, keyset.profile)?;
+//! let layout = Layout::load(&"example:hhkb-7u".parse()?, keyset.rows())?;
 //! let placed = place(&keyset, &layout, None);
 //! for preview in draw(&keyset, &[Subject::Sheet, Subject::Keyboard(&placed)])? {
 //!     std::fs::write(format!("{}.png", preview.name), preview.png)?;

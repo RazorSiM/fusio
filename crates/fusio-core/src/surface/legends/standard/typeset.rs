@@ -2,7 +2,7 @@
 
 use kurbo::Rect;
 
-use crate::profile::{CapShape, ProfileId, SculptRow, spec::CapSpec};
+use crate::profile::{CapShape, ProfileId, spec::CapSpec};
 use crate::surface::Anchor;
 use crate::surface::fonts::{BundledFont, Face, FontError};
 use crate::surface::legends::Script;
@@ -15,40 +15,54 @@ pub struct Type<'a> {
     pub face: Face,
     /// Its name (`None`: the face of texts that name none).
     pub name: Option<Typeface>,
+    /// The profile of the caps.
+    pub profile: ProfileId,
 }
 
 impl<'a> Type<'a> {
-    /// The face of texts that name none.
-    pub fn latin(context: &'a LegendContext) -> Result<Self, FontError> {
-        Self::new(context, None)
+    /// The face that the keyset sets its legends in, else this bundled one.
+    pub fn latin(
+        context: &'a LegendContext,
+        profile: ProfileId,
+        bundled: impl Into<Typeface>,
+    ) -> Result<Self, FontError> {
+        let name = context.bundled_unless_own(bundled.into());
+        Self::new(context, profile, name)
     }
 
-    /// A face by its name.
-    pub fn named(context: &'a LegendContext, name: impl Into<Typeface>) -> Result<Self, FontError> {
-        Self::new(context, Some(name.into()))
+    /// Another face by its name, for the same caps.
+    pub fn named(&self, name: impl Into<Typeface>) -> Result<Self, FontError> {
+        Self::new(self.context, self.profile, Some(name.into()))
     }
 
     /// The face the keyset gives a script, else a bundled one.
-    pub fn script(
-        context: &'a LegendContext,
-        script: Script,
-        bundled: BundledFont,
-    ) -> Result<Self, FontError> {
-        let own = context.script_face(script).cloned();
-        Self::named(context, own.unwrap_or_else(|| bundled.into()))
+    pub fn script(&self, script: Script, bundled: impl Into<Typeface>) -> Result<Self, FontError> {
+        let own = self.context.script_face(script).cloned();
+        self.named(own.unwrap_or_else(|| bundled.into()))
     }
 
-    fn new(context: &'a LegendContext, name: Option<Typeface>) -> Result<Self, FontError> {
+    fn new(
+        context: &'a LegendContext,
+        profile: ProfileId,
+        name: Option<Typeface>,
+    ) -> Result<Self, FontError> {
         Ok(Self {
             context,
             face: context.face(name.as_ref())?,
             name,
+            profile,
         })
     }
 
     /// Whether it is this bundled face.
     pub fn is(&self, font: BundledFont) -> bool {
         self.face.family() == font.as_str()
+    }
+
+    /// Whether it is the bundled Rounded Mplus 1c, in any of its weights.
+    pub fn is_rounded_mplus(&self) -> bool {
+        let rounded = |font: &&BundledFont| font.is_rounded_mplus();
+        BundledFont::ALL.iter().filter(rounded).any(|&f| self.is(f))
     }
 
     /// The type size whose capitals are `cap` tall.
@@ -98,19 +112,12 @@ impl<'a> Type<'a> {
             .at(at)
             .inset(inset, baseline - self.cap(size))
     }
-}
 
-/// How wide the printed top of a cap of a width in units is, in millimetres.
-pub fn top_width(units: f64) -> f64 {
-    CapSpec::new(
-        ProfileId::Cherry,
-        SculptRow::R4,
-        [units, 1.0],
-        CapShape::Plain,
-        None,
-        false,
-    )
-    .expect("a plain cap has any width")
-    .top_rect()
-    .width()
+    /// How wide the printed top of a cap of a width in units is, in millimetres.
+    pub fn top_width(&self, units: f64) -> f64 {
+        let row = self.profile.profile().bottom_row;
+        let size = [units, 1.0];
+        let cap = CapSpec::new(self.profile, row, size, CapShape::Plain, None, false);
+        cap.expect("a plain cap has any width").top_rect().width()
+    }
 }

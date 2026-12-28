@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::ValidationError;
+use crate::profile::ProfileId;
 use crate::schema::LegendOptions;
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
@@ -303,7 +304,7 @@ pub struct LegendIndex {
 impl LegendIndex {
     /// The legends of a kit with these options.
     pub fn new(options: &LegendOptions) -> Result<Self, ValidationError> {
-        let set = standard(options, &LegendContext::default(), "")?;
+        let set = standard(options, ProfileId::default(), &LegendContext::default(), "")?;
         let names: Vec<_> = names()
             .into_iter()
             .filter_map(|name| Some((set.get(&name.name)?, name.name)))

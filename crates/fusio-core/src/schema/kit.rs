@@ -20,7 +20,7 @@ pub struct KitFile {
     pub schema_version: SchemaVersion,
     /// The kit's name.
     pub name: String,
-    /// The profile of its caps (left out: the keyset's).
+    /// The profile of its caps: the keyset's, also if it is left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<ProfileId>,
     /// How this kit prints the standard legends.

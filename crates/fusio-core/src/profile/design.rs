@@ -4,8 +4,8 @@
 
 use glam::DVec2;
 
-use super::SculptRow;
 use super::params::{Bow, Capsule, Corners, Dish, Edges, Sides};
+use super::{Homing, SculptRow};
 
 /// The design numbers of a keycap profile.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,18 +18,26 @@ pub struct Profile {
     pub foot_radius: f64,
     /// How far the top outline sits in from the foot at the left and the right.
     pub side: f64,
+    /// How far the walls at the left and the right bulge, see [`Sculpt::bulge`].
+    pub side_bulge: f64,
     /// How far the rounding of the top edge reaches down the wall and into the dish.
     pub bevel: f64,
     /// How much further back a wide cap's front top edge sits, times the widening.
     pub front_gain: f64,
     /// How strongly the back top edge bows, relative to a planar back wall (1).
     pub back_bow: f64,
-    /// The scoop across the top.
+    /// The hollow of the top.
     pub dish: DishRule,
     /// The top outline's corners.
     pub corner: TopCorners,
-    /// The sculpt rows, in the order of [`SculptRow::ALL`].
-    pub rows: [Row; 6],
+    /// The sculpt rows, in the order of [`SculptRow::ALL`]. `None`: the profile has no such row.
+    pub rows: [Option<Row>; 6],
+    /// The row that the keys in front of the lower letters have, and the spacebar.
+    pub bottom_row: SculptRow,
+    /// The homing that F, J and the numpad's 5 usually have.
+    pub homing: Homing,
+    /// Where standard legends are on its tops.
+    pub legends: LegendStyle,
     /// Convex spacebars.
     pub convex: Convex,
     /// The scooped homing dish.
@@ -52,9 +60,32 @@ pub struct Profile {
     pub underside: UndersideRule,
 }
 
+/// Where a profile's standard legends are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LegendStyle {
+    /// Letters at the back left, and words at the left.
+    Corner,
+    /// Everything in the middle, and words in capitals, as spherical caps have it.
+    Centred,
+}
+
+/// What kind of hollow a profile's tops have.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum DishRule {
+    /// A scoop across x: a cylinder's.
+    Cylindrical(ScoopRule),
+    /// A sphere's. A longer top has the one of a 1u cap, stretched to its length, so it is as deep.
+    /// Its four walls are alike: the edges at the sides follow it as those at the front and the back
+    /// do.
+    Spherical {
+        /// The radius of the sphere.
+        radius: f64,
+    },
+}
+
 /// How a row's scoop is shaped, and how it changes with width.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DishRule {
+pub struct ScoopRule {
     /// The scoop's section at 1u: its height is `s0 u^2 + s1 u^4 + s2 u^6` times its depth, with u
     /// from 0 in the middle to 1 at the sides of the top outline.
     pub shape_1u: [f64; 3],
@@ -97,14 +128,18 @@ pub struct Sculpt {
     pub height: f64,
     /// Slope of the dish towards the back.
     pub tilt: f64,
-    /// Relative change of the scoop's depth per millimetre towards the back.
+    /// Relative change of the scoop's depth per millimetre towards the back. Only of a cylindrical
+    /// dish.
     pub kappa: f64,
-    /// Depth of the scoop: its rise from the middle to the sides of the top outline.
+    /// Depth of the scoop: its rise from the middle to the sides of the top outline. Only of a
+    /// cylindrical dish, as a sphere has it from its radius.
     pub depth: f64,
     /// How far the front top edge sits in from the foot.
     pub front: f64,
     /// How far the back top edge sits in from the foot.
     pub back: f64,
+    /// How far the front and the back wall are out from a straight one half way up. 0: straight.
+    pub bulge: Edges<f64>,
     /// The front top corners' radius along y.
     pub corner_y: f64,
 }
@@ -120,6 +155,8 @@ pub struct Convex {
     pub front: f64,
     /// ... and at the back.
     pub back: f64,
+    /// How far all its walls bulge, see [`Sculpt::bulge`].
+    pub bulge: f64,
     /// The top edge's rounding, down the wall and into the top.
     pub bevel: f64,
     /// Radii of the back top corners.
@@ -191,13 +228,16 @@ pub struct Ledge {
     pub corner_back: DVec2,
     /// Radii of its front right top corner.
     pub corner_front: DVec2,
+    /// How far its wall at the right bulges, see [`Sculpt::bulge`].
+    pub bulge: f64,
     /// How far the rounding of its top edge reaches down the wall.
     pub bevel_wall: f64,
     /// ... and into the top.
     pub bevel_top: f64,
 }
 
-/// An L-shaped Enter: two rows high, both rows flush right. It has a dish of its own.
+/// An L-shaped Enter: two rows high, both rows flush right. It has a dish of its own, and the walls
+/// bulge as those at the sides of other caps.
 ///
 /// Its six corners are numbered counter-clockwise from the front left; side `i` runs from corner
 /// `i` to the next one.
@@ -213,6 +253,8 @@ pub struct LShape {
     pub insets: [f64; 6],
     /// Radii of the top corners that differ from the profile's: always the concave one.
     pub corners: [Option<DVec2>; 6],
+    /// Radius of the foot's concave corner. Walls that bulge into it need more room there.
+    pub foot_notch: f64,
     /// The front top corners' radius along y.
     pub corner_y: f64,
     /// The top edge's rounding, down the wall and into the dish.
@@ -221,11 +263,18 @@ pub struct LShape {
     pub height: f64,
     /// Slope of the dish towards the back.
     pub tilt: f64,
-    /// Relative change of the scoop's depth per millimetre towards the back.
+    /// The scoop of a cylindrical dish. `None`: it is spherical.
+    pub scoop: Option<LScoop>,
+}
+
+/// The scoop of an L-shaped Enter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LScoop {
+    /// Relative change of its depth per millimetre towards the back.
     pub kappa: f64,
-    /// Depth of the scoop at the sides of the top.
+    /// Its depth at the sides of the top.
     pub depth: f64,
-    /// The scoop's section, see [`DishRule::shape_1u`].
+    /// Its section, see [`ScoopRule::shape_1u`].
     pub shape: [f64; 3],
     /// How the dish curves from front to back: the coefficients of `y^2, y^3, y^4`.
     pub arc: [f64; 3],

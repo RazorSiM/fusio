@@ -7,7 +7,7 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kle::{KitImport, Kle, LayoutImport};
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::profile::SculptRow::{self, R1, R2, R3, R4};
-use fusio_core::profile::{CapShape, Homing};
+use fusio_core::profile::{CapShape, Homing, ProfileId};
 use fusio_core::schema::{self, FileKind, KeyEntry, KeyHoming, KitFile, LayoutFile, SeatEntry};
 use fusio_core::surface::legends::{ModifierForm, Script};
 use kurbo::{Affine, Point, Rect};
@@ -237,8 +237,65 @@ fn a_board_without_letters_is_counted_from_the_bottom() {
 }
 
 #[test]
+fn sa_caps_are_in_the_rows_that_the_file_says_or_that_sa_has_there() {
+    let named =
+        kit(r#"[[{"p": "SA R1"}, "!\n1"], [{"p": "SA R4"}, "Z"], [{"p": "SA R3"}, "Ctrl"]]"#);
+    let rows = |import: &KitImport| -> Vec<SculptRow> {
+        import.kit.keys.iter().map(|key| key.row).collect()
+    };
+    assert_eq!(rows(&named), [R1, R4, R3]);
+    assert_eq!(named.kit.profile, Some(ProfileId::Sa));
+    assert!(named.notes.is_empty(), "{:?}", named.notes);
+    // Without rows they go by the places, and the bottom row is level.
+    let board = r#"[["!\n1", "@\n2"], ["Q", "W"], ["A", "S"], ["Z", "X"], ["Ctrl", "Alt"]]"#;
+    let sa = kit(&board.replacen('[', r#"[[{"p": "SA"}, ""], "#, 1));
+    assert_eq!(rows(&sa)[1..], [R1, R1, R2, R2, R3, R3, R4, R4, R3, R3]);
+    let cherry = kit(board);
+    assert_eq!(rows(&cherry), [R1, R1, R2, R2, R3, R3, R4, R4, R4, R4]);
+}
+
+/// The rows of a layout are those of the caps, as in a kit.
+#[test]
+fn a_layout_has_the_rows_of_the_caps_in_the_file() {
+    let rows = |text: &str| -> Vec<SculptRow> {
+        let rows: Vec<_> = layout(text)
+            .layout
+            .seats
+            .iter()
+            .map(|seat| seat.row)
+            .collect();
+        let keys = kit(text).kit.keys;
+        assert_eq!(rows, keys.iter().map(|key| key.row).collect::<Vec<_>>());
+        rows
+    };
+    let board = |[top, bottom]: [&str; 2]| {
+        format!(r#"[[{top}"Q", "W"], ["A", "S"], ["Z", "X"], [{bottom}"Ctrl", {{"w": 6.25}}, ""]]"#)
+    };
+    let sa = r#"{"p": "SA"}, "#;
+    assert_eq!(rows(&board(["", ""])), [R2, R2, R3, R3, R4, R4, R4, R4]);
+    assert_eq!(rows(&board([sa, ""])), [R2, R2, R3, R3, R4, R4, R3, R3]);
+    // Some makers have an R4 there on SA caps as well.
+    let named = board([sa, r#"{"p": "SA R4"}, "#]);
+    assert_eq!(rows(&named), [R2, R2, R3, R3, R4, R4, R4, R4]);
+}
+
+#[test]
+fn a_file_has_caps_of_one_profile() {
+    let text = r#"[["Esc", {"p": "SA R1"}, "1"], [{"p": "GMK R5"}, "Q", "W"], [{"p": "SA"}, "A"]]"#;
+    assert_eq!(
+        problems(text),
+        [("[1][1]".to_owned(), "mixed-profiles".to_owned())]
+    );
+    // The first keys may leave it out: they are such caps as well.
+    let import = kit(r#"[["Z"], [{"p": "SA"}, "Ctrl"]]"#);
+    let rows: Vec<SculptRow> = import.kit.keys.iter().map(|key| key.row).collect();
+    assert_eq!(rows, [R4, R3]);
+    assert_eq!(import.kit.profile, Some(ProfileId::Sa));
+}
+
+#[test]
 fn a_profile_fusio_does_not_have_does_not_name_the_rows() {
-    let text = r#"[[{"p": "SA R4"}, "Q"], ["A"], [{"p": ""}, "Z"]]"#;
+    let text = r#"[[{"p": "OEM R4"}, "Q"], ["A"], [{"p": ""}, "Z"]]"#;
     let import = kit(text);
     let rows: Vec<SculptRow> = import.kit.keys.iter().map(|key| key.row).collect();
     assert_eq!(rows, [R2, R3, R4]);
@@ -500,8 +557,26 @@ fn homing_is_as_the_file_marks_it() {
     );
     let import = layout(r#"[[{"n": true}, "F", {"n": true, "w": 1.75, "l": true}, "Caps", "J"]]"#);
     let homings: Vec<_> = import.layout.seats.iter().map(|seat| seat.homing).collect();
-    assert_eq!(homings, [Some(Homing::Bar), None, None]);
+    // Which homing F has is up to the kit.
+    assert_eq!(homings, [None, None, None]);
     assert!(codes(&import.notes).contains(&"homing-dropped"));
+}
+
+/// On a layout such as Colemak, other keys than F and J are marked.
+#[test]
+fn a_marked_key_has_the_homing_of_its_profile() {
+    for (profile, own, homing) in [
+        ("CHERRY", KeyHoming::Bar, Homing::Bar),
+        ("SA", KeyHoming::Scoop, Homing::Scoop),
+    ] {
+        let text =
+            format!(r#"[[{{"p": "{profile}"}}, "A", {{"n": true}}, "T", {{"n": true}}, "F"]]"#);
+        let homings: Vec<_> = kit(&text).kit.keys.iter().map(|key| key.homing).collect();
+        assert_eq!(homings, [None, Some(own), None], "{profile}");
+        let seats = layout(&text).layout.seats;
+        let homings: Vec<_> = seats.iter().map(|seat| seat.homing).collect();
+        assert_eq!(homings, [None, Some(homing), None], "{profile}");
+    }
 }
 
 #[test]

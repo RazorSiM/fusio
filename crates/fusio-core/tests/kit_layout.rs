@@ -6,6 +6,7 @@ use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kit::KitBuilder;
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
+use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::profile::{CapShape, Homing, SculptRow};
 use fusio_core::schema::{self, KeyHoming, KitFile};
@@ -248,7 +249,12 @@ fn presets_are_the_usual_boards() {
 /// A new project with other files.
 fn project(template: ProjectTemplate, more: &[(String, String)]) -> Keyset {
     let folder = tempfile::tempdir().unwrap();
-    for (file, text) in template.files("Test").unwrap().iter().chain(more) {
+    for (file, text) in template
+        .files("Test", ProfileId::default())
+        .unwrap()
+        .iter()
+        .chain(more)
+    {
         let file = folder.path().join(file);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
         fs::write(file, text).unwrap();

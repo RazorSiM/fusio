@@ -17,7 +17,7 @@ fn list(registry: &str) -> (Option<i32>, Value) {
 #[test]
 fn every_registry_lists_names_with_descriptions() {
     for (registry, names) in [
-        ("profiles", &["cherry"][..]),
+        ("profiles", &["cherry", "sa"][..]),
         (
             "shapes",
             &["plain", "convex", "stepped", "iso", "big-enter", "releg"],

@@ -1,5 +1,6 @@
 //! The legend atlas's pixels: each channel covers what the shapes of its ink do, where they are.
 
+use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{Art as OnKey, LegendOptions, LegendUv, NameMap};
 use fusio_core::surface::InkChannel;
@@ -23,7 +24,7 @@ fn spec(cap: &str) -> CapSpec {
 
 fn set(options: &str, context: &LegendContext) -> LegendSet {
     let options: LegendOptions = serde_json::from_str(options).unwrap();
-    standard(&options, context, "kit.json").unwrap()
+    standard(&options, ProfileId::Cherry, context, "kit.json").unwrap()
 }
 
 fn pour() -> Form {

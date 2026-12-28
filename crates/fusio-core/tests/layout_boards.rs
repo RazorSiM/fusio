@@ -11,6 +11,7 @@ use fusio_core::layout::body::Well;
 use fusio_core::layout::coverage::{Coverage, Totals};
 use fusio_core::layout::model::{Layout, Seat};
 use fusio_core::layout::place::place;
+use fusio_core::profile::bottom_row::Rows;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{self, LayoutFile, SeatEntry};
 use glam::{DVec2, DVec3};
@@ -468,10 +469,11 @@ fn a_builder_lays_out_rows_that_are_turned() {
     assert!((first - expected).hypot() < 1e-9, "{first} {expected}");
 }
 
-/// What a new project with these kits has for a board.
-fn coverage(presets: &[KitPreset], board: &LayoutFile) -> Totals {
+/// What a new project with such caps and these kits has for a board.
+fn coverage(rows: impl Into<Rows>, presets: &[KitPreset], board: &LayoutFile) -> Totals {
+    let rows = rows.into();
     let folder = tempfile::tempdir().unwrap();
-    let files = ProjectTemplate::Minimal.files("Test").unwrap();
+    let files = ProjectTemplate::Minimal.files("Test", rows).unwrap();
     let keyset = files.iter().find(|(file, _)| file == "keyset.json");
     let mut keyset: Value = serde_json::from_str(&keyset.unwrap().1).unwrap();
     let kits = presets.iter().zip(0..);
@@ -481,10 +483,12 @@ fn coverage(presets: &[KitPreset], board: &LayoutFile) -> Totals {
     fs::create_dir(folder.path().join("kits")).unwrap();
     for preset in presets {
         let file = folder.path().join(format!("kits/{preset}.json"));
-        fs::write(file, schema::write(&preset.kit()).unwrap()).unwrap();
+        fs::write(file, schema::write(&preset.kit_of(rows)).unwrap()).unwrap();
     }
     let keyset = Keyset::load(folder.path()).unwrap_or_else(|problems| panic!("{problems}"));
-    Coverage::new(&place(&keyset, &resolved(board), None)).totals
+    assert_eq!(keyset.rows(), rows);
+    let layout = Layout::new(board, "board.json", keyset.rows()).unwrap();
+    Coverage::new(&place(&keyset, &layout, None)).totals
 }
 
 #[test]
@@ -505,15 +509,69 @@ fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
             covered: seats,
             ..Totals::default()
         };
-        assert_eq!(coverage(kits, &board), all, "{} with {kits:?}", board.name);
+        let usual = ProfileId::ALL.iter().map(|profile| Rows::from(*profile));
+        let own = [
+            (ProfileId::Sa, SculptRow::R4),
+            (ProfileId::Cherry, SculptRow::R5),
+        ];
+        let own = own.map(|(profile, bottom)| Rows::new(profile, Some(bottom)).unwrap());
+        for rows in usual.chain(own) {
+            let totals = coverage(rows, kits, &board);
+            assert_eq!(totals, all, "{} with {kits:?} and {rows:?}", board.name);
+        }
         // It takes all of them.
         for left_out in 0..kits.len() {
             let mut fewer = kits.to_vec();
             fewer.remove(left_out);
             if !fewer.is_empty() {
-                let totals = coverage(&fewer, &board);
+                let totals = coverage(ProfileId::Cherry, &fewer, &board);
                 assert!(totals.covered < seats, "{} with {fewer:?}", board.name);
             }
         }
     }
+}
+
+/// Whichever caps a layout was written for, it is good for all.
+#[test]
+fn a_layout_written_for_other_caps_wants_those_of_the_keyset() {
+    let written = |profile: ProfileId| {
+        let mut board = ExampleBoard::TklAnsi.layout();
+        let seats = Layout::new(&board, "board.json", profile).unwrap().seats;
+        for (entry, seat) in board.seats.iter_mut().zip(seats) {
+            entry.row = seat.cap.row();
+        }
+        board
+    };
+    let [cherry, sa] = [ProfileId::Cherry, ProfileId::Sa].map(written);
+    assert_ne!(cherry, sa);
+    let kits = &[KitPreset::TklBase];
+    let sa_with_r4 = Rows::new(ProfileId::Sa, Some(SculptRow::R4)).unwrap();
+    for rows in [ProfileId::Cherry.into(), ProfileId::Sa.into(), sa_with_r4] {
+        for board in [&cherry, &sa] {
+            assert_eq!(coverage(rows, kits, board).wrong_row, 0, "{rows:?}");
+        }
+    }
+}
+
+#[test]
+fn the_bottom_row_of_sa_caps_is_level() {
+    let rows = |board: ExampleBoard, legends: &[&str]| -> Vec<SculptRow> {
+        let layout = Layout::new(&board.layout(), "board.json", ProfileId::Sa).unwrap();
+        let row = |legend: &&str| {
+            let mut seats = layout.seats.iter();
+            let seat = seats.find(|seat| seat.legend() == *legend);
+            seat.expect("the board has the key").cap.row()
+        };
+        legends.iter().map(row).collect()
+    };
+    let level = [SculptRow::R3; 5];
+    let bottom = ["Ctrl", "Space", "Left", "Down", "Right"];
+    for board in [ExampleBoard::TklAnsi, ExampleBoard::SeventyFiveAnsi] {
+        assert_eq!(rows(board, &bottom), level, "{board}");
+        let others = rows(board, &["Esc", "1", "Q", "A", "Z", "Shift", "Up"]);
+        let [r1, r2, r3, r4] = [SculptRow::R1, SculptRow::R2, SculptRow::R3, SculptRow::R4];
+        assert_eq!(others, [r1, r1, r2, r3, r4, r4, r4], "{board}");
+    }
+    let numpad = rows(ExampleBoard::FullAnsi, &["Num 1", "Num 0", "Num ."]);
+    assert_eq!(numpad, [SculptRow::R4, SculptRow::R3, SculptRow::R3]);
 }

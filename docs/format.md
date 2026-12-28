@@ -82,6 +82,7 @@ Snippets in other documents add to this project, unless they name another folder
 | `colourways` | [other colour schemes](#colourways) for the same kits, by name | none |
 | `kits` | the kits, each with its file name `kit` and its place `at` on the kit sheet | required |
 | `profile` | the [profile](profiles.md) of its caps | `cherry` |
+| `bottom_row` | the row of the caps in [the bottom row](profiles.md#the-bottom-row) | `R4` for `cherry`, `R3` for `sa` |
 | `legends` | [legends of your own](surface.md#your-own-legends) | only the standard ones |
 | `fonts` | the [faces](surface.md#fonts) legends are set in | the bundled ones |
 | `icons`, `glyphs` | [icons, and other shapes for characters](surface.md#icons-and-glyphs) | the built-in ones |
@@ -165,7 +166,7 @@ in units, 0.5 if left out.
 | --- | --- | --- |
 | `schema_version`, `name` | the version of the format, and the kit's name | required |
 | `keys` | its keys | required |
-| `profile` | the profile of its caps | the keyset's |
+| `profile` | the profile of its caps, which is always the keyset's | the keyset's |
 | `legends` | [how it prints the standard legends](surface.md#options-of-a-kit) | as words, without a script |
 
 A key is one cap:

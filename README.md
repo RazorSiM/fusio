@@ -20,7 +20,7 @@ it, draws it, tells which keyboards it covers, and makes the caps in 3D.
 - **Renders** pictures with measured colours in Blender, with Cycles or OctaneRender, if you have
   them, and finishes them as labelled kit sheets.
 
-It comes with the Cherry profile, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
+It comes with the Cherry and SA profiles, open-source fonts for Latin, Cyrillic, Greek, Japanese and Korean
 legends, and twelve example keyboards of common shapes, from 40% to full size, Alice and split.
 
 ![The kit sheet of the demo keyset, with the rows and sizes of its caps](docs/images/kit-sheet.webp)
@@ -82,7 +82,7 @@ Working on Fusio:
 
 - The caps are for pictures. They can have stems, but not to the accuracy that a switch needs, so
   they are nothing to print or mould.
-- Cherry is the only profile so far.
+- Cherry and SA are the only profiles so far.
 - Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. You
   cannot bring a case of yours.
 - There is no graphical interface.
@@ -90,4 +90,5 @@ Working on Fusio:
 ## Licence
 
 Fusio is under the [Apache License 2.0](LICENSE). The fonts in `assets/fonts/` are under the SIL
-Open Font License 1.1. [NOTICE](NOTICE) names the authors of the fonts and libraries.
+Open Font License 1.1, except Fusio Gorton, which is under the MIT License. [NOTICE](NOTICE) names the
+authors of the fonts and libraries.

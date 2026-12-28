@@ -134,6 +134,7 @@ mod tests {
     use crate::layout::ExampleBoard;
     use crate::layout::coverage::Coverage;
     use crate::layout::place::place;
+    use crate::profile::ProfileId;
     use crate::schema::LayoutRef;
 
     /// `fusio coverage` and the survey are to say the same about every seat.
@@ -141,7 +142,7 @@ mod tests {
     fn every_seat_fares_as_in_the_report_on_the_layout() {
         for template in ProjectTemplate::ALL {
             let folder = tempfile::tempdir().unwrap();
-            for (file, text) in template.files("Test").unwrap() {
+            for (file, text) in template.files("Test", ProfileId::default()).unwrap() {
                 let file = folder.path().join(file);
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(file, text).unwrap();
@@ -149,7 +150,7 @@ mod tests {
             let keyset = Keyset::load(folder.path()).unwrap();
             let layouts = ExampleBoard::ALL.iter().map(|board| {
                 let layout = LayoutRef::Example(*board);
-                Layout::load(&layout, keyset.profile).unwrap()
+                Layout::load(&layout, keyset.rows()).unwrap()
             });
             let layouts: Vec<Layout> = layouts.collect();
             let mut patterns = Patterns::default();

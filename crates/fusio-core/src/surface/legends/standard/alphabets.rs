@@ -3,7 +3,7 @@
 use super::add_sub;
 use super::latin::{Row, letter};
 use super::numbers::{DIGIT, DIGIT_BASELINE, LETTER, LETTER_BASELINE, PUNCTUATION, WIDE};
-use super::typeset::{Type, top_width};
+use super::typeset::Type;
 use crate::surface::legends::model::{DEFAULT_INSET, Item, Legend, LegendSet};
 use crate::surface::{Anchor, InkChannel};
 
@@ -132,6 +132,11 @@ const FLOOR: f64 = 13.47;
 /// The key whose signs stay as close on wide caps as on narrow ones.
 const TOGETHER: &str = "\\";
 
+fn find(keys: &[(&str, char)], id: &str) -> Option<char> {
+    let key = keys.iter().find(|(key, _)| *key == id);
+    key.map(|(_, character)| *character)
+}
+
 /// Print an alphabet on a set, beside the Latin letters or instead of them. The signs that are not
 /// on their Latin keys are sublegends either way.
 pub fn add(set: &mut LegendSet, latin: &Type, alphabet: &Alphabet, only: bool) {
@@ -163,7 +168,7 @@ pub fn add(set: &mut LegendSet, latin: &Type, alphabet: &Alphabet, only: bool) {
         let mut sub = Legend::from(item(Anchor::TopRight, INSET));
         if key == TOGETHER {
             let width = latin.ink(&text.text, size, 0.0).width();
-            let left = top_width(1.0) - INSET - width;
+            let left = latin.top_width(1.0) - INSET - width;
             sub = sub.wide(WIDE, item(Anchor::TopLeft, left));
         }
         add_sub(set, key, sub);
@@ -171,6 +176,17 @@ pub fn add(set: &mut LegendSet, latin: &Type, alphabet: &Alphabet, only: bool) {
 }
 
 impl Alphabet {
+    /// The letter or sign that it has on a key, unless that is alike.
+    pub fn on_key(&self, id: &str) -> Option<char> {
+        let is_other = !self.alike.contains(id);
+        find(self.keys, id).filter(|_| is_other)
+    }
+
+    /// The sign that it types with Shift on a key.
+    pub fn shifted_on(&self, id: &str) -> Option<char> {
+        find(self.shifted, id)
+    }
+
     /// The letter or sign below a key's Latin legend.
     fn lower(&self, latin: &Type, row: Row, character: char) -> Item {
         let is_letter = character.is_alphabetic();

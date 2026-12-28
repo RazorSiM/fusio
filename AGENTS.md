@@ -39,9 +39,10 @@ says so: tests in `crates/fusio-cli/tests/docs.rs` compare them with the program
 - **Clean room only:** Never mention external/personal projects, sibling repository paths, private
   notes/vaults, or commercial third-party keycap sets/boards in code, comments, schemas, tests,
   or docs.
-- **Terminology:** Use **Cherry profile** (`cherry` / `CHE`) and **textured ABS / metallic ABS**
-  (`doubleshot` / `uv-print`). Keep `"GMK"` strictly as an accepted profile alias inside the KLE
-  importer (`kle.rs`). Use R-rows (`R0`–`R5`, where `R1` is function/number row and `R4` is bottom).
+- **Terminology:** Use **Cherry profile** (`cherry` / `CHE`), **SA profile** (`sa`) and **textured
+  ABS / metallic ABS** (`doubleshot` / `uv-print`). Keep `"GMK"` strictly as an accepted profile
+  alias inside the KLE importer (`kle.rs`). Use R-rows (`R0`–`R5`, where `R1` is function/number row
+  and `R4` is bottom).
 - **No third-party board models:** A keyboard is a layout: one of Fusio's examples, or the user's own
   `layout.json` or import. The repo may have examples of any standard layout, under generic names
   (`60-ansi-tsangan`) and written by us, not copied from files under another licence. Every case is
@@ -50,8 +51,8 @@ says so: tests in `crates/fusio-cli/tests/docs.rs` compare them with the program
 - **Keep Blender thin:** No Blender GUI addon, no mesh/boolean code in Blender, and zero imports
   of Rust/Python `fusio` packages inside `backends/blender/`. Blender consumes only `manifest.json`,
   `.glb`, and `legends.png`.
-- **OSS licenses only:** Code is Apache-2.0 (with `NOTICE`); bundled fonts are SIL OFL 1.1. Never
-  commit non-OSI (`CC BY-NC-*`), commercial, or unattributed assets.
+- **OSS licenses only:** Code is Apache-2.0 (with `NOTICE`); bundled fonts are SIL OFL 1.1 or MIT.
+  Never commit non-OSI (`CC BY-NC-*`), commercial, or unattributed assets.
 - **Agent-friendly CLI contract:** Every CLI command must support `--json` (valid JSON on stdout,
   human diagnostics on stderr), structured validation errors (`file`, `path`, `code`, `message`),
   and deterministic exit codes (`0` ok, `1` runtime error, `2` validation error).

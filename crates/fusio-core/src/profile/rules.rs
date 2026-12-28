@@ -11,9 +11,10 @@
 //! - The foot is the key pitch less the gap, with small round corners.
 //! - The top outline is the foot moved in: by the same distance at the sides, by the row's own
 //!   distance at the front and the back.
-//! - The dish is a scoop across x on a plane tilted along y. It gets shallower with width.
-//! - The front and back walls are planes, so where the dish rises towards the sides, the top edge
-//!   bows inwards with it.
+//! - The dish is a scoop across x on a plane tilted along y, which gets shallower with width. Or it is
+//!   a sphere's, stretched to the length of the top.
+//! - The front and back walls are planes, or bulge evenly, so where the dish rises towards the sides,
+//!   the top edge bows inwards with it. Round a spherical dish, so do the edges at the sides.
 //! - What changes with width changes by the [`widening`]: 0 at 1u, approaching 1.
 //!
 //! A cap that is more than one such loft is a list of solids joined by boolean operations, see
@@ -22,11 +23,12 @@
 use glam::DVec2;
 
 use super::cherry::CHERRY;
-use super::design::{Bump, LShape, Profile, Releg, Row, Scoop, Snap};
+use super::design::{Bump, DishRule, LShape, Profile, Releg, Row, Scoop, Snap};
 use super::params::{
-    Axis, Bevel, Bow, CapParams, Corners, Dish, Edges, Frame, Op, Part, PolyParams, PolyVertex,
-    Prism, RectOutline, ResolvedCap, ScoopSection, Sides, Solid, lerp,
+    Axis, Bevel, Bow, CapParams, Corners, Dish, Edges, Flanks, Frame, Op, Part, PolyParams,
+    PolyVertex, Prism, RectOutline, ResolvedCap, ScoopSection, Sides, Solid, Sway, Wall, lerp,
 };
+use super::sa::SA;
 use super::{CapShape, Homing, ProfileId, SculptRow};
 
 /// How far a width is from 1u towards an endless cap: 0 at 1u, 0.5 at 2u, approaching 1.
@@ -41,6 +43,15 @@ fn ease(width: f64) -> f64 {
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
+/// The front and the back wall of a cap in section, from its foot to its top edge.
+fn ends(foot: &Sides, top: &Sides, dish: &Dish, bulge: &Sides) -> Edges<Wall> {
+    let wall = |foot: f64, edge: f64, bulge: f64| Wall::new(foot, edge, dish.middle_z(edge), bulge);
+    Edges {
+        front: wall(foot.front, top.front, -bulge.front),
+        back: wall(foot.back, top.back, bulge.back),
+    }
+}
+
 /// A height over every cap: where cutters that are open at the top end.
 const OVER_ANY_CAP: f64 = 30.0;
 
@@ -50,15 +61,16 @@ impl ProfileId {
     pub fn profile(self) -> &'static Profile {
         match self {
             Self::Cherry => &CHERRY,
+            Self::Sa => &SA,
         }
     }
 }
 
 impl Profile {
-    /// A row's design numbers.
+    /// A row's design numbers, `None` if the profile has no such row.
     #[must_use]
-    pub fn row(&self, row: SculptRow) -> &Row {
-        &self.rows[row as usize]
+    pub fn row(&self, row: SculptRow) -> Option<&Row> {
+        self.rows[row as usize].as_ref()
     }
 
     /// The numbers of an L-shaped Enter, or `None` for a shape that is rectangular in plan.
@@ -89,16 +101,34 @@ impl Profile {
 
     /// The foot of a cap and the frame of its dish, both centred on the origin.
     fn foot(&self, half: DVec2) -> (RectOutline, Frame) {
-        let foot = RectOutline {
-            sides: Sides::centred(half),
-            corners: Corners::all(DVec2::splat(self.foot_radius)),
-            bow: Edges::default(),
-        };
+        let radii = Corners::all(DVec2::splat(self.foot_radius));
+        let foot = RectOutline::straight(Sides::centred(half), radii);
         let frame = Frame {
             centre: DVec2::ZERO,
             half: half.x,
         };
         (foot, frame)
+    }
+
+    /// How many times as long as that of a 1u cap the top of one with this foot is, along x and y.
+    fn stretch(&self, half: DVec2) -> DVec2 {
+        (half - self.side) / (self.foot_half(1.0, 1.0) - self.side)
+    }
+
+    /// How the top edges at the sides of a cap sway. Only round a spherical dish they do.
+    fn sway(&self, foot: &Sides, top: &Sides, dish: &Dish, bulge: &Sides) -> Flanks<Sway> {
+        if let DishRule::Cylindrical(_) = self.dish {
+            return Flanks::default();
+        }
+        let half = top.back.max(-top.front);
+        let edge = |foot_x: f64, edge_x: f64, bulge: f64| {
+            let top = dish.z(DVec2::new(edge_x, dish.frame.centre.y));
+            dish.sway(&Wall::new(foot_x, edge_x, top, bulge), edge_x, half)
+        };
+        Flanks {
+            left: edge(foot.left, top.left, -bulge.left),
+            right: edge(foot.right, top.right, bulge.right),
+        }
     }
 
     /// The radii of the back and of the front top corners at a width.
@@ -111,6 +141,10 @@ impl Profile {
     }
 
     /// A rectangular cap with its row's dish, or with a scooped homing dish in the same walls.
+    ///
+    /// # Panics
+    ///
+    /// If the profile has no such row. A [`CapSpec`](super::spec::CapSpec) always has one that it has.
     #[must_use]
     pub fn plain(
         &self,
@@ -119,46 +153,63 @@ impl Profile {
         height: f64,
         scoop: Option<&Scoop>,
     ) -> CapParams {
-        let row = self.row(row);
+        let row = self.row(row).expect("the profile has the row");
         let sculpt = row.tall.filter(|_| height > 1.0).unwrap_or(row.sculpt);
         let (wider, own) = (widening(width), ease(width));
         let half = self.foot_half(width, height);
         let (foot, frame) = self.foot(half);
-        let rule = &self.dish;
-        let mut dish = Dish::scooped(
-            frame,
-            half.x - self.side,
-            &ScoopSection {
-                height: sculpt.height + row.rise * wider - rule.settle * (1.0 - own),
-                tilt: sculpt.tilt,
-                kappa: sculpt.kappa,
-                depth: sculpt.depth * (1.0 - rule.flatten * wider),
-                shape: std::array::from_fn(|i| lerp(rule.shape_wide[i], rule.shape_1u[i], own)),
-            },
-        );
+        let mut dish = match &self.dish {
+            DishRule::Cylindrical(rule) => Dish::scooped(
+                frame,
+                half.x - self.side,
+                &ScoopSection {
+                    height: sculpt.height + row.rise * wider - rule.settle * (1.0 - own),
+                    tilt: sculpt.tilt,
+                    kappa: sculpt.kappa,
+                    depth: sculpt.depth * (1.0 - rule.flatten * wider),
+                    shape: std::array::from_fn(|i| lerp(rule.shape_wide[i], rule.shape_1u[i], own)),
+                },
+            ),
+            DishRule::Spherical { radius } => {
+                let stretch = self.stretch(half);
+                Dish::spherical(frame, sculpt.height, sculpt.tilt, *radius, stretch)
+            }
+        };
         let mut sides = foot.sides.inset(Sides {
             left: self.side,
             right: self.side,
             front: sculpt.front + self.front_gain * wider,
             back: sculpt.back,
         });
+        let bulge = Sides {
+            front: sculpt.bulge.front,
+            back: sculpt.bulge.back,
+            ..Sides::all(self.side_bulge)
+        };
+        let walls = |dish: &Dish, top: &Sides| ends(&foot.sides, top, dish, &bulge);
         if let Some(scoop) = scoop {
             let deep = dish.deepened(scoop);
-            let cut = |foot_y, edge_y| deep.meets_wall(foot_y, dish.lean(foot_y, edge_y), edge_y);
-            sides.front = cut(foot.sides.front, sides.front);
-            sides.back = cut(foot.sides.back, sides.back);
+            let wall = walls(&dish, &sides);
+            sides.front = deep.meets(&wall.front, sides.front);
+            sides.back = deep.meets(&wall.back, sides.back);
             dish = deep;
         }
         let radii = self.corner_radii(width, sculpt.corner_y);
+        let wall = walls(&dish, &sides);
+        let across = half.x - self.side;
         let top = RectOutline {
             sides,
             corners: Corners::paired(radii.back, radii.front),
             bow: Edges {
-                front: dish.bow(foot.sides.front, sides.front, 1.0),
-                back: dish.bow(foot.sides.back, sides.back, self.back_bow),
+                front: dish.bow(&wall.front, sides.front, across, 1.0),
+                back: dish.bow(&wall.back, sides.back, across, self.back_bow),
             },
+            sway: self.sway(&foot.sides, &sides, &dish, &bulge),
         };
-        CapParams::new(foot, top, dish, Bevel::even(self.bevel))
+        CapParams {
+            bulge,
+            ..CapParams::new(foot, top, dish, Bevel::even(self.bevel))
+        }
     }
 
     /// A convex spacebar.
@@ -166,21 +217,26 @@ impl Profile {
     pub fn convex(&self, width: f64, height: f64) -> CapParams {
         let rule = &self.convex;
         let (foot, frame) = self.foot(self.foot_half(width, height));
-        let top = RectOutline {
-            sides: foot.sides.inset(Sides {
-                left: rule.side,
-                right: rule.side,
-                front: rule.front,
-                back: rule.back,
-            }),
-            corners: Corners::paired(rule.corner_back, rule.corner_front),
-            bow: Edges::default(),
-        };
+        let sides = foot.sides.inset(Sides {
+            left: rule.side,
+            right: rule.side,
+            front: rule.front,
+            back: rule.back,
+        });
         let dish = Dish {
             along: rule.arc,
             ..Dish::plane(frame, 0.0, 0.0)
         };
-        CapParams::new(foot, top, dish, Bevel::even(rule.bevel))
+        let bulge = Sides::all(rule.bulge);
+        let corners = Corners::paired(rule.corner_back, rule.corner_front);
+        let top = RectOutline {
+            sway: self.sway(&foot.sides, &sides, &dish, &bulge),
+            ..RectOutline::straight(sides, corners)
+        };
+        CapParams {
+            bulge,
+            ..CapParams::new(foot, top, dish, Bevel::even(rule.bevel))
+        }
     }
 
     /// The two parts of a stepped cap: the raised one, which carries the legend, and the ledge.
@@ -212,36 +268,46 @@ impl Profile {
             half: (foot.sides.right - foot.sides.left) / 2.0,
         };
         let ledge = &rule.ledge;
-        let dish = Dish::plane(frame, ledge.height, raised.dish.along[1]);
+        let dish = Dish::plane(frame, ledge.height, raised.dish.tilt());
+        let wall = ends(&foot.sides, &raised.top.sides, &raised.dish, &raised.bulge);
         // `inset`: about how far in from the foot the edge is.
-        let edge = |foot_y: f64, raised_y: f64, inset: f64| {
-            let inwards = -foot_y.signum();
-            dish.meets_wall(
-                foot_y + inwards * TUCK,
-                raised.dish.lean(foot_y, raised_y),
-                foot_y + inwards * inset,
-            )
+        let edge = |wall: &Wall, inset: f64| {
+            let inwards = -wall.foot.signum();
+            let tucked = Wall {
+                foot: wall.foot + inwards * TUCK,
+                ..*wall
+            };
+            dish.meets(&tucked, wall.foot + inwards * inset)
         };
-        let top = RectOutline {
-            sides: Sides {
-                left: foot.sides.left + ledge.left,
-                right: foot.sides.right - ledge.right,
-                front: edge(foot.sides.front, raised.top.sides.front, 2.0),
-                back: edge(foot.sides.back, raised.top.sides.back, 0.1),
-            },
-            corners: Corners {
-                back_right: ledge.corner_back,
-                front_right: ledge.corner_front,
-                // Inside the raised part.
-                ..Corners::all(DVec2::ONE)
-            },
-            bow: Edges::default(),
+        let sides = Sides {
+            left: foot.sides.left + ledge.left,
+            right: foot.sides.right - ledge.right,
+            front: edge(&wall.front, 2.0),
+            back: edge(&wall.back, 0.1),
         };
+        // Its walls are the lower part of those that bulge up to the raised part's top.
+        let bulge = |wall: &Wall, edge: f64| wall.bulge_up_to(dish.middle_z(edge)).abs();
+        let bulge = Sides {
+            front: bulge(&wall.front, sides.front),
+            back: bulge(&wall.back, sides.back),
+            ..Sides::all(ledge.bulge)
+        };
+        let corners = Corners {
+            back_right: ledge.corner_back,
+            front_right: ledge.corner_front,
+            // Inside the raised part.
+            ..Corners::all(DVec2::ONE)
+        };
+        let top = RectOutline::straight(sides, corners);
         let bevel = Bevel {
             wall: ledge.bevel_wall,
             dish: ledge.bevel_top,
         };
-        [raised, CapParams::new(foot, top, dish, bevel)]
+        let ledge = CapParams {
+            bulge,
+            ..CapParams::new(foot, top, dish, bevel)
+        };
+        [raised, ledge]
     }
 
     /// The sharp corners of an L-shaped foot, counter-clockwise from the front left, about the
@@ -279,55 +345,106 @@ impl Profile {
     #[must_use]
     pub fn l_cap(&self, shape: &LShape) -> PolyParams {
         let [width, height] = shape.size();
-        let half = self.foot_half(width, height).x;
+        let half = self.foot_half(width, height);
         let frame = Frame {
             centre: DVec2::ZERO,
-            half,
+            half: half.x,
         };
-        let mut dish = Dish::scooped(
-            frame,
-            half - self.side,
-            &ScoopSection {
-                height: shape.height,
-                tilt: shape.tilt,
-                kappa: shape.kappa,
-                depth: shape.depth,
-                shape: shape.shape,
-            },
-        );
-        dish.along[2..].copy_from_slice(&shape.arc);
+        let across = half.x - self.side;
+        let dish = match &self.dish {
+            DishRule::Cylindrical(_) => {
+                let scoop = shape.scoop.as_ref();
+                let scoop = scoop.expect("a cylindrical dish has a scoop");
+                let section = ScoopSection {
+                    height: shape.height,
+                    tilt: shape.tilt,
+                    kappa: scoop.kappa,
+                    depth: scoop.depth,
+                    shape: scoop.shape,
+                };
+                let mut dish = Dish::scooped(frame, across, &section);
+                dish.along[2..].copy_from_slice(&scoop.arc);
+                dish
+            }
+            DishRule::Spherical { radius } => {
+                let stretch = self.stretch(half);
+                Dish::spherical(frame, shape.height, shape.tilt, *radius, stretch)
+            }
+        };
 
         let foot = self.l_foot(shape);
         let along = |side: usize| (foot[(side + 1) % 6] - foot[side]).normalize();
         let before = |i: usize| (i + 5) % 6;
         // Each corner moves in along the inward normals of both its sides.
-        let top: [DVec2; 6] = std::array::from_fn(|i| {
+        let mut top: [DVec2; 6] = std::array::from_fn(|i| {
             [before(i), i].iter().fold(foot[i], |at, &side| {
                 at + along(side).perp() * shape.insets[side]
             })
         });
+        // The wall on a side, from its foot to a top edge at the height that the dish has in the
+        // middle of the outer sides.
+        let is_spherical = dish.bowl.is_some();
+        let rim = dish.z(DVec2::new(across, 0.0));
+        let walls: [Wall; 6] = std::array::from_fn(|side| {
+            // Out of the wall, along x or along y.
+            let way = -along(side).perp();
+            let (from, to) = (foot[side].dot(way.abs()), top[side].dot(way.abs()));
+            let height = if is_spherical { rim } else { dish.middle_z(to) };
+            Wall::new(from, to, height, (way.x + way.y) * self.side_bulge)
+        });
+        if is_spherical {
+            // The dish is lower round the corner that the L leaves out, and the walls end sooner.
+            let sharp = top;
+            for (side, wall) in walls.iter().enumerate() {
+                let (at, way) = if along(side).x == 0.0 {
+                    (sharp[side].with_y(0.0), DVec2::X)
+                } else {
+                    (sharp[side].with_x(0.0), DVec2::Y)
+                };
+                let moved = way * wall.lean_at_top() * (dish.z(at) - rim);
+                top[side] += moved;
+                top[(side + 1) % 6] += moved;
+            }
+        }
         let radii = self.corner_radii(width, shape.corner_y);
         let top = std::array::from_fn(|i| {
             // Going round counter-clockwise, front sides run right and back sides run left.
             let faces_front = along(i).x + along(before(i)).x > 0.0;
             let own = if faces_front { radii.front } else { radii.back };
-            let bow = if along(i).x == 0.0 {
-                Bow::default()
-            } else {
-                dish.bow(foot[i].y, top[i].y, 1.0)
-            };
+            let is_across = along(i).x != 0.0;
             PolyVertex {
                 at: top[i],
                 radii: shape.corners[i].unwrap_or(own),
-                bow,
+                bow: if is_across {
+                    dish.bow(&walls[i], top[i].y, across, 1.0)
+                } else {
+                    Bow::default()
+                },
+                sway: if is_spherical && !is_across {
+                    dish.sway(&walls[i], top[i].x, half.y - self.side)
+                } else {
+                    Sway::default()
+                },
             }
         });
-        let foot = foot.map(|at| PolyVertex {
-            at,
-            radii: DVec2::splat(self.foot_radius),
-            bow: Bow::default(),
+        let foot = std::array::from_fn(|i| {
+            let is_concave = along(before(i)).perp_dot(along(i)) < 0.0;
+            let radius = if is_concave {
+                shape.foot_notch
+            } else {
+                self.foot_radius
+            };
+            PolyVertex {
+                at: foot[i],
+                radii: DVec2::splat(radius),
+                bow: Bow::default(),
+                sway: Sway::default(),
+            }
         });
-        PolyParams::new(foot, top, dish, Bevel::even(shape.bevel))
+        PolyParams {
+            bulge: Sides::all(self.side_bulge),
+            ..PolyParams::new(foot, top, dish, Bevel::even(shape.bevel))
+        }
     }
 
     /// The slot of an indicator window in `host`, `grow` mm bigger at the sides, back and bottom.
@@ -452,20 +569,20 @@ impl Profile {
         };
         let radius = DVec2::splat(self.foot_radius);
         let corners = &cap.top.corners;
-        cap.top = RectOutline {
-            sides: Sides {
+        // Planes meet a flat top in straight lines.
+        cap.top = RectOutline::straight(
+            Sides {
                 left: lerp(foot.left, top.left, grow.left),
                 right: lerp(foot.right, top.right, grow.right),
                 front: lerp(foot.front, top.front, grow.front),
                 back: lerp(foot.back, top.back, grow.back),
             },
-            corners: Corners::paired(
+            Corners::paired(
                 radius.lerp(corners.back_right, grow.back),
                 radius.lerp(corners.front_right, grow.front),
             ),
-            // Planes meet a flat top in straight lines.
-            bow: Edges::default(),
-        };
+        );
+        cap.bulge = Sides::all(0.0);
         cap.dish = Dish::plane(cap.dish.frame, rule.top, rule.tilt);
         cap.bevel = Bevel::even(rule.bevel);
         cap
@@ -486,15 +603,10 @@ impl Profile {
             centre: sides.centre(),
             half: (sides.right - sides.left) / 2.0,
         };
-        let foot = RectOutline {
-            sides,
-            corners: Corners::all(DVec2::splat(rule.foot_radius)),
-            bow: Edges::default(),
-        };
+        let foot = RectOutline::straight(sides, Corners::all(DVec2::splat(rule.foot_radius)));
         let top = RectOutline {
-            sides: sides.inset(rule.top_inset),
-            corners: rule.corners,
             bow: rule.bow,
+            ..RectOutline::straight(sides.inset(rule.top_inset), rule.corners)
         };
         let dish = Dish::plane(frame, rule.height + rise, 0.0);
         CapParams::new(foot, top, dish, Bevel::even(rule.bevel))

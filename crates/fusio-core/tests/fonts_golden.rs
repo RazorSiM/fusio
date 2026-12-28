@@ -126,12 +126,19 @@ fn condensed_glyphs_match() {
 #[test]
 fn the_yo_stem_runs_on_below_its_bar() {
     let library = FontLibrary::new();
-    let rounded = library.bundled(BundledFont::RoundedMplus);
-    for (character, stem) in [('ヨ', 0.795), ('ョ', 0.7315)] {
-        let outline = &rounded.glyph(character).unwrap().outline;
-        for step in 0..12 {
-            let y = -0.05 + 0.01 * f64::from(step);
-            assert_ne!(outline.winding((stem, y).into()), 0, "{character} at {y}");
+    let stems = [
+        (BundledFont::RoundedMplus, 0.795, 0.7315),
+        (BundledFont::RoundedMplusMedium, 0.804, 0.7385),
+        (BundledFont::RoundedMplusRegular, 0.8125, 0.747),
+    ];
+    for (font, large, small) in stems {
+        for (character, stem) in [('ヨ', large), ('ョ', small)] {
+            let outline = &library.bundled(font).glyph(character).unwrap().outline;
+            for step in 0..=10 {
+                let y = -0.05 + 0.01 * f64::from(step);
+                let winding = outline.winding((stem, y).into());
+                assert_ne!(winding, 0, "{font}: {character} at {y}");
+            }
         }
     }
 }
