@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "name": "SA",
+  "palette": {
+    "Plaster": "#E3DED2",
+    "Ink": "#3A3340",
+    "Damson": "#5B4C5C",
+    "Ember": "#D9773F",
+    "Putty": "#9C9088"
+  },
+  "styles": {
+    "alpha": {
+      "cap": "Plaster",
+      "legend": "Ink",
+      "sub": "Ember"
+    },
+    "mod": {
+      "cap": "Damson",
+      "legend": "Plaster",
+      "sub": "Ember"
+    }
+  },
+  "kits": [
+    {
+      "kit": "latin",
+      "at": [
+        0,
+        0
+      ]
+    },
+    {
+      "kit": "hiragana",
+      "at": [
+        0,
+        4.25
+      ]
+    },
+    {
+      "kit": "katakana",
+      "at": [
+        3.25,
+        4.25
+      ]
+    },
+    {
+      "kit": "hangul",
+      "at": [
+        6.5,
+        4.25
+      ]
+    },
+    {
+      "kit": "cyrillic",
+      "at": [
+        9.75,
+        4.25
+      ]
+    }
+  ],
+  "backdrop": "Putty",
+  "profile": "sa"
+}

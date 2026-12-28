@@ -485,6 +485,22 @@ fn ink_that_reaches_off_the_top_is_told_by_how_much_and_where() {
     );
 }
 
+/// The top of an SA cap that leans is narrower at its high end than its box is.
+#[test]
+fn ink_beside_a_top_that_narrows_is_off_it() {
+    let block = block();
+    // The ink is 0.1 mm from the left side of the box, and 2.2 mm from its back or 2 from its front.
+    let back = on_key(Anchor::TopLeft, [-1.9, -0.8]);
+    let front = on_key(Anchor::BottomLeft, [-1.9, 0.0]);
+    let message = message(&block, "sa R1 1u", &back);
+    assert!(message.ends_with("mm past the left edge"), "{message}");
+    assert_eq!(block.check(&cap("sa R1 1u"), &front), Ok(()));
+    // One that leans the other way has it at the front, and a level one nowhere.
+    assert!(block.check(&cap("sa R4 1u"), &front).is_err());
+    assert_eq!(block.check(&cap("sa R4 1u"), &back), Ok(()));
+    assert_eq!(block.check(&cap("sa R3 1u"), &back), Ok(()));
+}
+
 /// What is checked is where it is drawn.
 #[test]
 fn a_novelty_hangs_by_its_page_on_every_anchor() {

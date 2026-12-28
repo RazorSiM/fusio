@@ -99,7 +99,9 @@ fn range(numbers: impl Iterator<Item = f64> + Clone) -> (f64, f64) {
 
 /// The caps of the example's own kit on the example, leaning by an angle.
 fn example(angle: f64) -> (Value, Vec<Node>) {
-    let files = ProjectTemplate::Minimal.files("Test").unwrap();
+    let files = ProjectTemplate::Minimal
+        .files("Test", ProfileId::default())
+        .unwrap();
     let files: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
     let keyset = Keyset::load(project(&files).path()).unwrap();
     let mut layout = Layout::load(&"example:hhkb-7u".parse().unwrap(), keyset.profile).unwrap();

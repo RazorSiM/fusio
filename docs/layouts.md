@@ -33,7 +33,7 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 | Field | What it is | If left out |
 | --- | --- | --- |
 | `x`, `y` | its left and back edge in units, from any origin | required |
-| `row` | the [row](profiles.md#rows) of the cap that belongs there | required |
+| `row` | the [row](profiles.md#rows) of the cap that belongs there. The bottom row is `R4`, also for [SA caps](profiles.md#the-bottom-row) | required |
 | `accepted_legends` | the legends it takes, the first choice first | required |
 | `w`, `h` | the size of its cap in units | 1 |
 | `shape` | the [shape](profiles.md#shapes) of its cap | `convex` for a Space, else `plain` |
@@ -81,8 +81,8 @@ fusio import kle board.json --as kit -o kits/board.json
 ```
 
 The result lists what the file did not say and Fusio had to guess, such as sculpt rows, and what it
-left out, see [the notes](problems.md#kle-import). Check the rows: write `CHERRY R3` as the profile
-of a key in the editor to set one. An imported kit comes with the `palette` and `styles` to paste
+left out, see [the notes](problems.md#kle-import). Check the rows: write `CHERRY R3` or `SA R3` as the
+profile of a key in the editor to set one. An imported kit comes with the `palette` and `styles` to paste
 into `keyset.json`.
 
 ## Coverage

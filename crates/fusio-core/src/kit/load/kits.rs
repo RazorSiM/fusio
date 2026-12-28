@@ -131,12 +131,13 @@ impl Loader<'_> {
             self.report(&file, self::at(&["keys"]), "empty-list", message);
         }
 
+        let profile = read.profile.unwrap_or(self.file.profile);
         let legends = self
             .printer
-            .legends(&read.legends, &file, &mut self.problems);
+            .legends(&read.legends, profile, &file, &mut self.problems);
         let context = KitContext {
             file,
-            profile: read.profile.unwrap_or(self.file.profile),
+            profile,
             options_known: !lost.any_of("legends") && legends.options.script == read.legends.script,
             legends,
         };
@@ -150,6 +151,7 @@ impl Loader<'_> {
             file: context.file,
             name: read.name,
             at,
+            profile,
             options: context.legends.options,
             legends: context.legends.set,
             keys,

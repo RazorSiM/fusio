@@ -1,14 +1,17 @@
 //! The standard legends: every key of the usual layouts, as a kit's options ask for them.
 //!
-//! They are laid out by the ink of their type for the printed tops of Cherry profile caps. A keyset
-//! that brings a face of its own gets the same sizes and places.
+//! They are laid out by the ink of their type, in the [style](LegendStyle) of the caps' profile. A
+//! keyset that brings a face of its own gets the same sizes and places.
 //!
 //! - `latin`, `numpad`, `words` and `japanese`: the keys of every set.
 //! - `kana`, `hangul` and `alphabets`: the scripts that print beside or instead of the Latin
 //!   letters.
-//! - `numbers` and `typeset`: the measures they share, and how type is placed by its ink.
+//! - `numbers` and `typeset`: the measures they share, and how type is placed by its ink. These are
+//!   for the corner of tops as wide as those of Cherry profile caps.
+//! - `centred`: the same keys in the middle of spherical caps.
 
 mod alphabets;
+mod centred;
 mod hangul;
 mod japanese;
 mod kana;
@@ -29,10 +32,12 @@ use self::typeset::Type;
 use self::words::{WORDS, Word};
 use super::context::LegendContext;
 use super::error::LegendError;
-use super::model::{Legend, LegendSet};
+use super::model::{Legend, LegendSet, Typeface};
 use super::{ModifierForm, Script};
+use crate::profile::ProfileId;
+use crate::profile::design::LegendStyle;
 use crate::schema::LegendOptions;
-use crate::surface::fonts::FontError;
+use crate::surface::fonts::{BundledFont, FontError};
 use crate::{JsonPath, ValidationError};
 
 /// Starts a legend that is any text, as in `text:Macro`.
@@ -54,17 +59,32 @@ const ALIASES: [(&str, &str); 9] = [
 /// The legends that print nothing.
 const BLANK: [&str; 2] = ["Space", "Blank"];
 
-/// The standard legends as a kit prints them, or what is wrong with its options, in `file`.
+/// The face that legends for a profile's caps have if the keyset does not choose one, for words.
+#[must_use]
+pub fn usual_face(profile: ProfileId) -> Typeface {
+    match profile.profile().legends {
+        LegendStyle::Corner => BundledFont::FusioSans.into(),
+        LegendStyle::Centred => centred::bundled(centred::WORD_WEIGHT),
+    }
+}
+
+/// The standard legends as a kit prints them on caps of a profile, or what is wrong with its options,
+/// in `file`.
 ///
 /// A legend with a character that its face lacks is there all the same:
 /// [`Legend::problems`] says so, and only matters if a key prints it.
 pub fn standard(
     options: &LegendOptions,
+    profile: ProfileId,
     context: &LegendContext,
     file: &str,
 ) -> Result<LegendSet, ValidationError> {
     let forms = Forms::new(options, file)?;
-    print(options, &forms, context).map_err(|error| {
+    let set = match profile.profile().legends {
+        LegendStyle::Corner => print(options, &forms, context, profile),
+        LegendStyle::Centred => centred::print(options, &forms, context, profile),
+    };
+    set.map(with_aliases).map_err(|error| {
         error
             .diagnostic(file, JsonPath::root().key("legends"))
             .into()
@@ -75,9 +95,10 @@ fn print(
     options: &LegendOptions,
     forms: &Forms,
     context: &LegendContext,
+    profile: ProfileId,
 ) -> Result<LegendSet, FontError> {
     let mut set = LegendSet::new();
-    let latin = Type::latin(context)?;
+    let latin = Type::latin(context, profile, usual_face(profile))?;
     latin::add(&mut set, &latin);
     numpad::add(&mut set, &latin);
     words::add(&mut set, &latin, |word| forms.of(word.id));
@@ -104,13 +125,18 @@ fn print(
         Some(Script::GreekFull) => alphabets::add(&mut set, &latin, &GREEK_FULL, only),
         None => {}
     }
+    Ok(set)
+}
+
+/// A set with the legends that print nothing, and the other names.
+fn with_aliases(mut set: LegendSet) -> LegendSet {
     for id in BLANK {
         set.insert(id.to_owned(), Legend::default());
     }
     for (alias, id) in ALIASES {
         set.insert(alias.to_owned(), set[id].clone());
     }
-    Ok(set)
+    set
 }
 
 /// Print items over every form of a legend of the set.
@@ -122,10 +148,12 @@ fn add_sub(set: &mut LegendSet, id: &str, sub: impl Into<Legend>) {
 
 // ------------------------------------------------------------------------------ keys' legends
 
-/// The legend a key names: one of the set, or after `text:` one of the set or else the text itself.
+/// The legend a key names on a cap of a profile: one of the set, or after `text:` one of the set or
+/// else the text itself.
 pub fn find<'a>(
     set: &'a LegendSet,
     id: &str,
+    profile: ProfileId,
     context: &LegendContext,
 ) -> Result<Cow<'a, Legend>, LegendError> {
     let text = id.strip_prefix(TEXT);
@@ -133,7 +161,7 @@ pub fn find<'a>(
         return Ok(Cow::Borrowed(legend));
     }
     match text {
-        Some(text) if !text.trim().is_empty() => Ok(Cow::Owned(literal(text, context)?)),
+        Some(text) if !text.trim().is_empty() => Ok(Cow::Owned(literal(text, profile, context)?)),
         _ => Err(LegendError::UnknownLegend {
             name: id.to_owned(),
         }),
@@ -142,8 +170,15 @@ pub fn find<'a>(
 
 /// Any text as the standard legends would print it: a single character as a letter, else as the
 /// words of a modifier, a line for each of its lines.
-pub fn literal(text: &str, context: &LegendContext) -> Result<Legend, FontError> {
-    let latin = Type::latin(context)?;
+pub fn literal(
+    text: &str,
+    profile: ProfileId,
+    context: &LegendContext,
+) -> Result<Legend, FontError> {
+    if profile.profile().legends == LegendStyle::Centred {
+        return centred::literal(text, context, profile);
+    }
+    let latin = Type::latin(context, profile, usual_face(profile))?;
     let mut characters = text.chars();
     Ok(match (characters.next(), characters.next()) {
         (Some(character), None) => latin::letter(&latin, character).into(),

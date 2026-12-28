@@ -16,6 +16,21 @@ A key's `legend` is one of these, looked for in this order:
 Ink that would leave the printed top is the error `ink-overflow`. That includes the corner that an ISO
 Enter and a Big Enter do not have. Words stand clear of it, where the standard Enter is.
 
+### Where standard legends are
+
+The [profile](profiles.md#profiles) of the caps says how standard legends look:
+
+- **Cherry profile caps** have them at the back left, in Fusio Sans. Words are as people write them,
+  such as `Shift`.
+- **SA caps** have them in the middle, in Fusio Gorton. Words are in capitals, such as `SHIFT`, and
+  shorter where a cap is narrow: `CAPS` over `LOCK`, `PGUP`, `DEL`. Small type is bolder, so all
+  strokes are about as thick. With a script, the Latin legends move to the back left, and the
+  script's are at the front right. With `script_only`, those are in the middle.
+
+![Escape, digits, letters, modifiers and an Enter of SA caps, then keys with hiragana, katakana, hangul and Cyrillic](images/sa.webp)
+
+A font of yours takes the same places and sizes, but its own weight.
+
 ### Options of a kit
 
 `legends` in a kit says how its standard legends print. In `kits/base.json`:
@@ -155,10 +170,10 @@ With the icons and the artwork of the sections below, the kit then has these cap
 
 ## Fonts
 
-Bundled are Fusio Sans (Latin, Cyrillic and Greek legends), Fusio Gorton (monolinear rounded
-legends for spherical caps), Noto Sans JP (hiragana and Japanese words), Rounded Mplus 1c
-(katakana), Noto Sans KR (hangul) and Jost (labels on kit sheets). Fonts of your own are files of
-the project:
+Bundled are Fusio Sans (Latin, Cyrillic and Greek legends), Fusio Gorton (the same on SA caps), Noto
+Sans JP (hiragana and Japanese words), Rounded Mplus 1c (katakana, and Japanese words on SA caps),
+Rounded Mplus 1c Medium and Rounded Mplus 1c Regular (kana on SA caps, beside a letter and alone),
+Noto Sans KR (hangul) and Jost (labels on kit sheets). Fonts of your own are files of the project:
 
 ```json
 {

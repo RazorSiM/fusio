@@ -54,6 +54,15 @@ mesh files to keep, any width works, and a cap can be exact: normals and texture
 from the formula and not from the triangles. Caps of several parts are joined by
 [Manifold](https://github.com/elalish/manifold), whose results are always closed solids.
 
+A dish is a polynomial across a cylindrical top, or a true sphere. A tilted sphere is the same sphere
+moved, so one radius makes all rows of the SA profile. On a longer cap that sphere is stretched to the
+top and not enlarged, because photographs show wide caps that are no deeper than narrow ones.
+
+SA's rows, walls, edges and spacebar are measured from the maker's drawing of the family, which is to
+scale, and the sizes of its legends from photographs of caps. A test compares the caps with the
+drawing. It has no ledge, window, homing mark, Big-Ass Enter or relegendable cap to measure, so those
+are Fusio's own design.
+
 The caps are for pictures and animations, not for making them. By default they have a flat
 underside, because no picture of Fusio's shows one. Whoever turns caps over asks for `--underside`
 and gets a hollow with stems and ribs:
@@ -65,6 +74,18 @@ and gets a hollow with stems and ribs:
   fusing them would cost the quads.
 - **The plastics inside are a mask in the legend atlas** and not parts of the mesh. A style can
   change without a new mesh, and a renderer that prints legends has nearly all it needs.
+
+## A profile is more than a shape
+
+Caps of a profile look right only with the legends and the rows that people know on them. So the
+profile also says where standard legends are, in which face, which homing F and J have, and that the
+bottom row of SA is an R3. A keyset that wants something else says so itself.
+
+Layouts know nothing of this. A keyboard is the same whatever caps are on it, so its bottom row is
+always called R4, and the profile translates.
+
+A row that a profile does not have is an error. The nearest one would fit, but nobody would notice
+that it is not what was asked for.
 
 ## Legends are drawn from fonts when they are needed
 
@@ -148,7 +169,8 @@ layouts of some 3,000 boards, and default keymaps that tell what the keys are.
 
 ## Neutral words
 
-Profiles, plastics and rows have neutral names: Cherry profile, textured ABS, `R1` to `R4`. The
+Profiles, plastics and rows have neutral names: Cherry profile, SA profile, textured ABS, `R1` to
+`R4`. The
 [glossary](glossary.md) has the words that code, files and documents use.
 
 ## Licences
@@ -165,7 +187,7 @@ A release has the program for Linux and Windows as one file with everything in i
 designer should not need a compiler. The Linux one is built against an old glibc, and the Windows one
 has Microsoft's libraries inside, so both run on systems that are not up to date. The fonts are plain
 files in the repository and not in Git LFS. GitHub leaves LFS files out of the archives that Nix
-downloads, and 24 MB are little enough.
+downloads, and 31 MB are little enough.
 
 ## Left out on purpose
 

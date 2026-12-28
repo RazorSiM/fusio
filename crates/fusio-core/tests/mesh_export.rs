@@ -33,8 +33,8 @@ fn caps() -> Vec<String> {
         "R4 9.99u convex bar window",
         "R3 7.77x2.9u releg",
     ];
-    let caps = catalogue(ProfileId::Cherry);
-    let caps = caps.iter().map(ToString::to_string);
+    let caps = ProfileId::ALL.iter().copied().flat_map(catalogue);
+    let caps = caps.map(|cap| cap.to_string());
     caps.chain(odd.map(|name| format!("cherry {name}")))
         .collect()
 }

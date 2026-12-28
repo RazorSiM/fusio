@@ -67,14 +67,16 @@ pub struct PrintedTop {
     pieces: u32,
     /// The corner that an L-shaped one leaves out of the box, always one on the left.
     notch: Option<Rect>,
+    /// How far its sides come into the box, where it is narrower than that. 0 for straight sides.
+    narrowing: f64,
 }
 
 impl PrintedTop {
     pub fn of(cap: &CapSpec) -> Self {
         let cap = cap.resolve();
-        let (surface, pieces, notch) = match cap.printed() {
-            Solid::Poly(l) => (CapSurface::from(&**l), 12, notch(l)),
-            Solid::Cap(cap) => (CapSurface::from(&**cap), 8, None),
+        let (surface, pieces, notch, narrowing) = match cap.printed() {
+            Solid::Poly(l) => (CapSurface::from(&**l), 12, notch(l), 0.0),
+            Solid::Cap(cap) => (CapSurface::from(&**cap), 8, None, cap.narrowing()),
             Solid::Capsule(_) | Solid::Prism(_) | Solid::Tree(_) => {
                 unreachable!("legends are printed on a loft")
             }
@@ -90,6 +92,7 @@ impl PrintedTop {
                 let (left, right) = (notch.x0 - top.x0, notch.x1 - top.x0);
                 Rect::new(left, top.y1 - notch.y1, right, top.y1 - notch.y0)
             }),
+            narrowing,
         }
     }
 
@@ -109,7 +112,8 @@ impl PrintedTop {
     ///
     /// A filled area reaches exactly as far as its outline does, and lines are outlines here as
     /// well, so the box round the shapes is the box round the ink. That says nothing of a notch,
-    /// which the box can span without any ink in it: there the ink is drawn.
+    /// which the box can span without any ink in it, or of a side that is not straight: there the ink
+    /// is drawn.
     pub fn overflow(&self, shapes: &[Shape], origin: Vec2) -> Vec<(Edge, f64)> {
         let Some(ink) = bounds(shapes).map(|ink| ink + origin) else {
             return Vec::new();
@@ -131,6 +135,17 @@ impl PrintedTop {
             // The shorter way out of it: to the right, or away from the front or the back.
             past.push((edge, down.min(notch.x1 - ink.x0)));
         }
+        for (edge, x) in [(Edge::Left, 0.0), (Edge::Right, self.size.width)] {
+            // Between the box and where the side is at its narrowest.
+            let inwards = if edge == Edge::Left { 1.0 } else { -1.0 };
+            let strip =
+                Rect::from_points((x, 0.0), (x + inwards * self.narrowing, self.size.height));
+            if !strip.is_zero_area()
+                && let Some(ink) = self.ink_beside(strip, shapes, origin)
+            {
+                past.push((edge, ink.width()));
+            }
+        }
         past.retain(|(_, by)| *by > TOLERANCE);
         past
     }
@@ -138,7 +153,7 @@ impl PrintedTop {
     /// The box round the ink that is in a window but not on the top, `None` if there is none.
     fn ink_beside(&self, window: Rect, shapes: &[Shape], origin: Vec2) -> Option<Rect> {
         let ink = bounds(shapes)? + origin;
-        if ink.intersect(window).is_zero_area() {
+        if ink.x0 >= window.x1 || ink.x1 <= window.x0 || ink.intersect(window).is_zero_area() {
             return None;
         }
         // Black ink, solid however thin it is, with the top in white over it.

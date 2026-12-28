@@ -15,6 +15,11 @@ fn cap(name: &str) -> CapSpec {
     name.parse().unwrap()
 }
 
+/// The caps of every profile.
+fn every_cap() -> impl Iterator<Item = CapSpec> {
+    ProfileId::ALL.iter().copied().flat_map(catalogue)
+}
+
 fn hollow(spec: &CapSpec, detail: Detail) -> CapMesh {
     of(spec, Underside::Hollow, detail).unwrap_or_else(|error| panic!("{spec}: {error}"))
 }
@@ -48,8 +53,14 @@ fn is_inside(corner: &Corner) -> bool {
 #[test]
 fn every_cap_can_be_hollow_and_is_made_of_sound_solids() {
     // One stem under the raised part, and three.
-    let stepped = ["cherry R3 2u stepped", "cherry R3 3u stepped"].map(cap);
-    for spec in catalogue(ProfileId::Cherry).into_iter().chain(stepped) {
+    let stepped = [
+        "cherry R3 2u stepped",
+        "cherry R3 3u stepped",
+        "sa R3 2u stepped",
+        "sa R3 3u stepped",
+    ];
+    let stepped = stepped.map(cap);
+    for spec in every_cap().chain(stepped) {
         for detail in DETAILS {
             let mesh = hollow(&spec, detail);
             assert_eq!(mesh.flaws(), [], "{spec} {detail:?}");
@@ -66,7 +77,7 @@ fn every_cap_can_be_hollow_and_is_made_of_sound_solids() {
 #[test]
 fn the_outside_of_a_cap_of_quads_stays_as_it_is_face_by_face() {
     let mut seen = 0;
-    for spec in catalogue(ProfileId::Cherry).into_iter().filter(is_one_loft) {
+    for spec in every_cap().filter(is_one_loft) {
         for detail in DETAILS {
             let (closed, open) = (solid(&spec, detail), hollow(&spec, detail));
             // All but the underside, which is the last face.
@@ -77,12 +88,12 @@ fn the_outside_of_a_cap_of_quads_stays_as_it_is_face_by_face() {
         }
         seen += 1;
     }
-    assert!(seen > 80, "only {seen} caps are one loft");
+    assert!(seen > 140, "only {seen} caps are one loft");
 }
 
 #[test]
 fn caps_of_quads_stay_caps_of_quads() {
-    for spec in catalogue(ProfileId::Cherry).into_iter().filter(is_one_loft) {
+    for spec in every_cap().filter(is_one_loft) {
         for detail in DETAILS {
             let mesh = hollow(&spec, detail);
             let others = mesh.faces.iter().filter(|face| face.sides != 4).count();
@@ -100,7 +111,7 @@ fn caps_of_quads_stay_caps_of_quads() {
 #[test]
 fn the_uvs_inside_tell_roof_walls_and_lining_apart() {
     const BOW: f64 = 0.03;
-    for spec in catalogue(ProfileId::Cherry) {
+    for spec in every_cap() {
         let lining = spec.profile().profile().underside.lining;
         let mesh = hollow(&spec, Detail::Normal);
         let (mut roof, mut walls) = (0, 0);
@@ -194,7 +205,7 @@ fn the_ledge_of_a_stepped_cap_is_lined_all_over() {
 /// Cutting the inside out of a cap must not turn a normal on its top.
 #[test]
 fn tops_are_shaded_the_same() {
-    for spec in catalogue(ProfileId::Cherry) {
+    for spec in every_cap() {
         let cap = spec.resolve();
         // Some places have a bar on them or a hole in them.
         if matches!(cap.printed(), Solid::Poly(_)) || spec.homing().is_some() {

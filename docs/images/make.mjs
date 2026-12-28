@@ -123,6 +123,36 @@ function draw(from, to, { lines = [], words = [], colour = INK, width = 3 }) {
   magick(...args, to)
 }
 
+/** Rows of a profile from their left, true to scale. */
+function outlines(profile, names, name) {
+  const px = 24 // to the millimetre
+  const gap = 21 * px
+  const floor = (profile === 'sa' ? 20 : 17) * px
+  const args = ['-size', `${names.length * gap + 2 * px}x${floor + 5 * px}`, `xc:${PUTTY}`]
+  const words = []
+  names.forEach((row, index) => {
+    const file = join(work, `${profile}-${row}.obj`)
+    // Walls that bulge need the finer mesh to look round.
+    fusio('cap', 'mesh', `${profile} ${row} 1u`, '-o', file, '--detail', profile === 'sa' ? '2' : '1')
+    const points = readFileSync(file, 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('v '))
+      .map((line) => line.split(' ').slice(2).map(Number))
+    const middle = (index + 0.5) * gap + px
+    // The typist is at the right.
+    const outline = hull(points.map(([y, z]) => [middle - y * px, floor - z * px]))
+    const height = Math.max(...points.map(([, z]) => z))
+    args.push('-fill', PLASTER, '-stroke', INK, '-strokewidth', 3)
+    args.push('-draw', `polygon ${outline.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}`)
+    words.push({ text: row, x: middle, y: floor - 2.4 * px, size: 64 })
+    words.push({ text: `${height.toFixed(2)} mm`, x: middle, y: floor + 3 * px, size: 40 })
+  })
+  const page = join(work, `${name}.png`)
+  magick(...args, page)
+  draw(page, page, { lines: [[px, floor + 2, names.length * gap + px, floor + 2]], words })
+  publish(page, name)
+}
+
 /** The blocks of code in a document, with what stands behind their fences. */
 function blocks(document) {
   const text = readFileSync(join(docs, document), 'utf8')
@@ -211,6 +241,8 @@ const pictures = {
   /** The kit of surface.md that mixes words and icons. */
   mixed: () => publish(preview(snippets('mixed', 'format.md', 'surface.md'), '--kit', 'mods')('kit_mods'), 'mixed'),
   scripts: () => publish(preview(source('scripts'))('kits'), 'scripts'),
+  /** Standard legends on SA caps, without a script and with some. */
+  sa: () => publish(preview(source('sa'))('kits'), 'sa'),
 
   /** The legends and artwork that the snippets of surface.md add. */
   own() {
@@ -227,34 +259,10 @@ const pictures = {
     console.log('  template.svg')
   },
 
-  /** The rows of the profile from their left, true to scale. */
+  /** The rows of the profiles from their left, true to scale. */
   rows() {
-    const px = 24 // to the millimetre
-    const names = ['R0', 'R1', 'R2', 'R3', 'R4', 'R5']
-    const gap = 21 * px
-    const floor = 17 * px
-    const args = ['-size', `${names.length * gap + 2 * px}x${floor + 5 * px}`, `xc:${PUTTY}`]
-    const words = []
-    names.forEach((row, index) => {
-      const file = join(work, `${row}.obj`)
-      fusio('cap', 'mesh', `cherry ${row} 1u`, '-o', file)
-      const points = readFileSync(file, 'utf8')
-        .split('\n')
-        .filter((line) => line.startsWith('v '))
-        .map((line) => line.split(' ').slice(2).map(Number))
-      const middle = (index + 0.5) * gap + px
-      // The typist is at the right.
-      const outline = hull(points.map(([y, z]) => [middle - y * px, floor - z * px]))
-      const height = Math.max(...points.map(([, z]) => z))
-      args.push('-fill', PLASTER, '-stroke', INK, '-strokewidth', 3)
-      args.push('-draw', `polygon ${outline.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ')}`)
-      words.push({ text: row, x: middle, y: floor - 2.4 * px, size: 64 })
-      words.push({ text: `${height.toFixed(2)} mm`, x: middle, y: floor + 3 * px, size: 40 })
-    })
-    const page = join(work, 'rows.png')
-    magick(...args, page)
-    draw(page, page, { lines: [[px, floor + 2, names.length * gap + px, floor + 2]], words })
-    publish(page, 'rows')
+    outlines('cherry', ['R0', 'R1', 'R2', 'R3', 'R4', 'R5'], 'rows')
+    outlines('sa', ['R1', 'R2', 'R3', 'R4'], 'rows-sa')
   },
 
   /** A layout file of layouts.md with its placement. */

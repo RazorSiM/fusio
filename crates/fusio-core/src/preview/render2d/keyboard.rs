@@ -292,7 +292,8 @@ fn empty_seat(
 /// is one that the first kit does not know or cannot print there.
 fn legend(keyset: &Keyset, placed: &Placed, missing: &Missing, paint: &Paint) -> Option<String> {
     let kit = placed.kits.first()?.kit;
-    let legend = standard::find(&kit.legends, missing.seat.legend(), &keyset.context).ok()?;
+    let id = missing.seat.legend();
+    let legend = standard::find(&kit.legends, id, kit.profile, &keyset.context).ok()?;
     let top = missing.cap.top_rect();
     let form = legend.for_cap(&missing.cap);
     let art = form.draw(top.size(), &keyset.context).ok()?;

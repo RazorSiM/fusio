@@ -403,7 +403,7 @@ fn a_made_up_cap_shares_the_form_of_a_key_that_prints_the_same() {
 
 /// A project that `fusio init` makes, with some of a kit's keys taken out.
 fn template(template: ProjectTemplate, without: &[&str]) -> (TempDir, Keyset) {
-    let mut files = template.files("Test").unwrap();
+    let mut files = template.files("Test", ProfileId::default()).unwrap();
     for (_, text) in &mut files {
         let mut file: Value = serde_json::from_str(text).unwrap();
         if let Some(keys) = file.get_mut("keys").and_then(Value::as_array_mut) {

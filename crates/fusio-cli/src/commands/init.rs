@@ -5,9 +5,11 @@ use std::path::{Path, PathBuf};
 use clap::Args as ClapArgs;
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use fusio_core::kit::templates::ProjectTemplate;
+use fusio_core::profile::ProfileId;
 use fusio_core::{Diagnostic, ValidationError, files};
 use serde_json::json;
 
+use super::profiles;
 use crate::output::{CommandResult, Context, Outcome};
 
 #[derive(Debug, ClapArgs)]
@@ -17,6 +19,9 @@ pub struct Args {
     /// What to start from.
     #[arg(long, default_value_t, value_parser = templates())]
     pub template: ProjectTemplate,
+    /// The profile of its caps.
+    #[arg(long, default_value_t, value_parser = profiles())]
+    pub profile: ProfileId,
 }
 
 fn templates() -> impl TypedValueParser<Value = ProjectTemplate> {
@@ -27,7 +32,7 @@ fn templates() -> impl TypedValueParser<Value = ProjectTemplate> {
 
 pub fn run(args: &Args, _context: Context) -> CommandResult {
     let name = name_of(&args.dir);
-    let project = args.template.files(&name)?;
+    let project = args.template.files(&name, args.profile)?;
     // Before anything is written, so that there is a whole project or none.
     let there = project.iter().map(|(file, _)| args.dir.join(file));
     let there = there.filter(|path| path.symlink_metadata().is_ok());

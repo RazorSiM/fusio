@@ -365,7 +365,7 @@ impl<'a> Offer<'a> {
         let context = &self.keyset.context;
         let cap = self.wanted(seat);
         let form = |legend: &String| {
-            let legend = find(&kit.legends, legend, context)?;
+            let legend = find(&kit.legends, legend, kit.profile, context)?;
             let form = legend.for_cap(&cap);
             let mut items = form.items.iter();
             items.try_for_each(|item| item.check(form, context))?;
@@ -408,6 +408,6 @@ pub(super) fn choices_at(seat: usize, mut choices: Vec<SeatChoice>) -> Vec<SeatC
 /// What a kit prints for a legend, `None` if it is nothing or the kit does not have it. Legends
 /// with different ids that print the same, as `Return` and `Enter` do, are the same cap.
 fn printed<'a>(keyset: &'a Keyset, kit: &'a Kit, legend: &str) -> Option<Cow<'a, Legend>> {
-    let legend = find(&kit.legends, legend, &keyset.context).ok()?;
+    let legend = find(&kit.legends, legend, kit.profile, &keyset.context).ok()?;
     (*legend != Legend::default()).then_some(legend)
 }

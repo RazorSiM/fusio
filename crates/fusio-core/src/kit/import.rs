@@ -19,6 +19,7 @@ use serde::Serialize;
 use self::labels::Printed;
 use super::footprint::{Footprint, Spare, each_overlap};
 use super::kit::usual_shape;
+use crate::profile::bottom_row::{self, Place};
 use crate::profile::spec::CapSpec;
 use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
 use crate::schema::{LayoutFile, SchemaVersion, SeatEntry};
@@ -415,7 +416,7 @@ fn placed<'a>(keys: &[&'a Key], printed: &'a [Printed]) -> Vec<(&'a Key, &'a str
 /// latter.
 fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
     let placed = placed(keys, printed);
-    let by_place = place::rows(&placed);
+    let by_place = by_place_on(keys, place::rows(&placed));
     let mut inferred = 0;
     let rows = placed.into_iter().zip(by_place);
     let rows = rows.map(|((key, legend), by_place)| {
@@ -426,7 +427,7 @@ fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
         } else if let Some(row) = key.row {
             row
         } else if is_space {
-            SculptRow::R4
+            numbers.bottom_row
         } else {
             inferred += 1;
             by_place
@@ -434,6 +435,26 @@ fn rows(keys: &[&Key], printed: &[Printed]) -> (Vec<SculptRow>, usize) {
     });
     let rows = rows.collect();
     (rows, inferred)
+}
+
+/// The rows that keys have by where they are, each for caps of its own profile.
+fn by_place_on(keys: &[&Key], rows: Vec<SculptRow>) -> Vec<SculptRow> {
+    let places = keys.iter().zip(&rows).map(|(key, row)| Place {
+        rect: key.rect,
+        turn: key.turn.affine(),
+        row: *row,
+    });
+    let places: Vec<Place> = places.collect();
+    let mut rows = rows;
+    for profile in ProfileId::ALL {
+        let sculpted = bottom_row::sculpted(*profile, &places);
+        for ((key, row), sculpted) in keys.iter().zip(&mut rows).zip(sculpted) {
+            if key.profile.unwrap_or_default() == *profile {
+                *row = sculpted;
+            }
+        }
+    }
+    rows
 }
 
 /// Say which caps are in each other's way.

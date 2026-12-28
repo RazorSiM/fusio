@@ -18,8 +18,9 @@ use crate::colour::HexColour;
 use crate::kit::footprint::{Footprint, Spare, each_overlap};
 use crate::kit::keyset::PlacementLayout;
 use crate::kit::kit::{usual_homing, usual_shape};
-use crate::profile::ProfileId;
+use crate::profile::bottom_row::{self, Place};
 use crate::profile::spec::{CapSpec, SpecError};
+use crate::profile::{ProfileId, SculptRow};
 use crate::schema::{self, CaseEntry, LayoutFile, LayoutRef, LegendOptions, SeatEntry};
 use crate::{Diagnostic, FusioError, JsonPath, ValidationError};
 
@@ -102,7 +103,8 @@ impl Layout {
             checked.report(root.key("seats"), "empty-list", message);
         }
         let ids = checked.ids(&layout.seats);
-        let seats = layout.seats.iter().zip(ids).enumerate();
+        let rows = bottom_row::sculpted(profile, &places(&layout.seats));
+        let seats = layout.seats.iter().zip(rows).zip(ids).enumerate();
         let seats: Vec<Seat> = seats
             .filter_map(|(index, (seat, id))| checked.seat(index, seat, id, profile))
             .collect();
@@ -202,10 +204,24 @@ impl Seat {
         let cap = self.cap;
         let homing = cap
             .homing()
-            .or_else(|| usual_homing(self.legend(), cap.shape(), options));
+            .or_else(|| usual_homing(cap.profile(), self.legend(), cap.shape(), options));
         let size = [cap.width(), cap.height()];
         CapSpec::new(cap.profile(), cap.row(), size, cap.shape(), homing, false).unwrap_or(cap)
     }
+}
+
+/// Where a seat is, and the row that the file gives it.
+fn place(seat: &SeatEntry) -> Place {
+    Place {
+        rect: Rect::new(seat.x, seat.y, seat.x + seat.w, seat.y + seat.h),
+        // With y down, this turns clockwise.
+        turn: Affine::rotate_about(seat.rotation_deg.to_radians(), Point::new(seat.rx, seat.ry)),
+        row: seat.row,
+    }
+}
+
+fn places(seats: &[SeatEntry]) -> Vec<Place> {
+    seats.iter().map(place).collect()
 }
 
 fn path_of(seat: usize) -> JsonPath {
@@ -257,7 +273,7 @@ impl Checked<'_> {
     fn seat(
         &mut self,
         index: usize,
-        seat: &SeatEntry,
+        (seat, row): (&SeatEntry, SculptRow),
         id: String,
         profile: ProfileId,
     ) -> Option<Seat> {
@@ -265,19 +281,12 @@ impl Checked<'_> {
         self.angle(path.key("rotation_deg"), seat.rotation_deg, &ROTATIONS);
         let legend = seat.accepted_legends.first().map_or("", String::as_str);
         let shape = seat.shape.unwrap_or_else(|| usual_shape(legend));
-        let cap = CapSpec::new(
-            profile,
-            seat.row,
-            [seat.w, seat.h],
-            shape,
-            seat.homing,
-            false,
-        );
+        let cap = CapSpec::new(profile, row, [seat.w, seat.h], shape, seat.homing, false);
         let cap = match cap {
             Ok(cap) => cap,
             Err(error) => {
                 let path = match error {
-                    SpecError::WrongRow { .. } => path.key("row"),
+                    SpecError::WrongRow { .. } | SpecError::NoSuchRow { .. } => path.key("row"),
                     SpecError::NoHoming { .. } => path.key("homing"),
                     _ => path,
                 };
@@ -285,10 +294,7 @@ impl Checked<'_> {
                 return None;
             }
         };
-        let rect = Rect::new(seat.x, seat.y, seat.x + seat.w, seat.y + seat.h);
-        // With y down, this turns clockwise.
-        let turn =
-            Affine::rotate_about(seat.rotation_deg.to_radians(), Point::new(seat.rx, seat.ry));
+        let Place { rect, turn, .. } = place(seat);
         let middle = rect.center();
         Some(Seat {
             index,

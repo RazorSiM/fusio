@@ -39,9 +39,10 @@ says so: tests in `crates/fusio-cli/tests/docs.rs` compare them with the program
 - **Clean room only:** Never mention external/personal projects, sibling repository paths, private
   notes/vaults, or commercial third-party keycap sets/boards in code, comments, schemas, tests,
   or docs.
-- **Terminology:** Use **Cherry profile** (`cherry` / `CHE`) and **textured ABS / metallic ABS**
-  (`doubleshot` / `uv-print`). Keep `"GMK"` strictly as an accepted profile alias inside the KLE
-  importer (`kle.rs`). Use R-rows (`R0`–`R5`, where `R1` is function/number row and `R4` is bottom).
+- **Terminology:** Use **Cherry profile** (`cherry` / `CHE`), **SA profile** (`sa`) and **textured
+  ABS / metallic ABS** (`doubleshot` / `uv-print`). Keep `"GMK"` strictly as an accepted profile
+  alias inside the KLE importer (`kle.rs`). Use R-rows (`R0`–`R5`, where `R1` is function/number row
+  and `R4` is bottom).
 - **No third-party board models:** A keyboard is a layout: one of Fusio's examples, or the user's own
   `layout.json` or import. The repo may have examples of any standard layout, under generic names
   (`60-ansi-tsangan`) and written by us, not copied from files under another licence. Every case is

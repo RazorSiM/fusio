@@ -2,15 +2,22 @@
 
 use glam::DVec2;
 
-use super::SculptRow;
 use super::design::{
-    Boss, Bump, Convex, DishRule, LShape, Ledge, Notch, Profile, Releg, Ribs, Row, Scoop, Sculpt,
-    Snap, Stabilisers, Stem, Stepped, TopCorners, UndersideRule, Window,
+    Boss, Bump, Convex, DishRule, LScoop, LShape, Ledge, LegendStyle, Notch, Profile, Releg, Row,
+    Scoop, ScoopRule, Sculpt, Snap, Stepped, TopCorners, Window,
 };
 use super::params::{Corners, Edges, Sides};
+use super::underside::MX;
+use super::{Homing, SculptRow};
 
 /// How far the top outline sits in from the foot at the sides.
 const SIDE: f64 = 3.03;
+
+/// Its walls are planes.
+const STRAIGHT: Edges<f64> = Edges {
+    front: 0.0,
+    back: 0.0,
+};
 
 const fn v(x: f64, y: f64) -> DVec2 {
     DVec2::new(x, y)
@@ -22,15 +29,16 @@ pub static CHERRY: Profile = Profile {
     gap: 0.95,
     foot_radius: 0.38,
     side: SIDE,
+    side_bulge: 0.0,
     bevel: 0.3125,
     front_gain: 0.0713,
     back_bow: 1.83,
-    dish: DishRule {
+    dish: DishRule::Cylindrical(ScoopRule {
         shape_1u: [0.8255, 0.4674, -0.2929],
         shape_wide: [0.8077, 0.2044, -0.0122],
         flatten: 0.2763,
         settle: 0.0322,
-    },
+    }),
     corner: TopCorners {
         back: v(1.52, 1.525),
         back_gain: v(0.245, 0.097),
@@ -38,7 +46,7 @@ pub static CHERRY: Profile = Profile {
         front_gain: v(0.144, 0.146),
     },
     rows: [
-        Row {
+        Some(Row {
             sculpt: Sculpt {
                 height: 12.2616,
                 tilt: 0.03478,
@@ -46,12 +54,13 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5234,
                 front: 3.1449,
                 back: 0.4389,
+                bulge: STRAIGHT,
                 corner_y: 1.670,
             },
             rise: 0.178,
             tall: None,
-        },
-        Row {
+        }),
+        Some(Row {
             sculpt: Sculpt {
                 height: 9.3191,
                 tilt: -0.00019,
@@ -59,12 +68,13 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5247,
                 front: 3.2064,
                 back: 0.3257,
+                bulge: STRAIGHT,
                 corner_y: 1.611,
             },
             rise: 0.178,
             tall: None,
-        },
-        Row {
+        }),
+        Some(Row {
             sculpt: Sculpt {
                 height: 7.1602,
                 tilt: -0.05495,
@@ -72,12 +82,13 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5204,
                 front: 3.2758,
                 back: 0.2341,
+                bulge: STRAIGHT,
                 corner_y: 1.579,
             },
             rise: 0.137,
             tall: None,
-        },
-        Row {
+        }),
+        Some(Row {
             sculpt: Sculpt {
                 height: 6.3924,
                 tilt: -0.10294,
@@ -85,6 +96,7 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5238,
                 front: 3.3514,
                 back: 0.1924,
+                bulge: STRAIGHT,
                 corner_y: 1.560,
             },
             rise: 0.1394,
@@ -95,10 +107,11 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5114,
                 front: 3.3512,
                 back: 0.2337,
+                bulge: STRAIGHT,
                 corner_y: 1.653,
             }),
-        },
-        Row {
+        }),
+        Some(Row {
             sculpt: Sculpt {
                 height: 7.2382,
                 tilt: -0.19336,
@@ -106,6 +119,7 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5405,
                 front: 3.5638,
                 back: 0.1939,
+                bulge: STRAIGHT,
                 corner_y: 1.486,
             },
             rise: 0.1414,
@@ -116,10 +130,11 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5252,
                 front: 3.5660,
                 back: 0.1923,
+                bulge: STRAIGHT,
                 corner_y: 1.553,
             }),
-        },
-        Row {
+        }),
+        Some(Row {
             sculpt: Sculpt {
                 height: 8.7089,
                 tilt: -0.26083,
@@ -127,6 +142,7 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5517,
                 front: 3.7729,
                 back: 0.2246,
+                bulge: STRAIGHT,
                 corner_y: 1.446,
             },
             rise: 0.2309,
@@ -137,15 +153,20 @@ pub static CHERRY: Profile = Profile {
                 depth: 0.5349,
                 front: 3.7751,
                 back: 0.1924,
+                bulge: STRAIGHT,
                 corner_y: 1.507,
             }),
-        },
+        }),
     ],
+    bottom_row: SculptRow::R4,
+    homing: Homing::Bar,
+    legends: LegendStyle::Corner,
     convex: Convex {
         arc: [8.7072, -0.11490, -0.013_441, 2.22e-4, -4.54e-5],
         side: 3.003,
         front: 3.303,
         back: 0.229,
+        bulge: 0.0,
         bevel: 0.265,
         corner_back: v(1.69, 1.53),
         corner_front: v(1.62, 1.71),
@@ -177,6 +198,7 @@ pub static CHERRY: Profile = Profile {
             right: 1.6415,
             corner_back: v(1.8766, 1.2291),
             corner_front: v(1.9088, 2.489),
+            bulge: 0.0,
             bevel_wall: 0.2318,
             bevel_top: 0.2286,
         },
@@ -194,14 +216,17 @@ pub static CHERRY: Profile = Profile {
             None,
             Some(v(1.468, 1.563)),
         ],
+        foot_notch: 0.38,
         corner_y: 1.653,
         bevel: 0.3475,
         height: 6.9093,
         tilt: -0.00989,
-        kappa: 0.00216,
-        depth: 0.4912,
-        shape: [0.7437, 0.2200, 0.0364],
-        arc: [0.0, 0.0, 0.0],
+        scoop: Some(LScoop {
+            kappa: 0.00216,
+            depth: 0.4912,
+            shape: [0.7437, 0.2200, 0.0364],
+            arc: [0.0, 0.0, 0.0],
+        }),
     },
     big_enter: LShape {
         row: SculptRow::R2,
@@ -209,14 +234,17 @@ pub static CHERRY: Profile = Profile {
         lower: 2.25,
         insets: [3.387, SIDE, 0.237, 3.003, 0.358, SIDE],
         corners: [None, None, None, None, Some(v(1.745, 1.582)), None],
+        foot_notch: 0.38,
         corner_y: 1.653,
         bevel: 0.295,
         height: 6.9003,
         tilt: -0.01121,
-        kappa: 0.00176,
-        depth: 0.4653,
-        shape: [0.9893, -0.2509, 0.2616],
-        arc: [0.000_184_499, 6.909e-6, -1.039e-6],
+        scoop: Some(LScoop {
+            kappa: 0.00176,
+            depth: 0.4653,
+            shape: [0.9893, -0.2509, 0.2616],
+            arc: [0.000_184_499, 6.909e-6, -1.039e-6],
+        }),
     },
     releg: Releg {
         row: SculptRow::R1,
@@ -277,24 +305,5 @@ pub static CHERRY: Profile = Profile {
         bottom_radius: 0.1913,
         gap: 0.01,
     },
-    underside: UndersideRule {
-        wall: 1.5,
-        roof: 1.5,
-        lining: 0.9,
-        stem: Stem {
-            foot: 0.4,
-            radius: 2.75,
-            cross: v(2.05, 0.585),
-        },
-        rib: Ribs {
-            foot: 2.3,
-            half: 0.4,
-        },
-        stabilisers: Stabilisers {
-            from: 2.0,
-            short_reach: 11.938,
-            long: 3.0,
-            longest: 8.0,
-        },
-    },
+    underside: MX,
 };

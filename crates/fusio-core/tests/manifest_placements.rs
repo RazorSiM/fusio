@@ -24,7 +24,9 @@ use keyset_project::project;
 /// The keyset made for the example board, with these placements on it and without some of its keys.
 /// Its Esc is a novelty.
 fn keyset(placements: &Value, without: &[&str]) -> Keyset {
-    let files = ProjectTemplate::Minimal.files("Test").unwrap();
+    let files = ProjectTemplate::Minimal
+        .files("Test", ProfileId::default())
+        .unwrap();
     let files = files.into_iter().map(|(file, text)| {
         let mut json: Value = serde_json::from_str(&text).unwrap();
         if file == "keyset.json" {

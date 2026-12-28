@@ -7,7 +7,7 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kle::{KitImport, Kle, LayoutImport};
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::profile::SculptRow::{self, R1, R2, R3, R4};
-use fusio_core::profile::{CapShape, Homing};
+use fusio_core::profile::{CapShape, Homing, ProfileId};
 use fusio_core::schema::{self, FileKind, KeyEntry, KeyHoming, KitFile, LayoutFile, SeatEntry};
 use fusio_core::surface::legends::{ModifierForm, Script};
 use kurbo::{Affine, Point, Rect};
@@ -237,8 +237,26 @@ fn a_board_without_letters_is_counted_from_the_bottom() {
 }
 
 #[test]
+fn sa_caps_are_in_the_rows_that_the_file_says_or_that_sa_has_there() {
+    let named =
+        kit(r#"[[{"p": "SA R1"}, "!\n1"], [{"p": "SA R4"}, "Z"], [{"p": "SA R3"}, "Ctrl"]]"#);
+    let rows = |import: &KitImport| -> Vec<SculptRow> {
+        import.kit.keys.iter().map(|key| key.row).collect()
+    };
+    assert_eq!(rows(&named), [R1, R4, R3]);
+    assert_eq!(named.kit.profile, Some(ProfileId::Sa));
+    assert!(named.notes.is_empty(), "{:?}", named.notes);
+    // Without rows they go by the places, and the bottom row is level.
+    let board = r#"[["!\n1", "@\n2"], ["Q", "W"], ["A", "S"], ["Z", "X"], ["Ctrl", "Alt"]]"#;
+    let sa = kit(&board.replacen('[', r#"[[{"p": "SA"}, ""], "#, 1));
+    assert_eq!(rows(&sa)[1..], [R1, R1, R2, R2, R3, R3, R4, R4, R3, R3]);
+    let cherry = kit(board);
+    assert_eq!(rows(&cherry), [R1, R1, R2, R2, R3, R3, R4, R4, R4, R4]);
+}
+
+#[test]
 fn a_profile_fusio_does_not_have_does_not_name_the_rows() {
-    let text = r#"[[{"p": "SA R4"}, "Q"], ["A"], [{"p": ""}, "Z"]]"#;
+    let text = r#"[[{"p": "OEM R4"}, "Q"], ["A"], [{"p": ""}, "Z"]]"#;
     let import = kit(text);
     let rows: Vec<SculptRow> = import.kit.keys.iter().map(|key| key.row).collect();
     assert_eq!(rows, [R2, R3, R4]);

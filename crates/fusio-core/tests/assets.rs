@@ -6,7 +6,7 @@ use skrifa::MetadataProvider;
 use skrifa::raw::types::NameId;
 use skrifa::raw::{FontRef, TableProvider};
 
-const FONTS: [(&str, &str, &str, &str); 6] = [
+const FONTS: [(&str, &str, &str, &str); 8] = [
     (
         "FusioSans",
         "FusioSans-Bold.otf",
@@ -35,6 +35,18 @@ const FONTS: [(&str, &str, &str, &str); 6] = [
     (
         "RoundedMplus1c",
         "MPLUSRounded1c-Bold.ttf",
+        "OFL.txt",
+        "SIL OPEN FONT LICENSE",
+    ),
+    (
+        "RoundedMplus1c",
+        "MPLUSRounded1c-Medium.ttf",
+        "OFL.txt",
+        "SIL OPEN FONT LICENSE",
+    ),
+    (
+        "RoundedMplus1c",
+        "MPLUSRounded1c-Regular.ttf",
         "OFL.txt",
         "SIL OPEN FONT LICENSE",
     ),

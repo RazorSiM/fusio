@@ -61,8 +61,8 @@ A project can be valid and still be wrong. Look for
 - **sublegends of the wrong size.** Those of a kit's `script` have a fixed size. For another one,
   leave out `script` and write [legends](surface.md#your-own-legends) with `base` and `add`. The
   text needs a `family` that has the script, such as `Noto Sans JP`.
-- **a homing bar through a sublegend.** Only a kit with a `script` gets [scoops](profiles.md#shapes)
-  by itself. With sublegends of your own, set `"homing": "scoop"` on F and J.
+- **a homing bar through a sublegend.** On Cherry profile caps, only a kit with a `script` gets
+  [scoops](profiles.md#shapes) by itself. With sublegends of your own, set `"homing": "scoop"` on F and J.
 - **the same sublegend twice.** With hiragana or katakana, the legends `` ` `` and `ISO \` both print
   ろ or ロ.
 - **amber dots and dashed outlines** on a keyboard: a cap from [another row](layouts.md#coverage),

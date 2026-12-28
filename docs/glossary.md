@@ -22,10 +22,13 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 
 ## Cap Geometry & Profiles
 
-- **Profile:** A parametric family of keycap shapes (e.g. `cherry` / `CHE`), defined by design
+- **Profile:** A parametric family of keycap shapes (`cherry` / `CHE`, or `sa`), defined by design
   numbers rather than a static mesh table.
 - **Sculpt row (R-row):** Row contour height and top tilt: `R1` (function/number), `R2` (QWERTY),
-  `R3` (home), `R4` (bottom/modifiers), plus tall extras `R0` and `R5`.
+  `R3` (home), `R4` (bottom/modifiers), plus tall extras `R0` and `R5`. In SA there are only `R1` to
+  `R4`, and the bottom row is `R3`.
+- **Dish:** The hollow of a cap's top: that of a cylinder (Cherry profile) or of a sphere (SA).
+- **Bulge:** How far a wall is out from a straight one half way up. SA caps have it.
 - **CapSpec:** Canonical identity of a cap's geometry:
   `<profile> <row> <width>[x<height>]u [shape] [homing] [window]`.
 - **Shape:** `plain`, `convex` (spacebars), `stepped` (Caps Lock), `iso` (ISO Enter),

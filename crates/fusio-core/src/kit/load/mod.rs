@@ -143,8 +143,12 @@ impl Loader<'_> {
     /// Check what is in the project's folder but on no key.
     fn check_the_rest(&mut self) {
         // The keyset's own legends are checked with those of a kit. This does it if there is none.
-        self.printer
-            .legends(&LegendOptions::default(), KEYSET_FILE, &mut self.problems);
+        self.printer.legends(
+            &LegendOptions::default(),
+            self.file.profile,
+            KEYSET_FILE,
+            &mut self.problems,
+        );
         self.novelties.check_unused(&mut self.problems);
     }
 }

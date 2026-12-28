@@ -7,7 +7,7 @@ use kurbo::{Point, Rect};
 use super::footprint::Footprint;
 use crate::JsonPath;
 use crate::profile::spec::CapSpec;
-use crate::profile::{CapShape, Homing, SculptRow};
+use crate::profile::{CapShape, Homing, ProfileId, SculptRow};
 use crate::schema::{Inks, KeyEntry, KeyHoming, KitFile, LegendOptions, ResolvedColour};
 use crate::surface::legends::model::{Form, LegendSet};
 use crate::surface::novelties::Novelty;
@@ -23,6 +23,8 @@ pub struct Kit {
     pub name: String,
     /// Where its origin is on the kit sheet, in units (y down). Keys count from there.
     pub at: Point,
+    /// The profile of its caps.
+    pub profile: ProfileId,
     /// How it prints the standard legends.
     pub options: LegendOptions,
     /// Every legend that a key of it can name: the standard ones as `options` ask for them, with the
@@ -111,15 +113,20 @@ pub fn usual_shape(legend: &str) -> CapShape {
     }
 }
 
-/// The homing of a key that does not say it, by its legend and how its kit prints: a bar on F, J
-/// and the numpad's 5. With a script, F and J are scooped, as a bar would run through the
-/// sublegend.
+/// The homing of a key that does not say it, by its legend and how its kit prints: that of the
+/// profile on F, J and the numpad's 5. With a script, F and J are scooped, as a bar would run through
+/// the sublegend.
 #[must_use]
-pub fn usual_homing(legend: &str, shape: CapShape, options: &LegendOptions) -> Option<Homing> {
+pub fn usual_homing(
+    profile: ProfileId,
+    legend: &str,
+    shape: CapShape,
+    options: &LegendOptions,
+) -> Option<Homing> {
     match legend {
         _ if shape != CapShape::Plain => None,
         "F" | "J" if options.script.is_some() => Some(Homing::Scoop),
-        "F" | "J" | "Num 5" => Some(Homing::Bar),
+        "F" | "J" | "Num 5" => Some(profile.profile().homing),
         _ => None,
     }
 }
@@ -131,11 +138,11 @@ impl KeyEntry {
         self.shape.unwrap_or_else(|| usual_shape(&self.legend))
     }
 
-    /// Its cap's homing in a kit with these options: as it says, else the usual one.
+    /// Its cap's homing in a kit of this profile with these options: as it says, else the usual one.
     #[must_use]
-    pub fn cap_homing(&self, options: &LegendOptions) -> Option<Homing> {
+    pub fn cap_homing(&self, profile: ProfileId, options: &LegendOptions) -> Option<Homing> {
         self.homing.map_or_else(
-            || usual_homing(&self.legend, self.cap_shape(), options),
+            || usual_homing(profile, &self.legend, self.cap_shape(), options),
             KeyHoming::into,
         )
     }

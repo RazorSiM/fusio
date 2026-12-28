@@ -5,6 +5,7 @@ use std::fs;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::manifest::{Export, Target, Underside, fingerprint};
+use fusio_core::profile::ProfileId;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -25,7 +26,7 @@ pub fn build(files: &[(String, String)]) -> TempDir {
 
 /// A template's project with pictures of a size.
 pub fn template(template: ProjectTemplate, size: [u32; 2]) -> TempDir {
-    let mut files = template.files("Night Shift").unwrap();
+    let mut files = template.files("Night Shift", ProfileId::default()).unwrap();
     let mut keyset: Value = serde_json::from_str(&files[0].1).unwrap();
     keyset["size"] = json!(size);
     files[0].1 = keyset.to_string();

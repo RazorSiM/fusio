@@ -1,7 +1,7 @@
 //! Modifiers, navigation and the F row: a word, an icon, or both.
 
 use super::numbers::{FUNCTION_RISE, TRACKING, WIDE, WIDE_INSET, WORD_INSET, WORD_RISE};
-use super::typeset::{Type, top_width};
+use super::typeset::Type;
 use crate::surface::Anchor;
 use crate::surface::icons::BuiltinIcon;
 use crate::surface::legends::ModifierForm;
@@ -191,7 +191,9 @@ fn in_text(latin: &Type, word: &Word) -> Legend {
     let legend = match word.long {
         Some(long) => {
             let room = width(latin, long) + 2.0 * WIDE_INSET;
-            let fits = STEPS.into_iter().find(|&step| room <= top_width(step));
+            let fits = STEPS
+                .into_iter()
+                .find(|&step| room <= latin.top_width(step));
             fits.map_or(legend.clone(), |step| {
                 legend.wide(step, words_left(latin, long, WIDE_INSET, word.rise))
             })
@@ -331,7 +333,7 @@ fn beside(latin: &Type, word: &Word, icon: BuiltinIcon, text: &Legend) -> Legend
     const GAP: f64 = 1.0;
     STEPS.into_iter().fold(text.clone(), |legend, step| {
         let inset = text.for_width(step).inset.x;
-        let room = top_width(step) - 2.0 * inset - icon.icon().size.width - GAP;
+        let room = latin.top_width(step) - 2.0 * inset - icon.icon().size.width - GAP;
         let mut words = word.long.into_iter().chain([word.short]);
         match words.find(|word| width(latin, word) <= room) {
             Some(word) => legend.wide(step, before(latin, icon, GAP, word, inset)),

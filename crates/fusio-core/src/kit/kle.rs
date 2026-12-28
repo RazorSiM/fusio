@@ -95,7 +95,7 @@ impl Kle {
         let marks_homing = caps.iter().any(|cap| cap.key.homing);
         let keys = caps.iter().enumerate().zip(of_keys);
         let keys = keys.map(|((index, cap), style)| {
-            let usual = usual_homing(cap.legend(), cap.spec.shape(), &options);
+            let usual = usual_homing(cap.spec.profile(), cap.legend(), cap.spec.shape(), &options);
             let homing = match (marks_homing, cap.key.homing) {
                 (false, _) => usual,
                 (true, false) => None,
@@ -325,13 +325,19 @@ mod tests {
             ..cherry(None)
         };
         assert_eq!(Named::parse("GMK SPACE"), space);
-        // Another profile's R1 can be at the front, or a row that Cherry's has not.
+        let sa = Named {
+            profile: Some(ProfileId::Sa),
+            row: Some(SculptRow::R3),
+            ..Named::default()
+        };
+        assert_eq!(Named::parse("SA R3"), sa);
+        // Another profile's R1 can be at the front, or a row that no profile here has.
         let other = |other: &str, space| Named {
             other: Some(other.to_owned()),
             space,
             ..Named::default()
         };
-        assert_eq!(Named::parse("SA R3"), other("SA", false));
+        assert_eq!(Named::parse("OEM R3"), other("OEM", false));
         assert_eq!(Named::parse("dsa space"), other("dsa", true));
     }
 

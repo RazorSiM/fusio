@@ -72,11 +72,14 @@ name is that of the document's file: a link to `surface.md` is `fusio guide surf
 
 ```sh
 fusio init my-keyset --template tkl
+fusio init my-keyset --profile sa
 ```
 
 Creates the folder of a new keyset. The keyset is named after the folder.
 
 - `--template` is `minimal`, one kit for a 60% board, or `tkl`, a tenkeyless base kit and a numpad.
+- `--profile` is the [profile](profiles.md#profiles) of its caps, `cherry` or `sa`. If left out, it is
+  `cherry`.
 
 `--json`: `name`, `project`, `template`, `files`.
 
@@ -236,6 +239,8 @@ boards](layouts.md#the-example-boards) shows which kits cover which board.
 The keys use the styles `alpha`, `mod` and `accent`, or two of them. Every project of `fusio init`
 has all three. List the kit under `kits` in `keyset.json` to use it.
 
+- `--profile` is that of the keyset that the kit is for, `cherry` if left out. It changes the rows of
+  [the bottom row](profiles.md#the-bottom-row), and `alice` then has one Fn more.
 - `--out` (`-o`) is the file to write.
 
 `--json`: `file`, `name`, `preset`, `keys`, `styles`.

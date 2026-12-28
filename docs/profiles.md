@@ -18,12 +18,22 @@ fusio cap mesh "cherry R1 1.75u window" -o caps-lock.stl --detail 2
 Text may be in any case, and its options in any order. In a kit the same things are fields of a
 key: `row`, `w`, `h`, `shape`, `homing` and `window`.
 
+## Profiles
+
+| Profile | Caps | Tops | Standard legends |
+| --- | --- | --- | --- |
+| `cherry` | low, with straight walls | scooped from side to side | [at the back left](surface.md#where-standard-legends-are) |
+| `sa` | tall, with walls that bulge | hollow like a sphere | [in the middle](surface.md#where-standard-legends-are) |
+
+A keyset has one, the `profile` in `keyset.json`, and a kit can have another. `fusio init --profile
+sa` starts a keyset of SA caps.
+
 ## Rows
 
-There is one profile, `cherry`. Its rows differ in height and tilt. From the left, with the typist at
+The rows of a profile differ in height and tilt. Those of `cherry` from the left, with the typist at
 the right:
 
-![The outlines of the rows R0 to R5 with their heights](images/rows.webp)
+![The outlines of the Cherry profile rows R0 to R5 with their heights](images/rows.webp)
 
 | Row | Keys | Highest point of a 1u cap |
 | --- | --- | --- |
@@ -33,6 +43,24 @@ the right:
 | `R3` | home row | 7.32 mm |
 | `R4` | bottom letters and modifiers | 8.59 mm |
 | `R5` | extra tall, in front of R4 | 10.35 mm |
+
+`sa` has four rows. `R0` and `R5` are the error `row-not-in-profile`:
+
+![The outlines of the SA profile rows R1 to R4 with their heights](images/rows-sa.webp)
+
+| Row | Keys | Highest point of a 1u cap |
+| --- | --- | --- |
+| `R1` | function and number rows | 16.48 mm |
+| `R2` | Q row | 13.79 mm |
+| `R3` | home row, bottom row and spacebar | 12.54 mm |
+| `R4` | lower letters and Shift | 13.79 mm |
+
+### The bottom row
+
+The keys in front of the lower letters are `R4` in the Cherry profile and `R3` in SA, as SA sets have
+them. Give them that row in the kits of an SA keyset. `fusio kit scaffold` does so with
+`--profile sa`. A [layout](layouts.md) is the same for all profiles and calls these seats `R4`. With
+an SA keyset, they want caps of `R3`.
 
 ## Shapes
 
@@ -48,7 +76,8 @@ the right:
 ![Ten caps with their names on them: plain, convex, stepped, relegendable, ISO Enter and Big Enter, then a bar, a nub, a scoop and a window](images/shapes.webp)
 
 What the table does not have is an error. Without a `shape` a key is `plain`, or `convex` if its
-legend is `Space`. Without a `homing`, F, J and the numpad's 5 have a bar, or F and J a scoop if the
+legend is `Space`. Without a `homing`, F, J and the numpad's 5 have the usual one of the profile: a
+bar on Cherry profile caps, and a scoop, the deep dish, on SA caps. F and J also have a scoop if the
 kit prints a [script](surface.md#options-of-a-kit). `"homing": "none"` leaves it out.
 
 In `kits/base.json`:
@@ -69,9 +98,11 @@ A key's row is that of the cap, not of its place: an ISO Enter spans two rows an
 
 ## Sizes
 
-One unit (1u) is 19.05 mm from key to key. A cap's foot is 0.95 mm smaller than its place, so a 1u
-cap is 18.10 mm wide. The printed top is smaller still, and `fusio cap inspect` has its size: it is
-the area that [legends and novelties](surface.md) are placed on.
+One unit (1u) is 19.05 mm from key to key. A cap's foot is a little smaller than its place: a 1u cap
+is 18.10 mm wide in the Cherry profile and 18.42 mm in SA. The printed top is smaller still, and
+`fusio cap inspect` has its size: it is the area that [legends and novelties](surface.md) are placed
+on. The top of an SA cap that leans is up to a millimetre wider at its low end than in the middle, and
+as much narrower at its high end.
 
 ## Meshes
 

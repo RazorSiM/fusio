@@ -50,8 +50,8 @@ Your own words, fonts and drawings go on a cap in up to three inks.
 
 ## Real caps, not boxes
 
-Every cap has the sculpted rows of the Cherry profile, with spacebars, stepped caps, ISO Enters and
-homing marks. Take the meshes as `.glb`, `.obj` or `.stl`.
+Every cap has the sculpted rows of the Cherry or the SA profile, with spacebars, stepped caps, ISO
+Enters and homing marks. Take the meshes as `.glb`, `.obj` or `.stl`.
 
 [Profiles, caps and meshes](profiles.md)
 

@@ -141,7 +141,7 @@ fn problems_name_the_bad_word_and_what_is_allowed() {
         (
             "oem R3 1u",
             "unknown-cap-word",
-            "unknown profile 'oem' (one of: cherry)",
+            "unknown profile 'oem' (one of: cherry, sa)",
         ),
         (
             "cherry R7 1u",

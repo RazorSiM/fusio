@@ -30,14 +30,14 @@ impl Loader<'_> {
             key.row,
             [key.w, key.h],
             key.cap_shape(),
-            key.cap_homing(&kit.legends.options),
+            key.cap_homing(kit.profile, &kit.legends.options),
             key.window,
         );
         let cap = match cap {
             Ok(cap) => Some(cap),
             Err(error) => {
                 let path = match error {
-                    SpecError::WrongRow { .. } => path.key("row"),
+                    SpecError::WrongRow { .. } | SpecError::NoSuchRow { .. } => path.key("row"),
                     SpecError::NoHoming { .. } => path.key("homing"),
                     SpecError::NoWindow { .. } => path.key("window"),
                     _ => path.clone(),

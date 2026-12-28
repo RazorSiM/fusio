@@ -64,7 +64,8 @@ pub fn names() -> Vec<LegendName> {
     }
     for sign in SIGNS {
         let printed = numpad::printed(sign);
-        add(&format!("Num {sign}"), format!("Numpad: {printed}"));
+        let on_sa = if sign == '/' { ", / on SA caps" } else { "" };
+        add(&format!("Num {sign}"), format!("Numpad: {printed}{on_sa}"));
     }
     for (name, word, meaning) in japanese::WORDS {
         let word = word.replace('\n', " over ");

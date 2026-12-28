@@ -68,6 +68,7 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `overlapping-kits` | Two kits lie on each other on the kit sheet. Change an `at` |
 | `cap-size-not-allowed` | The shape does not come in this size, see [Shapes](profiles.md#shapes) |
 | `wrong-cap-row` | The shape only comes in another row |
+| `row-not-in-profile` | The [profile](profiles.md#rows) does not have this row, such as `R0` in SA |
 | `homing-not-allowed` | The shape cannot have this homing |
 | `window-not-allowed` | The shape cannot have a window |
 | `incomplete-cap` | A cap's text needs a profile, a row and a size, such as `cherry R3 1u` |

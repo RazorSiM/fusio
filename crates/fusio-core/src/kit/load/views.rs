@@ -97,6 +97,7 @@ impl Loader<'_> {
                 };
                 let legends = KitLegends {
                     options: kits[kit].options.clone(),
+                    profile: kits[kit].profile,
                     set: Arc::clone(&kits[kit].legends),
                 };
                 if let Err((code, message)) = self.printer.legend(legend, &legends, true) {

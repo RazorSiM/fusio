@@ -12,9 +12,11 @@ use super::draw::Line;
 use super::error::LegendError;
 use super::model::{CondensedGlyph, IconName, MODIFIER_CAP, Typeface};
 use super::shape::{Shape, bounds};
+use super::standard::usual_face;
 use super::svg::{Cell, Drawing};
+use crate::profile::ProfileId;
 use crate::schema::{FontFace, Fonts, Glyph, IconShape, KeysetFile};
-use crate::surface::fonts::{BundledFont, Face, FontError, FontLibrary, MissingGlyph};
+use crate::surface::fonts::{Face, FontError, FontLibrary, MissingGlyph};
 use crate::surface::icons::{BuiltinIcon, Icon};
 use crate::{Diagnostic, JsonPath, ValidationError};
 
@@ -28,6 +30,8 @@ pub struct LegendContext {
     fonts: FontLibrary,
     /// The face of texts that name none.
     default_face: Typeface,
+    /// Whether the keyset chose it.
+    is_own_face: bool,
     /// The faces the keyset gives scripts.
     scripts: BTreeMap<Script, Typeface>,
     /// The keyset's own icons.
@@ -43,7 +47,8 @@ impl Default for LegendContext {
     fn default() -> Self {
         Self {
             fonts: FontLibrary::new(),
-            default_face: BundledFont::FusioSans.into(),
+            default_face: usual_face(ProfileId::default()),
+            is_own_face: false,
             scripts: BTreeMap::new(),
             icons: BTreeMap::new(),
             characters: HashMap::new(),
@@ -72,7 +77,10 @@ impl LegendContext {
         let mut loader = Loader {
             folder,
             file,
-            context: Self::default(),
+            context: Self {
+                default_face: usual_face(keyset.profile),
+                ..Self::default()
+            },
             problems: ValidationError::new(),
         };
         loader.add_fonts(&keyset.fonts);
@@ -133,6 +141,12 @@ impl LegendContext {
         typeface
             .weight
             .map_or_else(|| Ok(face.clone()), |weight| face.at_weight(weight))
+    }
+
+    /// The name of a bundled face for standard legends. `None`, which is the face of texts that name
+    /// none, if the keyset has one of its own, or if it is that one.
+    pub(super) fn bundled_unless_own(&self, bundled: Typeface) -> Option<Typeface> {
+        (!self.is_own_face && bundled != self.default_face).then_some(bundled)
     }
 
     /// The face the keyset gives a script's sublegends, if it does.
@@ -266,6 +280,7 @@ impl Loader<'_> {
             && let Some(face) = self.named_face(fonts, name, &path.key("default"))
         {
             self.context.default_face = face;
+            self.context.is_own_face = true;
         }
         for (script, name) in &fonts.scripts {
             let path = path.key("scripts").key(script.as_str());

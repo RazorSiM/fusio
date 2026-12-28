@@ -32,7 +32,7 @@
       "type": "string"
     },
     "Homing": {
-      "description": "A tactile home-key feature.\n\n- `bar`: A raised bar near the front of the dish.\n- `nub`: A small dome in the middle of the dish.\n- `scoop`: A deeper dish.",
+      "description": "A tactile home-key feature.\n\n- `bar`: A raised bar near the front of the dish.\n- `nub`: A small dome on the dish.\n- `scoop`: A deeper dish.",
       "enum": ["bar", "nub", "scoop"],
       "type": "string"
     },

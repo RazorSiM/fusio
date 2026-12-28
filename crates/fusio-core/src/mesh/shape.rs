@@ -1,8 +1,9 @@
 //! The surface of a cap as analytic pieces, with exact normals: walls, rounded edges and dish.
 //!
-//! A [`CapSurface`] is the surface of a [`Loft`]: straight rulings run from the foot outline up to
-//! the top outline, which lies on the dish. An arc that is tangent to the wall and to the dish
-//! rounds the top edge, and one between the wall and the underside rounds a lid's foot edge.
+//! A [`CapSurface`] is the surface of a [`Loft`]: rulings run from the foot outline up to the top
+//! outline, which lies on the dish. They are straight, or bulge outwards on their way. An arc that is
+//! tangent to the wall and to the dish rounds the top edge, and one between the wall and the underside
+//! rounds a lid's foot edge.
 //!
 //! Everything is addressed by the way round the outline: a parameter `u` that counts its pieces,
 //! counter-clockwise. Corner `i` is `2i..2i + 1`, the side after it `2i + 1..2i + 2`. A rectangle
@@ -18,7 +19,8 @@ use glam::{DVec2, DVec3, FloatExt, Vec3Swizzles};
 use kurbo::Rect;
 
 use crate::profile::params::{
-    Bevel, Bow, CapParams, Dish, Frame, Loft, PolyParams, PolyVertex, RectOutline,
+    Bevel, Bow, CapParams, Dish, Frame, Loft, PolyParams, PolyVertex, RectOutline, Sides, Sway,
+    bulged, swayed,
 };
 
 /// A point of a surface.
@@ -58,7 +60,7 @@ impl<T: Sub<Output = T>> Sub for Moving<T> {
     }
 }
 
-impl Mul<Moving<f64>> for Moving<DVec3> {
+impl<T: Copy + Add<Output = T> + Mul<f64, Output = T>> Mul<Moving<f64>> for Moving<T> {
     type Output = Self;
 
     fn mul(self, by: Moving<f64>) -> Self {
@@ -174,12 +176,27 @@ impl Dish {
         let y = at.y - self.frame.centre.y;
         let [_, a1, a2, a3, a4] = self.along;
         let [_, across, across_twice] = even_polynomial(self.across, n);
-        Slopes {
+        let slopes = Slopes {
             x: (across + 2.0 * self.twist * n * y) / half,
             y: a1 + y * (2.0 * a2 + y * (3.0 * a3 + y * 4.0 * a4)) + self.twist * n * n,
             xx: (across_twice + 2.0 * self.twist * y) / (half * half),
             xy: 2.0 * self.twist * n / half,
             yy: 2.0 * a2 + y * (6.0 * a3 + y * 12.0 * a4),
+        };
+        let Some(bowl) = &self.bowl else {
+            return slopes;
+        };
+        // R (1 - w), with w^2 = 1 - U^2 - V^2.
+        let share = bowl.share(at - self.frame.centre);
+        let w = (1.0 - share.length_squared()).sqrt();
+        let steep = share / (bowl.stretch * w);
+        let flat = 1.0 / (bowl.stretch * bowl.stretch * bowl.radius * w);
+        Slopes {
+            x: slopes.x + steep.x,
+            y: slopes.y + steep.y,
+            xx: slopes.xx + flat.x + steep.x * steep.x / (bowl.radius * w),
+            xy: slopes.xy + steep.x * steep.y / (bowl.radius * w),
+            yy: slopes.yy + flat.y + steep.y * steep.y / (bowl.radius * w),
         }
     }
 
@@ -236,11 +253,22 @@ enum Run {
     },
 }
 
-/// One piece of an outline, and how it is bowed.
+/// One piece of an outline, and how it is bowed and sways.
 #[derive(Debug, Clone, Copy)]
 struct Piece {
     run: Run,
     bow: Bow,
+    /// How it sways, if it does.
+    sway: Option<Swaying>,
+}
+
+/// How a corner or a side along y sways.
+#[derive(Debug, Clone, Copy)]
+struct Swaying {
+    by: Sway,
+    /// For a side: where it begins and ends along y before its ends are bowed. That is where its
+    /// corners sway by.
+    span: Option<[f64; 2]>,
 }
 
 impl Piece {
@@ -261,6 +289,20 @@ impl Piece {
                 second: DVec2::ZERO,
             },
         };
+        if let Some(Swaying { by, span }) = self.sway {
+            // Along y, with its first two derivatives.
+            let [y, first, second] = match span {
+                Some([from, to]) => [from.lerp(to, t), to - from, 0.0],
+                None => [jet.at.y, jet.first.y, jet.second.y],
+            };
+            let y = y - frame.centre.y;
+            let [s0, s1, s2, s3] = by;
+            let slope = s0 + y * (2.0 * s1 + y * (3.0 * s2 + y * 4.0 * s3));
+            let bend = 2.0 * s1 + y * (6.0 * s2 + y * 12.0 * s3);
+            jet.at.x += swayed(&by, y);
+            jet.first.x += slope * first;
+            jet.second.x += bend * first * first + slope * second;
+        }
         let n = (jet.at.x - frame.centre.x) / frame.half;
         let [bow, by_n, by_n_twice] = even_polynomial(self.bow, n);
         let step = jet.first.x / frame.half;
@@ -276,6 +318,12 @@ fn pieces(outline: &[PolyVertex], frame: &Frame) -> Vec<Piece> {
     let n = outline.len();
     let along = |i: usize| (outline[(i + 1) % n].at - outline[i % n].at).normalize();
     let runs_across = |i: usize| along(i).x.abs() > 0.5;
+    let swaying = |i: usize, span| {
+        let by = outline[i].sway;
+        by.iter()
+            .any(|part| *part != 0.0)
+            .then_some(Swaying { by, span })
+    };
     let corner = |i: usize| {
         let (i, before) = (i % n, (i + n - 1) % n);
         let PolyVertex { at, radii, .. } = outline[i];
@@ -288,6 +336,7 @@ fn pieces(outline: &[PolyVertex], frame: &Frame) -> Vec<Piece> {
                 to: arriving,
             },
             bow: outline[if runs_across(i) { i } else { before }].bow,
+            sway: swaying(if runs_across(i) { before } else { i }, None),
         }
     };
     let straight = |piece: Piece| Piece {
@@ -295,18 +344,41 @@ fn pieces(outline: &[PolyVertex], frame: &Frame) -> Vec<Piece> {
         ..piece
     };
     let side = |i: usize| {
-        // A side across is bowed as a whole. One along y just joins the corners where they are.
+        // A side across is bowed as a whole, between corners that sway. One along y just joins the
+        // corners where they are, and sways as a whole.
         let ends = if runs_across(i) {
             [straight(corner(i)), straight(corner(i + 1))]
         } else {
             [corner(i), corner(i + 1)]
         };
+        let [from, to] = [ends[0].jet(1.0, frame).at, ends[1].jet(0.0, frame).at];
+        let sway = if runs_across(i) {
+            None
+        } else {
+            let plain = |corner: Piece, t| {
+                let plain = Piece {
+                    sway: None,
+                    ..straight(corner)
+                };
+                plain.jet(t, frame).at
+            };
+            swaying(i, Some([plain(ends[0], 1.0).y, plain(ends[1], 0.0).y]))
+        };
+        // What sways starts from the straight side.
+        let x = |end: DVec2| {
+            if sway.is_some() {
+                outline[i].at.x
+            } else {
+                end.x
+            }
+        };
         Piece {
             run: Run::Side {
-                from: ends[0].jet(1.0, frame).at,
-                to: ends[1].jet(0.0, frame).at,
+                from: from.with_x(x(from)),
+                to: to.with_x(x(to)),
             },
             bow: outline[i].bow,
+            sway,
         }
     };
     (0..n).flat_map(|i| [corner(i), side(i)]).collect()
@@ -315,18 +387,54 @@ fn pieces(outline: &[PolyVertex], frame: &Frame) -> Vec<Piece> {
 /// A rectangle's corners, counter-clockwise from the front left.
 fn rect_corners(outline: &RectOutline) -> [PolyVertex; 4] {
     let (sides, corners, bow) = (&outline.sides, &outline.corners, &outline.bow);
-    let vertex = |x, y, radii, bow| PolyVertex {
+    let sway = &outline.sway;
+    let vertex = |x, y, radii| PolyVertex {
         at: DVec2::new(x, y),
         radii,
-        bow,
+        bow: Bow::default(),
+        sway: Sway::default(),
     };
-    let none = Bow::default();
+    let across = |bow, vertex| PolyVertex { bow, ..vertex };
+    let along = |sway, vertex| PolyVertex { sway, ..vertex };
     [
-        vertex(sides.left, sides.front, corners.front_left, bow.front),
-        vertex(sides.right, sides.front, corners.front_right, none),
-        vertex(sides.right, sides.back, corners.back_right, bow.back),
-        vertex(sides.left, sides.back, corners.back_left, none),
+        across(
+            bow.front,
+            vertex(sides.left, sides.front, corners.front_left),
+        ),
+        along(
+            sway.right,
+            vertex(sides.right, sides.front, corners.front_right),
+        ),
+        across(
+            bow.back,
+            vertex(sides.right, sides.back, corners.back_right),
+        ),
+        along(sway.left, vertex(sides.left, sides.back, corners.back_left)),
     ]
+}
+
+/// How far each piece of a wall bulges half way up, and which way: at the start of the piece and at
+/// its end. Round a corner it goes from one to the other as the ellipse does. `None` if no wall
+/// bulges.
+fn bulges(outline: &[PolyVertex], bulge: &Sides) -> Option<Vec<[DVec3; 2]>> {
+    if *bulge == Sides::all(0.0) {
+        return None;
+    }
+    let n = outline.len();
+    let side = |i: usize| {
+        let out = -(outline[(i + 1) % n].at - outline[i % n].at)
+            .normalize()
+            .perp();
+        let by = match (out.x > 0.5, out.x < -0.5, out.y > 0.5) {
+            (true, ..) => bulge.right,
+            (_, true, _) => bulge.left,
+            (_, _, true) => bulge.back,
+            _ => bulge.front,
+        };
+        (out * by).extend(0.0)
+    };
+    let pieces = (0..n).flat_map(|i| [[side(i + n - 1), side(i)], [side(i); 2]]);
+    Some(pieces.collect())
 }
 
 /// The rounding of an edge: the conic from one face to the other that leaves both along their
@@ -428,6 +536,8 @@ fn along_ruling(setback: f64, ruling: Moving<DVec3>, edge: Moving<DVec3>) -> Mov
 pub struct Rib {
     foot: Moving<DVec3>,
     edge: Moving<DVec3>,
+    /// How far out from the straight line between the two the wall is half way up, if it bulges.
+    bulge: Option<Moving<DVec3>>,
     bevel: Rounding,
     foot_bevel: Option<Rounding>,
     /// Where the wall begins and ends between the rounded edges, as shares of the ruling.
@@ -441,6 +551,7 @@ impl Rib {
         Self {
             foot: self.foot.joined(other.foot),
             edge: self.edge.joined(other.edge),
+            bulge: self.bulge.zip(other.bulge).map(|(a, b)| a.joined(b)),
             bevel: self.bevel.joined(other.bevel),
             foot_bevel: self
                 .foot_bevel
@@ -455,10 +566,16 @@ impl Rib {
     pub fn wall(&self, t: f64) -> SurfacePoint {
         let [from, to] = self.wall_span;
         let share = from.lerp(to, t);
-        let around = self.foot.rate.lerp(self.edge.rate, share);
-        let up = self.edge.now - self.foot.now;
+        let mut at = self.foot.now.lerp(self.edge.now, share);
+        let mut around = self.foot.rate.lerp(self.edge.rate, share);
+        let mut up = self.edge.now - self.foot.now;
+        if let Some(bulge) = self.bulge {
+            at += bulge.now * bulged(share);
+            around += bulge.rate * bulged(share);
+            up += bulge.now * (4.0 - 8.0 * share);
+        }
         SurfacePoint {
-            at: self.foot.now.lerp(self.edge.now, share),
+            at,
             normal: around.cross(up).normalize(),
         }
     }
@@ -500,6 +617,7 @@ impl Rib {
 pub struct CapSurface {
     foot: Vec<Piece>,
     top: Vec<Piece>,
+    bulge: Option<Vec<[DVec3; 2]>>,
     dish: Dish,
     bevel: Bevel,
     foot_bevel: f64,
@@ -526,10 +644,17 @@ impl CapSurface {
         Self {
             foot: outline(&loft.foot),
             top: outline(&loft.top),
+            bulge: bulges(&corners(&loft.foot), &loft.bulge),
             dish: loft.dish,
             bevel: loft.bevel,
             foot_bevel: loft.foot_bevel,
         }
+    }
+
+    /// Whether its walls are not straight.
+    #[must_use]
+    pub fn bulges(&self) -> bool {
+        self.bulge.is_some()
     }
 
     /// Everything about the surface at one place on the way round, `u` from 0 to the number of
@@ -559,13 +684,38 @@ impl CapSurface {
         let edge = self.dish.raise(self.top[piece].jet(t, &self.dish.frame));
         let (foot, foot_way) = (foot.place(), foot.direction());
         let (edge, edge_way) = (edge.place(), edge.direction());
-        let wall = edge - foot;
+        let bulge = self.bulge.as_ref().map(|pieces| {
+            let [from, to] = pieces[piece];
+            if piece % 2 == 1 {
+                return Moving {
+                    now: from,
+                    rate: DVec3::ZERO,
+                };
+            }
+            let (sin, cos) = (FRAC_PI_2 * t).sin_cos();
+            Moving {
+                now: from * cos + to * sin,
+                rate: (to * cos - from * sin) * FRAC_PI_2,
+            }
+        });
+        let straight = edge - foot;
+        // The way it arrives at the edge. For each share of the height it goes as far as this is long.
+        let wall = bulge.map_or(straight, |bulge| straight - bulge * Moving::fixed(4.0));
         let (length, ruling) = (wall.now.length(), wall.unit());
 
         let down = along_ruling(self.bevel.wall, ruling, edge_way);
         let inwards = self.dish.normal(edge).cross(edge_way).flat().unit();
+        let start = match bulge {
+            None => edge - ruling * down,
+            // Back down the curve.
+            Some(bulge) => {
+                let back = down * wall.into_length(1.0);
+                let share = Moving::fixed(1.0) - back;
+                foot + straight * share + bulge * (share * back * Moving::fixed(4.0))
+            }
+        };
         let bevel = Rounding::new(
-            edge - ruling * down,
+            start,
             edge,
             self.dish
                 .under(edge + inwards * Moving::fixed(self.bevel.dish)),
@@ -588,6 +738,7 @@ impl CapSurface {
         Rib {
             foot,
             edge,
+            bulge,
             bevel,
             foot_bevel,
             wall_span,
