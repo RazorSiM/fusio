@@ -145,6 +145,24 @@ fn fusio_gorton_covers_all_standard_scripts_and_has_normal_spacing() {
     assert_eq!(bold.metrics(), regular.metrics());
 }
 
+/// Signs share their caps with digits. The mean stroke of an outline is twice its area over its length.
+#[test]
+fn signs_of_fusio_gorton_are_no_heavier_than_its_digits() {
+    let library = FontLibrary::new();
+    for weight in [400, 550, 700] {
+        let face = library.bundled(BundledFont::FusioGorton);
+        let face = face.at_weight(weight).unwrap();
+        let stroke = |character| {
+            let outline = &face.glyph(character).unwrap().outline;
+            2.0 * outline.area().abs() / outline.perimeter(1e-4)
+        };
+        for sign in "&%#'\"`´‘’“”".chars() {
+            let heavier = stroke(sign) / stroke('8');
+            assert!(heavier < 1.05, "{sign} at {weight}: {heavier:.2}");
+        }
+    }
+}
+
 #[test]
 fn text_with_missing_characters_is_never_drawn() {
     let library = FontLibrary::new();
