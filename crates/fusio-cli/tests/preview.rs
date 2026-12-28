@@ -207,3 +207,169 @@ fn an_unknown_layout_is_a_problem_that_names_what_there_is() {
         (Some(2), &json!("missing-file"))
     );
 }
+
+/// All files written under `out`, as relative paths with forward slashes.
+fn written_tree(folder: &Path) -> Vec<String> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap();
+                let rel = rel
+                    .components()
+                    .map(|c| c.as_os_str().to_string_lossy())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                out.push(rel);
+            }
+        }
+    }
+    let root = folder.join("out");
+    let mut out = Vec::new();
+    if root.exists() {
+        walk(&root, &root, &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// A minimal project with two named colourways.
+fn with_colourways() -> TempDir {
+    let folder = init("minimal");
+    let file = folder.path().join("keys/keyset.json");
+    let mut keyset: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    keyset["colourways"] = json!({
+        "night": {
+            "palette": {
+                "Charcoal": "#2B3038",
+                "Midnight": "#1D2127",
+                "Cream": "#E6E1D6",
+                "Amber": "#E8963A",
+            },
+            "styles": {
+                "alpha": {"cap": "Charcoal", "legend": "Cream"},
+                "mod": {"cap": "Midnight", "legend": "Cream"},
+                "accent": {"cap": "Amber", "legend": "Midnight"},
+            },
+            "backdrop": "#14171B",
+        },
+        "forest": {
+            "palette": {"Lagoon": "#354F3E", "Clay": "#C98B32"},
+        },
+    });
+    fs::write(&file, keyset.to_string()).unwrap();
+    folder
+}
+
+#[test]
+fn colourways_draw_each_into_its_subfolder_and_a_comparison_at_root() {
+    let folder = with_colourways();
+    let (exit, report) = preview(folder.path(), &[]);
+    assert_eq!(exit, Some(0));
+    assert_eq!(
+        written_tree(folder.path()),
+        [
+            "compare_kit_base.png",
+            "compare_kit_base.svg",
+            "default/kit_base.png",
+            "default/kit_base.svg",
+            "forest/kit_base.png",
+            "forest/kit_base.svg",
+            "night/kit_base.png",
+            "night/kit_base.svg",
+        ]
+    );
+    let previews = report["previews"].as_array().unwrap();
+    assert_eq!(previews.len(), 4);
+    assert_eq!(previews[0]["colourway"], json!("default"));
+    assert_eq!(previews[1]["colourway"], json!("forest"));
+    assert_eq!(previews[2]["colourway"], json!("night"));
+    assert_eq!(
+        previews[3]["colourways"],
+        json!(["default", "forest", "night"])
+    );
+    // Individual previews differ across colourways.
+    let default_svg = fs::read_to_string(folder.path().join("out/default/kit_base.svg")).unwrap();
+    let night_svg = fs::read_to_string(folder.path().join("out/night/kit_base.svg")).unwrap();
+    assert_ne!(default_svg, night_svg);
+}
+
+#[test]
+fn colourway_and_compare_flags_filter_what_is_written() {
+    let folder = with_colourways();
+
+    // One colourway: only its subfolder, no comparison sheet.
+    let (exit, report) = preview(folder.path(), &["--colourway", "night"]);
+    assert_eq!(exit, Some(0));
+    assert_eq!(report["previews"].as_array().unwrap().len(), 1);
+    assert_eq!(report["previews"][0]["colourway"], json!("night"));
+    assert_eq!(
+        written_tree(folder.path()),
+        ["night/kit_base.png", "night/kit_base.svg"]
+    );
+
+    // Compare only, with two specific colourways (and a repeated name deduplicated).
+    fs::remove_dir_all(folder.path().join("out")).unwrap();
+    let (exit, report) = preview(
+        folder.path(),
+        &[
+            "--compare",
+            "--colourway",
+            "default",
+            "--colourway",
+            "forest",
+            "--colourway",
+            "default",
+        ],
+    );
+    assert_eq!(exit, Some(0));
+    assert_eq!(report["previews"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        report["previews"][0]["colourways"],
+        json!(["default", "forest"])
+    );
+    assert_eq!(
+        written_tree(folder.path()),
+        ["compare_kit_base.png", "compare_kit_base.svg"]
+    );
+
+    // Compare works with --layout too.
+    fs::remove_dir_all(folder.path().join("out")).unwrap();
+    let (exit, report) = preview(folder.path(), &["--compare", "--layout", "example:hhkb-7u"]);
+    assert_eq!(exit, Some(0));
+    assert_eq!(
+        written_tree(folder.path()),
+        ["compare_layout_hhkb-7u.png", "compare_layout_hhkb-7u.svg"]
+    );
+    assert_eq!(report["previews"][0]["layout"], json!("HHKB 7u"));
+    assert_eq!(
+        report["previews"][0]["colourways"],
+        json!(["default", "forest", "night"])
+    );
+}
+
+#[test]
+fn bad_colourway_and_compare_arguments_are_validation_errors() {
+    let folder = with_colourways();
+
+    // Unknown colourway suggests a close name.
+    let (exit, report) = preview(folder.path(), &["--colourway", "nigt"]);
+    assert_eq!(exit, Some(2));
+    assert_eq!(report["errors"][0]["code"], "unknown-colourway");
+    let message = report["errors"][0]["message"].as_str().unwrap();
+    assert!(message.contains("did you mean 'night'?"), "{message}");
+    assert!(!folder.path().join("out").exists());
+
+    // --compare with only one colourway fails.
+    let (exit, report) = preview(folder.path(), &["--compare", "--colourway", "night"]);
+    assert_eq!(exit, Some(2));
+    assert_eq!(report["errors"][0]["code"], "not-enough-colourways");
+
+    // --compare on a keyset without any colourways fails.
+    let plain = init("minimal");
+    let (exit, report) = preview(plain.path(), &["--compare"]);
+    assert_eq!(exit, Some(2));
+    assert_eq!(report["errors"][0]["code"], "not-enough-colourways");
+}

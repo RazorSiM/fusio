@@ -27,6 +27,11 @@ millimetre.
 - `--kit base` draws only that kit.
 - `--layout` draws only a keyboard: a placement's name, a layout file or a built-in example. If no
   placement is on it, it takes caps from all kits.
+- When `keyset.json` defines [`colourways`](format.md#colourways), each colourway goes into its own
+  subfolder (`default/`, `night/`, …) and a `compare_<subject>` picture puts all selected
+  colourways together in a grid. `--colourway` (repeatable) chooses which colourways to draw or
+  compare, and `--compare` writes only the comparison pictures. A name that is too long for its
+  tile, or has characters that Fusio's fonts lack, has the tile's number in front.
 - On a keyboard, a seat without a cap is a dashed outline with what it needs. A small amber dot
   marks a cap that is sculpted for another row.
 

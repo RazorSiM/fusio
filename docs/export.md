@@ -29,7 +29,7 @@ As long as the project and the version of Fusio stay the same, so does every byt
 | --- | --- |
 | `tool`, `fingerprint` | what wrote it, and a hash that changes when an input of the export does |
 | `name`, `slug` | the keyset's name, and the same as file names carry it |
-| `palette`, `backdrop`, `styles` | every colour as hex and as linear light, with its plastic |
+| `palette`, `backdrop`, `styles` | every colour of the `default` [colourway](format.md#colourways) as hex and as linear light, with its plastic |
 | `materials` | the surfaces of the plastics and inks, in physical units |
 | `atlas` | the size and scale of `legends.png` |
 | `meshes` | where the mesh of each different cap is, and what its materials stand for |

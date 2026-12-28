@@ -67,16 +67,18 @@ function project(from, name) {
 
 const source = (name) => project(join(images, 'source', name), name)
 
+/** The previews of a project, in its own colours: the snippets of format.md have colourways too. */
 function preview(folder, ...args) {
   const out = join(folder, 'previews')
   rmSync(out, { recursive: true, force: true })
-  fusio('preview', folder, '-o', out, ...args)
-  return (picture) => join(out, `${picture}.png`)
+  fusio('preview', folder, '-o', out, '--colourway', 'default', ...args)
+  return (picture) => join(out, 'default', `${picture}.png`)
 }
 
 /** Where places in units are in the preview of a kit whose keys start at (0, 0). */
 function places(folder, kit) {
-  const [picture] = JSON.parse(fusio('preview', folder, '--kit', kit, '-o', join(folder, 'previews'), '--json')).previews
+  const args = ['--kit', kit, '--colourway', 'default', '--json']
+  const [picture] = JSON.parse(fusio('preview', folder, '-o', join(folder, 'previews'), ...args)).previews
   const [width, height] = picture.size_px
   const unit = (width / picture.size_mm[0]) * 19.05
   const margin = (json(join(folder, 'keyset.json')).margin ?? 0.5) * unit

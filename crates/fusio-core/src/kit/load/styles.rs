@@ -82,7 +82,7 @@ pub fn styles(
 }
 
 /// An ink. Flakes only show in plastic: what is printed is solid.
-fn ink(mut colour: ResolvedColour, process: InkProcess) -> ResolvedInk {
+pub(super) fn ink(mut colour: ResolvedColour, process: InkProcess) -> ResolvedInk {
     if process == InkProcess::UvPrint {
         colour.finish = Finish::Solid;
     }

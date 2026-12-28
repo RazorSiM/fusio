@@ -79,6 +79,7 @@ Snippets in other documents add to this project, unless they name another folder
 | `schema_version`, `name` | the version of the format, and the keyset's name | required |
 | `palette` | colours by name | required |
 | `styles` | styles by name | required |
+| `colourways` | [other colour schemes](#colourways) for the same kits, by name | none |
 | `kits` | the kits, each with its file name `kit` and its place `at` on the kit sheet | required |
 | `profile` | the [profile](profiles.md) of its caps | `cherry` |
 | `legends` | [legends of your own](surface.md#your-own-legends) | only the standard ones |
@@ -100,6 +101,46 @@ A **style** names palette colours for a cap and its inks:
 | `legend` | the colour of the main legend | required |
 | `sub`, `sub2` | the colours of the first and second sublegend | the legend's |
 | `process` | how each ink [gets on the cap](materials.md#inks) | the usual way |
+
+### Colourways
+
+A keyset's own `palette`, `styles` and `backdrop` form the `default` colourway. Under `colourways`,
+each named entry can define a whole different colour scheme (its own `palette`, `styles` and
+`backdrop`) or override just one or two colours from the base `palette`:
+
+```json keyset.json
+{
+  "colourways": {
+    "night": {
+      "palette": {
+        "Charcoal": "#2B3038",
+        "Midnight": "#1D2127",
+        "Cream": "#E6E1D6",
+        "Amber": "#E8963A"
+      },
+      "styles": {
+        "alpha": {"cap": "Charcoal", "legend": "Cream", "sub": "Amber"},
+        "mod": {"cap": "Midnight", "legend": "Cream"}
+      },
+      "backdrop": "#14171B"
+    },
+    "rust": {
+      "palette": {"Buoy": "#A83B24"}
+    }
+  }
+}
+```
+
+- `palette` adds new colours (when used by the colourway's `styles` or `backdrop`) or overrides
+  base `palette` colours by name.
+- `styles` replaces base styles by name, using the same fields as top-level `styles`. Styles left
+  out keep their base definition, resolved against the colourway's merged palette.
+- `backdrop` overrides the keyset's `backdrop`. Left out, the base `backdrop` is resolved against
+  the colourway's merged palette.
+- Colourways are for previews. An [export](export.md), and every render made from it, has the
+  `default` one.
+- Colourway names become folder names in [previews](pictures.md#previews), so they must be fit for
+  every system, unique regardless of case, and not `default`.
 
 ### Cameras
 

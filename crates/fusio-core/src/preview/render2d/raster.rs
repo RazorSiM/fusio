@@ -173,6 +173,8 @@ impl Page {
         let ground = if scene.under.is_empty() {
             Ok(Ground::Flat(backdrop.to_bytes()))
         } else {
+            // The page may end within its last pixels, and all of them are backdrop.
+            let [width, height] = size.map(|side| f64::from(side + 1) / scale);
             let rect = format!(r#"<rect width="{width}" height="{height}" fill="{backdrop}"/>"#);
             tree(&(rect + &scene.under)).map(|tree| Ground::Drawn(Box::new(tree)))
         };
