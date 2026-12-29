@@ -3,14 +3,17 @@
 
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use fusio_core::kit::keyset::{DraftLoad, Keyset, MemoryFiles, PlacementLayout};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
+use fusio_core::material::InkProcess;
 use fusio_core::preview::render2d::{Subject, draw_rgba, draw_sprites};
+use fusio_core::schema::Art;
 use serde_json::{Value, json};
 
-use keyset_project::{broken, key, key_with, keyset, kit, project};
+use keyset_project::{broken, key, key_with, keyset, kit, project, svg};
 
 #[expect(dead_code, reason = "it has projects for other tests too")]
 mod keyset_project;
@@ -153,6 +156,65 @@ fn whatever_is_wrong_the_rest_can_be_drawn() {
     assert!(draw(&wrong) >= 5);
 
     draw(&draft(&broken()));
+}
+
+/// A colourway changes what can be changed, and leaves caps and fills without a style alone.
+#[test]
+fn a_draft_can_be_seen_in_its_colourways() {
+    let mut files = base(&json!([
+        key(0.0, "A"),
+        key_with("B", json!({"x": 1, "style": "none"})),
+        key_with("C", json!({"x": 2, "style": "foggy"})),
+    ]));
+    files[0].1 = keyset(json!({
+        "styles": {
+            "foggy": {"cap": "Fog", "legend": "Chalk"},
+            "alpha": {"cap": "Chalk", "legend": "Slate"},
+        },
+        "colourways": {"night": {"palette": {"Chalk": "#112233"}}},
+        "placements": {"desk": {"layout": "example:60-ansi", "kits": ["base"], "fill": "none"}},
+    }));
+    let draft = Keyset::load_draft(project(&files).path(), &MemoryFiles::default());
+    let own = draft.keyset.as_ref().unwrap();
+    let night = own.with_colourway("night").unwrap().into_owned();
+    let cap = |keyset: &Keyset, key: usize| keyset.kits[0].keys[key].style.cap.hex.to_string();
+    assert_eq!(cap(own, 0), "#EEEEEE");
+    assert_eq!(cap(&night, 0), "#112233");
+    for key in [1, 2] {
+        assert_eq!(cap(&night, key), cap(own, key));
+    }
+    assert_eq!(night.placements[0].fill, own.placements[0].fill);
+    let again = night.with_colourway("default").unwrap();
+    assert_eq!(cap(&again, 0), "#EEEEEE");
+}
+
+/// What a style says about how its inks are made is its own, whatever is wrong with another.
+#[test]
+fn a_style_with_a_problem_does_not_shift_the_inks_of_the_others() {
+    let art = r##"fill="#3366CC"><rect x="1" y="1" width="2" height="2"/>"##;
+    let cap = json!({"cap": "Chalk", "legend": "Slate"});
+    let moulded = json!({"cap": "Chalk", "legend": "Slate", "process": {"sub": "doubleshot"}});
+    let inks = |first: &Value| {
+        let mut files = base(&json!([key_with("Esc", json!({"art": "dot"}))])).to_vec();
+        files[0].1 = keyset(json!({
+            "styles": {"a": first, "alpha": moulded, "last": cap},
+            "colourways": {"night": {"palette": {"Slate": "#112233"}}},
+        }));
+        files.push(("novelties/dot.svg", svg("sub", art)));
+        let folder = project(&files);
+        let draft = Keyset::load_draft(folder.path(), &MemoryFiles::default());
+        let keyset = draft.keyset.unwrap();
+        let key = &keyset.kits[0].keys[0];
+        let novelty = Arc::clone(&key.art.as_ref().unwrap().novelty);
+        let worn = keyset.wearing(key, novelty, &Art::from("dot".to_owned()));
+        let night = keyset.with_colourway("night").unwrap();
+        let own = night.with_colourway("default").unwrap();
+        [&worn, &night.kits[0].keys[0], &own.kits[0].keys[0]]
+            .map(|key| key.art.as_ref().unwrap().inks.sub.process)
+    };
+    assert_eq!(inks(&cap), [InkProcess::Doubleshot; 3]);
+    let broken = json!({"cap": "None", "legend": "Slate"});
+    assert_eq!(inks(&broken), [InkProcess::Doubleshot; 3]);
 }
 
 /// While a file is typed, it often is no JSON for a moment.

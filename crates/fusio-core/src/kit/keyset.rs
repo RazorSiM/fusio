@@ -19,7 +19,7 @@ use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
 use crate::surface::novelties::Novelty;
-use crate::{Diagnostic, ValidationError};
+use crate::{Diagnostic, ValidationError, files};
 
 /// The name of a project's main file.
 pub const KEYSET_FILE: &str = "keyset.json";
@@ -125,9 +125,13 @@ impl MemoryFiles {
     /// The text of a file, if it is one of these. `./layouts/65.json` is `layouts/65.json`.
     #[must_use]
     pub fn get(&self, path: &str) -> Option<&str> {
-        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
-        let path = parts.collect::<Vec<_>>().join("/");
-        self.files.get(&path).map(String::as_str)
+        let path = files::plain(path);
+        let as_it_is = self.files.get(&path);
+        let found = as_it_is.or_else(|| {
+            let mut files = self.files.iter();
+            Some(files.find(|(own, _)| files::plain(own) == path)?.1)
+        });
+        found.map(String::as_str)
     }
 }
 
@@ -251,6 +255,8 @@ impl Keyset {
             .zip(&cw.processes)
             .map(|(style, processes)| (style.name.as_str(), (style, processes)))
             .collect();
+        // A draft has caps of a style that is unknown. They stay as they are.
+        let of = |style: &Arc<Style>| by_name.get(style.name.as_str()).copied();
         let kits = self
             .kits
             .iter()
@@ -259,9 +265,10 @@ impl Keyset {
                     .keys
                     .iter()
                     .map(|key| {
-                        let (style, processes) = by_name[key.style.name.as_str()];
+                        let (style, processes) = of(&key.style).unzip();
+                        let style = style.unwrap_or(&key.style);
                         let art = key.art.as_ref().map(|art| KeyArt {
-                            inks: novelty_inks(&art.novelty, &cw.palette, style, Some(processes)),
+                            inks: novelty_inks(&art.novelty, &cw.palette, style, processes),
                             novelty: Arc::clone(&art.novelty),
                         });
                         Key {
@@ -298,7 +305,7 @@ impl Keyset {
                 fill: placement
                     .fill
                     .as_ref()
-                    .map(|fill| Arc::clone(by_name[fill.name.as_str()].0)),
+                    .map(|fill| Arc::clone(of(fill).map_or(fill, |(style, _)| style))),
                 swap: placement.swap.clone(),
                 camera: placement.camera.clone(),
             })

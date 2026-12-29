@@ -31,9 +31,11 @@ const DOWNLOADS: &str = "https://www.blender.org/download/";
 const END_WITH_INPUT: &str = "\
 import os, threading
 def watch():
-    while os.read(0, 1):
-        pass
-    os._exit(1)
+    try:
+        while os.read(0, 1):
+            pass
+    finally:
+        os._exit(1)
 threading.Thread(target=watch, daemon=True).start()
 ";
 

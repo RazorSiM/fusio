@@ -107,6 +107,23 @@ pub fn leads_outside(path: &str) -> bool {
     has_drive || path.starts_with(['/', '\\']) || parts.any(|part| part == "..")
 }
 
+/// A path in a project without what says nothing: `./layouts//65.json` is `layouts/65.json`.
+#[must_use]
+pub fn plain(path: &str) -> String {
+    let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+    parts.collect::<Vec<_>>().join("/")
+}
+
+/// The error of writing a file that would lead outside its folder. The names in a project that is
+/// right never do, and one that is not may still be worked on.
+pub fn check_inside(file: &str) -> Result<(), Diagnostic> {
+    if leads_outside(file) {
+        let message = format!("'{file}' would be outside the folder that it belongs in");
+        return Err(Diagnostic::new(file, "", "path-outside-project", message));
+    }
+    Ok(())
+}
+
 fn make_folder_of(path: &Path) -> Result<(), FusioError> {
     path.parent().map_or(Ok(()), |folder| {
         fs::create_dir_all(folder).map_err(|error| FusioError::io(folder, error))

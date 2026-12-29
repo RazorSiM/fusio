@@ -240,6 +240,8 @@ impl From<PaletteColour> for PaletteColourForm {
             finish,
             swatch,
         } = colour;
+        // A file with an empty one could not be read again.
+        let swatch = swatch.filter(|name| !name.trim().is_empty());
         if finish == Finish::Solid && swatch.is_none() {
             return Self::Hex(hex);
         }

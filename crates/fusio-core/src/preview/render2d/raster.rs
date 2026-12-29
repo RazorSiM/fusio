@@ -476,9 +476,11 @@ fn draw(
     [width, height]: [usize; 2],
 ) -> Result<Vec<[u8; 4]>, FusioError> {
     let fine = FINER as f64;
-    let (across, down) = ((width * FINER) as u32, (height * FINER) as u32);
-    let mut pixels = Pixmap::new(across, down)
-        .ok_or_else(|| FusioError::runtime("there is no memory for a preview"))?;
+    let finer = |pixels: usize| u32::try_from(pixels.saturating_mul(FINER)).ok();
+    let both = finer(width).zip(finer(height));
+    let pixels = both.and_then(|(across, down)| Some((Pixmap::new(across, down)?, down)));
+    let (mut pixels, down) =
+        pixels.ok_or_else(|| FusioError::runtime("there is no memory for a preview"))?;
     let origin = (origin - DVec2::new(from[0].into(), from[1].into())) * fine;
     let size = (scale * fine) as f32;
     let place = Transform::from_scale(size, size).post_translate(origin.x as f32, origin.y as f32);

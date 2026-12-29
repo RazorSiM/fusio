@@ -36,7 +36,7 @@ mod renderer;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::{self, Path, PathBuf};
 use std::thread;
@@ -345,6 +345,7 @@ struct Run<'a> {
 
 impl<'a> Run<'a> {
     fn new(backend: &Backend<'a>, listener: &'a mut dyn FnMut(&Event)) -> Result<Self, FusioError> {
+        backend.cancel.map_or(Ok(()), Cancel::check)?;
         let project = folder_of(backend.project);
         let (build, renders) = (project.join("build"), project.join("renders"));
         Ok(Self {
@@ -372,7 +373,10 @@ impl<'a> Run<'a> {
 
     fn export(&self, fingerprint: Result<String, FusioError>) -> Result<Export, FusioError> {
         let keyset = Keyset::load(&self.project)?;
-        Export::new(&keyset, Target::All, self.underside, fingerprint?)
+        let export = Export::new(&keyset, Target::All, self.underside, fingerprint?)?;
+        // That can take seconds.
+        self.cancel.map_or(Ok(()), Cancel::check)?;
+        Ok(export)
     }
 
     /// Have the project to itself, as long as the lock is held, and write the export.
@@ -405,7 +409,10 @@ impl<'a> Run<'a> {
         };
         // Waiting for a lock cannot be stopped, so look again and again.
         let mut is_told = false;
-        while file.try_lock().is_err() {
+        while let Err(error) = file.try_lock() {
+            if let TryLockError::Error(error) = error {
+                return Err(FusioError::io(&path, error));
+            }
             if !std::mem::replace(&mut is_told, true) {
                 (self.listener)(&Event::Waiting);
             }

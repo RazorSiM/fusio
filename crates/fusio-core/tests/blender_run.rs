@@ -209,6 +209,13 @@ fn a_run_is_stopped_from_another_thread() {
         (2, 2),
         "one keyboard is one shot"
     );
+    // Also if there is nothing left to do.
+    assert_eq!(
+        code(&studio.render(Some(&cancel), &mut |_| {}).unwrap_err()),
+        "cancelled"
+    );
+    let done = studio.render(None, &mut |_| {}).unwrap();
+    assert_eq!(done.written, [""; 0].map(PathBuf::from));
 }
 
 #[test]

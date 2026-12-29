@@ -105,8 +105,12 @@ pub fn load(folder: &Path, memory: &MemoryFiles) -> DraftLoad {
     let Loader {
         styles, problems, ..
     } = loader;
-    let processes = file.styles.iter().map(|(_, style)| style.process.clone());
-    let processes = processes.collect();
+    // Side by side, so without the styles that have a problem of their own.
+    let whole = file.styles.iter().filter_map(|(name, style)| {
+        let resolved = Arc::clone(styles.get(name)?);
+        Some((resolved, style.process.clone()))
+    });
+    let (styles, processes) = whole.unzip();
 
     let keyset = Keyset {
         folder: folder.to_owned(),
@@ -114,7 +118,7 @@ pub fn load(folder: &Path, memory: &MemoryFiles) -> DraftLoad {
         profile: rows.profile,
         bottom_row: rows.bottom,
         palette: file.palette,
-        styles: styles.into_values().collect(),
+        styles,
         colourways,
         context: sources.context,
         kits,
@@ -258,6 +262,8 @@ impl Source<'_> {
         let there = there.filter_map(|file| Some(file.file_stem()?.to_string_lossy().into_owned()));
         let own = self.memory.files.keys();
         let own = own.filter_map(|file| file.strip_prefix("kits/")?.strip_suffix(".json"));
+        // As on disk, what is in a folder of its own there is none.
+        let own = own.filter(|id| !id.contains('/'));
         there.chain(own.map(str::to_owned)).collect()
     }
 }
