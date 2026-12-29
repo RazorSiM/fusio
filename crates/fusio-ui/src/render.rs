@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use fusio_core::blender::{CANCELLED, Cancel, Event, Overview, Pictures, ShotState, Taken};
 use fusio_core::preview::kitsheet::Quality;
+use fusio_core::process::quiet;
 use fusio_core::{Diagnostic, FusioError};
 use fusio_studio::config::Renderer;
 use fusio_studio::edit::{Edit, free_name};
@@ -842,7 +843,7 @@ fn first_pass(is_camera: bool) -> Pass {
 /// Open a file with a program, or with the one that the system has for such files.
 fn show(file: &Path, with: Option<&Path>) -> Result<(), String> {
     let mut program = match with {
-        Some(program) => Command::new(program),
+        Some(program) => quiet(program),
         None if cfg!(windows) => Command::new("explorer"),
         None if cfg!(target_os = "macos") => Command::new("open"),
         None => Command::new("xdg-open"),

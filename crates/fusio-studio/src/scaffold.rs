@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::Arc;
 
 use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
@@ -14,6 +14,7 @@ use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::coverage::Coverage;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
+use fusio_core::process::quiet;
 use fusio_core::profile::bottom_row::Rows;
 use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::schema::{
@@ -388,7 +389,7 @@ fn git_for(folder: &Path) -> Git {
     if let Some(folder) = above.find(|folder| folder.join(".git").exists()) {
         return Git::Inside(folder.to_owned());
     }
-    let mut git = Command::new("git");
+    let mut git = quiet("git");
     let answer = git.arg("--version").stdout(Stdio::null()).status();
     match answer {
         Ok(status) if status.success() => Git::Ready,
@@ -509,7 +510,7 @@ const IGNORED: &str = "/build/\n/renders/\n";
 
 /// Make a folder a Git repository, without a commit: what is in the first one is for people to say.
 fn start_git(folder: &Path) -> Result<(), String> {
-    let git = Command::new("git")
+    let git = quiet("git")
         .args(["init", "--quiet"])
         .current_dir(folder)
         .stdin(Stdio::null())

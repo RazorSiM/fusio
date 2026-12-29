@@ -2,11 +2,11 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use fusio_core::colour::HexColour;
+use fusio_core::process::quiet;
 use fusio_core::profile::ProfileId;
 use fusio_core::qmk::archive::Cache;
 use fusio_studio::config::Config;
@@ -112,7 +112,7 @@ impl Look {
 /// The version of a Blender, by asking it.
 fn version_of(blender: Option<&Path>) -> Result<String, String> {
     let program = blender.unwrap_or(Path::new("blender"));
-    let answer = Command::new(program).arg("--version").output();
+    let answer = quiet(program).arg("--version").output();
     let answer = answer.map_err(|_| "Not found".to_owned())?;
     let text = String::from_utf8_lossy(&answer.stdout);
     let mut lines = text.lines().map(str::trim);

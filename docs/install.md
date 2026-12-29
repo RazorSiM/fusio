@@ -2,26 +2,29 @@
 
 ## Download
 
-| System | File |
-| --- | --- |
-| Linux, Intel and AMD | [fusio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz) |
-| Linux, ARM | [fusio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-arm64.tar.gz) |
-| Windows | [fusio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-windows-x86_64.zip) |
+| System | `fusio`, for the terminal | [Fusio Studio](studio.md), a window |
+| --- | --- | --- |
+| Linux, Intel and AMD | [fusio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz) | [fusio-studio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-linux-x86_64.tar.gz) |
+| Linux, ARM | [fusio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-arm64.tar.gz) | [fusio-studio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-linux-arm64.tar.gz) |
+| Windows | [fusio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-windows-x86_64.zip) | [fusio-studio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-windows-x86_64.zip) |
 
-Unpack it and copy `fusio` to a folder on your `PATH`. The program is one file and needs nothing
-else. On Linux that is
+Either works without the other. Each is one file and needs nothing else. Releases up to 0.8 do not
+have Fusio Studio.
+
+Unpack Fusio Studio and start `fusio-studio`. For the terminal, copy `fusio` to a folder on your
+`PATH`. On Linux that is
 
 ```sh
 curl -L https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz | tar -xz
 install -D fusio-linux-x86_64/fusio ~/.local/bin/fusio
 ```
 
-It runs on Linux with glibc 2.28 or newer, which is every large distribution since 2019. NixOS and
+Both run on Linux with glibc 2.28 or newer, which is every large distribution since 2019. NixOS and
 Alpine are different: use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
 
 There is no download for macOS. Use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
 
-The program is not signed, so Windows asks once whether to run it.
+The programs are not signed, so Windows asks once whether to run them.
 
 [All releases](https://github.com/RazorSiM/fusio/releases) have a list of their changes, and `SHA256SUMS` to check a download.
 For those after 0.1.0, `gh attestation verify <file> -R RazorSiM/fusio` proves that a file was built

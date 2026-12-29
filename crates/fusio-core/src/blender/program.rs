@@ -7,7 +7,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use super::Renderer;
 use super::record::{digest, identity};
 use crate::colour::HexColour;
+use crate::process::quiet;
 use crate::{Diagnostic, FusioError, files};
 
 /// Shared Python helpers imported by Blender backend scripts.
@@ -315,7 +316,7 @@ impl Program {
         arguments: &[OsString],
     ) -> io::Result<(Running, io::PipeReader)> {
         let (output, writer) = io::pipe()?;
-        let mut child = Command::new(&self.blender)
+        let mut child = quiet(&self.blender)
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .arg("-b")
             .args(self.renderer.startup())

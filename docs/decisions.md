@@ -199,11 +199,11 @@ Everything in the repository is original or under a free licence.
 
 ## One file to download
 
-A release has the program for Linux and Windows as one file with everything in it, because a
-designer should not need a compiler. The Linux one is built against an old glibc, and the Windows one
-has Microsoft's libraries inside, so both run on systems that are not up to date. The fonts are plain
-files in the repository and not in Git LFS. GitHub leaves LFS files out of the archives that Nix
-downloads, and 31 MB are little enough.
+A release has each of the two programs for Linux and Windows as one file with everything in it,
+because a designer should not need a compiler. The Linux ones are built against an old glibc, and the
+Windows ones have Microsoft's libraries inside, so all run on systems that are not up to date. The
+fonts are plain files in the repository and not in Git LFS. GitHub leaves LFS files out of the
+archives that Nix downloads, and 31 MB are little enough.
 
 ## Left out on purpose
 

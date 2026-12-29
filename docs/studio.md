@@ -4,8 +4,9 @@ Fusio Studio is a window on a keyset project, for people who would rather see an
 JSON. It works on the same files as the command line: whatever you do is saved by itself, and what
 another program or an agent changes in the files shows at once.
 
-It is new, and there is no download yet. With the tools of [Install](install.md#build-it) and Rust
-1.92 or newer, run it from this repository:
+[Install](install.md#download) has it for Linux and Windows. Name a project behind it to open that:
+`fusio-studio my-keyset`. To build it, you need Rust 1.92 or newer and the tools of
+[Install](install.md#build-it):
 
 ```sh
 cargo run --release -p fusio-ui -- my-keyset

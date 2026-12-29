@@ -11,6 +11,7 @@ pub mod manifest;
 pub mod material;
 pub mod mesh;
 pub mod preview;
+pub mod process;
 pub mod profile;
 pub mod qmk;
 pub mod registry;

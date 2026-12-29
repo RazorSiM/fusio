@@ -62,4 +62,5 @@ Libraries in the fusio-studio program
 
 It has those of the fusio program, and more Rust crates, some of which are under
 the ISC, Boost 1.0 and CC0 1.0 licences. `cargo tree -p fusio-ui -e normal -f
-"{p} {l}"` lists them, and `licences/collect.sh fusio-ui` writes their notices.
+"{p} {l}"` lists them, `licences/collect.sh fusio-ui` writes their notices, and
+every release has them beside the program.

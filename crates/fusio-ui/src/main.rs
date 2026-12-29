@@ -14,6 +14,9 @@
 //!
 //! What a project is and every change to it is in `fusio-studio`, which knows no window.
 
+// On Windows, the program that people get has no terminal beside its window.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod attempts;
 mod audit;
@@ -76,20 +79,30 @@ fn main() -> ExitCode {
     let begun = match shell.begin(project.as_deref()) {
         Ok(begun) => begun,
         Err(why) => {
-            eprintln!("{why}");
+            say(&why);
             return ExitCode::from(2);
         }
     };
     match shell::run(shell, begun) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("the window cannot open: {error}");
+            say(&format!("the window cannot open: {error}"));
             ExitCode::FAILURE
         }
     }
 }
 
 fn misused() -> ExitCode {
-    eprintln!("{USAGE}");
+    say(USAGE);
     ExitCode::from(2)
+}
+
+/// Say why there is no window. Where nobody sees a terminal, that takes a small one.
+fn say(why: &str) {
+    eprintln!("{why}");
+    if cfg!(all(windows, not(debug_assertions))) {
+        let dialog = rfd::MessageDialog::new().set_title("Fusio Studio");
+        let dialog = dialog.set_level(rfd::MessageLevel::Error);
+        let _ = dialog.set_description(why).show();
+    }
 }

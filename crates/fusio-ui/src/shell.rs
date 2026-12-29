@@ -6,6 +6,7 @@ use std::thread;
 use std::time::Duration;
 
 use fusio_core::kit::keyset::KEYSET_FILE;
+use fusio_core::process::quiet;
 use fusio_studio::config::{Config, Renderer, ThemeMode};
 use fusio_studio::disk;
 use fusio_studio::scaffold::{Made, Scaffold, full};
@@ -580,7 +581,7 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
 /// Open a page with whatever the system opens pages with.
 fn show(page: &str) {
     let mut program = if cfg!(windows) {
-        let mut program = Command::new("cmd");
+        let mut program = quiet("cmd");
         program.args(["/c", "start", ""]);
         program
     } else {
