@@ -123,6 +123,16 @@ impl Project {
         &self.history
     }
 
+    /// What tells whether the project's files are the same as at another time.
+    #[must_use]
+    pub fn mark(&self) -> String {
+        let files = self.named().into_iter().map(|path| {
+            let hash = self.disk.hashes.get(&path).copied().unwrap_or_default();
+            [&hash[..], path.as_bytes()].concat()
+        });
+        disk::hex(&hash(&files.collect::<Vec<_>>().concat()))
+    }
+
     /// What the files come to.
     pub fn compile(&self) -> Result<Compiled, FusioError> {
         let now = self.now().files();

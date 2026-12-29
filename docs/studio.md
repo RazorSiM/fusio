@@ -13,12 +13,14 @@ cargo run --release -p fusio-ui -- my-keyset
 
 Without a project it begins with those that you had open. `Ctrl N` begins a new one and `Ctrl O`
 opens another. `Ctrl Z` takes back the last step, `Ctrl 1` to `Ctrl 4` show the four parts, and the
-badge at the top lists all [problems](problems.md) and leads to them.
+badge at the top lists all [problems](problems.md) and leads to them. A project opens as you left it,
+in the same part and at the same place. Fusio's cache folder has that, and your project does not.
 
 ## Kits and colours
 
 Drag keys on the kit sheet, and see the keyboard below it wear them. The left side has the colours,
 the styles and the kits, and the right side has all that a selected key, a kit or the keyset can be.
+The square before a kit hides it on the sheet, to have the others for yourself. Nothing else changes.
 
 **Compare** shows [colourways](format.md#colourways) beside each other. *Try Another* begins one that
 looks like the one that shows, and from then on a colour that you change is changed there alone. *Use

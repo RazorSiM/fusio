@@ -18,6 +18,12 @@ impl Camera {
     const LEAST: f64 = 8.0;
     const MOST: f64 = 320.0;
 
+    /// One as it was some time ago. `None` if nobody can look at the sheet like that.
+    pub fn at(middle: Point, zoom: f64) -> Option<Self> {
+        let is_good = middle.is_finite() && (Self::LEAST..=Self::MOST).contains(&zoom);
+        is_good.then_some(Self { middle, zoom })
+    }
+
     /// See an area, in units, on a part of the window. `scale` is that of the screen.
     pub fn on(area: Rect, size: Size, scale: f32) -> Self {
         let across = f64::from(size.width) / area.width().max(1.0);

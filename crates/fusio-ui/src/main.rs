@@ -42,6 +42,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use fusio_studio::config::{self, Config, ThemeMode};
+use fusio_studio::session;
 
 use shell::Shell;
 
@@ -67,24 +68,19 @@ fn main() -> ExitCode {
         }
     }
     let file = config::usual_file();
-    let mut shell = Shell::new(file.as_deref().map(Config::load).unwrap_or_default(), file);
+    let config = file.as_deref().map(Config::load).unwrap_or_default();
+    let mut shell = Shell::new(config, file, session::usual_folder());
     if let Some(theme) = theme {
         shell.wear(theme);
     }
-    if let Some(project) = project {
-        // What there is to do for it begins with the window.
-        drop(shell.open(&project));
-        if let Some(why) = shell
-            .hub
-            .refused
-            .as_ref()
-            .filter(|_| shell.studio.is_none())
-        {
+    let begun = match shell.begin(project.as_deref()) {
+        Ok(begun) => begun,
+        Err(why) => {
             eprintln!("{why}");
             return ExitCode::from(2);
         }
-    }
-    match shell::run(shell) {
+    };
+    match shell::run(shell, begun) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("the window cannot open: {error}");

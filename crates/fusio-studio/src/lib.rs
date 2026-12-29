@@ -14,6 +14,7 @@
 //! - [`overview`]: the projects that there are, at a glance.
 //! - [`catalogue`]: QMK's keyboards, to search and to take a layout from.
 //! - [`config`]: what is remembered between two starts.
+//! - [`session`]: how a project was looked at when it was left.
 //! - [`render`] and [`image`]: pictures with Blender, and looking at them.
 //! - [`export`]: files for other programs, and how many caps there are to make.
 //! - [`disk`]: the files as they are on disk.
@@ -46,6 +47,7 @@ pub mod reach;
 pub mod render;
 pub mod scaffold;
 pub mod seats;
+pub mod session;
 pub mod sheet;
 pub mod spatial;
 pub mod specimen;

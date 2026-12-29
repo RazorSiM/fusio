@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_studio::config::{Config, Renderer, ThemeMode};
+use fusio_studio::disk;
 use fusio_studio::scaffold::{Made, Scaffold, full};
+use fusio_studio::session::Session;
 use iced::keyboard;
 use iced::widget::operation;
 use iced::{Element, Size, Subscription, Task, window};
@@ -74,6 +76,8 @@ pub struct Shell {
     pub config: Config,
     /// Where that is kept. `None`: nowhere.
     file: Option<PathBuf>,
+    /// The folder for how projects were left. `None`: nobody remembers it.
+    sessions: Option<PathBuf>,
     pub tokens: &'static Tokens,
     pub hub: Hub,
     pub studio: Option<Box<Studio>>,
@@ -87,18 +91,13 @@ pub struct Shell {
     screen_scale: f32,
 }
 
-/// Open the window, with a project or the first screen.
-pub fn run(shell: Shell) -> iced::Result {
-    let shell = std::cell::Cell::new(Some(shell));
+/// Open the window, and go on there with what has [`begun`](Shell::begin).
+pub fn run(shell: Shell, begun: Task<Message>) -> iced::Result {
+    let start = std::cell::Cell::new(Some((shell, begun)));
     let boot = move || {
-        let mut shell = shell.take().expect("a window opens once");
+        let (shell, begun) = start.take().expect("a window opens once");
         let scale = window::latest().and_then(window::scale_factor);
-        let looks = if shell.studio.is_none() {
-            shell.look()
-        } else {
-            Task::none()
-        };
-        (shell, Task::batch([scale.map(Message::Scaled), looks]))
+        (shell, Task::batch([scale.map(Message::Scaled), begun]))
     };
     let mut app = iced::application(boot, Shell::update, Shell::view)
         .title(Shell::title)
@@ -123,7 +122,7 @@ fn tokens(theme: ThemeMode) -> &'static Tokens {
 }
 
 impl Shell {
-    pub fn new(config: Config, file: Option<PathBuf>) -> Self {
+    pub fn new(config: Config, file: Option<PathBuf>, sessions: Option<PathBuf>) -> Self {
         let blender = config.blender.as_ref();
         Self {
             tokens: tokens(config.theme),
@@ -138,6 +137,20 @@ impl Shell {
             screen_scale: 1.0,
             config,
             file,
+            sessions,
+        }
+    }
+
+    /// Begin with a project, or with the first screen. What comes of the task has to come back here, or
+    /// everybody waits for it for ever. If the project cannot be opened, why.
+    pub fn begin(&mut self, project: Option<&Path>) -> Result<Task<Message>, String> {
+        let Some(project) = project else {
+            return Ok(self.look());
+        };
+        let begun = self.open(project);
+        match &self.studio {
+            Some(_) => Ok(begun),
+            None => Err(self.hub.refused.take().unwrap_or_default()),
         }
     }
 
@@ -275,8 +288,7 @@ impl Shell {
             }
             Message::Close(window) => {
                 drop(self.use_blender());
-                let can_close = self.studio.as_mut().is_none_or(|studio| studio.finish());
-                return if can_close {
+                return if self.leave() {
                     window::close(window)
                 } else {
                     Task::none()
@@ -306,6 +318,7 @@ impl Shell {
             Message::Forget(folder) => {
                 self.config.forget(&folder);
                 self.remember();
+                self.forget_session(&folder);
             }
             Message::Filter(filter) => self.hub.filter = filter,
             Message::Leave | Message::CloseNew => self.hub.new = None,
@@ -325,6 +338,12 @@ impl Shell {
                 self.remember();
             }
             _ => {}
+        }
+    }
+
+    fn forget_session(&self, project: &Path) {
+        if let Some(sessions) = &self.sessions {
+            Session::forget(sessions, &disk::real(project));
         }
     }
 
@@ -390,12 +409,16 @@ impl Shell {
 
     /// Open a project. One that is open already is left first, with everything saved.
     pub fn open(&mut self, project: &Path) -> Task<Message> {
-        if self.studio.as_mut().is_some_and(|studio| !studio.finish()) {
+        if !self.leave() {
             return Task::none();
         }
         match Studio::open(project, self.tokens) {
             Ok(mut studio) => {
                 studio.snap = self.config.snap;
+                if let Some(sessions) = &self.sessions {
+                    let session = Session::load(sessions, studio.project.folder());
+                    studio.resume(session);
+                }
                 self.config.opened(studio.project.folder());
                 self.hub.designs = None;
                 self.studio = Some(Box::new(studio));
@@ -416,8 +439,24 @@ impl Shell {
         }
     }
 
+    /// Be done with the project that is open, if one is: save everything, and remember how it is left.
+    /// Whether that is possible, see [`Studio::finish`].
+    fn leave(&mut self) -> bool {
+        let Some(studio) = &mut self.studio else {
+            return true;
+        };
+        if !studio.finish() {
+            return false;
+        }
+        if let Some(sessions) = &self.sessions {
+            // If it cannot be remembered, nothing is lost but the way back to it.
+            let _ = studio.session().save(sessions, studio.project.folder());
+        }
+        true
+    }
+
     fn close_project(&mut self) -> Task<Message> {
-        if self.studio.as_mut().is_some_and(|studio| !studio.finish()) {
+        if !self.leave() {
             return Task::none();
         }
         if self.studio.take().is_none() {
@@ -475,6 +514,8 @@ impl Shell {
     fn made(&mut self, made: &Made) -> Task<Message> {
         self.config.projects = made.folder.parent().map(Path::to_owned);
         self.hub.new = None;
+        // There may have been another project in a folder of this name.
+        self.forget_session(&made.folder);
         let task = self.open(&made.folder);
         if let (Some(why), Some(studio)) = (&made.without_git, &mut self.studio) {
             studio.refused = Some(format!(
@@ -572,6 +613,8 @@ mod tests {
 
     use iced::Settings;
     use iced::advanced::subscription::{Hasher, into_recipes};
+    use iced::futures::StreamExt as _;
+    use iced::futures::executor::block_on;
     use iced_test::Simulator;
     use tempfile::TempDir;
 
@@ -666,7 +709,7 @@ mod tests {
         let file = folder.path().join("config/studio.json");
         let mut config = Config::load(&file);
         config.projects.get_or_insert(folder.path().join("keysets"));
-        Shell::new(config, Some(file))
+        Shell::new(config, Some(file), Some(folder.path().join("sessions")))
     }
 
     #[test]
@@ -1095,6 +1138,137 @@ mod tests {
         assert_eq!(studio.refused.as_deref(), Some(render::GOES_ON));
         drop(shell.act(Message::Open(first)));
         assert_eq!(shell.studio.as_ref().unwrap().keyset.name, "Harbour");
+    }
+
+    /// Whoever comes back finds the project as they left it, and its files know nothing of that.
+    #[test]
+    fn a_project_is_gone_on_with_where_it_was_left() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Mine");
+        let files = || {
+            let mut files: Vec<_> = std::fs::read_dir(&project).unwrap().collect::<Vec<_>>();
+            files.sort_by_key(|file| file.as_ref().unwrap().path());
+            let keyset = std::fs::read_to_string(project.join(KEYSET_FILE)).unwrap();
+            (files.len(), keyset)
+        };
+        let before = files();
+        send(&mut shell, Message::Open(project.clone()));
+        let own = |shell: &mut Shell, message| send(shell, Message::Studio(message));
+        let studio = |shell: &Shell| shell.studio.as_ref().unwrap().session();
+        assert_eq!(studio(&shell).tab, app::Tab::Kits);
+        let keys = [1, 2].map(|key| fusio_studio::spatial::KeyAt { kit: 0, key });
+        own(&mut shell, app::Message::ShowKit(0));
+        own(&mut shell, app::Message::Select(keys.to_vec()));
+        own(&mut shell, app::Message::TurnKit(1));
+        own(&mut shell, app::Message::Show(app::Shown::Sheet));
+        own(&mut shell, app::Message::Go(app::Tab::Legends));
+        let left = studio(&shell);
+        assert!(left.view.is_some() && left.hidden.len() == 1);
+        send(&mut shell, Message::Projects);
+        assert_eq!(files(), before);
+
+        // Also after a new start of the program.
+        let mut shell = started(&folder);
+        send(&mut shell, Message::Open(project.clone()));
+        assert_eq!(studio(&shell), left);
+        assert_eq!(shell.studio.as_ref().unwrap().selected, keys);
+
+        // Other keys may be at these places in other files. All else is as it was.
+        send(&mut shell, Message::Projects);
+        let kit = std::fs::read_dir(project.join("kits")).unwrap().next();
+        let kit = kit.unwrap().unwrap().path();
+        let text = std::fs::read_to_string(&kit).unwrap();
+        std::fs::write(&kit, text.replacen("\"name\": \"", "\"name\": \"My ", 1)).unwrap();
+        send(&mut shell, Message::Open(project.clone()));
+        assert_eq!(shell.studio.as_ref().unwrap().selected, []);
+        let now = studio(&shell);
+        let expected = Session {
+            selected: None,
+            ..left
+        };
+        assert_eq!(now, expected);
+
+        // Nothing of it is for a project that somebody has forgotten.
+        send(&mut shell, Message::Projects);
+        send(&mut shell, Message::Forget(project.clone()));
+        send(&mut shell, Message::Open(project.clone()));
+        assert_eq!(studio(&shell).tab, app::Tab::Kits);
+        assert_eq!(studio(&shell).hidden.len(), 0);
+    }
+
+    /// The sheet is drawn at once if it is known how somebody looks at it, before there is a window.
+    #[test]
+    fn a_project_that_is_named_at_the_start_is_drawn() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Mine");
+        drop(shell.open(&project));
+        send(&mut shell, Message::Studio(app::Message::ShowKit(0)));
+        send(&mut shell, Message::Projects);
+
+        let mut shell = started(&folder);
+        let begun = shell.begin(Some(&project)).unwrap();
+        let studio = shell.studio.as_mut().unwrap();
+        assert!(studio.next_job().is_none(), "somebody draws the sheet");
+        let mut news = iced_test::runtime::task::into_stream(begun).expect("something has begun");
+        let drawn = block_on(async {
+            while let Some(action) = news.next().await {
+                if let iced_test::runtime::Action::Output(message) = action
+                    && matches!(message, Message::Studio(app::Message::Drawn(_)))
+                {
+                    return Some(message);
+                }
+            }
+            None
+        });
+        drop(shell.act(drawn.expect("and brings it")));
+        assert!(shell.studio.as_ref().unwrap().sheet.is_some());
+
+        assert!(
+            shell.begin(None).unwrap().units() > 0,
+            "it looks for projects"
+        );
+        let why = started(&folder).begin(Some(&folder.path().join("none")));
+        assert!(why.is_err_and(|why| why.contains("keyset.json")));
+    }
+
+    #[test]
+    fn a_session_of_another_time_does_no_harm() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Mine");
+        let gone = || Some("gone".to_owned());
+        let session = Session {
+            tab: app::Tab::Boards,
+            shown: app::Shown::Compare,
+            hidden: ["gone".to_owned()].into(),
+            kit: gone(),
+            colourway: gone(),
+            board: gone(),
+            split: Some(7.0),
+            view: Some(fusio_studio::session::View {
+                middle: [9e9, 0.0],
+                zoom: 40.0,
+            }),
+            selected: None,
+        };
+        let sessions = shell.sessions.clone().unwrap();
+        session.save(&sessions, &disk::real(&project)).unwrap();
+        drop(shell.open(&project));
+        settle(&mut shell);
+        let studio = shell.studio.as_ref().unwrap();
+        let now = studio.session();
+        assert_eq!(
+            (now.tab, now.shown),
+            (app::Tab::Boards, app::Shown::Compare)
+        );
+        assert_eq!((now.hidden.len(), &now.view), (0, &None));
+        assert_eq!(
+            (&*studio.colourway, studio.kit, studio.placement),
+            ("default", 0, 0)
+        );
+        assert!(now.split.is_some_and(|split| split < 1.0));
     }
 
     /// What a subscription listens to, by what tells one from another.

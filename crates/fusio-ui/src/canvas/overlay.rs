@@ -155,7 +155,8 @@ impl canvas::Program<Message> for Overlay<'_> {
 impl Overlay<'_> {
     /// The key below the pointer. It may be gone since the pointer moved last.
     fn over(&self, pointer: &Pointer) -> Option<KeyAt> {
-        pointer.over.filter(|&at| spatial::has(&self.0.keyset, at))
+        let over = pointer.over.filter(|at| self.0.shows(at.kit));
+        over.filter(|&at| spatial::has(&self.0.keyset, at))
     }
 
     fn press(
@@ -174,8 +175,8 @@ impl Overlay<'_> {
             }
             Button::Left => {
                 let adds = pointer.modifiers.shift();
-                let Some(key) = key_at(&studio.keyset, &studio.selected, camera.to_sheet(at, size))
-                else {
+                let place = camera.to_sheet(at, size);
+                let Some(key) = key_at(studio.keys_on_sheet(), &studio.selected, place) else {
                     pointer.does = Does::Box(at);
                     let none = Action::publish(Message::Select(Vec::new()));
                     return Some(if adds {
@@ -214,7 +215,7 @@ impl Overlay<'_> {
             Does::Nothing => {
                 let place = camera.to_sheet(at, size);
                 let over = is_over
-                    .then(|| key_at(&self.0.keyset, &self.0.selected, place))
+                    .then(|| key_at(self.0.keys_on_sheet(), &self.0.selected, place))
                     .flatten();
                 (std::mem::replace(&mut pointer.over, over) != over).then(Action::request_redraw)
             }
@@ -265,7 +266,8 @@ impl Overlay<'_> {
                     return Some(Action::request_redraw().and_capture());
                 };
                 let corners = [from, at].map(|corner| camera.to_sheet(corner, size));
-                let mut keys = keys_in(&self.0.keyset, Rect::from_points(corners[0], corners[1]));
+                let area = Rect::from_points(corners[0], corners[1]);
+                let mut keys = keys_in(self.0.keys_on_sheet(), area);
                 if pointer.modifiers.shift() {
                     keys.extend(&self.0.selected);
                 }
@@ -301,7 +303,8 @@ impl Overlay<'_> {
         } else {
             Color::WHITE
         };
-        for (n, kit) in self.0.keyset.kits.iter().enumerate() {
+        let kits = self.0.keyset.kits.iter().enumerate();
+        for (n, kit) in kits.filter(|(_, kit)| !self.0.hidden.contains(&kit.id)) {
             let area = kit.bounds() + kit.at.to_vec2();
             let at = camera.to_screen(kurbo::Point::new(area.x0, area.y1), frame.size());
             let (x, y) = (kit.at.x, kit.at.y);
@@ -323,7 +326,8 @@ impl Overlay<'_> {
     /// The sculpt row of each row of the kit that is worked on, at the left of the sheet.
     fn rows(&self, frame: &mut Frame, camera: Camera) {
         let studio = self.0;
-        let Some(kit) = studio.kit() else { return };
+        let kit = studio.kit().filter(|kit| !studio.hidden.contains(&kit.id));
+        let Some(kit) = kit else { return };
         let left = camera
             .to_screen(studio.sheet_area().origin(), frame.size())
             .x;
@@ -368,7 +372,7 @@ impl Overlay<'_> {
         {
             self.guides(frame, camera, key);
         }
-        for &at in &studio.overlapping {
+        for &at in studio.overlapping.iter().filter(|at| studio.shows(at.kit)) {
             frame.fill(&ring(at), tokens.error_soft);
             frame.stroke(&ring(at), line(tokens.error, 1.5));
         }
@@ -391,7 +395,7 @@ impl Overlay<'_> {
         let (kit, key) = self.0.key(at);
         let own = spatial::rect(kit, key);
         let others = || {
-            let others = spatial::keys(&self.0.keyset);
+            let others = self.0.keys_on_sheet();
             let others = others.filter(|(at, _, _)| !self.0.selected.contains(at));
             others.map(|(_, kit, key)| spatial::rect(kit, key))
         };

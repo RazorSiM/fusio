@@ -19,6 +19,8 @@ use fusio_studio::colourways::Seen;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, KeyRef, free_name};
 use fusio_studio::project::{Project, Reloaded};
+use fusio_studio::session::{Selected, Session, View};
+pub use fusio_studio::session::{Shown, Tab};
 use fusio_studio::spatial::{self, KeyAt};
 use fusio_studio::watch::{Change, watch};
 use iced::futures::channel::{mpsc, oneshot};
@@ -85,6 +87,8 @@ pub enum Message {
     /// Move the selected keys by a step of the grid.
     Nudge([f64; 2]),
     SelectKit(usize),
+    /// Hide a kit on the sheet, or show it again. Its files and the keyboards stay as they are.
+    TurnKit(usize),
     /// See a key, and select it.
     ShowKey(KeyAt),
 
@@ -160,42 +164,9 @@ pub enum Message {
     Scaled(f32),
 }
 
-/// A part of the studio.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Tab {
-    #[default]
-    Kits,
-    Boards,
-    Legends,
-    Render,
-}
-
-impl Tab {
-    pub const ALL: [Self; 4] = [Self::Kits, Self::Boards, Self::Legends, Self::Render];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Kits => "Kits & Colours",
-            Self::Boards => "Boards & Coverage",
-            Self::Legends => "Legends & Art",
-            Self::Render => "Render Studio",
-        }
-    }
-}
-
 /// Something that takes time, to be done beside the window's own work. It tells what it finds as often
 /// as it wants.
 pub type Work = Box<dyn FnOnce(&mut dyn FnMut(Message)) + Send>;
-
-/// What the middle of the window shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shown {
-    Split,
-    Sheet,
-    Keyboard,
-    /// Every colourway beside the others.
-    Compare,
-}
 
 /// The system's window for files.
 enum Dialog {
@@ -269,6 +240,8 @@ pub struct Studio {
     pub selected: Vec<KeyAt>,
     /// The kit that is worked on.
     pub kit: usize,
+    /// The ids of the kits that do not show on the sheet.
+    pub hidden: BTreeSet<String>,
     /// The keys that lie on another one.
     pub overlapping: BTreeSet<KeyAt>,
     /// What was not possible, until something else is done.
@@ -341,6 +314,7 @@ impl Studio {
             shown: Shown::Split,
             selected: Vec::new(),
             kit: 0,
+            hidden: BTreeSet::new(),
             overlapping: BTreeSet::new(),
             refused: None,
             news: None,
@@ -421,6 +395,84 @@ impl Studio {
     #[cfg(test)]
     pub fn take_work(&mut self) -> Vec<Work> {
         std::mem::take(&mut self.work)
+    }
+
+    /// How it is looked at now, for the next time.
+    pub fn session(&self) -> Session {
+        let named = |kit: usize| Some(self.keyset.kits.get(kit)?.id.clone());
+        let split = match self.panes.layout() {
+            pane_grid::Node::Split { ratio, .. } => Some(*ratio),
+            pane_grid::Node::Pane(_) => None,
+        };
+        let view = self.camera.filter(|_| !self.fitted).map(|camera| View {
+            middle: [camera.middle.x, camera.middle.y],
+            zoom: camera.zoom,
+        });
+        let keys = self.selected_keys().into_iter();
+        let keys: Vec<_> = keys.map(|at| (at.kit, at.key)).collect();
+        let placement = self.keyset.placements.get(self.placement);
+        Session {
+            tab: self.tab,
+            shown: self.shown,
+            hidden: self.hidden.clone(),
+            kit: named(self.kit),
+            colourway: Some(self.colourway.clone()),
+            board: placement.map(|placement| placement.name.clone()),
+            split,
+            view,
+            selected: (!keys.is_empty()).then(|| Selected {
+                keys,
+                mark: self.project.mark(),
+            }),
+        }
+    }
+
+    /// Go on as it was looked at the last time, as far as all that is still there.
+    pub fn resume(&mut self, session: Session) {
+        let has = |name: &String| self.keyset.colourway_names().contains(&&**name);
+        if let Some(colourway) = session.colourway.filter(has) {
+            self.colourway = colourway;
+            self.recompile();
+        }
+        let keyset = Arc::clone(&self.keyset);
+        let place_of = |id: &str| keyset.kits.iter().position(|kit| kit.id == id);
+        let board = session.board.as_deref();
+        let mut boards = keyset.placements.iter();
+        self.placement = boards
+            .position(|own| Some(&*own.name) == board)
+            .unwrap_or_default();
+        self.hidden = session.hidden;
+        self.hidden.retain(|id| place_of(id).is_some());
+        self.kit = session
+            .kit
+            .as_deref()
+            .and_then(place_of)
+            .unwrap_or_default();
+        let ratio = session.split.filter(|ratio| (0.05..=0.95).contains(ratio));
+        if let (Some(ratio), pane_grid::Node::Split { id, .. }) = (ratio, self.panes.layout()) {
+            let id = *id;
+            self.panes.resize(id, ratio);
+        }
+        if let Some(view) = session.view {
+            let [x, y] = view.middle;
+            let camera = Camera::at((x, y).into(), view.zoom);
+            // If the kits are somewhere else now, there would be nothing to see.
+            let area = self.sheet_area().inflate(1.0, 1.0);
+            if let Some(camera) = camera.filter(|camera| area.contains(camera.middle)) {
+                self.look_at(camera);
+            }
+        }
+        let selected = session.selected;
+        if let Some(selected) = selected.filter(|own| own.mark == self.project.mark()) {
+            let keys = selected.keys.into_iter();
+            let keys = keys.filter_map(|(kit, key)| Some(self.key_at(&KeyRef { kit, key })?.0));
+            let mut keys: Vec<KeyAt> = keys.filter(|at| self.shows(at.kit)).collect();
+            keys.sort_unstable();
+            keys.dedup();
+            self.selected = keys;
+        }
+        self.show(session.shown);
+        self.go(session.tab);
     }
 
     /// Leave the project, with everything saved. Whether that is possible: if something could not be
@@ -548,6 +600,11 @@ impl Studio {
                 if let Some(first) = keys.first() {
                     self.kit = first.kit;
                 }
+                // Nobody works on what does not show.
+                let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
+                for kit in kits {
+                    self.reveal(kit);
+                }
                 self.selected = keys;
                 self.caps.clear();
             }
@@ -649,8 +706,10 @@ impl Studio {
                 self.see_keys();
                 self.show_key(at);
             }
+            Message::TurnKit(kit) => self.turn_kit(kit),
             Message::SelectKit(kit) => {
                 self.see_keys();
+                self.reveal(kit);
                 let own = self.keyset.kits.get(kit);
                 let keys = 0..own.map_or(0, |kit| kit.keys.len());
                 self.selected = keys.map(|key| KeyAt { kit, key }).collect();
@@ -704,7 +763,7 @@ impl Studio {
             Message::SelectAll | Message::Duplicate | Message::Delete | Message::Nudge(_)
                 if self.tab != Tab::Kits => {}
             Message::SelectAll if self.shown != Shown::Compare => {
-                self.selected = spatial::keys(&self.keyset).map(|(at, _, _)| at).collect();
+                self.selected = self.keys_on_sheet().map(|(at, _, _)| at).collect();
                 self.caps.clear();
             }
             Message::Duplicate if !self.selected.is_empty() => self.duplicate(),
@@ -847,6 +906,7 @@ impl Studio {
             return;
         };
         let area = (own.bounds() + own.at.to_vec2()).inflate(1.75, 0.75);
+        self.reveal(kit);
         self.kit = kit;
         self.selected.clear();
         self.look_at(Camera::on(area, self.sheet_size, self.scale));
@@ -868,9 +928,50 @@ impl Studio {
         }
     }
 
-    /// What the kits lie on, with the keyset's margin round them, in units.
+    /// Whether a kit is on the sheet, and not hidden there.
+    pub fn shows(&self, kit: usize) -> bool {
+        let kit = self.keyset.kits.get(kit);
+        kit.is_some_and(|kit| !self.hidden.contains(&kit.id))
+    }
+
+    /// The keys that can be seen on the sheet, in the order that they are painted in.
+    pub fn keys_on_sheet(&self) -> impl DoubleEndedIterator<Item = (KeyAt, &Kit, &Key)> {
+        spatial::keys(&self.keyset).filter(|(_, kit, _)| !self.hidden.contains(&kit.id))
+    }
+
+    fn turn_kit(&mut self, kit: usize) {
+        if !self.shows(kit) {
+            self.reveal(kit);
+            return;
+        }
+        let id = self.keyset.kits[kit].id.clone();
+        self.hidden.insert(id);
+        self.selected.retain(|at| at.kit != kit);
+        self.sheet_changed();
+    }
+
+    /// Show a kit again that was hidden.
+    pub fn reveal(&mut self, kit: usize) {
+        let id = self.keyset.kits.get(kit).map(|kit| &kit.id);
+        if id.is_some_and(|id| self.hidden.remove(id)) {
+            self.sheet_changed();
+        }
+    }
+
+    /// Other kits are on the sheet now. Whoever sees all of it still does.
+    fn sheet_changed(&mut self) {
+        self.caps.clear();
+        if self.fitted {
+            self.fit();
+        }
+    }
+
+    /// What the kits lie on, with the keyset's margin round them, in units. Without those that are
+    /// hidden, unless all are.
     pub fn sheet_area(&self) -> Rect {
         let kits = self.keyset.kits.iter();
+        let is_empty = kits.clone().all(|kit| self.hidden.contains(&kit.id));
+        let kits = kits.filter(|kit| is_empty || !self.hidden.contains(&kit.id));
         let boxes = kits.map(|kit| kit.bounds() + kit.at.to_vec2());
         let area = boxes.reduce(|a, b| a.union(b)).unwrap_or_default();
         area.inflate(self.keyset.margin, self.keyset.margin)
@@ -1012,6 +1113,7 @@ impl Studio {
         let keyset = &self.keyset;
         self.selected.retain(|&at| spatial::has(keyset, at));
         self.kit = self.kit.min(keyset.kits.len().saturating_sub(1));
+        self.hidden.retain(|id| keyset.kit(id).is_some());
         self.caps.clear();
         self.find_overlaps();
         self.follow_attempts();
@@ -1624,6 +1726,95 @@ mod tests {
         let mut studio = opened(&DARK);
         studio.change(Message::Dropped(PathBuf::from("mine.png")));
         assert!(!studio.import.is_open);
+    }
+
+    /// It is a matter of what somebody sees, and of no file.
+    #[test]
+    fn a_kit_that_is_hidden_is_out_of_the_way_until_somebody_goes_there() {
+        let mut studio = opened(&DARK);
+        let place = |id: &str| demo().kits.iter().position(|kit| kit.id == id).unwrap();
+        let (base, extras) = (place("base"), place("extras"));
+        let [f1, enter] = [
+            KeyAt { kit: base, key: 1 },
+            KeyAt {
+                kit: extras,
+                key: 0,
+            },
+        ];
+        let (kit, key) = studio.key(enter);
+        let at = spatial::rect(kit, key).center();
+        let on = |studio: &Studio| spatial::key_at(studio.keys_on_sheet(), &[], at);
+        assert_eq!(on(&studio), Some(enter));
+        let (all, board) = (studio.sheet_area(), studio.compiled.boards[0].totals);
+
+        studio.change(Message::Select(vec![f1, enter]));
+        studio.change(Message::TurnKit(extras));
+        assert_eq!((on(&studio), &studio.selected[..]), (None, &[f1][..]));
+        settle(&mut studio);
+        picture(&studio, "hidden-kit.png");
+        studio.change(Message::SelectAll);
+        assert_eq!(studio.selected.len(), 215 - demo().kits[extras].keys.len());
+        assert!(studio.selected.iter().all(|at| at.kit != extras));
+        assert_eq!(
+            studio.compiled.boards[0].totals, board,
+            "keyboards wear it still"
+        );
+        assert!(!studio.is_changed());
+
+        // Only what shows has to fit, and all of it if nothing does.
+        for kit in 0..studio.keyset.kits.len() {
+            if kit != base && studio.shows(kit) {
+                studio.change(Message::TurnKit(kit));
+            }
+        }
+        assert!(studio.sheet_area().height() < all.height());
+        studio.change(Message::TurnKit(base));
+        settle(&mut studio);
+        assert_eq!(studio.sheet_area(), all);
+        studio.change(Message::TurnKit(base));
+
+        // Whoever wants to see a key, a kit or several keys of one does.
+        for go in [
+            Message::ShowKey(enter),
+            Message::ShowKit(extras),
+            Message::SelectKit(extras),
+            Message::Select(vec![f1, enter]),
+        ] {
+            assert!(!studio.shows(extras));
+            studio.change(go);
+            assert!(studio.shows(extras));
+            studio.change(Message::TurnKit(extras));
+        }
+        studio.change(Message::Edit(Edit::DeleteKit("extras".to_owned())));
+        assert!(!studio.hidden.contains("extras"));
+        studio.change(Message::Undo);
+        assert!(studio.shows(extras), "it is back, and shows");
+    }
+
+    #[test]
+    fn a_click_on_its_square_hides_a_kit_and_does_not_go_to_it() {
+        let mut studio = opened(&DARK);
+        let press = |studio: &mut Studio| {
+            let mut ui = window(studio);
+            let name = ui.find("Extras").unwrap().bounds();
+            let at = iced::Point::new(name.x - 11.0, name.center_y());
+            ui.point_at(at);
+            let left = mouse::Button::Left;
+            ui.simulate([
+                iced::Event::Mouse(mouse::Event::CursorMoved { position: at }),
+                iced::Event::Mouse(mouse::Event::ButtonPressed(left)),
+                iced::Event::Mouse(mouse::Event::ButtonReleased(left)),
+            ]);
+            for message in ui.into_messages().collect::<Vec<_>>() {
+                studio.change(message);
+            }
+        };
+        let before = studio.camera;
+        press(&mut studio);
+        assert_eq!(studio.hidden.iter().collect::<Vec<_>>(), ["extras"]);
+        assert_eq!(studio.kit, 0, "it is not worked on");
+        press(&mut studio);
+        assert_eq!((studio.hidden.len(), studio.camera), (0, before));
     }
 
     /// The pause after typing makes a step of what was typed, and not of what comes after it.

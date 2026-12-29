@@ -46,11 +46,15 @@ fn turn(kit: &Kit, key: &Key) -> Affine {
     Affine::rotate_about(key.rotation_deg.to_radians(), rect(kit, key).center())
 }
 
-/// The key at a place on the kit sheet, the uppermost if there are several: one of the `selected`
-/// ones, which lie on the others.
+/// Which of these [`keys`] is at a place on the kit sheet, the uppermost if there are several: one of
+/// the `selected` ones, which lie on the others.
 #[must_use]
-pub fn key_at(keyset: &Keyset, selected: &[KeyAt], place: Point) -> Option<KeyAt> {
-    let there = keys(keyset).rev().filter(|(_, kit, key)| {
+pub fn key_at<'a>(
+    keys: impl DoubleEndedIterator<Item = (KeyAt, &'a Kit, &'a Key)>,
+    selected: &[KeyAt],
+    place: Point,
+) -> Option<KeyAt> {
+    let there = keys.rev().filter(|(_, kit, key)| {
         let place = turn(kit, key).inverse() * place;
         let place = place - rect(kit, key).origin().to_vec2();
         let mut cells = key.cap.cells().into_iter();
@@ -61,16 +65,19 @@ pub fn key_at(keyset: &Keyset, selected: &[KeyAt], place: Point) -> Option<KeyAt
     there.find(|at| selected.contains(at)).or(uppermost)
 }
 
-/// The keys that an upright box on the kit sheet touches.
+/// Which of these [`keys`] an upright box on the kit sheet touches.
 #[must_use]
-pub fn keys_in(keyset: &Keyset, area: Rect) -> Vec<KeyAt> {
+pub fn keys_in<'a>(
+    keys: impl Iterator<Item = (KeyAt, &'a Kit, &'a Key)>,
+    area: Rect,
+) -> Vec<KeyAt> {
     let area = [
         Point::new(area.x0, area.y0),
         Point::new(area.x1, area.y0),
         Point::new(area.x1, area.y1),
         Point::new(area.x0, area.y1),
     ];
-    let touched = keys(keyset).filter(|(_, kit, key)| {
+    let touched = keys.filter(|(_, kit, key)| {
         let footprint = key.footprint().moved(kit.at.to_vec2());
         footprint.cells().any(|cell| touch(&cell, &area))
     });
@@ -221,9 +228,9 @@ mod tests {
     #[test]
     fn an_iso_enter_lacks_its_front_left_corner() {
         let keyset = with("iso", 1.5, 2.0, 0.0);
-        assert_eq!(key_at(&keyset, &[], Point::new(0.1, 0.5)), FIRST);
-        assert_eq!(key_at(&keyset, &[], Point::new(0.1, 1.5)), None);
-        assert_eq!(key_at(&keyset, &[], Point::new(0.4, 1.5)), FIRST);
+        assert_eq!(key_at(keys(&keyset), &[], Point::new(0.1, 0.5)), FIRST);
+        assert_eq!(key_at(keys(&keyset), &[], Point::new(0.1, 1.5)), None);
+        assert_eq!(key_at(keys(&keyset), &[], Point::new(0.4, 1.5)), FIRST);
         let corners = outline(&keyset.kits[0], &keyset.kits[0].keys[0]);
         assert_eq!(corners.len(), 6, "{corners:?}");
     }
@@ -232,10 +239,16 @@ mod tests {
     fn a_turned_key_is_where_it_shows() {
         let keyset = with("plain", 2.0, 1.0, 90.0);
         // Its middle is at (1, 0.5), so it now reaches from -0.5 to 1.5 downwards.
-        assert_eq!(key_at(&keyset, &[], Point::new(1.0, 1.4)), FIRST);
-        assert_eq!(key_at(&keyset, &[], Point::new(0.1, 0.5)), None);
-        assert_eq!(keys_in(&keyset, Rect::new(0.9, 1.3, 3.0, 3.0)).len(), 1);
-        assert_eq!(keys_in(&keyset, Rect::new(-1.0, 0.0, 0.4, 1.0)).len(), 0);
+        assert_eq!(key_at(keys(&keyset), &[], Point::new(1.0, 1.4)), FIRST);
+        assert_eq!(key_at(keys(&keyset), &[], Point::new(0.1, 0.5)), None);
+        assert_eq!(
+            keys_in(keys(&keyset), Rect::new(0.9, 1.3, 3.0, 3.0)).len(),
+            1
+        );
+        assert_eq!(
+            keys_in(keys(&keyset), Rect::new(-1.0, 0.0, 0.4, 1.0)).len(),
+            0
+        );
     }
 
     #[test]
@@ -263,7 +276,7 @@ mod tests {
                 let [w, h] = size;
                 key.rect = Rect::from_origin_size(at, (w, h));
                 let placed = key.rect.inflate(-1e-6, -1e-6) + own.at.to_vec2();
-                assert_eq!(keys_in(&keyset, placed), [], "{kit} {size:?} {at:?}");
+                assert_eq!(keys_in(keys(&keyset), placed), [], "{kit} {size:?} {at:?}");
                 if w <= 3.0 {
                     key.cap = format!("cherry R3 {w}x{h}u {}", if h > 1.0 { "iso" } else { "" })
                         .parse()

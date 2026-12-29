@@ -91,7 +91,7 @@ impl KitCanvas<'_> {
             let image = Image::new(sprite.handle.clone()).filter_method(filter);
             frame.draw_image(area, image.snap(is_sharp));
         };
-        let keys = spatial::keys(&self.0.keyset).map(|(at, kit, key)| {
+        let keys = self.0.keys_on_sheet().map(|(at, kit, key)| {
             let middle = camera.to_screen(spatial::rect(kit, key).center(), size);
             let middle = super::on_pixel(middle, origin, scale);
             let look = self.0.look(at);

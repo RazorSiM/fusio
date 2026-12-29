@@ -299,6 +299,7 @@ impl Studio {
             let zoom = camera.zoom.max(40.0);
             self.look_at(Camera { middle, zoom });
         }
+        self.reveal(at.kit);
         self.kit = at.kit;
         self.selected = vec![at];
     }

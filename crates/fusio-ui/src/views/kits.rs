@@ -138,7 +138,11 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
     });
     let styles = Column::with_children(styles).spacing(2);
     let kits = keyset.kits.iter().enumerate();
-    let kits = kits.map(|(n, kit)| kit_list_row(tokens, kit, n == studio.kit, Message::ShowKit(n)));
+    let kits = kits.map(|(n, kit)| {
+        let (is_chosen, is_hidden) = (n == studio.kit, !studio.shows(n));
+        let (press, turn) = (Message::ShowKit(n), Message::TurnKit(n));
+        kit_list_row(tokens, kit, is_chosen, is_hidden, press, turn)
+    });
     let kits = Column::with_children(kits).spacing(2);
 
     let upper = column![
