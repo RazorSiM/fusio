@@ -83,6 +83,11 @@ jobs:
           rustup toolchain install "$version" --profile minimal && rustup default "$version"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --all-targets
+      - name: Install the Rust that Fusio Studio promises
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/fusio-ui/Cargo.toml)
+          rustup toolchain install "$version" --profile minimal && rustup default "$version"
+      - run: cargo check --locked --all-targets -p fusio-studio -p fusio-ui
 
   nix:
     runs-on: ubuntu-24.04

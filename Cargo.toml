@@ -12,7 +12,7 @@ default-members = ["crates/fusio-core", "crates/fusio-cli"]
 [workspace.package]
 version = "0.8.0"
 edition = "2024"
-# What the newest of the dependencies needs (resvg).
+# What the newest of the dependencies needs (resvg). Fusio Studio has newer ones, and says so itself.
 rust-version = "1.89"
 license = "Apache-2.0"
 description = "Keycap modeling, legends, materials, kitting, and keyboard placement toolkit"

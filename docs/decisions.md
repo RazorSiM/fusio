@@ -207,8 +207,6 @@ downloads, and 31 MB are little enough.
 
 ## Left out on purpose
 
-- **A graphical interface.** The files and the previews are the interface. The website only shows the
-  documents.
 - **Bindings for Python or the web.** Any language can run a program and read JSON. They can be
   added if somebody needs them.
 - **Staged photographs**, with desk mats, dust, or film grain. Renders are to show the caps.

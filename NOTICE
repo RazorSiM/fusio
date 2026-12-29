@@ -56,3 +56,10 @@ Rust crates
   They are under the Apache License 2.0, the MIT, BSD 2-Clause, BSD 3-Clause,
   zlib and Unicode 3.0 licences. `cargo tree -p fusio -e normal -f "{p} {l}"`
   lists them, and each crate's source has its notice.
+
+
+Libraries in the fusio-studio program
+
+It has those of the fusio program, and more Rust crates, some of which are under
+the ISC, Boost 1.0 and CC0 1.0 licences. `cargo tree -p fusio-ui -e normal -f
+"{p} {l}"` lists them, and `licences/collect.sh fusio-ui` writes their notices.

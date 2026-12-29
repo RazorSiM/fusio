@@ -86,7 +86,6 @@ Working on Fusio:
 - Cherry and SA are the only profiles so far.
 - Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. You
   cannot bring a case of yours.
-- There is no graphical interface.
 
 ## Licence
 

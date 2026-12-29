@@ -1,4 +1,4 @@
-# For `cargo about`: the licences that a crate in the program may have. All go with Apache 2.0.
+# For `cargo about`: the licences that a crate in a program may have. All go with Apache 2.0.
 accepted = [
     "Apache-2.0",
     "MIT",
@@ -6,6 +6,10 @@ accepted = [
     "BSD-3-Clause",
     "Zlib",
     "Unicode-3.0",
+    # Only crates of Fusio Studio have these.
+    "ISC",
+    "BSL-1.0",
+    "CC0-1.0",
 ]
 targets = [
     "x86_64-unknown-linux-gnu",

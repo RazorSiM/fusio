@@ -4,16 +4,16 @@ Fusio Studio is a window on a keyset project, for people who would rather see an
 JSON. It works on the same files as the command line: whatever you do is saved by itself, and what
 another program or an agent changes in the files shows at once.
 
-It is new, and there is no download yet. With the tools of [Install](install.md#build-it), run
-it from this repository:
+It is new, and there is no download yet. With the tools of [Install](install.md#build-it) and Rust
+1.92 or newer, run it from this repository:
 
 ```sh
 cargo run --release -p fusio-ui -- my-keyset
 ```
 
-Without a project it begins with those that you had open. `Ctrl Z` takes back the last step,
-`Ctrl 1` to `Ctrl 4` show the four parts, and the badge at the top lists all
-[problems](problems.md) and leads to them.
+Without a project it begins with those that you had open. `Ctrl N` begins a new one and `Ctrl O`
+opens another. `Ctrl Z` takes back the last step, `Ctrl 1` to `Ctrl 4` show the four parts, and the
+badge at the top lists all [problems](problems.md) and leads to them.
 
 ## Kits and colours
 

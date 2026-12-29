@@ -2,8 +2,9 @@
 
 Fusio turns a keyset project into pictures, checks and meshes. `fusio-core` does all of the work,
 and `fusio`, in `crates/fusio-cli/`, is the program, which parses arguments and prints results.
-`fusio-ui` is a window on a project, `fusio-studio`, and still being made. Only it needs the
-libraries of a desktop, so `cargo` builds it when it is named. Rendering with Cycles
+`fusio-ui` is a window on a project, the program `fusio-studio`, on top of an engine without one in
+`crates/fusio-studio/`. Only the window needs the libraries of a desktop, so `cargo` builds it when it
+is named. Rendering with Cycles
 (`fusio_cycles.py`) or OctaneRender (`fusio_octane.py`) is in `backends/blender/`, sharing
 `fusio_common.py` and knowing only the exported files.
 
