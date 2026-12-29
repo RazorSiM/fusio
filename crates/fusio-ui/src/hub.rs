@@ -28,6 +28,7 @@ pub struct Card {
     pub caps: usize,
     pub colours: Vec<HexColour>,
     pub errors: usize,
+    pub missing: usize,
     pub changed: Option<SystemTime>,
     pub picture: Option<Handle>,
 }
@@ -45,6 +46,7 @@ impl From<Overview> for Card {
             caps: of.caps,
             colours: of.colours,
             errors: of.errors,
+            missing: of.missing,
             changed: of.changed,
             picture,
         }

@@ -6,11 +6,13 @@ use std::time::SystemTime;
 
 use fusio_core::FusioError;
 use fusio_core::colour::HexColour;
-use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
+use fusio_core::kit::keyset::{KEYSET_FILE, Keyset};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::{Bitmap, Subject, draw_rgba};
 use fusio_core::profile::ProfileId;
+
+use crate::project::Project;
 
 /// A project at a glance.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,8 +23,10 @@ pub struct Overview {
     pub caps: usize,
     /// The first colours of its palette.
     pub colours: Vec<HexColour>,
-    /// How many things are wrong with it.
+    /// How many mistakes its files have.
     pub errors: usize,
+    /// How many different caps its keyboards lack.
+    pub missing: usize,
     /// When one of its files was changed last.
     pub changed: Option<SystemTime>,
     /// Its first keyboard, or else its kits.
@@ -33,8 +37,8 @@ pub struct Overview {
 /// pixels wide or less.
 #[must_use]
 pub fn look_at(folder: &Path, width: u32) -> Option<Overview> {
-    let draft = Keyset::load_draft(folder, &MemoryFiles::default());
-    let keyset = draft.keyset?;
+    let compiled = Project::open(folder).compile().ok()?;
+    let keyset = compiled.keyset.as_deref()?;
     Some(Overview {
         name: keyset.name.clone(),
         profile: keyset.profile,
@@ -46,10 +50,11 @@ pub fn look_at(folder: &Path, width: u32) -> Option<Overview> {
             .take(3)
             .map(|(_, colour)| colour.hex)
             .collect(),
-        errors: draft.diagnostics.len(),
+        errors: compiled.mistakes().count(),
+        missing: compiled.missing(),
         changed: changed(folder),
         // What cannot be drawn leaves a card without a picture.
-        picture: draw(&keyset, width).ok(),
+        picture: draw(keyset, width).ok(),
     })
 }
 

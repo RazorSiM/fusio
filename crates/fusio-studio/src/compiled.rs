@@ -167,7 +167,22 @@ pub fn compile(
     Ok(compiled)
 }
 
+/// The code of a seat that has no cap.
+const MISSING: &str = "missing-cap";
+
 impl Compiled {
+    /// What is wrong with the files. Seats without a cap are not among it: these are told by the cap,
+    /// see [`Board::missing`], because that is what can be added.
+    pub fn mistakes(&self) -> impl Iterator<Item = &Diagnostic> {
+        self.errors.iter().filter(|error| error.code != MISSING)
+    }
+
+    /// How many different caps the keyboards lack, each counted for every keyboard.
+    #[must_use]
+    pub fn missing(&self) -> usize {
+        self.boards.iter().map(|board| board.missing.len()).sum()
+    }
+
     fn look_at_boards(&mut self, keyset: &Keyset) {
         for placement in &keyset.placements {
             let mut board = Board {

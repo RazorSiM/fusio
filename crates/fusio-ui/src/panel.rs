@@ -43,9 +43,6 @@ pub enum Entry<'a> {
     Valid,
 }
 
-/// The code of a seat that has no cap.
-const MISSING: &str = "missing-cap";
-
 impl Entry<'_> {
     pub fn shelf(&self) -> Shelf {
         match self {
@@ -57,8 +54,7 @@ impl Entry<'_> {
 
     /// All that there is to say about a project, the worst first. `failed` is why it cannot be drawn.
     pub fn all<'a>(compiled: &'a Compiled, failed: Option<&'a str>) -> Vec<Entry<'a>> {
-        // Seats without a cap are told by the cap, because that is what can be added.
-        let errors = compiled.errors.iter().filter(|error| error.code != MISSING);
+        let errors = compiled.mistakes();
         let boards = compiled.boards.iter();
         let missing = boards.clone().flat_map(|board| {
             let caps = board.missing.iter();

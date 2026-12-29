@@ -373,9 +373,11 @@ fn card_badges<'a>(tokens: &'static Tokens, card: &Card) -> Element<'a, Message>
         ProfileId::Cherry => "Cherry",
         ProfileId::Sa => "SA",
     };
-    let state = match card.errors {
-        0 => badge(tokens, Tone::Ok, "No issues"),
-        errors => badge(tokens, Tone::Error, count(errors, "issue")),
+    // As many as the project itself says when it is open.
+    let state = match (card.errors, card.missing) {
+        (0, 0) => badge(tokens, Tone::Ok, "No issues"),
+        (0, caps) => badge(tokens, Tone::Warn, count(caps, "missing cap")),
+        (errors, caps) => badge(tokens, Tone::Error, count(errors + caps, "issue")),
     };
     container(row![badge_mono(tokens, Tone::Brand, profile), state].spacing(6))
         .padding(3)
