@@ -4,20 +4,19 @@ use iced::widget::{column, container, row, space};
 use iced::{Color, Element, alignment};
 
 use super::{label, list_row};
-use crate::app::Message;
 use crate::icons::colour;
 use crate::theme::{BASE, MONO, MONO_SMALL, SANS_MEDIUM, SMALL, TINY, Tokens, line};
 
 /// A colour of the palette: its chip, its name, its plastic and its number.
-pub fn color_swatch_row<'a>(
+pub fn color_swatch_row<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     name: &'a str,
     of: PaletteColour,
     is_chosen: bool,
-    press: Message,
-) -> Element<'a, Message> {
+    press: M,
+) -> Element<'a, M> {
     let fill = colour(of.hex);
-    let edge = if tokens.ink.r > 0.5 {
+    let edge = if tokens.is_dark() {
         Color::WHITE
     } else {
         Color::BLACK

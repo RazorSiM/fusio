@@ -2,18 +2,17 @@ use iced::widget::{Row, container, row, space};
 use iced::{Element, Length, alignment};
 
 use super::{Tone, badge_mono, label};
-use crate::app::Message;
 use crate::icons;
 use crate::theme::{BASE, MONO, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, TINY, Tokens, line};
 
 /// The bar at the top: the project, the parts of the studio, and what is always at hand.
-pub fn app_top_bar<'a>(
+pub fn app_top_bar<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     project: &'a str,
     profile: String,
     tabs: impl IntoIterator<Item = (&'a str, bool)>,
-    actions: Vec<Element<'a, Message>>,
-) -> Element<'a, Message> {
+    actions: Vec<Element<'a, M>>,
+) -> Element<'a, M> {
     let edge = container(space().width(1).height(16)).style(|_| tokens.divider.into());
     let left = row![
         icons::fusio(),
@@ -39,12 +38,12 @@ pub fn app_top_bar<'a>(
 }
 
 /// A part of the studio. The other ones are still to come.
-fn nav_tab<'a>(
+fn nav_tab<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     number: usize,
     name: &'a str,
     is_on: bool,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     let (font, ink) = if is_on {
         (SANS_SEMIBOLD, tokens.brand)
     } else {

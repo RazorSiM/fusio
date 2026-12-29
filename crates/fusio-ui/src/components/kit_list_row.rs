@@ -3,16 +3,15 @@ use iced::widget::{container, row, space};
 use iced::{Element, alignment};
 
 use super::{label, list_row};
-use crate::app::Message;
 use crate::theme::{BASE, MONO, MONO_SMALL, SANS_MEDIUM, Tokens, line};
 
 /// A kit: its name, and how many keys it has.
-pub fn kit_list_row<'a>(
+pub fn kit_list_row<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     kit: &'a Kit,
     is_chosen: bool,
-    press: Message,
-) -> Element<'a, Message> {
+    press: M,
+) -> Element<'a, M> {
     let dot = container(space().width(8).height(8)).style(|_| container::Style {
         background: Some(tokens.brand.into()),
         border: line(tokens.brand, 2.0),

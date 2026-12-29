@@ -9,16 +9,14 @@ use fusio_core::surface::novelties::BundledNovelty;
 use fusio_studio::edit::{Edit, KeyChange};
 use fusio_studio::spatial::KeyAt;
 use iced::widget::{Column, column, container, row, scrollable, space};
-use iced::{Color, Element, Length, alignment};
+use iced::{Element, Length, alignment};
 
 use crate::app::{Message, Studio};
 use crate::components::{
-    Choice, Tone, badge_mono, danger, field, hairline, label, secondary, section_header, segments,
-    select, thin_scrollbar, toggle_row,
+    Choice, Tone, badge_mono, danger, field, hairline, label, note, secondary, section_header,
+    segments, select, thin_scrollbar, toggle_row,
 };
-use crate::theme::{
-    MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, Tokens, XS, line,
-};
+use crate::theme::{MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, Tokens, XS};
 use crate::typing::Field;
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
@@ -54,18 +52,6 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     let footer = column![notes, hairline(tokens), footer].spacing(10);
     let footer = container(footer).padding(iced::padding::horizontal(16).bottom(14));
     column![content, footer].into()
-}
-
-/// A few words that matter now.
-fn note(words: &str, ink: Color, ground: Color) -> Element<'_, Message> {
-    let words = iced::widget::text(words).font(SANS).size(XS).color(ink);
-    let note = container(words).padding([8, 10]).width(Length::Fill);
-    note.style(move |_| container::Style {
-        background: Some(ground.into()),
-        border: line(ink.scale_alpha(0.35), SMALL),
-        ..container::Style::default()
-    })
-    .into()
 }
 
 fn heading<'a>(

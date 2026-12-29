@@ -1,17 +1,16 @@
 use iced::widget::{Button, button, container, row, text};
-use iced::{Color, Element, alignment};
+use iced::{Color, Element, Length, alignment};
 
 use super::label;
-use crate::app::Message;
-use crate::theme::{MONO, SANS_MEDIUM, SM, SMALL, TINY, Tokens, line};
+use crate::theme::{BASE, MONO, SANS_MEDIUM, SM, SMALL, TINY, Tokens, line};
 
 /// The one thing to do next. Without a message it is there, but does nothing yet.
-pub fn primary<'a>(
+pub fn primary<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     text: &'a str,
     shortcut: &'a str,
-    press: Option<Message>,
-) -> Element<'a, Message> {
+    press: Option<M>,
+) -> Element<'a, M> {
     let ink = tokens.on_fill;
     let key = container(label(shortcut, MONO, TINY, ink.scale_alpha(0.8)))
         .padding([1, 4])
@@ -40,11 +39,11 @@ pub fn primary<'a>(
 }
 
 /// Something else that can be done.
-pub fn ghost<'a>(
+pub fn ghost<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     text: impl text::IntoFragment<'a>,
-    press: Option<Message>,
-) -> Element<'a, Message> {
+    press: Option<M>,
+) -> Element<'a, M> {
     let ink = if press.is_some() {
         tokens.muted
     } else {
@@ -60,11 +59,11 @@ pub fn ghost<'a>(
 }
 
 /// Something to do that is not the main thing.
-pub fn secondary<'a>(
+pub fn secondary<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     text: impl text::IntoFragment<'a>,
-    press: Message,
-) -> Element<'a, Message> {
+    press: M,
+) -> Element<'a, M> {
     outlined(
         label(text, SANS_MEDIUM, SM, tokens.ink).into(),
         press,
@@ -80,11 +79,11 @@ pub fn secondary<'a>(
 }
 
 /// Something to do that takes something away.
-pub fn danger<'a>(
+pub fn danger<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     text: impl text::IntoFragment<'a>,
-    press: Message,
-) -> Element<'a, Message> {
+    press: M,
+) -> Element<'a, M> {
     outlined(
         label(text, SANS_MEDIUM, SM, tokens.error).into(),
         press,
@@ -99,11 +98,11 @@ pub fn danger<'a>(
     )
 }
 
-fn outlined<'a>(
-    content: Element<'a, Message>,
-    press: Message,
+fn outlined<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    press: M,
     colours: impl Fn(bool) -> (Color, Color) + 'a,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     small(content, Some(press))
         .style(move |_, status| {
             let (ground, edge) = colours(status == button::Status::Hovered);
@@ -116,7 +115,67 @@ fn outlined<'a>(
         .into()
 }
 
-fn small(content: Element<'_, Message>, press: Option<Message>) -> Button<'_, Message> {
+fn small<'a, M: Clone + 'a>(content: Element<'a, M>, press: Option<M>) -> Button<'a, M> {
     let content = container(content).center_y(26);
     button(content).padding([0, 9]).on_press_maybe(press)
+}
+
+/// The main thing to do in a side panel, as wide as that.
+pub fn wide_primary<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    text: &'a str,
+    press: M,
+) -> Element<'a, M> {
+    wide(
+        label(text, SANS_MEDIUM, BASE, tokens.on_fill).into(),
+        press,
+        move |hovered| {
+            let ground = if hovered {
+                tokens.brand_strong
+            } else {
+                tokens.brand_fill
+            };
+            (ground, Color::TRANSPARENT)
+        },
+    )
+}
+
+/// Something else to do there.
+pub fn wide_secondary<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    text: &'a str,
+    press: M,
+) -> Element<'a, M> {
+    wide(
+        label(text, SANS_MEDIUM, BASE, tokens.ink).into(),
+        press,
+        move |hovered| {
+            let ground = if hovered {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            (ground, tokens.border)
+        },
+    )
+}
+
+fn wide<'a, M: Clone + 'a>(
+    content: Element<'a, M>,
+    press: M,
+    colours: impl Fn(bool) -> (Color, Color) + 'a,
+) -> Element<'a, M> {
+    button(container(content).center_x(Length::Fill).center_y(32))
+        .padding(0)
+        .width(Length::Fill)
+        .on_press(press)
+        .style(move |_, status| {
+            let (ground, edge) = colours(status == button::Status::Hovered);
+            button::Style {
+                background: Some(ground.into()),
+                border: line(edge, SMALL),
+                ..button::Style::default()
+            }
+        })
+        .into()
 }

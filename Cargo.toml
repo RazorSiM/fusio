@@ -66,6 +66,8 @@ iced = { version = "0.14", default-features = false, features = [
 iced_test = "0.14"
 # To follow files that others change.
 notify-debouncer-mini = "0.8"
+# The system's own dialogs for folders.
+rfd = "0.18"
 
 # Rasterising, booleans and font parsing are unusably slow unoptimised: optimise the dependencies
 # fully (built once) and Fusio's own code lightly, so `cargo test` stays quick.

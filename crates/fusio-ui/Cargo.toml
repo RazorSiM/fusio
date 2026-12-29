@@ -21,6 +21,7 @@ fusio-studio.workspace = true
 iced.workspace = true
 kurbo.workspace = true
 resvg.workspace = true
+rfd.workspace = true
 
 [dev-dependencies]
 iced_test.workspace = true

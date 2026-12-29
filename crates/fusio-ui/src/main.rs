@@ -1,6 +1,7 @@
 //! Fusio Studio: a window on a keyset project.
 //!
-//! - [`app`]: what the window knows, and what happens in it.
+//! - [`shell`]: the window, with the first screen, [`hub`], or a project, and the settings.
+//! - [`app`]: what is known of the project that is open, and what happens in it.
 //! - [`views`]: the screens, put together from [`components`] in the colours of [`theme`].
 //! - [`canvas`]: the kit sheet and the keyboard. Their caps are pictures that `fusio-core` draws, so
 //!   that the window and `fusio preview` cannot differ.
@@ -14,9 +15,11 @@ mod canvas;
 mod components;
 mod deeds;
 mod hsv;
+mod hub;
 mod icons;
 mod jobs;
 mod panel;
+mod shell;
 mod theme;
 mod typing;
 mod views;
@@ -24,41 +27,59 @@ mod views;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use app::Studio;
-use theme::{DARK, LIGHT};
+use fusio_studio::config::{self, Config, ThemeMode};
 
-const USAGE: &str = "usage: fusio-studio [--light] <project>";
+use shell::Shell;
+
+const USAGE: &str = "\
+usage: fusio-studio [--dark | --light] [<project>]
+
+<project>: a folder with a keyset.json, or that file. Without one, the first screen lists those that
+were open. --dark and --light are for this time only.";
 
 fn main() -> ExitCode {
-    let (mut project, mut tokens) = (None, &DARK);
+    let (mut project, mut theme) = (None, None);
     for argument in std::env::args_os().skip(1) {
-        if argument == "--light" {
-            tokens = &LIGHT;
-        } else if project.is_none() && !argument.to_string_lossy().starts_with('-') {
-            project = Some(PathBuf::from(argument));
-        } else {
-            eprintln!("{USAGE}");
+        match argument.to_str() {
+            Some("--light") => theme = Some(ThemeMode::Light),
+            Some("--dark") => theme = Some(ThemeMode::Dark),
+            Some("--help" | "-h") => {
+                println!("{USAGE}");
+                return ExitCode::SUCCESS;
+            }
+            Some(other) if other.starts_with('-') => return misused(),
+            _ if project.is_some() => return misused(),
+            _ => project = Some(PathBuf::from(argument)),
+        }
+    }
+    let file = config::usual_file();
+    let mut shell = Shell::new(file.as_deref().map(Config::load).unwrap_or_default(), file);
+    if let Some(theme) = theme {
+        shell.wear(theme);
+    }
+    if let Some(project) = project {
+        // What there is to do for it begins with the window.
+        drop(shell.open(&project));
+        if let Some(why) = shell
+            .hub
+            .refused
+            .as_ref()
+            .filter(|_| shell.studio.is_none())
+        {
+            eprintln!("{why}");
             return ExitCode::from(2);
         }
     }
-    let Some(project) = project else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    let studio = match Studio::open(&project, tokens) {
-        Ok(studio) => studio,
-        Err(problems) => {
-            for problem in problems {
-                eprintln!("{problem}");
-            }
-            return ExitCode::from(2);
-        }
-    };
-    match app::run(studio) {
+    match shell::run(shell) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("the window cannot open: {error}");
             ExitCode::FAILURE
         }
     }
+}
+
+fn misused() -> ExitCode {
+    eprintln!("{USAGE}");
+    ExitCode::from(2)
 }

@@ -2,7 +2,6 @@ use iced::widget::{container, row, space};
 use iced::{Color, Element, Font, alignment};
 
 use super::label;
-use crate::app::Message;
 use crate::theme::{FULL, MONO, MONO_SMALL, SANS_MEDIUM, Tokens, XS, line};
 
 /// What a badge says at a glance.
@@ -30,27 +29,31 @@ impl Tone {
 }
 
 /// A pill with a dot in its colour.
-pub fn badge<'a>(tokens: &Tokens, tone: Tone, text: impl Into<String>) -> Element<'a, Message> {
+pub fn badge<'a, M: Clone + 'a>(
+    tokens: &Tokens,
+    tone: Tone,
+    text: impl Into<String>,
+) -> Element<'a, M> {
     pill(tokens, tone, text.into(), SANS_MEDIUM, XS, true)
 }
 
 /// A pill for a technical value.
-pub fn badge_mono<'a>(
+pub fn badge_mono<'a, M: Clone + 'a>(
     tokens: &Tokens,
     tone: Tone,
     text: impl Into<String>,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     pill(tokens, tone, text.into(), MONO, MONO_SMALL, false)
 }
 
-fn pill<'a>(
+fn pill<'a, M: Clone + 'a>(
     tokens: &Tokens,
     tone: Tone,
     text: String,
     font: Font,
     size: f32,
     has_dot: bool,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     let [ground, edge, ink] = tone.colours(tokens);
     let dot = container(space().width(6).height(6)).style(move |_| container::Style {
         background: Some(ink.into()),

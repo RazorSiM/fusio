@@ -79,7 +79,7 @@ fn top_bar(studio: &Studio) -> Element<'_, Message> {
             studio.project.history().redo_label().map(|_| Message::Redo),
         ),
         state.into(),
-        ghost(tokens, "Projects", None),
+        ghost(tokens, "Projects", Some(Message::Projects)),
         primary(tokens, "Render", "Ctrl R", None),
     ];
     app_top_bar(tokens, &keyset.name, profile, TABS, actions)

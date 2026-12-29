@@ -11,18 +11,17 @@ mod list_row;
 mod section_header;
 
 pub use badge::{Tone, badge, badge_mono};
-pub use button::{danger, ghost, primary, secondary};
+pub use button::{danger, ghost, primary, secondary, wide_primary, wide_secondary};
 pub use color_swatch_row::color_swatch_row;
 pub use inputs::{Choice, field, list, segments, select, toggle_row};
 pub use kit_list_row::kit_list_row;
 pub use list_row::list_row;
 pub use section_header::{section_header, section_header_with};
 
-use iced::widget::{Scrollable, Text, scrollable, space, text};
+use iced::widget::{Scrollable, Text, container, scrollable, space, text, text_input};
 use iced::{Color, Element, Font, Length};
 
-use crate::app::Message;
-use crate::theme::{FULL, Tokens, line};
+use crate::theme::{FULL, MEDIUM, SANS, SMALL, Tokens, XS, line};
 
 /// A text that stays on its line.
 pub fn label<'a>(
@@ -36,17 +35,17 @@ pub fn label<'a>(
 }
 
 /// A line one pixel thick.
-pub fn hairline<'a>(tokens: &Tokens) -> Element<'a, Message> {
+pub fn hairline<'a, M: 'a>(tokens: &Tokens) -> Element<'a, M> {
     let colour = tokens.divider;
     let line = iced::widget::container(space().width(Length::Fill).height(1));
     line.style(move |_| colour.into()).into()
 }
 
 /// Something that scrolls, with a bar that is hardly there.
-pub fn thin_scrollbar<'a>(
+pub fn thin_scrollbar<'a, M: 'a>(
     tokens: &'static Tokens,
-    content: Scrollable<'a, Message>,
-) -> Element<'a, Message> {
+    content: Scrollable<'a, M>,
+) -> Element<'a, M> {
     let bar = scrollable::Scrollbar::new();
     let bar = bar.width(4).scroller_width(4).margin(3);
     content
@@ -67,4 +66,46 @@ pub fn thin_scrollbar<'a>(
             }
         })
         .into()
+}
+
+/// A few words that matter now.
+pub fn note<'a, M: 'a>(words: &'a str, ink: Color, ground: Color) -> Element<'a, M> {
+    let words = text(words).font(SANS).size(XS).color(ink);
+    let note = container(words).padding([8, 10]).width(Length::Fill);
+    note.style(move |_| container::Style {
+        background: Some(ground.into()),
+        border: line(ink.scale_alpha(0.35), SMALL),
+        ..container::Style::default()
+    })
+    .into()
+}
+
+/// The ground of something that stands by itself.
+pub fn card(ground: Color, edge: Color) -> container::Style {
+    container::Style {
+        background: Some(ground.into()),
+        border: line(edge, MEDIUM),
+        ..container::Style::default()
+    }
+}
+
+/// What is typed into, and whether that can be what is in it.
+pub fn input_style(
+    tokens: &Tokens,
+    status: text_input::Status,
+    is_good: bool,
+) -> text_input::Style {
+    let edge = match status {
+        _ if !is_good => tokens.error,
+        text_input::Status::Focused { .. } => tokens.brand,
+        _ => tokens.border,
+    };
+    text_input::Style {
+        background: tokens.elevated.into(),
+        border: line(edge, SMALL),
+        icon: tokens.subtle,
+        placeholder: tokens.subtle,
+        value: tokens.ink,
+        selection: tokens.brand_fill.scale_alpha(0.6),
+    }
 }

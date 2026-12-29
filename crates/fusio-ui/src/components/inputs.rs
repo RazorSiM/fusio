@@ -7,7 +7,7 @@ use iced::widget::{
 };
 use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
-use super::label;
+use super::{input_style, label};
 use crate::app::{Message, Studio};
 use crate::theme::{BASE, FULL, MONO, SANS, SANS_MEDIUM, SMALL, Tokens, XS, line};
 use crate::typing::Field;
@@ -73,21 +73,7 @@ fn entry<'a>(
         .font(SANS)
         .size(BASE)
         .padding(iced::padding::horizontal(9).vertical(6))
-        .style(move |_, status| {
-            let edge = match status {
-                _ if !is_good => tokens.error,
-                text_input::Status::Focused { .. } => tokens.brand,
-                _ => tokens.border,
-            };
-            text_input::Style {
-                background: tokens.elevated.into(),
-                border: line(edge, SMALL),
-                icon: tokens.subtle,
-                placeholder: tokens.subtle,
-                value: tokens.ink,
-                selection: tokens.brand_fill.scale_alpha(0.6),
-            }
-        });
+        .style(move |_, status| input_style(tokens, status, is_good));
     if unit.is_empty() {
         return input.into();
     }
@@ -205,11 +191,11 @@ pub fn toggle_row<'a>(
 }
 
 /// A few choices beside each other. Without a message, one only shows what is so.
-pub fn segments<'a>(
+pub fn segments<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
-    choices: impl IntoIterator<Item = (&'a str, bool, Option<Message>)>,
+    choices: impl IntoIterator<Item = (&'a str, bool, Option<M>)>,
     width: Length,
-) -> Element<'a, Message> {
+) -> Element<'a, M> {
     let choices = choices.into_iter().map(|(name, is_on, press)| {
         let ink = if is_on { tokens.ink } else { tokens.muted };
         let name = container(label(name, SANS_MEDIUM, XS, ink)).center_x(width);

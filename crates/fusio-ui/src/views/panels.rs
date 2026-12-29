@@ -94,7 +94,7 @@ fn frame<'a>(
 }
 
 fn chip<'a>(tokens: &'static Tokens, fill: Color, side: f32) -> Element<'a, Message> {
-    let edge = if tokens.ink.r > 0.5 {
+    let edge = if tokens.is_dark() {
         Color::WHITE
     } else {
         Color::BLACK

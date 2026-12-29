@@ -92,6 +92,10 @@ pub static LIGHT: Tokens = Tokens {
 };
 
 impl Tokens {
+    pub fn is_dark(&self) -> bool {
+        self.ink.r > 0.5
+    }
+
     /// What iced's own widgets go by.
     pub fn theme(&self) -> Theme {
         let palette = Palette {
@@ -120,6 +124,7 @@ pub const XS: f32 = 11.0;
 pub const SM: f32 = 12.0;
 pub const BASE: f32 = 13.0;
 pub const MD: f32 = 15.0;
+pub const XL: f32 = 26.0;
 
 pub const SANS: Font = Font::with_name("Instrument Sans");
 pub const SANS_MEDIUM: Font = weighing(SANS, font::Weight::Medium);

@@ -22,16 +22,15 @@ use iced::futures::channel::oneshot;
 use iced::futures::{FutureExt, Stream, StreamExt, future};
 use iced::keyboard::{self, key::Named};
 use iced::widget::{canvas, pane_grid};
-use iced::{Element, Size, Subscription, Task, window};
+use iced::{Size, Subscription, Task};
 use kurbo::{Rect, Vec2};
 
 use crate::canvas::camera::Camera;
 use crate::hsv::Hsv;
 use crate::jobs::{Board, Done, Job, Sheet};
 use crate::panel::Panel;
-use crate::theme::{FONTS, SANS, Tokens};
+use crate::theme::Tokens;
 use crate::typing::{Field, Typing};
-use crate::views;
 
 /// How far apart the lines of the grid are that keys stop on, in units.
 pub const GRID: f64 = 0.25;
@@ -115,8 +114,8 @@ pub enum Message {
     Save(u64),
     /// Others have changed something on disk.
     Follow(Change),
-    /// Somebody closes the window.
-    Close(window::Id),
+    /// See the first screen again.
+    Projects,
     Drawn(Done),
     /// So many pixels of the screen are one of the window.
     Scaled(f32),
@@ -194,28 +193,6 @@ pub struct Studio {
     pub caps: canvas::Cache,
 }
 
-/// Open the window.
-pub fn run(studio: Studio) -> iced::Result {
-    let studio = std::cell::Cell::new(Some(studio));
-    let boot = move || {
-        let studio = studio.take().expect("a window opens once");
-        let scale = window::latest().and_then(window::scale_factor);
-        (studio, scale.map(Message::Scaled))
-    };
-    let mut app = iced::application(boot, Studio::update, Studio::view)
-        .title(|studio: &Studio| format!("{} · Fusio Studio", studio.keyset.name))
-        .theme(|studio: &Studio| studio.tokens.theme())
-        .subscription(subscription)
-        .default_font(SANS)
-        .antialiasing(true)
-        .exit_on_close_request(false)
-        .window_size(Size::new(1440.0, 900.0));
-    for font in FONTS {
-        app = app.font(font);
-    }
-    app.run()
-}
-
 impl Studio {
     /// Open a project. If there is nothing to show of it, what is wrong with it.
     pub fn open(project: &Path, tokens: &'static Tokens) -> Result<Self, Vec<Diagnostic>> {
@@ -272,14 +249,7 @@ impl Studio {
         Ok(studio)
     }
 
-    pub fn view(&self) -> Element<'_, Message> {
-        views::kits::view(self)
-    }
-
     pub fn update(&mut self, message: Message) -> Task<Message> {
-        if let Message::Close(window) = message {
-            return self.close(window);
-        }
         let before = (self.changes, self.typed);
         self.change(message);
         let after = |pause: Duration, message| {
@@ -294,15 +264,20 @@ impl Studio {
         Task::batch(waits.chain([self.jobs()]))
     }
 
-    /// Close the window, unless something could not be saved: whoever then closes it again knows.
-    fn close(&mut self, window: window::Id) -> Task<Message> {
+    /// Leave the project, with everything saved. Whether that is possible: if something could not be
+    /// saved it is not, and whoever tries it again knows.
+    pub fn finish(&mut self) -> bool {
         let was_told = self.unsaved.is_some();
-        self.project.stop();
+        self.finish_typing();
+        self.keep_going_on();
         self.save();
-        if self.unsaved.is_some() && !was_told {
-            return Task::none();
-        }
-        window::close(window)
+        self.unsaved.is_none() || was_told
+    }
+
+    /// Show the window in other colours.
+    pub fn wear(&mut self, tokens: &'static Tokens) {
+        self.tokens = tokens;
+        self.caps.clear();
     }
 
     fn jobs(&mut self) -> Task<Message> {
@@ -726,24 +701,18 @@ impl Studio {
     }
 }
 
-fn subscription(studio: &Studio) -> Subscription<Message> {
-    let window = iced::event::listen_with(|event, _, _| match event {
-        iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
-        _ => None,
-    });
+pub fn subscription(studio: &Studio) -> Subscription<Message> {
     let folder = studio.project.folder().to_owned();
     Subscription::batch([
         keyboard::listen().filter_map(shortcut),
-        window::close_requests().map(Message::Close),
         Subscription::run_with(folder, changes_on_disk).map(Message::Follow),
-        window,
     ])
 }
 
 /// What others change in a folder, as long as somebody listens.
 /// Do something that takes time beside the window's own work. iced tries every task on the window's
 /// own thread first, so one that never waits for anything would hold it up.
-fn beside(work: impl FnOnce() -> Message + Send + 'static) -> Task<Message> {
+pub fn beside<M: Send + 'static>(work: impl FnOnce() -> M + Send + 'static) -> Task<M> {
     let (sender, done) = oneshot::channel();
     thread::spawn(move || {
         // If nobody waits for it any more, the window is closed.
@@ -802,14 +771,14 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
 
 #[cfg(test)]
 pub mod tests {
-    use iced::{Settings, Vector, mouse};
+    use iced::{Settings, Vector, mouse, window as windows};
     use iced_test::Simulator;
     use kurbo::Point;
     use tempfile::TempDir;
 
     use super::*;
     use crate::panel::{Entry, Shelf};
-    use crate::theme::{DARK, LIGHT};
+    use crate::theme::{DARK, FONTS, LIGHT, SANS};
 
     const WINDOW: Size = Size::new(1440.0, 900.0);
 
@@ -827,7 +796,7 @@ pub mod tests {
             default_font: SANS,
             ..Settings::default()
         };
-        Simulator::with_size(settings, WINDOW, studio.view())
+        Simulator::with_size(settings, WINDOW, crate::views::kits::view(studio))
     }
 
     /// Let the window go on until there is nothing left to draw.
@@ -835,7 +804,7 @@ pub mod tests {
         loop {
             let mut ui = window(studio);
             // Every event tells the canvases how large they are.
-            ui.simulate([iced::Event::Window(window::Event::Focused)]);
+            ui.simulate([iced::Event::Window(windows::Event::Focused)]);
             for message in ui.into_messages().collect::<Vec<_>>() {
                 studio.change(message);
             }
@@ -944,7 +913,7 @@ pub mod tests {
         let title = ui.find(title.as_str()).unwrap().bounds();
         // The sheet is below the title, in the same column.
         let corner = Vector::new(269.0, title.center_y() + 19.0);
-        ui.simulate([iced::Event::Window(window::Event::Focused)]);
+        ui.simulate([iced::Event::Window(windows::Event::Focused)]);
         for (n, &place) in places.iter().enumerate() {
             let at = camera.to_screen(place, size) + corner;
             ui.point_at(at);

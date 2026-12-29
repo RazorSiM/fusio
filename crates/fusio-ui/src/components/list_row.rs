@@ -1,17 +1,16 @@
 use iced::widget::{button, container};
 use iced::{Color, Element, Length, Padding};
 
-use crate::app::Message;
 use crate::theme::{SMALL, Tokens, line};
 
 /// A row of a list that can be chosen.
-pub fn list_row<'a>(
+pub fn list_row<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
-    content: impl Into<Element<'a, Message>>,
+    content: impl Into<Element<'a, M>>,
     padding: impl Into<Padding>,
     is_chosen: bool,
-    press: Message,
-) -> Element<'a, Message> {
+    press: M,
+) -> Element<'a, M> {
     button(container(content).width(Length::Fill))
         .width(Length::Fill)
         .padding(padding)

@@ -5,6 +5,8 @@
 //! - [`edit`]: every change that can be made to them.
 //! - [`history`]: undo, and changes that go on while a pointer moves.
 //! - [`compiled`]: what they come to: caps, keyboards and problems.
+//! - [`scaffold`] and [`overview`]: new projects, and those that there are, at a glance.
+//! - [`config`]: what is remembered between two starts.
 //! - [`disk`]: the files as they are on disk.
 //! - [`watch`]: being told when they change there.
 //! - [`spatial`]: which cap is where, and where a dragged one stops.
@@ -12,10 +14,13 @@
 //! None of it needs a screen, so all of it can be tested without one.
 
 pub mod compiled;
+pub mod config;
 pub mod disk;
 pub mod draft;
 pub mod edit;
 pub mod history;
+pub mod overview;
 pub mod project;
+pub mod scaffold;
 pub mod spatial;
 pub mod watch;
