@@ -1,25 +1,30 @@
 use iced::widget::{Button, button, container, row, text};
 use iced::{Color, Element, Length, alignment};
 
-use super::label;
+use super::{COMMAND, label};
 use crate::theme::{BASE, MONO, SANS_MEDIUM, SM, SMALL, TINY, Tokens, line};
 
 /// The one thing to do next. Without a message it is there, but does nothing yet.
 pub fn primary<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     text: impl text::IntoFragment<'a>,
-    shortcut: &'a str,
+    letter: &'a str,
     press: Option<M>,
 ) -> Element<'a, M> {
     let ink = tokens.on_fill;
-    let key = container(label(shortcut, MONO, TINY, ink.scale_alpha(0.8)))
-        .padding([1, 4])
-        .style(|_| container::Style {
-            background: Some(Color::from_rgba8(128, 128, 128, 0.18).into()),
-            border: line(Color::TRANSPARENT, 3.0),
-            ..container::Style::default()
-        });
-    let key = (!shortcut.is_empty()).then_some(key);
+    let key = container(label(
+        format!("{COMMAND} {letter}"),
+        MONO,
+        TINY,
+        ink.scale_alpha(0.8),
+    ))
+    .padding([1, 4])
+    .style(|_| container::Style {
+        background: Some(Color::from_rgba8(128, 128, 128, 0.18).into()),
+        border: line(Color::TRANSPARENT, 3.0),
+        ..container::Style::default()
+    });
+    let key = (!letter.is_empty()).then_some(key);
     let content = row![label(text, SANS_MEDIUM, SM, ink), key];
     let content = content.spacing(6).align_y(alignment::Vertical::Center);
     small(content.into(), press)

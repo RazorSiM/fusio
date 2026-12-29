@@ -1,7 +1,7 @@
 name: Programs
 
-# fusio and fusio-studio for Linux and Windows, as a release has them. Run by hand, it only makes the
-# files.
+# fusio and fusio-studio for Linux, Windows and macOS, as a release has them. Run by hand, it only
+# makes the files.
 on:
   workflow_call:
     inputs:
@@ -59,6 +59,9 @@ jobs:
             container: quay.io/pypa/manylinux_2_28_aarch64
           - name: windows-x86_64
             runner: windows-2025
+          # Apple silicon only.
+          - name: macos-arm64
+            runner: macos-26
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     container: ${{ matrix.container }}
@@ -66,6 +69,10 @@ jobs:
       SYSTEM: ${{ matrix.name }}
       # Microsoft's C and C++ libraries as a part of the programs: not every Windows has the DLLs.
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      # The oldest macOS that the programs run on. Without it, the C++ is built for that of the runner.
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      # Or tar puts a file `._fusio` beside each, with what only a Mac knows about it.
+      COPYFILE_DISABLE: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

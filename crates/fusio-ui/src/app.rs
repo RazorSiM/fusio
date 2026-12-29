@@ -34,6 +34,7 @@ use kurbo::{Rect, Vec2};
 use crate::attempts::{Attempts, Compared};
 use crate::boards::{self, Boards};
 use crate::canvas::camera::Camera;
+use crate::components::COMMAND;
 use crate::hsv::Hsv;
 use crate::import::{self, Import};
 use crate::jobs::{Board, Done, Job, Picture, Sheet};
@@ -1024,7 +1025,7 @@ impl Studio {
             ([], []) => self.news.take(),
             ([broken, ..], []) => Some(format!("{broken} has a mistake in it now")),
             _ if !reloaded.over.is_empty() => Some(format!(
-                "{} has changed on disk, and so your own change there is a step back: Ctrl Z",
+                "{} has changed on disk, and so your own change there is a step back: {COMMAND} Z",
                 reloaded.over.join(" and ")
             )),
             (_, [file]) => Some(format!("{file} has changed on disk")),

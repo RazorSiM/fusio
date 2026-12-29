@@ -85,7 +85,7 @@ fn bar_with(studio: &Studio, room: f32) -> Element<'_, Message> {
     if studio.tab == Tab::Render {
         actions.extend(render::actions(studio));
     } else {
-        actions.push(primary(tokens, "Render", "Ctrl R", Some(Message::Render)));
+        actions.push(primary(tokens, "Render", "R", Some(Message::Render)));
     }
     let tabs = Tab::ALL.map(|tab| (tab.name(), tab == studio.tab, Message::Go(tab)));
     let profile = (room >= 1300.0).then_some(profile);

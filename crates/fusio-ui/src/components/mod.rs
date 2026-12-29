@@ -46,6 +46,20 @@ use iced::{Color, Element, Font, Length};
 
 use crate::theme::{FULL, MEDIUM, SANS, SMALL, Tokens, XS, line};
 
+/// What shortcuts go with, as the keyboard has it: `Modifiers::command()` is another key on a Mac.
+pub const COMMAND: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
+/// The key of `Modifiers::alt()`, as the keyboard has it.
+pub const ALT: &str = if cfg!(target_os = "macos") {
+    "Option"
+} else {
+    "Alt"
+};
+
 /// A text that stays on its line.
 pub fn label<'a>(
     content: impl text::IntoFragment<'a>,
@@ -130,5 +144,23 @@ pub fn input_style(
         placeholder: tokens.subtle,
         value: tokens.ink,
         selection: tokens.brand_fill.scale_alpha(0.6),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::keyboard::Modifiers;
+
+    use super::*;
+
+    #[test]
+    fn shortcuts_are_shown_with_the_key_that_they_take() {
+        let is_mac = Modifiers::COMMAND == Modifiers::LOGO;
+        let keys = if is_mac {
+            ("Cmd", "Option")
+        } else {
+            ("Ctrl", "Alt")
+        };
+        assert_eq!((COMMAND, ALT), keys);
     }
 }

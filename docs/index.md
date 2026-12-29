@@ -11,8 +11,8 @@ markdownStyles: false
 
 ## Or see it and drag it
 
-Fusio Studio is a window on the same files, for Linux and Windows. Drag a colour, and every cap
-follows. Look for a keyboard, and add the caps that it lacks with a click.
+Fusio Studio is a window on the same files, for Linux, Windows and macOS. Drag a colour, and every
+cap follows. Look for a keyboard, and add the caps that it lacks with a click.
 
 [Fusio Studio, with two films](studio.md)
 

@@ -16,8 +16,8 @@ use iced::{Element, Length, alignment};
 use super::compare;
 use crate::app::{Message, Shown, Studio};
 use crate::components::{
-    Choice, Tone, badge_mono, danger, field, hairline, label, note, secondary, section_header,
-    segments, select, thin_scrollbar, toggle_row,
+    ALT, COMMAND, Choice, Tone, badge_mono, danger, field, hairline, label, note, secondary,
+    section_header, segments, select, thin_scrollbar, toggle_row,
 };
 use crate::theme::{MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, Tokens, XS};
 use crate::typing::Field;
@@ -461,12 +461,12 @@ fn of_keyset(studio: &Studio) -> Element<'_, Message> {
     let own = studio.project.now().keyset.as_deref();
     let parts = own.map(|own| column![keyset_fields(studio, own), kit_fields(studio)].spacing(10));
     let hints = [
-        "Click or draw a box to select keys",
-        "Shift adds, Alt lets keys go anywhere",
-        "Wheel zooms, middle button moves",
-        "Arrows move by the grid, with Shift by 1u",
-        "Ctrl D copies, Delete deletes",
-        "Ctrl Z undoes, Ctrl 0 fits",
+        "Click or draw a box to select keys".to_owned(),
+        format!("Shift adds, {ALT} lets keys go anywhere"),
+        "Wheel zooms, middle button moves".to_owned(),
+        "Arrows move by the grid, with Shift by 1u".to_owned(),
+        format!("{COMMAND} D copies, Delete deletes"),
+        format!("{COMMAND} Z undoes, {COMMAND} 0 fits"),
     ];
     let hints = hints.map(|hint| label(hint, SANS, XS, tokens.subtle).into());
     column![

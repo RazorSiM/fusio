@@ -25,6 +25,7 @@ use iced::widget::{operation, text_editor};
 use iced::{Size, Task};
 
 use crate::app::{self, Shown, Studio};
+use crate::components::COMMAND;
 use crate::jobs::Picture;
 use crate::typing::number;
 
@@ -666,7 +667,9 @@ impl Studio {
             }
         }
         self.news = Some(match name {
-            Some(name) => format!("The keyboard {name} is there, in {path}. Ctrl Z takes it back"),
+            Some(name) => {
+                format!("The keyboard {name} is there, in {path}. {COMMAND} Z takes it back")
+            }
             None => format!("{path} is there. No keyboard of the keyset has it yet"),
         });
     }
@@ -688,7 +691,7 @@ impl Studio {
             self.change(app::Message::ShowKit(kit));
         }
         self.news = Some(format!(
-            "The kit {} is there, in kits/{}.json. Ctrl Z takes it back",
+            "The kit {} is there, in kits/{}.json. {COMMAND} Z takes it back",
             new.kit.name, new.id
         ));
     }

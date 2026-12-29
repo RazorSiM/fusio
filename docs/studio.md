@@ -6,8 +6,8 @@ another program or an agent changes in the files shows at once.
 
 <Film name="fusio-studio" title="Film, 82 seconds: a tour of Fusio Studio, from a new keyset to its render" />
 
-[Install](install.md#download) has it for Linux and Windows. Name a project behind it to open that:
-`fusio-studio my-keyset`. To build it, you need Rust 1.92 or newer and the tools of
+[Install](install.md#download) has it for Linux, Windows and macOS. Name a project behind it to open
+that: `fusio-studio my-keyset`. To build it, you need Rust 1.92 or newer and the tools of
 [Install](install.md#build-it):
 
 ```sh
@@ -17,7 +17,8 @@ cargo run --release -p fusio-ui -- my-keyset
 Without a project it begins with those that you had open. `Ctrl N` begins a new one and `Ctrl O`
 opens another. `Ctrl Z` takes back the last step, `Ctrl 1` to `Ctrl 4` show the four parts, and the
 badge at the top lists all [problems](problems.md) and leads to them. A project opens as you left it,
-in the same part and at the same place. Fusio's cache folder has that, and your project does not.
+in the same part and at the same place. Fusio's cache folder has that, and your project does not. On
+a Mac, press `Cmd` wherever these pages say `Ctrl`.
 
 ## Kits and colours
 

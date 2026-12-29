@@ -74,7 +74,7 @@ pub fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
         .is_some_and(|it| !it.shots.is_empty());
     if render.overview.is_none() {
         // It is there from the start, so that it does not come up under the pointer.
-        actions.push(primary(tokens, "Render Outdated", "Ctrl R", None));
+        actions.push(primary(tokens, "Render Outdated", "R", None));
     } else if outdated > 0 {
         let words = format!("Render Outdated ({outdated})");
         let has_blender = render
@@ -82,7 +82,7 @@ pub fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
             .as_ref()
             .is_some_and(|it| it.trouble.is_none());
         let take = has_blender.then_some(tell(Message::Take(None)));
-        actions.push(primary(tokens, words, "Ctrl R", take));
+        actions.push(primary(tokens, words, "R", take));
     } else if has_shots {
         actions.push(badge(tokens, Tone::Ok, "All up to date"));
     }

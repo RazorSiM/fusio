@@ -5,7 +5,7 @@ use iced::widget::{column, row, space, text, text_input};
 use iced::{Element, Length, alignment};
 
 use super::hub::modal;
-use crate::components::{input_style, label, primary, segments};
+use crate::components::{ALT, input_style, label, primary, segments};
 use crate::shell::{Message, Shell};
 use crate::theme::{BASE, SANS, SANS_MEDIUM, XS};
 
@@ -63,17 +63,17 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
     let content = column![
         setting(
             "Theme",
-            "The ground behind caps is a grey in both.",
+            "The ground behind caps is a grey in both.".to_owned(),
             segments(tokens, themes, Length::Shrink)
         ),
         setting(
             "Size",
-            "Of everything in the window.",
+            "Of everything in the window.".to_owned(),
             segments(tokens, scales, Length::Shrink)
         ),
         setting(
             "Grid",
-            "Where dragged keys stop. Alt lets them go anywhere.",
+            format!("Where dragged keys stop. {ALT} lets them go anywhere."),
             segments(tokens, grids, Length::Shrink)
         ),
         column![
@@ -87,7 +87,7 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
         .spacing(6),
         setting(
             "Renderer",
-            "What takes the pictures in the Render Studio.",
+            "What takes the pictures in the Render Studio.".to_owned(),
             segments(tokens, renderers, Length::Shrink)
         ),
     ];
