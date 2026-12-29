@@ -28,8 +28,8 @@ impl Studio {
         let edit = self.typed_edit(field, &text);
         let mut is_good = edit.is_some();
         if let Some(edit) = edit.filter(|_| field.is_live()) {
-            self.edit(true, |_| edit);
-            is_good = self.refused.is_none();
+            is_good = self.edited(true, |_| edit);
+            self.catch_up();
         }
         if field == Field::ColourHex {
             self.follow_panel();
@@ -41,18 +41,15 @@ impl Studio {
         });
     }
 
-    /// Go on with what was typed, wherever somebody goes from there.
-    pub fn finish_typing(&mut self) {
-        let Some(typing) = self.typing.take() else {
-            return;
-        };
+    /// Go on with what was typed, wherever somebody goes from there. If it was a name that something
+    /// has now, the change that gave it.
+    pub fn finish_typing(&mut self) -> Option<Edit> {
+        let typing = self.typing.take()?;
         if typing.field.is_live() {
             self.keep_going_on();
-            return;
+            return None;
         }
-        let Some(edit) = self.typed_edit(typing.field, &typing.text) else {
-            return;
-        };
+        let edit = self.typed_edit(typing.field, &typing.text)?;
         // The panel goes by the name.
         let new = typing.text.trim().to_owned();
         let before = self.panel.clone();
@@ -61,13 +58,15 @@ impl Studio {
         {
             *name = new;
         }
-        let camera = typing.text.trim().to_owned();
-        self.edit(false, |_| edit);
-        if self.refused.is_some() {
+        let renaming = edit.clone();
+        if !self.edited(false, |_| edit) {
             self.panel = before;
-        } else if typing.field == Field::CameraName {
-            self.render.chosen = Some(Subject::Camera(camera));
+            return None;
         }
+        if let Edit::RenameCamera { new, .. } = &renaming {
+            self.render.chosen = Some(Subject::Camera(new.clone()));
+        }
+        Some(renaming)
     }
 
     // ------------------------------------------------------------------------------- panels
@@ -113,11 +112,11 @@ impl Studio {
         let name = free_name("New colour", " ", self.keyset.palette.names());
         let colour = PaletteColour::from(hex);
         let hsv = hex.into();
-        self.edit(false, |_| Edit::SetColour {
+        let is_added = self.edited(false, |_| Edit::SetColour {
             name: name.clone(),
             colour,
         });
-        if self.refused.is_none() {
+        if is_added {
             self.panel = Some(Panel::Colour { name, hsv });
         }
     }
@@ -141,11 +140,11 @@ impl Studio {
             sub2: None,
             process: BTreeMap::new(),
         };
-        self.edit(false, |_| Edit::SetStyle {
+        let is_added = self.edited(false, |_| Edit::SetStyle {
             name: name.clone(),
             style,
         });
-        if self.refused.is_none() {
+        if is_added {
             self.panel = Some(Panel::Style { name });
         }
     }
@@ -177,8 +176,7 @@ impl Studio {
             },
         ];
         let new = id.clone();
-        self.edit(false, |_| Edit::AddKit { id, kit, at });
-        if self.refused.is_none() {
+        if self.edited(false, |_| Edit::AddKit { id, kit, at }) {
             self.panel = None;
             if let Some(kit) = self.keyset.kits.iter().position(|kit| kit.id == new) {
                 self.show_kit(kit);
@@ -247,13 +245,11 @@ impl Studio {
             return;
         }
         let first = own.keys.len();
-        self.edit(false, |_| Edit::AddKeys {
+        let is_added = self.edited(false, |_| Edit::AddKeys {
             kit: kit.to_owned(),
             keys,
         });
-        if self.refused.is_none()
-            && let Some(kit) = self.keyset.kits.iter().position(|own| own.id == kit)
-        {
+        if is_added && let Some(kit) = self.keyset.kits.iter().position(|own| own.id == kit) {
             // One with a problem does not show, so it cannot be selected.
             let keys = self.keyset.kits[kit].keys.iter().enumerate();
             let new = keys.filter(|(_, key)| key.index >= first);

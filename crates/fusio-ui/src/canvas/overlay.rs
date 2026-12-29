@@ -18,7 +18,7 @@ use kurbo::{Rect, Vec2};
 
 use super::camera::{Camera, from_middle};
 use super::{distance, rounded};
-use crate::app::{DIVIDER, Message, Shown, Studio};
+use crate::app::{DIVIDER, Grip, Message, Shown, Studio};
 use crate::theme::{MONO, MONO_MEDIUM, SMALL};
 
 pub struct Overlay<'a>(pub &'a Studio);
@@ -48,6 +48,7 @@ enum Does {
         key: KeyAt,
         from: Point,
         start: kurbo::Point,
+        grip: Grip,
     },
     /// Draw a box, from here.
     Box(Point),
@@ -72,14 +73,20 @@ impl canvas::Program<Message> for Overlay<'_> {
             pointer.modifiers = *modifiers;
             return None;
         }
+        if super::is_left(event) {
+            pointer.does = Does::Nothing;
+            return None;
+        }
         let camera = self.0.camera?;
         let Event::Mouse(event) = event else {
             return None;
         };
         // While a button is down, the pointer may leave the sheet, and the window as well.
         let at = cursor.position_from(bounds.position());
-        if let mouse::Event::ButtonReleased(_) = event {
-            return self.release(pointer, at, camera, size);
+        if let mouse::Event::ButtonReleased(button) = event {
+            // Another one may go down and up again meanwhile.
+            let is_it = pointer.does.is_with(*button);
+            return is_it.then(|| self.release(pointer, at, camera, size))?;
         }
         let at = at?;
         let is_over = cursor.is_over(bounds);
@@ -151,6 +158,17 @@ impl canvas::Program<Message> for Overlay<'_> {
     }
 }
 
+impl Does {
+    /// Whether it goes on as long as this button is down.
+    fn is_with(self, button: Button) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Pan(_) => matches!(button, Button::Middle | Button::Right),
+            Self::Hold(..) | Self::Drag { .. } | Self::Box(_) => button == Button::Left,
+        }
+    }
+}
+
 /// What the pointer does.
 impl Overlay<'_> {
     /// The key below the pointer. It may be gone since the pointer moved last.
@@ -169,9 +187,17 @@ impl Overlay<'_> {
     ) -> Option<Action<Message>> {
         let studio = self.0;
         match button {
+            // Whoever drags keys goes on with that.
+            Button::Middle | Button::Right if pointer.does.is_with(Button::Left) => {
+                Some(Action::capture())
+            }
             Button::Middle | Button::Right => {
                 pointer.does = Does::Pan(at);
                 Some(Action::capture())
+            }
+            // It was let go where nobody heard it.
+            Button::Left if matches!(pointer.does, Does::Drag { .. }) => {
+                self.release(pointer, Some(at), camera, size)
             }
             Button::Left => {
                 let adds = pointer.modifiers.shift();
@@ -231,15 +257,23 @@ impl Overlay<'_> {
             Does::Hold(key, from) if distance(at, from) > SLACK => {
                 let (kit, found) = self.0.key(key);
                 let start = spatial::rect(kit, found).origin();
-                pointer.does = Does::Drag { key, from, start };
+                let grip = self.0.grip;
+                pointer.does = Does::Drag {
+                    key,
+                    from,
+                    start,
+                    grip,
+                };
                 self.drag(pointer, at, camera, size, is_over)
             }
             Does::Hold(..) => None,
-            Does::Drag { from, start, .. } => {
+            Does::Drag {
+                from, start, grip, ..
+            } => {
                 let by = Vec2::new((at.x - from.x).into(), (at.y - from.y).into()) / camera.zoom;
                 let step = self.0.snap.filter(|_| !pointer.modifiers.alt());
                 let by = snapped(start, by, step);
-                Some(Action::publish(Message::Drag(by)).and_capture())
+                Some(Action::publish(Message::Drag(grip, by)).and_capture())
             }
             Does::Box(_) => Some(Action::request_redraw().and_capture()),
         }
@@ -367,7 +401,8 @@ impl Overlay<'_> {
         };
         let line = |colour: Color, width| Stroke::default().with_color(colour).with_width(width);
 
-        if let Does::Drag { key, .. } = pointer.does
+        if let Does::Drag { key, grip, .. } = pointer.does
+            && grip == studio.grip
             && spatial::has(&studio.keyset, key)
         {
             self.guides(frame, camera, key);

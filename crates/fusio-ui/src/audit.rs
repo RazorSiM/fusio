@@ -7,6 +7,7 @@ use std::thread;
 use std::time::Duration;
 
 use fusio_core::files;
+use fusio_core::kit::keyset::Keyset;
 use fusio_core::profile::bottom_row::Rows;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::survey::Keyboards;
@@ -23,14 +24,18 @@ const PAUSE: Duration = Duration::from_millis(400);
 /// Where a report goes, in the project's folder.
 const REPORT: &str = "coverage.json";
 
-/// What a count is of: the mark of the kits, and the archive. As long as it is held, no other one can
-/// be at the same place in memory.
+/// What a count is of: the mark of the kits, the keyset that has them, and the archive. As long as that
+/// is held, no other one can be at the same place in memory.
 #[derive(Debug, Clone)]
-pub struct State(u64, Arc<Archive>);
+pub struct State {
+    mark: u64,
+    keyset: Arc<Keyset>,
+    archive: Arc<Archive>,
+}
 
 impl PartialEq for State {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0 && Arc::ptr_eq(&self.1, &other.1)
+        self.mark == other.mark && Arc::ptr_eq(&self.archive, &other.archive)
     }
 }
 
@@ -118,7 +123,7 @@ impl Studio {
             Message::Counted(state, audit, rows, keyboards) => {
                 let counting = &mut self.boards.counting;
                 counting.is_running = false;
-                counting.keyboards = Some((Arc::clone(&state.1), rows, keyboards));
+                counting.keyboards = Some((Arc::clone(&state.archive), rows, keyboards));
                 let is_new = counting.audit.as_ref().is_none_or(|(old, _)| *old != state);
                 if is_new && !matches!(counting.exported, Some(Exported::Asks)) {
                     // The report says what was so before.
@@ -148,7 +153,11 @@ impl Studio {
         let Some((archive, mark)) = self.to_count() else {
             return;
         };
-        let state = State(mark, Arc::clone(archive));
+        let state = State {
+            mark,
+            keyset: Arc::clone(&self.keyset),
+            archive: Arc::clone(archive),
+        };
         let counting = &mut self.boards.counting;
         if counting.asked.as_ref() == Some(&state) {
             return;
@@ -163,23 +172,27 @@ impl Studio {
         });
     }
 
+    /// Count what was asked for last, unless that is done. The project may be another thing by now:
+    /// nobody asks for a count of it before this part of the studio shows again.
     fn count(&mut self) {
-        let Some((archive, _)) = self.to_count() else {
-            return;
-        };
-        let (archive, keyset) = (Arc::clone(archive), Arc::clone(&self.keyset));
         let counting = &mut self.boards.counting;
-        let Some(state) = counting.asked.clone().filter(|_| !counting.is_running) else {
+        if counting.is_running || !counting.is_old() {
+            return;
+        }
+        let Some(state) = counting.asked.clone() else {
             return;
         };
         counting.is_running = true;
-        let rows = keyset.rows();
+        let rows = state.keyset.rows();
         let known = counting.keyboards.take();
-        let known = known.filter(|(of, own, _)| Arc::ptr_eq(of, &state.1) && *own == rows);
+        let known = known.filter(|(of, own, _)| Arc::ptr_eq(of, &state.archive) && *own == rows);
         let known = known.map(|(_, _, keyboards)| keyboards);
         self.later(move |tell_all| {
-            let keyboards = known.unwrap_or_else(|| Arc::new(Keyboards::new(&archive, rows)));
-            let audit = Arc::new(Audit::new(&keyset, &archive, &keyboards));
+            let State {
+                keyset, archive, ..
+            } = &state;
+            let keyboards = known.unwrap_or_else(|| Arc::new(Keyboards::new(archive, rows)));
+            let audit = Arc::new(Audit::new(keyset, archive, &keyboards));
             tell_all(tell(Message::Counted(state, audit, rows, keyboards)));
         });
     }

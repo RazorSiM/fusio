@@ -54,7 +54,8 @@ pub enum Message {
     /// How many of QMK's keyboards the kits of this keyset fit, and these keyboards for the next time.
     /// `None`: they are not on this computer.
     Counted(Arc<Keyset>, Option<(Designs, Reach)>),
-    Made(Result<Made, String>),
+    /// What came of an order.
+    Made(Box<Order>, Result<Made, String>),
 }
 
 /// The name and the folder, as they are typed.
@@ -131,6 +132,8 @@ pub struct Wizard {
     /// Of the pictures: of the kits, and of the keyboard.
     sizes: [Size; 2],
     pub making: Making,
+    /// What is being made.
+    ordered: Option<Box<Order>>,
     /// Why it could not be made.
     pub refused: Option<String>,
 }
@@ -158,7 +161,10 @@ impl Job {
                 });
                 Message::Counted(keyset, counted)
             }
-            Self::Make(order) => Message::Made(order.make().map_err(|error| said(&error))),
+            Self::Make(order) => {
+                let made = order.make().map_err(|error| said(&error));
+                Message::Made(order, made)
+            }
         }
     }
 }
@@ -206,6 +212,7 @@ impl Wizard {
             counting: Counting::default(),
             sizes: [Size::ZERO; 2],
             making: Making::default(),
+            ordered: None,
             refused: None,
         }
     }
@@ -227,8 +234,9 @@ impl Wizard {
         self.site.as_ref().map(|(_, site)| &site.git)
     }
 
-    pub fn has_git(&self) -> bool {
-        self.wants_git && self.git() == Some(&Git::Ready)
+    /// Whether this is what it has asked for. Another one may have done so, and was closed since.
+    pub fn awaits(&self, order: &Order) -> bool {
+        self.ordered.as_deref() == Some(order)
     }
 
     /// The last picture, and what else is known of it. It may be of the choices before these.
@@ -238,9 +246,13 @@ impl Wizard {
 
     /// How many of QMK's keyboards the kits fit, if that is known, and whether it is of these kits.
     pub fn reach(&self) -> Option<(&Reach, bool)> {
+        if self.start.kits.is_empty() {
+            return None;
+        }
         let is_of = |keyset: &Arc<Keyset>| {
             let shown = self.drawn.as_ref();
-            shown.is_some_and(|drawn| Arc::ptr_eq(&drawn.outlook.keyset, keyset))
+            let is_shown = shown.is_some_and(|drawn| Arc::ptr_eq(&drawn.outlook.keyset, keyset));
+            is_shown && self.failed.is_none()
         };
         match &self.counting {
             Counting::Done(of, reach) => Some((reach, is_of(of))),
@@ -309,12 +321,16 @@ impl Wizard {
                 }
                 return;
             }
-            Message::Made(made) => {
-                self.making = Making::No;
+            Message::Made(order, made) if self.awaits(&order) => {
+                (self.making, self.ordered) = (Making::No, None);
                 self.refused = made.err();
                 return;
             }
-            Message::Site(..) | Message::Drawn(..) | Message::Browse | Message::Create => return,
+            Message::Site(..)
+            | Message::Drawn(..)
+            | Message::Made(..)
+            | Message::Browse
+            | Message::Create => return,
         }
         self.refused = None;
     }
@@ -323,9 +339,17 @@ impl Wizard {
     /// screen are one of the window. `designs`: QMK's keyboards, if they have been read before.
     pub fn jobs(&mut self, scale: f32, designs: &mut Option<Designs>) -> Vec<Job> {
         let mut jobs = Vec::new();
-        if self.making == Making::Asked {
-            self.making = Making::GoesOn;
-            jobs.push(Job::Make(Box::new(self.order())));
+        // Until it is known whether the place is free, and what Git says there, it has to wait.
+        if self.making == Making::Asked
+            && let Some(site) = self.site()
+        {
+            if site.folder.is_ok() {
+                let order = Box::new(self.order(site));
+                (self.making, self.ordered) = (Making::GoesOn, Some(order.clone()));
+                jobs.push(Job::Make(order));
+            } else {
+                self.making = Making::No;
+            }
         }
         if self.looking_at.is_none() && self.site().is_none() {
             self.looking_at = Some(self.asked());
@@ -368,12 +392,12 @@ impl Wizard {
         Some(Job::Count(keyset, designs.take()))
     }
 
-    fn order(&self) -> Order {
+    fn order(&self, site: &Site) -> Order {
         Order {
             name: self.name.clone(),
             parent: full(&self.parent),
             start: self.start.clone(),
-            has_git: self.has_git(),
+            has_git: self.wants_git && site.git == Git::Ready,
             has_schemas: self.has_schemas,
         }
     }

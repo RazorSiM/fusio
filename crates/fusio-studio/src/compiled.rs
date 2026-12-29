@@ -28,6 +28,10 @@ pub struct Compiled {
     /// The keyset's keyboards, in its order.
     pub boards: Vec<Board>,
     pub looks: Looks,
+    /// The files that it is made from.
+    of: Option<ProjectDraft>,
+    /// What is wrong with the keyboards. `None`: something else is wrong, so nobody has looked.
+    unfit: Option<Vec<Diagnostic>>,
 }
 
 /// What tells whether pictures of a keyset have to be drawn again. Moving a key changes none of it.
@@ -143,6 +147,17 @@ pub fn compile(
     draft: &ProjectDraft,
     broken: impl IntoIterator<Item = Diagnostic>,
 ) -> Result<Compiled, FusioError> {
+    compile_after(folder, draft, broken, &Compiled::default())
+}
+
+/// The same for a draft that was a little different `before`, and with the same fonts and icons. Most
+/// of the time goes into putting caps on the keyboards: if they wear the same ones, that is left out.
+pub fn compile_after(
+    folder: &Path,
+    draft: &ProjectDraft,
+    broken: impl IntoIterator<Item = Diagnostic>,
+    before: &Compiled,
+) -> Result<Compiled, FusioError> {
     let loaded = Keyset::load_draft(folder, &draft.memory()?);
     let mut errors: Vec<Diagnostic> = broken.into_iter().collect();
     // A broken file without an older version is read from disk, and tells its problems itself.
@@ -151,17 +166,31 @@ pub fn compile(
     errors.extend(more);
     let mut compiled = Compiled {
         errors,
+        of: Some(draft.clone()),
         ..Compiled::default()
     };
     let Some(keyset) = loaded.keyset else {
         return Ok(compiled);
     };
-    if compiled.errors.is_empty()
-        && let Err(problems) = manifest::check_keyboards(&keyset)
-    {
-        compiled.errors = problems.diagnostics;
+    let before = Some(before).filter(|before| {
+        let of = before.of.as_ref().filter(|_| before.keyset.is_some());
+        of.is_some_and(|of| of.wears_the_same(draft))
+    });
+    if compiled.errors.is_empty() {
+        let unfit = before.and_then(|before| before.unfit.clone());
+        let unfit = unfit.unwrap_or_else(|| {
+            let checked = manifest::check_keyboards(&keyset);
+            checked.map_or_else(|problems| problems.diagnostics, |()| Vec::new())
+        });
+        compiled.errors.clone_from(&unfit);
+        compiled.unfit = Some(unfit);
     }
-    compiled.look_at_boards(&keyset);
+    if let Some(before) = before {
+        compiled.boards.clone_from(&before.boards);
+        compiled.advisories.clone_from(&before.advisories);
+    } else {
+        compiled.look_at_boards(&keyset);
+    }
     compiled.looks = Looks::of(&keyset);
     compiled.keyset = Some(Arc::new(keyset));
     Ok(compiled)

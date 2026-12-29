@@ -10,8 +10,14 @@ pub mod pan;
 pub mod picture_canvas;
 pub mod seats_canvas;
 
-use iced::widget::canvas::{Path, path::Builder};
-use iced::{Point, Vector};
+use iced::widget::canvas::{Event, Path, path::Builder};
+use iced::{Point, Vector, window};
+
+/// Whether somebody goes to another window. A button that is down goes up there, and nobody here hears
+/// of it.
+pub fn is_left(event: &Event) -> bool {
+    matches!(event, Event::Window(window::Event::Unfocused))
+}
 
 /// A closed line through corners, each of them rounded.
 fn rounded(corners: &[Point], radius: f32) -> Path {

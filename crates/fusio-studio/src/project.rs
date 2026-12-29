@@ -20,7 +20,7 @@ use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::schema::LayoutFile;
 use fusio_core::{Diagnostic, FusioError, files};
 
-use crate::compiled::{Compiled, compile};
+use crate::compiled::{Compiled, compile_after};
 use crate::disk::{self, Content, OnDisk, hash, kit_id, read_file};
 use crate::draft::{FileRef, ProjectDraft};
 use crate::edit::{Edit, EditError};
@@ -135,12 +135,22 @@ impl Project {
 
     /// What the files come to.
     pub fn compile(&self) -> Result<Compiled, FusioError> {
+        self.compile_after(&Compiled::default())()
+    }
+
+    /// The same, sooner, while something is dragged that was at another place `before`. It is about how
+    /// everything is now, whenever and wherever it is called.
+    pub fn compile_after(
+        &self,
+        before: &Compiled,
+    ) -> impl FnOnce() -> Result<Compiled, FusioError> + Send + use<> {
         let now = self.now().files();
         // Without a version of its own here, a broken file is read from disk and tells it itself.
         let broken = self.disk.broken.iter();
         let broken = broken.filter(|(path, _)| now.contains_key(*path));
         let broken: Vec<Diagnostic> = broken.flat_map(|(_, problems)| problems.clone()).collect();
-        compile(&self.folder, self.now(), broken)
+        let (folder, draft, before) = (self.folder.clone(), self.now().clone(), before.clone());
+        move || compile_after(&folder, &draft, broken, &before)
     }
 
     // -------------------------------------------------------------------------------- changing

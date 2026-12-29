@@ -102,7 +102,10 @@ pub enum Target {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wanted {
     what: What,
+    /// 0 for a kit, which does not lean.
     angle: f64,
+    /// Of which time it is, see [`Import::time`].
+    time: u64,
     size: Size,
     scale: f32,
 }
@@ -164,6 +167,9 @@ pub struct Import {
     /// The free names for what is seen.
     free_file: String,
     free_kit_name: String,
+    /// Counts how often the project or QMK's keyboards may have changed, so that an answer from before
+    /// that does not count as one of now.
+    time: u64,
     /// The last answer, and what it is to. It stays until there is another one.
     seen: Option<(Wanted, Arc<Seen>)>,
     looking_at: Option<Wanted>,
@@ -200,6 +206,7 @@ impl Default for Import {
             is_placed: true,
             free_file: String::new(),
             free_kit_name: String::new(),
+            time: 0,
             seen: None,
             looking_at: None,
             size: Size::ZERO,
@@ -214,6 +221,14 @@ impl Import {
     /// How far the keyboard leans, if that is an angle that one can have.
     pub fn angle(&self) -> Option<f64> {
         number(&self.angle).filter(|angle| TYPING_ANGLES.contains(angle))
+    }
+
+    /// The same for what is asked for. Whatever is typed there, a kit has no angle.
+    fn leaning(&self) -> Option<f64> {
+        match (self.source, self.target) {
+            (Source::Kle, Target::Kit) => Some(0.0),
+            _ => self.angle(),
+        }
     }
 
     /// The file that a layout goes into.
@@ -239,8 +254,29 @@ impl Import {
     pub fn seen(&self) -> Option<(&Seen, bool)> {
         let what = self.what()?;
         let (wanted, seen) = self.seen.as_ref()?;
-        let is_same = wanted.what == what && self.angle() == Some(wanted.angle);
+        let is_same =
+            wanted.what == what && self.leaning() == Some(wanted.angle) && wanted.time == self.time;
         Some((&**seen, is_same))
+    }
+
+    /// The layouts of the keyboard that is chosen, and which of them it is. None as long as only
+    /// another keyboard was looked at.
+    pub fn variants(&self) -> (&[(String, usize, bool)], Option<&String>) {
+        let board = self.board.as_deref();
+        let seen = self.seen.as_ref().filter(|(wanted, _)| match &wanted.what {
+            What::Board(own, _) => Some(&**own) == board,
+            What::Text(..) => false,
+        });
+        seen.map_or((&[], None), |(_, seen)| {
+            let chosen = self.variant.as_ref().or(seen.variant.as_ref());
+            (&seen.variants, chosen)
+        })
+    }
+
+    /// What was found out may be another thing now.
+    fn forget(&mut self) {
+        self.time += 1;
+        self.seen = None;
     }
 
     /// The layout or the kit that would be taken in, if it can be.
@@ -267,7 +303,8 @@ impl Import {
         let has_room = self.size.width > 0.0 && self.is_open;
         Some(Wanted {
             what: self.what().filter(|_| has_room)?,
-            angle: self.angle()?,
+            angle: self.leaning()?,
+            time: self.time,
             size: self.size,
             scale,
         })
@@ -517,7 +554,7 @@ impl Studio {
         import.begins = true;
         import.source = source;
         // The project may be another one since it was open last.
-        import.seen = None;
+        import.forget();
         import.search(self.catalogue.as_deref());
         // It is tried again if it has failed before.
         self.in_qmk(crate::qmk::Message::Read);
@@ -539,7 +576,7 @@ impl Studio {
         if import.board.is_none() {
             import.choose(best.map(|board| board.name.clone()));
         }
-        import.seen = None;
+        import.forget();
         self.look_at_import();
     }
 
@@ -563,10 +600,11 @@ impl Studio {
             News::Read(name, Err(why)) => {
                 import.unread = Some(format!("{name} cannot be read: {why}."));
             }
+            // It was asked for before the last import, which is done.
+            News::Seen(wanted, _) if import.looking_at.as_ref() != Some(&*wanted) => {}
             News::Seen(wanted, seen) => {
-                if import.looking_at.as_ref() == Some(&*wanted) {
-                    import.looking_at = None;
-                }
+                import.looking_at = None;
+                // One from before somebody changed the project shows until there is another one.
                 self.name_import(&seen);
                 self.import.seen = Some((*wanted, seen));
             }
@@ -615,7 +653,7 @@ impl Studio {
 
     /// Somebody else has changed the project: what is seen may be another thing in it.
     pub fn look_at_import_again(&mut self) {
-        self.import.seen = None;
+        self.import.forget();
         self.look_at_import();
     }
 
@@ -650,8 +688,7 @@ impl Studio {
         let is_placed = self.import.is_placed;
         let (edit, name) =
             incoming::add_layout(self.project.now(), &import.layout, &path, is_placed);
-        self.edit(false, |_| edit);
-        if self.refused.is_some() {
+        if !self.edited(false, |_| edit) {
             return;
         }
         self.close_import();
@@ -681,8 +718,7 @@ impl Studio {
             return;
         };
         let edit = new.edit;
-        self.edit(false, |_| edit);
-        if self.refused.is_some() {
+        if !self.edited(false, |_| edit) {
             return;
         }
         self.close_import();
@@ -701,6 +737,7 @@ impl Studio {
         self.import = Import {
             source: self.import.source,
             target: self.import.target,
+            time: self.import.time + 1,
             ..Import::default()
         };
     }

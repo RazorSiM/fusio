@@ -99,7 +99,7 @@ impl Message {
     /// Whether it only tells what has come of something, and nobody has done anything.
     pub fn is_passive(&self) -> bool {
         match self {
-            Self::Over(_) | Self::CardSized(_) | Self::Drawn(..) => true,
+            Self::Over(_) | Self::CardSized(_) | Self::Drawn(..) | Self::Took(..) => true,
             Self::InAudit(message) => message.is_passive(),
             _ => false,
         }
@@ -381,8 +381,7 @@ impl Studio {
         let Some((name, edit)) = keyboards::adding(&self.project, new) else {
             return;
         };
-        self.edit(false, |_| edit);
-        if self.refused.is_none() {
+        if self.edited(false, |_| edit) {
             let boards = &mut self.boards;
             boards.chosen = Some(name.clone());
             boards.is_sought = true;

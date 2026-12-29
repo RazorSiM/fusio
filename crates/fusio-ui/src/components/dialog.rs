@@ -11,10 +11,14 @@ const FREE: f32 = 24.0;
 /// How much of its height its head and its footer take.
 const BARS: f32 = 142.0;
 
+/// It never gets smaller than this. A window that is out of sight can have no size at all.
+const LEAST: f32 = 120.0;
+
 /// The room for what is between the head and the footer, in a window of this size.
 pub fn room(window: Size, widest: f32) -> Size {
+    let width = widest.min(window.width - 2.0 * FREE);
     let height = window.height - 2.0 * FREE - BARS;
-    Size::new(widest.min(window.width - 2.0 * FREE), height.max(120.0))
+    Size::new(width.max(LEAST), height.max(LEAST))
 }
 
 /// Its title, a line about it, and what is at the right of these.
@@ -81,4 +85,19 @@ pub fn dialog<'a, M: Clone + 'a>(
         });
     let panel = container(opaque(panel)).center(Length::Fill);
     opaque(stack![shade, panel])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_room_in_every_window() {
+        let window = Size::new(1440.0, 900.0);
+        assert_eq!(room(window, 1000.0), Size::new(1000.0, 710.0));
+        assert_eq!(room(Size::new(800.0, 900.0), 1000.0).width, 752.0);
+        for window in [Size::ZERO, Size::new(47.0, 10.0)] {
+            assert_eq!(room(window, 1000.0), Size::new(LEAST, LEAST));
+        }
+    }
 }

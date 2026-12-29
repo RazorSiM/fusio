@@ -227,6 +227,24 @@ pub enum CopyError {
     Unwritten(#[from] FusioError),
 }
 
+/// Something that was taken into a project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Added<T> {
+    pub what: T,
+    /// The file that was made for it. `None` if it was there already. Whoever has no use for it after
+    /// all takes it away again.
+    pub made: Option<String>,
+}
+
+impl<T> Added<T> {
+    pub(crate) fn map<U>(self, change: impl FnOnce(T) -> U) -> Added<U> {
+        Added {
+            what: change(self.what),
+            made: self.made,
+        }
+    }
+}
+
 /// What an SVG file is in a project.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -272,12 +290,12 @@ pub fn add_svg(
             copy_in(project, ICONS, file, &taken)?
         }
     };
-    let name = Path::new(&copied).file_stem().unwrap_or_default();
+    let name = Path::new(&copied.what).file_stem().unwrap_or_default();
     Ok(name.to_string_lossy().into_owned())
 }
 
 /// Copy an SVG file that is to be a glyph, once it can be one.
-pub fn add_glyph(project: &Path, file: &Path) -> Result<Glyph, CopyError> {
+pub fn add_glyph(project: &Path, file: &Path) -> Result<Added<Glyph>, CopyError> {
     let svg = read(file)?;
     let drawing = Drawing::from_glyph_file(&String::from_utf8_lossy(&svg));
     if let Err(error) = drawing.and_then(|drawing| drawing.cell()) {
@@ -286,8 +304,7 @@ pub fn add_glyph(project: &Path, file: &Path) -> Result<Glyph, CopyError> {
             why: error.to_string(),
         });
     }
-    let copied = copy_in(project, ICONS, file, &[])?;
-    Ok(Glyph::File(copied))
+    Ok(copy_in(project, ICONS, file, &[])?.map(Glyph::File))
 }
 
 /// Copy a file into a folder of a project, and return its path there. It never writes over another
@@ -297,7 +314,11 @@ pub fn copy_in(
     folder: &str,
     file: &Path,
     taken: &[&str],
-) -> Result<String, CopyError> {
+) -> Result<Added<String>, CopyError> {
+    let there_as = |file: &Path| Added {
+        what: format!("{folder}/{}", file_name(file)),
+        made: None,
+    };
     let into = project.join(folder);
     let is_there = |file: &Path| {
         let parent = file
@@ -314,7 +335,7 @@ pub fn copy_in(
     // One whose name says something else, or nothing, needs another one as well.
     let is_free = |name: &str| !taken.contains(&name);
     if is_there(file) && *own_extension == *extension && own == stem && is_free(&stem) {
-        return Ok(format!("{folder}/{}", file_name(file)));
+        return Ok(there_as(file));
     }
     let there = fs::read_dir(&into).into_iter().flatten();
     let there = there.filter_map(|file| Some(file.ok()?.path()));
@@ -335,7 +356,7 @@ pub fn copy_in(
         is_alike && is_fit && fs::read(file).is_ok_and(|own| own == bytes)
     });
     if let Some((file, _)) = same {
-        return Ok(format!("{folder}/{}", file_name(file)));
+        return Ok(there_as(file));
     }
     let names = there.iter().map(|(_, name)| name.as_str());
     let name = free_name(&stem, "-", names.chain(taken.iter().copied()));
@@ -345,7 +366,10 @@ pub fn copy_in(
         format!("{folder}/{name}.{extension}")
     };
     files::create(&project.join(&path), &bytes)?;
-    Ok(path)
+    Ok(Added {
+        what: path.clone(),
+        made: Some(path),
+    })
 }
 
 /// A name that a file can have on every system, and an icon in a legend.

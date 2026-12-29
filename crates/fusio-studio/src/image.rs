@@ -34,6 +34,11 @@ impl Image {
         })
     }
 
+    /// Whether it has no pixel at all. There is no part of that, and nothing to make smaller.
+    fn is_empty(&self) -> bool {
+        self.size_px.contains(&0)
+    }
+
     /// How large it is in a frame of so many pixels, as a whole. It never gets larger than it is.
     #[must_use]
     pub fn fitted(&self, frame: [u32; 2]) -> [u32; 2] {
@@ -46,7 +51,7 @@ impl Image {
     /// The same smaller: each pixel is the mean of all that it stands for.
     #[must_use]
     pub fn smaller(&self, size_px: [u32; 2]) -> Self {
-        if size_px == self.size_px {
+        if size_px == self.size_px || self.is_empty() {
             return self.clone();
         }
         let size_px = size_px.map(|side| side.max(1));
@@ -96,6 +101,9 @@ impl Image {
     /// of the whole, from 0 to 1.
     #[must_use]
     pub fn nearest(&self, size_px: [u32; 2], middle: [f64; 2]) -> [f64; 2] {
+        if self.is_empty() {
+            return [0.5; 2];
+        }
         let (size, first) = self.part_at(size_px, middle);
         [0, 1].map(|n| (first[n] as f64 + f64::from(size[n]) / 2.0) / f64::from(self.size_px[n]))
     }
@@ -104,6 +112,9 @@ impl Image {
     /// [`Image::nearest`].
     #[must_use]
     pub fn part(&self, size_px: [u32; 2], middle: [f64; 2]) -> Self {
+        if self.is_empty() {
+            return self.clone();
+        }
         let (size, first) = self.part_at(size_px, middle);
         let [width, height] = size.map(|side| side as usize);
         let whole = self.size_px[0] as usize;
@@ -155,6 +166,16 @@ mod tests {
         assert_eq!(whole.fitted([400, 5]), [10, 5]);
         assert_eq!(whole.fitted([400, 400]), [40, 20]);
         assert_eq!(whole.fitted([0, 0]), [1, 1]);
+    }
+
+    #[test]
+    fn of_no_pixels_there_is_no_part() {
+        for whole in [image(0, 0), image(0, 3), image(3, 0)] {
+            assert_eq!(whole.smaller([2, 2]), whole);
+            assert_eq!(whole.part([2, 2], [0.5, 0.5]), whole);
+            assert_eq!(whole.nearest([2, 2], [0.9, 0.1]), [0.5, 0.5]);
+            assert!(whole.fitted([2, 2]).iter().all(|side| *side > 0));
+        }
     }
 
     #[test]

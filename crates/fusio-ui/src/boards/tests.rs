@@ -874,3 +874,83 @@ fn without_kits_nothing_dresses_a_keyboard_and_nothing_breaks() {
     let totals = studio.boards.counting.audit().unwrap().survey.totals;
     assert_eq!((totals.covered, studio.failed.as_ref()), (0, None));
 }
+
+/// While another part of the studio shows, nobody asks for a count of what the kits are by then.
+#[test]
+fn a_count_is_of_the_kits_that_it_was_asked_for() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    let covered = |studio: &Studio| {
+        let audit = studio.boards.counting.audit().unwrap();
+        audit.survey.totals.covered
+    };
+    let answers = |studio: &mut Studio| {
+        let mut told = Vec::new();
+        for work in studio.take_work() {
+            work(&mut |message| told.push(message));
+        }
+        told
+    };
+    studio.change(tell(Message::InAudit(audit::Message::Add(1))));
+    let asked = answers(&mut studio);
+    // Somebody goes away before it is counted, and takes the caps out of the kits.
+    studio.change(app::Message::Go(Tab::Kits));
+    studio.change(app::Message::Edit(Edit::DeleteKit("base".to_owned())));
+    for message in asked.clone() {
+        studio.change(message);
+    }
+    let counted = answers(&mut studio);
+    for message in counted {
+        studio.change(message);
+    }
+    assert_eq!(covered(&studio), 3, "with the caps that were added");
+    // It is known, whoever asks for it once more.
+    for message in asked {
+        studio.change(message);
+    }
+    assert!(answers(&mut studio).is_empty(), "nothing is counted twice");
+
+    studio.change(app::Message::Undo);
+    studio.change(app::Message::Go(Tab::Boards));
+    settle(&mut studio);
+    assert!(!studio.boards.counting.is_old());
+    assert_eq!(covered(&studio), 3);
+    studio.change(app::Message::Edit(Edit::DeleteKit("base".to_owned())));
+    settle(&mut studio);
+    assert_eq!(covered(&studio), 0);
+}
+
+/// It comes when it comes, and somebody may be at something else.
+#[test]
+fn a_keyboard_that_was_taken_in_does_not_get_in_the_way() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let take = Message::Take("maker/tkl_cedar".to_owned(), None);
+    studio.change(tell(take));
+    let work = studio.take_work();
+    type_into(&mut studio, Field::KeysetName, &["Harb"]);
+    let why = "that is not possible".to_owned();
+    studio.refused = Some(why.clone());
+    for work in work {
+        work(&mut |message| studio.change(message));
+    }
+    assert_eq!(names(&studio), ["hhkb", "tkl-cedar"]);
+    assert_eq!(studio.refused, Some(why));
+    assert_eq!(studio.keyset.name, "Harb", "what is typed is not lost");
+    assert!(studio.typing.is_some());
+    type_into(&mut studio, Field::KeysetName, &["Harbour"]);
+    studio.change(app::Message::Submit);
+    assert_eq!(studio.keyset.name, "Harbour");
+}
+
+#[test]
+fn a_keyboard_that_is_named_and_then_deleted_is_the_same_one() {
+    let mut studio = opened(&DARK);
+    send(&mut studio, Message::AddExample(ExampleBoard::TklAnsi));
+    let name = studio.own_board().unwrap().0.to_owned();
+    type_into(&mut studio, Field::BoardName, &["desk"]);
+    studio.change(tell(Message::Delete(name)));
+    assert_eq!((names(&studio), &studio.refused), (vec!["hhkb"], &None));
+}

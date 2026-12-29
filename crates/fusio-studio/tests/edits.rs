@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
+use fusio_core::colour::HexColour;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::material::Finish;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
@@ -11,7 +12,7 @@ use fusio_core::schema::{
     ColourRef, Colourway, KeyEntry, KeyboardCameras, KeysetFile, KitFile, LayoutRef, NameMap,
     PaletteColour, Placement, Style,
 };
-use fusio_studio::compiled::{Advisory, compile, key_for};
+use fusio_studio::compiled::{Advisory, compile, compile_after, key_for};
 use fusio_studio::disk;
 use fusio_studio::draft::ProjectDraft;
 use fusio_studio::edit::{Edit, EditError, KeyChange, KeyRef};
@@ -643,4 +644,179 @@ fn an_empty_swatch_is_none() {
             .contains("\"Fog\": \"#010203\"")
     );
     assert_eq!(errors(&draft), [""; 0]);
+}
+
+/// What each of these is after another one has given something its name.
+fn follow<const N: usize>(renamed: &Edit, cases: [(Edit, Edit); N]) {
+    for (mut before, after) in cases {
+        before.follow(renamed);
+        assert_eq!(before, after);
+    }
+}
+
+fn set_colour(name: &str) -> Edit {
+    let colour = "#123456".parse::<fusio_core::colour::HexColour>().unwrap();
+    Edit::SetColour {
+        name: name.to_owned(),
+        colour: colour.into(),
+    }
+}
+
+/// Whoever types a name and clicks something else at once means what has the new name by now.
+#[test]
+fn a_change_that_was_made_up_before_a_new_name_is_to_the_same_colour_or_style() {
+    let set_style = |name: &str, cap: &str| Edit::SetStyle {
+        name: name.to_owned(),
+        style: Style {
+            cap: cap.to_owned(),
+            legend: "Other".to_owned(),
+            sub: None,
+            sub2: Some(cap.to_owned()),
+            process: BTreeMap::new(),
+        },
+    };
+    let on_keys = |style: &str| Edit::ChangeKeys {
+        keys: Vec::new(),
+        change: KeyChange {
+            style: Some(style.to_owned()),
+            ..KeyChange::default()
+        },
+    };
+    let delete = |name: &str| Edit::DeleteColour(name.to_owned());
+    let backdrop = |name: &str| {
+        let backdrop = Edit::SetBackdrop(ColourRef::Name(name.to_owned()));
+        Edit::Several(vec![backdrop])
+    };
+    let [name, new] = ["Old", "New"].map(str::to_owned);
+    follow(
+        &Edit::RenameColour { name, new },
+        [
+            (set_colour("Old"), set_colour("New")),
+            (set_colour("Other"), set_colour("Other")),
+            (delete("Old"), delete("New")),
+            (set_style("Old", "Old"), set_style("Old", "New")),
+            (backdrop("Old"), backdrop("New")),
+            (
+                set_colour("Old").in_colourway("Old"),
+                set_colour("New").in_colourway("Old"),
+            ),
+        ],
+    );
+    let delete = |name: &str| Edit::DeleteStyle(name.to_owned());
+    let [name, new] = ["Old", "New"].map(str::to_owned);
+    follow(
+        &Edit::RenameStyle { name, new },
+        [
+            (set_style("Old", "Old"), set_style("New", "Old")),
+            (delete("Old"), delete("New")),
+            (on_keys("Old"), on_keys("New")),
+            (on_keys("Other"), on_keys("Other")),
+        ],
+    );
+}
+
+#[test]
+fn the_same_goes_for_colourways_keyboards_and_legends() {
+    let names = || ["Old", "New"].map(str::to_owned);
+    let choose = |name: &str| Edit::UseColourway(name.to_owned());
+    let [name, new] = names();
+    follow(
+        &Edit::RenameColourway { name, new },
+        [
+            (choose("Old"), choose("New")),
+            (choose("Other"), choose("Other")),
+            (
+                set_colour("Old").in_colourway("Old"),
+                set_colour("Old").in_colourway("New"),
+            ),
+        ],
+    );
+    let [name, new] = names();
+    let delete = |name: &str| Edit::DeletePlacement(name.to_owned());
+    follow(
+        &Edit::RenamePlacement { name, new },
+        [
+            (delete("Old"), delete("New")),
+            (choose("Old"), choose("Old")),
+        ],
+    );
+    let [id, new] = names();
+    let delete = |id: &str| Edit::DeleteLegend(id.to_owned());
+    follow(
+        &Edit::RenameLegend { id, new },
+        [(delete("Old"), delete("New"))],
+    );
+}
+
+#[test]
+fn a_camera_gets_a_name_that_is_free_and_fit() {
+    let cameras = |draft: &ProjectDraft| {
+        let names = keyset(draft).cameras.names();
+        names.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let before = cameras(&demo());
+    let to = |new: &str| Edit::RenameCamera {
+        name: before[0].clone(),
+        new: new.to_owned(),
+    };
+    let now = cameras(&done(&to("Mine")));
+    assert_eq!((&*now[0], &now[1..]), ("Mine", &before[1..]));
+    assert!(refused(&to(&before[1])).contains("already"));
+    assert!(refused(&to("a/b")).contains('/'));
+}
+
+/// While something is dragged, the keyboards keep their caps, and nobody sees a difference to loading
+/// everything.
+#[test]
+fn what_is_loaded_after_a_drag_is_what_everything_loaded_comes_to() {
+    let red = PaletteColour::from(HexColour::new(200, 30, 30));
+    let colour = Edit::SetColour {
+        name: text("Ember"),
+        colour: red.clone(),
+    };
+    let to = |x: f64| Edit::MoveKeys {
+        keys: keys("base", [0, 5]),
+        by: [x, 0.0],
+    };
+    let legend = Edit::ChangeKeys {
+        keys: keys("base", [0, 20, 40]),
+        change: KeyChange {
+            legend: Some(text("text:Go")),
+            ..KeyChange::default()
+        },
+    };
+    let colourway = Edit::AddColourway {
+        name: text("night"),
+        like: text("default"),
+    };
+    let in_colourway = Edit::Several(vec![
+        colourway.clone(),
+        colour.clone().in_colourway("night"),
+    ]);
+    // Each from how it was before, whether the keyboards wear the same caps in both.
+    let steps = [
+        (demo(), done(&colour), true),
+        (done(&colour), demo(), true),
+        (demo(), done(&to(8.0)), true),
+        // One lies on another one, and then no more.
+        (demo(), done(&to(0.5)), true),
+        (done(&to(0.5)), demo(), true),
+        (done(&legend), demo(), false),
+        (demo(), done(&legend), false),
+        (demo(), done(&Edit::DeleteKeys(keys("base", [3]))), false),
+        (done(&Edit::DeleteKeys(keys("base", [3]))), demo(), false),
+        (done(&Edit::DeleteKit(text("hhkb"))), demo(), false),
+        (demo(), done(&colourway), false),
+        (done(&colourway), done(&in_colourway), false),
+    ];
+    for (n, (before, now, is_same)) in steps.iter().enumerate() {
+        assert_eq!(now.wears_the_same(before), *is_same, "{n}");
+        let before = compile(&demo_folder(), before, []).unwrap();
+        let soon = compile_after(&demo_folder(), now, [], &before).unwrap();
+        let all = compile(&demo_folder(), now, []).unwrap();
+        assert_eq!(soon.errors, all.errors, "{n}");
+        assert_eq!(soon.advisories, all.advisories, "{n}");
+        assert_eq!(soon.boards, all.boards, "{n}");
+        assert_eq!(soon.looks, all.looks, "{n}");
+    }
 }

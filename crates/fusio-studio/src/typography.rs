@@ -17,7 +17,7 @@ use fusio_core::surface::legends::standard::{self, TEXT, has_icon, usual_face, u
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::{Diagnostic, JsonPath};
 
-use crate::artwork::{CopyError, copy_in, read};
+use crate::artwork::{Added, CopyError, copy_in, read};
 use crate::draft::ProjectDraft;
 use crate::edit::{self, Done, Edit, EditError, KeyRef, check_not_empty, free_name, swap_name};
 
@@ -226,22 +226,22 @@ pub(crate) fn check_name(name: &str) -> Done {
 }
 
 /// Copy a font into the project, for a face. The name is the one that the font says it has.
-pub fn add_font(project: &Path, font: &Path) -> Result<(String, FontFace), CopyError> {
+pub fn add_font(project: &Path, font: &Path) -> Result<Added<(String, FontFace)>, CopyError> {
     let data = read(font)?;
     let loaded = Face::load("", data, None).map_err(|error| CopyError::NotUsable {
         file: name_of(font),
         why: error.to_string(),
     })?;
     let stem = font.file_stem().unwrap_or_default().to_string_lossy();
-    let name = loaded.own_name().unwrap_or_else(|| stem.into_owned());
-    let face = FontFace {
-        file: copy_in(project, FONTS, font, &[])?,
-        // By itself, a variable font can be as thin as a hair.
-        weight: loaded
-            .weights()
-            .map(|[least, most]| WEIGHT.clamp(least, most)),
-    };
-    Ok((name, face))
+    // Its file may be called nothing but a space, and a face needs a name.
+    let of_file = Some(stem.trim()).filter(|name| !name.is_empty());
+    let name = loaded.own_name();
+    let name = name.unwrap_or_else(|| of_file.unwrap_or("Font").to_owned());
+    // By itself, a variable font can be as thin as a hair.
+    let weight = loaded.weights();
+    let weight = weight.map(|[least, most]| WEIGHT.clamp(least, most));
+    let copied = copy_in(project, FONTS, font, &[])?;
+    Ok(copied.map(|file| (name, FontFace { file, weight })))
 }
 
 /// A name for a new face that no other one has.

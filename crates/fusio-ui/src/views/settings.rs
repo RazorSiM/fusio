@@ -1,17 +1,27 @@
 //! What Studio does in every project.
 
 use fusio_studio::config::{Renderer, ThemeMode};
-use iced::widget::{column, row, space, text, text_input};
-use iced::{Element, Length, alignment};
+use iced::widget::{column, container, responsive, row, scrollable, space, text, text_input};
+use iced::{Element, Length, Size, alignment};
 
-use super::hub::modal;
-use crate::components::{ALT, input_style, label, primary, segments};
+use crate::components::{
+    ALT, dialog, input_style, label, note, primary, room, segments, thin_scrollbar,
+};
 use crate::shell::{Message, Shell};
-use crate::theme::{BASE, SANS, SANS_MEDIUM, XS};
+use crate::theme::{BASE, LG, SANS, SANS_MEDIUM, SANS_SEMIBOLD, XS};
+
+/// How wide they are at the most.
+const WIDEST: f32 = 572.0;
 
 pub fn view(shell: &Shell) -> Element<'_, Message> {
+    responsive(move |window| open(shell, room(window, WIDEST))).into()
+}
+
+fn open(shell: &Shell, room: Size) -> Element<'_, Message> {
     let tokens = shell.tokens;
     let config = &shell.config;
+    let unsaved = shell.unsaved.as_ref();
+    let unsaved = unsaved.map(|why| note(why, tokens.error, tokens.error_soft));
     let setting = |name, hint, control: Element<'static, Message>| {
         let copy = column![
             label(name, SANS_MEDIUM, BASE, tokens.ink),
@@ -61,6 +71,7 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
         .padding([6, 9])
         .style(move |_, status| input_style(tokens, status, true));
     let content = column![
+        unsaved,
         setting(
             "Theme",
             "The ground behind caps is a grey in both.".to_owned(),
@@ -95,10 +106,14 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
         space::horizontal(),
         primary(tokens, "Done", "", Some(Message::Settings(false)))
     ];
-    modal(
+    let title = container(label("Settings", SANS_SEMIBOLD, LG, tokens.ink)).padding([14, 24]);
+    let content = scrollable(container(content.spacing(18)).padding([18, 24]));
+    let content = container(thin_scrollbar(tokens, content));
+    dialog(
         tokens,
-        "Settings",
-        content.spacing(18).into(),
+        room.width,
+        title.into(),
+        content.max_height(room.height).into(),
         footer.into(),
         Message::Settings(false),
     )

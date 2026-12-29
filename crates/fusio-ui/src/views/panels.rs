@@ -167,8 +167,8 @@ fn of_colour<'a>(
         ..container::Style::default()
     });
     let content = column![
-        colour_field(tokens, hsv),
-        hue_line(tokens, hsv),
+        colour_field(tokens, hsv, studio.grip),
+        hue_line(tokens, hsv, studio.grip),
         field(studio, "Name", Field::ColourName, name, ""),
         row![
             field(
@@ -233,22 +233,13 @@ fn plastics<'a>(studio: &'a Studio, own: &PaletteColour) -> Element<'a, Message>
             },
         };
         let is_chosen = own.finish == finish;
-        card(tokens, name, hint, is_chosen, Some(Message::Edit(edit)))
+        card(tokens, name, hint, is_chosen, Message::Edit(edit))
     };
-    let planned = |name, hint| card(tokens, name, hint, false, None);
-    column![
-        row![
-            finish(Finish::Solid, "Solid ABS", "3-scale dome grain"),
-            finish(Finish::Metallic, "Metallic ABS", "Aluminium flake + swirl"),
-        ]
-        .spacing(8),
-        row![
-            planned("Matte PBT", "Coarse, chalky grain"),
-            planned("Frosted PC", "Tinted, and lets light in"),
-        ]
-        .spacing(8),
+    row![
+        finish(Finish::Solid, "Solid ABS", "3-scale dome grain"),
+        finish(Finish::Metallic, "Metallic ABS", "Aluminium flake + swirl"),
     ]
-    .spacing(12)
+    .spacing(8)
     .into()
 }
 
@@ -273,35 +264,22 @@ fn colour_uses(studio: &Studio, name: &str) -> (String, Vec<KeyAt>) {
     (used, caps)
 }
 
-/// A choice with a line about it. Without a message, it is one that is planned.
+/// A choice with a line about it.
 fn card<'a>(
     tokens: &'static Tokens,
     name: &'a str,
     hint: &'a str,
     is_chosen: bool,
-    press: Option<Message>,
+    press: Message,
 ) -> Element<'a, Message> {
-    let ink = if press.is_some() {
-        tokens.ink
-    } else {
-        tokens.subtle
-    };
-    let planned = press
-        .is_none()
-        .then(|| badge_mono(tokens, Tone::Warn, "PLANNED"));
-    let title = row![
-        label(name, SANS_MEDIUM, SM, ink),
-        space::horizontal(),
-        planned
-    ];
     let copy = column![
-        title.align_y(alignment::Vertical::Center),
+        label(name, SANS_MEDIUM, SM, tokens.ink),
         label(hint, SANS, XS, tokens.subtle),
     ];
     button(copy.spacing(2))
         .padding([8, 10])
         .width(Length::Fill)
-        .on_press_maybe(press)
+        .on_press(press)
         .style(move |_, status| {
             let hovered = status == button::Status::Hovered;
             let ground = if is_chosen || hovered {
@@ -599,13 +577,16 @@ fn problems(studio: &Studio, shelf: Shelf, room: Option<f32>) -> Element<'_, Mes
         space::horizontal(),
         ghost(tokens, "Close", Some(Message::ClosePanel)),
     ];
-    let (code, ink) = if studio.compiled.errors.is_empty() {
-        ("exit code 0", tokens.ok)
+    // What cannot be drawn may be right all the same.
+    let (command, code, ink) = if !studio.compiled.errors.is_empty() {
+        ("fusio validate", "exit code 2", tokens.error)
+    } else if studio.failed.is_some() {
+        ("fusio preview", "exit code 1", tokens.error)
     } else {
-        ("exit code 2", tokens.error)
+        ("fusio validate", "exit code 0", tokens.ok)
     };
     let footer = row![
-        label("fusio validate", MONO, MONO_SMALL, tokens.subtle),
+        label(command, MONO, MONO_SMALL, tokens.subtle),
         space::horizontal(),
         label(code, MONO, MONO_SMALL, ink),
     ];

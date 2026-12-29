@@ -4,7 +4,7 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path,
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, Vector, alignment, mouse};
 use kurbo::{PathEl, Shape as _, Vec2};
 
-use crate::app::Message;
+use crate::app::{Grip, Message};
 use crate::legends::{self, drawing::Shown};
 use crate::theme::{DARK, MONO, SMALL, TINY, Tokens};
 
@@ -20,6 +20,8 @@ pub struct GuideCanvas<'a> {
     pub label: String,
     /// Whether the pointer moves what is on it.
     pub is_movable: bool,
+    /// See [`Studio::grip`](crate::app::Studio::grip).
+    pub grip: Grip,
 }
 
 impl GuideCanvas<'_> {
@@ -68,12 +70,12 @@ impl GuideCanvas<'_> {
 }
 
 impl canvas::Program<Message> for GuideCanvas<'_> {
-    /// Where the pointer went down, while it is.
-    type State = Option<Point>;
+    /// Where the pointer went down, while it is, and for which drag.
+    type State = Option<(Point, Grip)>;
 
     fn update(
         &self,
-        from: &mut Option<Point>,
+        from: &mut Option<(Point, Grip)>,
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
@@ -84,16 +86,20 @@ impl canvas::Program<Message> for GuideCanvas<'_> {
                 let at = cursor.position_in(bounds)?;
                 let (_, top) = self.edge(bounds.size());
                 top.contains(at).then(|| {
-                    *from = Some(at);
+                    *from = Some((at, self.grip));
                     Action::capture()
                 })
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) => {
-                let start = (*from)?;
+                let (start, grip) = (*from)?;
                 let at = cursor.position()? - Vector::new(bounds.x, bounds.y);
                 let by = (at - start) * (1.0 / self.px_per_mm(bounds.size()));
                 let by = Vec2::new(by.x.into(), by.y.into());
-                Some(tell(legends::Message::Drag(by)).and_capture())
+                Some(tell(legends::Message::Drag(grip, by)).and_capture())
+            }
+            event if super::is_left(event) => {
+                *from = None;
+                None
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 from.take()?;
@@ -105,7 +111,7 @@ impl canvas::Program<Message> for GuideCanvas<'_> {
 
     fn draw(
         &self,
-        _: &Option<Point>,
+        _: &Option<(Point, Grip)>,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
@@ -158,7 +164,7 @@ impl canvas::Program<Message> for GuideCanvas<'_> {
 
     fn mouse_interaction(
         &self,
-        from: &Option<Point>,
+        from: &Option<(Point, Grip)>,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {

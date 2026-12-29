@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime};
 
-use fusio_core::blender::{Cancel, Event, Pictures, Taken};
+use fusio_core::blender::{Cancel, Event, Overview, Pictures, Taken};
 use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::preview::kitsheet::Quality;
 use fusio_core::profile::ProfileId;
@@ -126,6 +126,33 @@ fn a_run_tells_where_every_picture_is() {
     let progress = Progress::new(&overview, &one, true);
     assert_eq!(progress.count(), (0, 2));
     assert_eq!(progress.of(&overview.shots[0]), None);
+}
+
+/// Files can change on disk between a look at them and a run.
+#[test]
+fn a_run_that_takes_more_than_was_known_counts_right() {
+    let project = Project::new();
+    let order = project.order(Quality::Preview);
+    let camera = order.look().unwrap().shots[0].clone();
+    let mut progress = Progress::new(&Overview::default(), &Pictures::default(), false);
+    assert_eq!(progress.count(), (0, 0));
+    progress.hear(&Event::Rendering { pictures: 2 });
+    let half = Event::Progress {
+        task: String::new(),
+        done: 1,
+        of: 2,
+    };
+    progress.hear(&half);
+    assert_eq!((progress.count(), progress.fraction()), ((0, 2), 0.25));
+    for (n, place) in [(0, Now(0.5)), (1, Place::Done)] {
+        progress.hear(&Event::Rendered {
+            file: camera.files[n].clone(),
+            seconds: 1.0,
+        });
+        assert_eq!(progress.count(), (n + 1, 2));
+        assert_eq!(progress.of(&camera), Some(place));
+    }
+    assert!((progress.fraction() - 1.0).abs() < 1e-6);
 }
 
 #[test]

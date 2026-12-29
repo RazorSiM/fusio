@@ -54,11 +54,17 @@ fn rules(studio: &Studio) -> Element<'_, Message> {
     });
     let kit = studio.keyset.kits.get(studio.kit);
     let path = kit.map_or(KEYSET_FILE, |kit| &kit.file);
-    let choose = select(tokens, "Kit", kits.collect(), Some(&studio.kit), |kit| {
-        tell(legends::Message::ChooseKit(kit))
+    let choose = kit.map(|_| {
+        select(tokens, "Kit", kits.collect(), Some(&studio.kit), |kit| {
+            tell(legends::Message::ChooseKit(kit))
+        })
     });
     let rules = match studio.own_kit() {
         Some((id, kit)) => of_kit(studio, id, kit),
+        None if kit.is_none() => words(
+            tokens,
+            "The keyset has no kit yet. Add one in Kits & Colours, and say here how it prints.",
+        ),
         None => words(
             tokens,
             "This kit's file cannot be read, so it cannot be changed here.",

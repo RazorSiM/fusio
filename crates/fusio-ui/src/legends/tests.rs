@@ -7,7 +7,7 @@ use fusio_core::schema::{Fonts, Glyph, LegendOptions};
 use fusio_core::surface::InkChannel;
 use fusio_core::surface::legends::Script;
 use fusio_studio::artwork::State;
-use fusio_studio::typography::items;
+use fusio_studio::typography::{add_font, items};
 use fusio_studio::watch::Change;
 use tempfile::TempDir;
 
@@ -94,10 +94,10 @@ fn a_drag_does_not_read_all_artwork_again() {
     };
     let before = of(&studio);
     for step in 1..4 {
-        studio.change(App::InLegends(Message::Drag(Vec2::new(
-            f64::from(step) * 0.2,
-            0.0,
-        ))));
+        studio.change(App::InLegends(Message::Drag(
+            studio.grip,
+            Vec2::new(f64::from(step) * 0.2, 0.0),
+        )));
         settle(&mut studio);
         let drawn = studio.legends.drawn.cap.what.as_ref().unwrap();
         assert!(drawn.key.is_some(), "the cap follows");
@@ -483,7 +483,10 @@ fn a_novelty_is_dropped_put_on_a_key_and_placed() {
 
     // Dragging it is one step, from where it was.
     for by in [[1.0, 0.0], [2.0, 0.51], [3.02, 1.0]] {
-        studio.change(App::InLegends(Message::Drag(Vec2::new(by[0], by[1]))));
+        studio.change(App::InLegends(Message::Drag(
+            studio.grip,
+            Vec2::new(by[0], by[1]),
+        )));
     }
     studio.change(App::InLegends(Message::Drop));
     settle(&mut studio);
@@ -690,4 +693,161 @@ fn a_keyset_with_hardly_anything_in_it_has_nothing_to_fear() {
         picture(&studio, &format!("bare-{}.png", styles.len()));
         undo_all(&mut studio);
     }
+}
+
+/// Do what is begun, and keep what comes of it.
+fn answers(studio: &mut Studio) -> Vec<App> {
+    let mut told = Vec::new();
+    for work in studio.take_work() {
+        work(&mut |message| told.push(message));
+    }
+    told
+}
+
+/// The keyset breaks while the file is copied. It cannot be named any more, and is taken away again.
+#[test]
+fn a_file_that_cannot_be_named_does_not_stay() {
+    let glyph = |file| App::InLegends(Message::Take(Wanted::Glyph("é".to_owned()), file));
+    let (folder, mut studio) = at_legends(&DARK);
+    let svg = write(folder.path(), "elsewhere/accent.svg", &anchor());
+    let keyset = folder.path().join("keyset.json");
+    let good = fs::read_to_string(&keyset).unwrap();
+    let change = || App::Follow(Change::Files(vec!["keyset.json".to_owned()]));
+    let jost = font("Jost/Jost[wght].ttf");
+    for (take, file) in [
+        (App::Dropped(jost.clone()), "fonts/Jost[wght].ttf"),
+        (glyph(svg.clone()), "icons/accent.svg"),
+    ] {
+        let file = folder.path().join(file);
+        say(&mut studio, Message::Show(Screen::Novelties));
+        say(&mut studio, Message::NameGlyph(Some("é".to_owned())));
+        for is_there in [false, true] {
+            if is_there {
+                // One that somebody has put there is not Studio's to delete.
+                fs::write(
+                    &file,
+                    fs::read(if file.ends_with("accent.svg") {
+                        &svg
+                    } else {
+                        &jost
+                    })
+                    .unwrap(),
+                )
+                .unwrap();
+            }
+            studio.change(take.clone());
+            studio.change(App::InLegends(Message::Show(Screen::Novelties)));
+            let told = answers(&mut studio);
+            assert!(file.is_file());
+            fs::write(&keyset, "{").unwrap();
+            studio.change(change());
+            for message in told {
+                studio.change(message);
+            }
+            let why = studio.refused.take();
+            assert!(why.is_some_and(|why| why.contains("mistake")));
+            assert_eq!(file.is_file(), is_there, "{}", file.display());
+            assert_eq!(studio.legends.screen, Screen::Novelties, "all is as it was");
+            assert_eq!(studio.legends.face, None);
+            assert_eq!(studio.legends.glyph.as_deref(), Some("é"));
+            fs::write(&keyset, &good).unwrap();
+            studio.change(change());
+        }
+    }
+}
+
+/// While something is dragged, files wait: that the keyset is broken is known when it is let go.
+#[test]
+fn a_font_that_comes_during_a_drag_finds_a_broken_keyset() {
+    let (folder, mut studio) = at_legends(&DARK);
+    studio.change(App::Go(Tab::Kits));
+    let at = named(&studio, "F1");
+    studio.change(App::Select(vec![at]));
+    let start = studio.key(at).1.rect;
+    studio.later({
+        let project = folder.path().to_owned();
+        move |news| {
+            let font = add_font(&project, &font("Jost/Jost[wght].ttf")).unwrap();
+            news(App::InLegends(Message::Took(Ok(Taken::Font(font)))));
+        }
+    });
+    let told = answers(&mut studio);
+    studio.change(App::Drag(studio.grip, Vec2::new(0.0, -1.0)));
+    fs::write(folder.path().join("keyset.json"), "{").unwrap();
+    let change = Change::Files(vec!["keyset.json".to_owned()]);
+    studio.change(App::Follow(change));
+    for message in told {
+        studio.change(message);
+    }
+    assert!(studio.refused.is_some() && studio.legends.face.is_none());
+    assert!(!folder.path().join("fonts/Jost[wght].ttf").exists());
+    let by = studio.key(at).1.rect.y0 - start.y0;
+    assert_eq!(by, -1.0, "what was dragged is not lost");
+}
+
+/// Artwork stays where somebody left it, whatever they look at next.
+#[test]
+fn artwork_that_is_dragged_is_let_go() {
+    let (folder, mut studio) = at_legends(&DARK);
+    drop_file(
+        &mut studio,
+        write(folder.path(), "elsewhere/wave.svg", &wave()),
+    );
+    let at = named(&studio, "F1").in_file(&studio.keyset);
+    say(&mut studio, Message::PutOn(vec![at]));
+    let offset = |studio: &Studio| {
+        let kit = studio.project.now().kits["base"].clone();
+        let key = named(studio, "F1").in_file(&studio.keyset).key;
+        kit.keys[key].art.as_ref().unwrap().offset
+    };
+    let grip = studio.grip;
+    let drag = |grip, x| App::InLegends(Message::Drag(grip, Vec2::new(x, 0.0)));
+    studio.change(drag(grip, 0.5));
+    say(
+        &mut studio,
+        Message::ChooseArt(Chosen::Novelty("fusio/pour".to_owned())),
+    );
+    assert!(!studio.project.history().is_live());
+    studio.change(drag(grip, 1.0));
+    say(
+        &mut studio,
+        Message::ChooseArt(Chosen::Novelty("wave".to_owned())),
+    );
+    assert_eq!(offset(&studio), [0.5, 0.0]);
+    studio.change(drag(studio.grip, 0.5));
+    say(&mut studio, Message::Drop);
+    assert_eq!(offset(&studio), [1.0, 0.0]);
+}
+
+#[test]
+fn without_a_kit_there_are_no_rules_to_set() {
+    let folder = copy();
+    let file = folder.path().join("keyset.json");
+    let mut keyset: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    keyset["kits"] = serde_json::json!([]);
+    keyset["placements"] = serde_json::json!({});
+    keyset["cameras"] = serde_json::json!({});
+    fs::write(&file, keyset.to_string()).unwrap();
+    let mut studio = opened_in(folder.path(), &DARK);
+    studio.change(App::Go(Tab::Legends));
+    settle(&mut studio);
+    let words = "The keyset has no kit yet. Add one in Kits & Colours, and say here how it prints.";
+    assert!(crate::testing::window(&studio).find(words).is_ok());
+    assert!(crate::testing::window(&studio).find("?").is_err());
+    // A list from before the kits were gone.
+    say(&mut studio, Message::ChooseKit(3));
+    assert_eq!(studio.kit, 0);
+}
+
+#[test]
+fn a_legend_that_is_named_and_then_deleted_is_the_same_one() {
+    let (_folder, mut studio) = at_legends(&DARK);
+    say(&mut studio, Message::AddLegend);
+    let id = studio.own_legend().unwrap().0.to_owned();
+    let count = |studio: &Studio| studio.own_file().unwrap().legends.len();
+    let before = count(&studio);
+    typed(&mut studio, Own::LegendName, &["Anchor"]);
+    studio.change(App::Edit(Edit::DeleteLegend(id)));
+    assert_eq!((count(&studio), &studio.refused), (before - 1, &None));
 }

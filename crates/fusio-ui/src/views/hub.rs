@@ -16,16 +16,16 @@ use iced::{Color, ContentFit, Element, Length, alignment};
 use super::project::count;
 use super::wizard;
 use crate::components::{
-    Tone, badge, badge_mono, card, dialog, ghost, input_style, label, list_row, note,
-    section_header, thin_scrollbar, wide_primary, wide_secondary,
+    Tone, badge, badge_mono, card, ghost, input_style, label, list_row, note, section_header,
+    thin_scrollbar, wide_primary, wide_secondary,
 };
 use crate::hub::{Card, ago};
 use crate::icons::{self, colour};
 use crate::import::Source;
 use crate::shell::{Message, Shell};
 use crate::theme::{
-    BASE, FULL, LG, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL,
-    XS, line,
+    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL, XS,
+    line,
 };
 
 pub fn view(shell: &Shell) -> Element<'_, Message> {
@@ -51,18 +51,6 @@ fn side(shell: &Shell) -> Element<'_, Message> {
             concat!("v", env!("CARGO_PKG_VERSION"))
         ),
     ];
-    let planned = |name, hint| {
-        let copy = column![
-            label(name, SANS_MEDIUM, BASE, tokens.muted),
-            label(hint, SANS, XS, tokens.subtle),
-        ];
-        let line = row![
-            copy.spacing(2),
-            space::horizontal(),
-            badge_mono(tokens, Tone::Warn, "PLANNED")
-        ];
-        container(line.align_y(alignment::Vertical::Center)).padding([8, 12])
-    };
     let documentation = row![
         label("Fusio Documentation", SANS, BASE, tokens.muted),
         space::horizontal(),
@@ -76,13 +64,9 @@ fn side(shell: &Shell) -> Element<'_, Message> {
         ]
         .spacing(8),
         column![
-            section_header(tokens, "Import & Extend", None),
+            section_header(tokens, "Import", None),
             import_into(shell, "Import KLE / KLE-NG", Source::Kle),
             import_into(shell, "Import QMK Keyboard", Source::Qmk),
-            planned(
-                "Load Open Board Manifest",
-                "External case .glb + board.json"
-            ),
         ]
         .spacing(4),
         column![
@@ -192,7 +176,7 @@ fn projects(shell: &Shell) -> Element<'_, Message> {
 fn projects_in(shell: &Shell, width: f32) -> Element<'_, Message> {
     let tokens = shell.tokens;
     let is_narrow = width < 800.0;
-    let refused = shell.hub.refused.as_ref();
+    let refused = [&shell.hub.refused, &shell.unsaved].into_iter().flatten();
     let refused = refused.filter(|_| shell.hub.new.is_none());
     let refused = refused.map(|why| note(why, tokens.error, tokens.error_soft));
     let count_shown = shell.hub.shown(&shell.config).count();
@@ -215,7 +199,7 @@ fn projects_in(shell: &Shell, width: f32) -> Element<'_, Message> {
     };
     let content = column![
         head(shell, is_narrow),
-        refused,
+        Column::with_children(refused).spacing(8),
         column![
             section_header(tokens, "Recent Keysets", Some(count_shown)),
             list.height(Length::Fill)
@@ -452,17 +436,4 @@ fn scaffold_card<'a>(tokens: &'static Tokens, scaffold: Scaffold) -> Element<'a,
             }
         })
         .into()
-}
-
-/// Something that has to be done or closed before anything else.
-pub fn modal<'a>(
-    tokens: &'static Tokens,
-    title: &'a str,
-    content: Element<'a, Message>,
-    footer: Element<'a, Message>,
-    close: Message,
-) -> Element<'a, Message> {
-    let title = container(label(title, SANS_SEMIBOLD, LG, tokens.ink)).padding([14, 24]);
-    let content = container(content).padding([18, 24]);
-    dialog(tokens, 572.0, title.into(), content.into(), footer, close)
 }

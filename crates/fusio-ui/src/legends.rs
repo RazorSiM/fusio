@@ -25,7 +25,7 @@ use fusio_studio::typography;
 use iced::Size;
 use kurbo::Vec2;
 
-use crate::app::Studio;
+use crate::app::{Grip, Studio};
 use drawing::Drawn;
 use files::{Taken, Wanted};
 
@@ -76,7 +76,7 @@ pub enum Message {
     /// Let keys wear the novelty that is worked on, and place it there.
     PutOn(Vec<KeyRef>),
     /// Move the artwork by so much from where it was when this began, in millimetres.
-    Drag(Vec2),
+    Drag(Grip, Vec2),
     /// Leave it there.
     Drop,
 }
@@ -84,7 +84,7 @@ pub enum Message {
 impl Message {
     /// Whether nobody has done anything.
     pub fn is_passive(&self) -> bool {
-        matches!(self, Self::Sized(..))
+        matches!(self, Self::Sized(..) | Self::Took(_))
     }
 }
 
@@ -172,6 +172,8 @@ impl Studio {
             Message::OpenFace(name) => {
                 own.face = (own.face.as_ref() != Some(&name)).then_some(name);
             }
+            // It may come from a view that is older than the last change.
+            Message::ChooseKit(kit) if kit >= self.keyset.kits.len() => {}
             Message::ChooseKit(kit) => {
                 self.kit = kit;
                 own.adds_rule = false;
@@ -198,7 +200,7 @@ impl Studio {
             Message::ChooseArt(art) => (own.art, own.placed) = (Some(art), Placed::First),
             Message::ChooseKey(placed) => own.placed = placed,
             Message::PutOn(keys) => self.put_on(keys),
-            Message::Drag(by) => self.drag_art(by),
+            Message::Drag(_, by) => self.drag_art(by),
             Message::Drop => {
                 own.leave_art();
                 self.keep_going_on();
@@ -262,11 +264,11 @@ impl Studio {
         let taken = file.legends.names();
         let taken = taken.chain(standard.iter().map(|legend| &*legend.name));
         let id = free_name(name, " ", taken);
-        self.edit(false, |_| Edit::SetLegend {
+        let is_added = self.edited(false, |_| Edit::SetLegend {
             id: id.clone(),
             legend,
         });
-        if self.refused.is_none() {
+        if is_added {
             self.in_legends(Message::ChooseLegend(id));
         }
     }

@@ -8,7 +8,7 @@ use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{FontFace, Glyph};
 use fusio_core::surface::novelties::template;
-use fusio_studio::artwork::{ICONS, Kind, NOVELTIES, add_glyph, add_svg, kind_of};
+use fusio_studio::artwork::{Added, ICONS, Kind, NOVELTIES, add_glyph, add_svg, kind_of};
 use fusio_studio::edit::{Edit, EditError};
 use fusio_studio::typography::{add_font, can_be_glyph, free_face};
 use fusio_studio::watch::Change;
@@ -30,10 +30,12 @@ pub enum Wanted {
 /// A file that is in the project now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Taken {
-    Font(String, FontFace),
+    /// With the name that it says it has.
+    Font(Added<(String, FontFace)>),
     /// Its name there, and what it was called before.
     Artwork(Chosen, String),
-    Glyph(String, Glyph),
+    /// The shape of this character or built-in icon.
+    Glyph(String, Added<Glyph>),
     /// A template, at this place.
     Template(PathBuf),
 }
@@ -129,10 +131,7 @@ impl Studio {
         let icons: Vec<String> = own.unwrap_or_default();
         self.later(move |news| {
             let taken = match wanted {
-                Wanted::Font => {
-                    let font = add_font(&project, &file);
-                    font.map(|(name, face)| Taken::Font(name, face))
-                }
+                Wanted::Font => add_font(&project, &file).map(Taken::Font),
                 Wanted::Glyph(name) => {
                     let glyph = add_glyph(&project, &file);
                     glyph.map(|glyph| Taken::Glyph(name, glyph))
@@ -156,28 +155,39 @@ impl Studio {
 
     fn took_file(&mut self, taken: Taken) {
         let news = match taken {
-            Taken::Font(name, face) => {
-                let Some(own) = self.own_file() else { return };
-                let name = free_face(own, &name);
+            Taken::Font(Added { what, made }) => {
+                let (name, face) = what;
+                let own = self.own_file();
+                let name = own.map_or_else(|| name.clone(), |own| free_face(own, &name));
                 let copied = face.file.clone();
-                self.edit(false, |_| Edit::SetFace {
+                let edit = Edit::SetFace {
                     name: name.clone(),
                     face,
-                });
+                };
+                if !self.is_named(edit, made) {
+                    return;
+                }
                 self.legends.screen = Screen::Typography;
                 self.legends.face = Some(name.clone());
                 self.look_again(copied);
                 format!("{name} is one of your fonts now. Say what it is for.")
             }
-            Taken::Glyph(name, glyph) => {
-                if let Glyph::File(file) = &glyph {
-                    self.look_again(file.clone());
-                }
-                self.edit(false, |_| Edit::SetGlyph {
+            Taken::Glyph(name, Added { what: glyph, made }) => {
+                let copied = match &glyph {
+                    Glyph::File(file) => Some(file.clone()),
+                    Glyph::Path { .. } => None,
+                };
+                let edit = Edit::SetGlyph {
                     name: name.clone(),
                     glyph,
-                });
+                };
+                if !self.is_named(edit, made) {
+                    return;
+                }
                 self.legends.glyph = None;
+                if let Some(file) = copied {
+                    self.look_again(file);
+                }
                 format!("“{name}” has a shape of your own now.")
             }
             Taken::Artwork(art, was) => {
@@ -214,9 +224,18 @@ impl Studio {
                 format!("{name} is ready. Draw in its layers legend, sub and sub2.")
             }
         };
-        if self.refused.is_none() {
-            self.news = Some(news);
+        self.news = Some(news);
+    }
+
+    /// Name a file in the keyset that was copied into the project, and say whether that was possible.
+    /// If not, nobody has any use for the copy, and `made` is taken away again.
+    fn is_named(&mut self, edit: Edit, made: Option<String>) -> bool {
+        let is_named = self.edited(false, |_| edit);
+        if let Some(made) = made.filter(|_| !is_named) {
+            // If it cannot be deleted, it is a file that nothing names.
+            let _ = std::fs::remove_file(self.project.folder().join(made));
         }
+        is_named
     }
 
     /// Take in a file that has just come into the project, before the watcher tells of it.

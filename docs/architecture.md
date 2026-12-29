@@ -37,6 +37,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `manifest` | [the export](export.md) |
 | `preview` | 2D previews, kit sheet labels, finished kit sheets, WebP and AVIF |
 | `blender` | runs a renderer's script in Blender for what is out of date, and keeps track of that |
+| `process` | starting other programs without a window of their own |
 | `files` | writing files whole or not at all |
 
 [The Rust library](library.md) has examples, and `cargo doc --open` the rest. Good places to start

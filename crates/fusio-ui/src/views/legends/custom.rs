@@ -102,6 +102,7 @@ fn on_cap<'a>(studio: &'a Studio, id: &str) -> Element<'a, Message> {
             scale: studio.scale,
             label: String::new(),
             is_movable: false,
+            grip: studio.grip,
         };
         canvas(guide).width(Length::Fill).height(HEIGHT)
     });

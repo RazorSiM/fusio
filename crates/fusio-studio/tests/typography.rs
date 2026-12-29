@@ -66,7 +66,7 @@ impl Open {
 
     fn add_font(&mut self, file: &str) {
         let own = self.draft.keyset.clone().unwrap();
-        let (name, face) = add_font(self.folder.path(), &font(file)).unwrap();
+        let (name, face) = add_font(self.folder.path(), &font(file)).unwrap().what;
         let name = free_face(&own, &name);
         self.make(&Edit::SetFace { name, face });
     }
@@ -205,6 +205,16 @@ fn a_font_of_the_project_is_copied_once_and_taken_out_wherever_it_is_used() {
     open.add_font(KOREAN);
     let files = fs::read_dir(open.folder.path().join("fonts")).unwrap();
     assert_eq!(files.count(), 1);
+
+    // One that says no name, in a file that says none either.
+    let mut nameless = fs::read(font(JOST)).unwrap();
+    let tag = nameless.windows(4).position(|tag| tag == b"name").unwrap();
+    nameless[tag..tag + 4].copy_from_slice(b"namd");
+    let blank = open.folder.path().join(" .ttf");
+    fs::write(&blank, nameless).unwrap();
+    let added = add_font(open.folder.path(), &blank).unwrap();
+    assert_eq!(added.what.0, "Font");
+    assert_eq!(added.made.as_deref(), Some("fonts/drawing.ttf"));
 
     // One that is broken, and one that is gone.
     let broken = open.folder.path().join("broken.ttf");

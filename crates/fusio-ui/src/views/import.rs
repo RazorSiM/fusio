@@ -263,7 +263,7 @@ fn editor(studio: &Studio) -> Piece<'_> {
     );
     let editor = text_editor(&import.text)
         .placeholder(if can_drop() {
-            "Paste the text of the tab Raw data here, or drop a .json file on this window."
+            "Paste the text of the tab Raw data here, or drop a .json, .txt or .kle file on this window."
         } else {
             "Paste the text of the tab Raw data here."
         })
@@ -322,7 +322,7 @@ fn right(studio: &Studio) -> Piece<'_> {
         if is_kit {
             kit_fields(studio)
         } else {
-            layout_fields(studio, seen)
+            layout_fields(studio)
         }
     });
     let notes = has_choice.then(|| notes(studio, seen));
@@ -347,7 +347,7 @@ fn entry<'a>(
         .style(move |_, status| input_style(tokens, status, is_good))
 }
 
-fn layout_fields<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
+fn layout_fields(studio: &Studio) -> Piece<'_> {
     let tokens = studio.tokens;
     let import = &studio.import;
     let is_good = import.found().is_none() || studio.import_unfit().is_none();
@@ -359,7 +359,7 @@ fn layout_fields<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
         .center_y(30)
         .padding([0, 9]);
     let variant = (import.source == Source::Qmk).then(|| {
-        let variants = seen.map(|seen| &seen.variants[..]).unwrap_or_default();
+        let (variants, chosen) = import.variants();
         let choices = variants.iter().map(|(name, keys, is_good)| {
             let keys = count(*keys, "key");
             if *is_good {
@@ -370,7 +370,6 @@ fn layout_fields<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
         });
         let choices = variants.iter().zip(choices);
         let choices = choices.map(|((value, ..), name)| Choice::new(value.clone(), name));
-        let chosen = seen.and_then(|seen| seen.variant.as_ref());
         let choose = |variant| put(Message::Variant(variant));
         let list = list_or(tokens, "Looking…", choices.collect(), chosen, choose);
         named(tokens, "Layout Variant", list)

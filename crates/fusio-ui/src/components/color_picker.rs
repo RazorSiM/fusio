@@ -5,7 +5,8 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Path, Stroke};
 use iced::widget::{Canvas, canvas as drawn};
 use iced::{Color, Element, Length, Point, Rectangle, Renderer, Size, Theme};
 
-use crate::app::Message;
+use crate::app::{Grip, Message};
+use crate::canvas::is_left;
 use crate::hsv::Hsv;
 use crate::icons::colour;
 use crate::theme::{SMALL, Tokens};
@@ -22,18 +23,26 @@ struct Picker {
     part: Part,
     hsv: Hsv,
     tokens: &'static Tokens,
+    /// See [`Studio::grip`](crate::app::Studio::grip).
+    grip: Grip,
 }
 
-pub fn colour_field<'a>(tokens: &'static Tokens, hsv: Hsv) -> Element<'a, Message> {
-    picker(tokens, hsv, Part::Field).height(118).into()
+pub fn colour_field<'a>(tokens: &'static Tokens, hsv: Hsv, grip: Grip) -> Element<'a, Message> {
+    picker(tokens, hsv, grip, Part::Field).height(118).into()
 }
 
-pub fn hue_line<'a>(tokens: &'static Tokens, hsv: Hsv) -> Element<'a, Message> {
-    picker(tokens, hsv, Part::Hue).height(16).into()
+pub fn hue_line<'a>(tokens: &'static Tokens, hsv: Hsv, grip: Grip) -> Element<'a, Message> {
+    picker(tokens, hsv, grip, Part::Hue).height(16).into()
 }
 
-fn picker(tokens: &'static Tokens, hsv: Hsv, part: Part) -> Canvas<Picker, Message> {
-    drawn(Picker { part, hsv, tokens }).width(Length::Fill)
+fn picker(tokens: &'static Tokens, hsv: Hsv, grip: Grip, part: Part) -> Canvas<Picker, Message> {
+    let picker = Picker {
+        part,
+        hsv,
+        tokens,
+        grip,
+    };
+    drawn(picker).width(Length::Fill)
 }
 
 impl Picker {
@@ -56,29 +65,34 @@ impl Picker {
 }
 
 impl canvas::Program<Message> for Picker {
-    /// Whether the button is down.
-    type State = bool;
+    /// The drag that goes on while the button is down.
+    type State = Option<Grip>;
 
     fn update(
         &self,
-        is_down: &mut bool,
+        held: &mut Option<Grip>,
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
-        let pick = || {
+        let pick = |grip| {
             let place = cursor.position_from(bounds.position())?;
-            Some(Action::publish(Message::PickColour(self.at(place, bounds.size()))).and_capture())
+            let picked = Message::PickColour(grip, self.at(place, bounds.size()));
+            Some(Action::publish(picked).and_capture())
         };
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(Button::Left)) if cursor.is_over(bounds) => {
-                *is_down = true;
-                pick()
+                *held = Some(self.grip);
+                pick(self.grip)
             }
-            Event::Mouse(mouse::Event::CursorMoved { .. }) if *is_down => pick(),
+            Event::Mouse(mouse::Event::CursorMoved { .. }) => pick((*held)?),
+            event if is_left(event) => {
+                *held = None;
+                None
+            }
             // Maybe outside the window.
-            Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) if *is_down => {
-                *is_down = false;
+            Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) => {
+                held.take()?;
                 Some(Action::publish(Message::KeepColour).and_capture())
             }
             _ => None,
@@ -87,7 +101,7 @@ impl canvas::Program<Message> for Picker {
 
     fn draw(
         &self,
-        _: &bool,
+        _: &Option<Grip>,
         renderer: &Renderer,
         _: &Theme,
         bounds: Rectangle,
@@ -153,14 +167,74 @@ impl canvas::Program<Message> for Picker {
 
     fn mouse_interaction(
         &self,
-        is_down: &bool,
+        held: &Option<Grip>,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Interaction {
-        match (is_down, cursor.is_over(bounds)) {
+        match (held.is_some(), cursor.is_over(bounds)) {
             (true, _) => Interaction::Grabbing,
             (false, true) => Interaction::Crosshair,
             _ => Interaction::None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::widget::canvas::Program as _;
+
+    use fusio_core::colour::HexColour;
+
+    use super::*;
+    use crate::theme::DARK;
+
+    /// The view is made anew after every message, and what the pointer holds is not.
+    #[test]
+    fn a_drag_is_the_one_that_it_began_as() {
+        let bounds = Rectangle::with_size(Size::new(100.0, 100.0));
+        let mut held = None;
+        let mut say = |grip, event| {
+            let hsv = Hsv {
+                hue: 0.0,
+                saturation: 0.0,
+                value: 0.0,
+            };
+            let picker = Picker {
+                part: Part::Field,
+                hsv,
+                tokens: &DARK,
+                grip,
+            };
+            let cursor = mouse::Cursor::Available(Point::new(50.0, 50.0));
+            let action = picker.update(&mut held, &Event::Mouse(event), bounds, cursor);
+            match action.and_then(|action| action.into_inner().0) {
+                Some(Message::PickColour(grip, _)) => Some(grip),
+                Some(Message::KeepColour) => Some(99),
+                _ => None,
+            }
+        };
+        let moved = mouse::Event::CursorMoved {
+            position: Point::ORIGIN,
+        };
+        let (down, up) = (
+            mouse::Event::ButtonPressed(Button::Left),
+            mouse::Event::ButtonReleased(Button::Left),
+        );
+        assert_eq!(say(3, moved), None);
+        assert_eq!(say(3, down), Some(3));
+        assert_eq!(say(4, moved), Some(3), "it is let go, and says which it is");
+        assert_eq!(say(4, up), Some(99));
+        assert_eq!((say(4, up), say(4, moved)), (None, None));
+        assert_eq!((say(4, down), say(4, moved)), (Some(4), Some(4)));
+        let left = Event::Window(iced::window::Event::Unfocused);
+        let cursor = mouse::Cursor::Unavailable;
+        let picker = Picker {
+            part: Part::Hue,
+            hsv: HexColour::new(0, 0, 0).into(),
+            tokens: &DARK,
+            grip: 4,
+        };
+        assert!(picker.update(&mut held, &left, bounds, cursor).is_none());
+        assert_eq!(held, None);
     }
 }

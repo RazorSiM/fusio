@@ -288,6 +288,7 @@ fn cap(studio: &Studio, height: f32) -> Element<'_, Message> {
             scale: studio.scale,
             label,
             is_movable: is_novelty && shown.key.is_some() && shown.novelty.is_some(),
+            grip: studio.grip,
         };
         canvas(guide).width(Length::Fill).height(height)
     });

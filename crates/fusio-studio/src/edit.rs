@@ -46,6 +46,10 @@ pub enum Edit {
         margin: f64,
     },
     SetCameras(NameMap<Vec<String>>),
+    RenameCamera {
+        name: String,
+        new: String,
+    },
 
     // Colours and styles. Setting one that is not there adds it.
     SetColour {
@@ -303,6 +307,10 @@ impl Edit {
                 keyset.margin = margin;
             }
             Self::SetCameras(cameras) => keyset.cameras = cameras,
+            Self::RenameCamera { name, new } => {
+                check_file_name("camera", &new)?;
+                rename(&mut keyset.cameras, "camera", &name, &new)?;
+            }
             Self::SetColour { name, colour } => {
                 check_colour_name(&name)?;
                 keyset.palette.insert(name, colour);
@@ -497,6 +505,70 @@ impl Edit {
         }
     }
 
+    /// Mean the same things after `renaming` has given one of them another name. Whoever types a name
+    /// and clicks something else at once asks for a change that was made up before that.
+    pub fn follow(&mut self, renaming: &Self) {
+        match self {
+            Self::Several(edits) => return edits.iter_mut().for_each(|edit| edit.follow(renaming)),
+            Self::InColourway { edit, .. } => edit.follow(renaming),
+            _ => {}
+        }
+        match (renaming, self) {
+            (
+                Self::RenameColour { name, new },
+                Self::SetColour { name: own, .. }
+                | Self::RenameColour { name: own, .. }
+                | Self::DeleteColour(own)
+                | Self::SetBackdrop(ColourRef::Name(own)),
+            )
+            | (
+                Self::RenameStyle { name, new },
+                Self::SetStyle { name: own, .. }
+                | Self::RenameStyle { name: own, .. }
+                | Self::DeleteStyle(own)
+                | Self::ChangeKeys {
+                    change:
+                        KeyChange {
+                            style: Some(own), ..
+                        },
+                    ..
+                },
+            )
+            | (
+                Self::RenameColourway { name, new },
+                Self::SetColourway { name: own, .. }
+                | Self::AddColourway { like: own, .. }
+                | Self::RenameColourway { name: own, .. }
+                | Self::DeleteColourway(own)
+                | Self::UseColourway(own)
+                | Self::InColourway { name: own, .. },
+            )
+            | (
+                Self::RenamePlacement { name, new },
+                Self::SetPlacement { name: own, .. }
+                | Self::RenamePlacement { name: own, .. }
+                | Self::DeletePlacement(own),
+            )
+            | (
+                Self::RenameLegend { id: name, new },
+                Self::SetLegend { id: own, .. }
+                | Self::RenameLegend { id: own, .. }
+                | Self::DeleteLegend(own)
+                | Self::ChangeKeys {
+                    change:
+                        KeyChange {
+                            legend: Some(own), ..
+                        },
+                    ..
+                },
+            ) => swap_name(own, name, new),
+            (Self::RenameColour { name, new }, Self::SetStyle { style, .. }) => {
+                colours_of(style).for_each(|own| swap_name(own, name, new));
+            }
+            _ => {}
+        }
+    }
+
     /// What it does, for people: what undo takes back.
     #[must_use]
     pub fn label(&self) -> String {
@@ -510,6 +582,7 @@ impl Edit {
             Self::SetBackdrop(_) => "Change the backdrop".to_owned(),
             Self::SetSheet { .. } => "Change the kit sheet".to_owned(),
             Self::SetCameras(_) => "Change the cameras".to_owned(),
+            Self::RenameCamera { name, new } => format!("Rename the camera {name} to {new}"),
             Self::SetColour { name, .. } => format!("Change the colour {name}"),
             Self::RenameColour { name, new } => format!("Rename the colour {name} to {new}"),
             Self::DeleteColour(name) => format!("Delete the colour {name}"),

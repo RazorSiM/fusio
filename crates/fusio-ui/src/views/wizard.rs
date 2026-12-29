@@ -44,7 +44,8 @@ pub fn view<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Elem
     let page = responsive(move |window| {
         let room = room(window, WIDEST);
         let has_picture = room.width >= NARROW;
-        let form = container(form(tokens, wizard)).padding(Padding::from([18, 24]));
+        let form = container(form(tokens, wizard, has_picture));
+        let form = form.padding(Padding::from([18, 24]));
         let form = scrollable(form).width(Length::Fill);
         let form = thin_scrollbar(tokens, form);
         let content: Piece = if has_picture {
@@ -80,7 +81,7 @@ pub fn view<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Elem
 /// How high all of the form is.
 const FORM: f32 = 646.0;
 
-fn form<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
+fn form<'a>(tokens: &'static Tokens, wizard: &'a Wizard, has_picture: bool) -> Piece<'a> {
     let start = &wizard.start;
     let chosen = format!(
         "{} selected · {}",
@@ -97,7 +98,10 @@ fn form<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
             profiles(tokens, start.profile),
         ],
         column![titled(tokens, "Starter Kits", chosen), kits(tokens, start),],
+        // Without a picture, what is beside it has its place here.
+        failed(tokens, wizard).filter(|_| !has_picture),
         options(tokens, start),
+        (!has_picture).then(|| without_picture(tokens, wizard)),
         column![
             section_header(tokens, "Starter Palette", None),
             palettes(tokens, start.palette),
@@ -166,77 +170,46 @@ fn place<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
 // ----------------------------------------------------------------------------- what it is made of
 
 fn profiles<'a>(tokens: &'static Tokens, chosen: ProfileId) -> Piece<'a> {
-    let there = |profile: ProfileId, name, rows, hint| {
+    let card = |profile: ProfileId, name, rows, hint| {
         let is_chosen = profile == chosen;
         let tone = if is_chosen {
             Tone::Brand
         } else {
             Tone::Neutral
         };
-        let press = Some(Message::Profile(profile));
-        profile_card(
+        let head = row![
+            label(name, SANS_SEMIBOLD, BASE, tokens.ink),
+            space::horizontal(),
+            badge_mono(tokens, tone, rows)
+        ];
+        let content = column![
+            head.align_y(alignment::Vertical::Center),
+            text(hint).font(SANS).size(XS).color(tokens.muted),
+        ];
+        choice(
             tokens,
-            name,
-            badge_mono(tokens, tone, rows),
-            hint,
-            press,
+            content.spacing(6).into(),
+            Padding::from([10, 11]),
+            Message::Profile(profile),
             is_chosen,
         )
     };
-    let soon = |name, hint| {
-        let badge = badge_mono(tokens, Tone::Neutral, "Soon");
-        profile_card(tokens, name, badge, hint, None, false)
-    };
     row![
-        there(
+        card(
             ProfileId::Cherry,
             "Cherry",
             "R0-R5",
             "Cylindrical dish, legends in the corner"
         ),
-        there(
+        card(
             ProfileId::Sa,
             "SA",
             "R1-R4",
-            "Tall, with a round dish and centred legends"
+            "Tall, round dish, centred legends"
         ),
-        soon("DSA / XDA", "Low and round, all rows alike"),
-        soon("OEM", "The usual tall sculpt"),
     ]
     .spacing(8)
     .into()
-}
-
-fn profile_card<'a>(
-    tokens: &'static Tokens,
-    name: &'a str,
-    badge: Piece<'a>,
-    hint: &'a str,
-    press: Option<Message>,
-    is_chosen: bool,
-) -> Piece<'a> {
-    let (ink, hint_ink) = if press.is_some() {
-        (tokens.ink, tokens.muted)
-    } else {
-        (tokens.subtle, tokens.subtle)
-    };
-    let head = row![
-        label(name, SANS_SEMIBOLD, BASE, ink),
-        space::horizontal(),
-        badge
-    ];
-    let content = column![
-        head.align_y(alignment::Vertical::Center),
-        text(hint).font(SANS).size(XS).color(hint_ink),
-    ];
-    let content = container(content.spacing(6)).height(64);
-    choice(
-        tokens,
-        content.into(),
-        Padding::from([10, 11]),
-        press,
-        is_chosen,
-    )
 }
 
 /// Something that can be chosen, with an edge that shows whether it is.
@@ -244,21 +217,19 @@ fn choice<'a>(
     tokens: &'static Tokens,
     content: Piece<'a>,
     padding: Padding,
-    press: Option<Message>,
+    press: Message,
     is_chosen: bool,
 ) -> Piece<'a> {
-    let can = press.is_some();
     button(content)
         .padding(padding)
         .width(Length::Fill)
-        .on_press_maybe(press)
+        .on_press(press)
         .style(move |_, status| {
             let hovered = status == button::Status::Hovered;
             let ground = match () {
                 () if is_chosen => tokens.brand_soft,
                 () if hovered => tokens.hover,
-                () if can => tokens.elevated,
-                () => iced::Color::TRANSPARENT,
+                () => tokens.elevated,
             };
             let edge = if is_chosen {
                 tokens.brand
@@ -309,7 +280,7 @@ fn kits<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
             ),
         ];
         let content = content.align_y(alignment::Vertical::Center);
-        let press = Some(Message::Kit(preset));
+        let press = Message::Kit(preset);
         choice(
             tokens,
             content.into(),
@@ -415,7 +386,7 @@ fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette) -> Piece<'a> {
             tokens,
             content.into(),
             Padding::from([6, 8]),
-            Some(Message::Palette(palette)),
+            Message::Palette(palette),
             palette == chosen,
         )
     });
@@ -482,20 +453,60 @@ pub fn board_name(board: ExampleBoard) -> &'static str {
     }
 }
 
-fn picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Piece<'a> {
-    let drawn = wizard.drawn();
-    let (keyboards, keyboard) = drawn.map_or((&[][..], None), |drawn| {
-        (&drawn.outlook.keyboards[..], drawn.outlook.keyboard)
-    });
+/// Why there is no picture of what was chosen.
+fn failed<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Option<Piece<'a>> {
     let failed = match &wizard.failed {
         _ if wizard.start.kits.is_empty() => Some("Choose a kit to begin with."),
         Some(why) => Some(&**why),
         None => None,
     };
-    let failed = failed.map(|why| note(why, tokens.warn, tokens.warn_soft));
+    failed.map(|why| note(why, tokens.warn, tokens.warn_soft))
+}
+
+/// The example boards that the kits cover, and the one that is chosen.
+fn keyboards(wizard: &Wizard) -> (&[ExampleBoard], Option<ExampleBoard>) {
+    wizard.drawn().map_or((&[], None), |drawn| {
+        (&drawn.outlook.keyboards, drawn.outlook.keyboard)
+    })
+}
+
+fn first_keyboard<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
+    let (keyboards, keyboard) = keyboards(wizard);
     let choices = keyboards.iter();
     let choices = choices.map(|board| Choice::new(Some(*board), board_name(*board)));
     let choices = choices.chain([Choice::new(None, "None yet")]).collect();
+    select(
+        tokens,
+        "First Keyboard",
+        choices,
+        Some(&keyboard),
+        Message::Keyboard,
+    )
+}
+
+/// What there is to choose beside the pictures, and none of these. That there is no room for them is
+/// told as well, or they would be drawn on and on for nobody.
+fn without_picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
+    // A canvas tells its size as soon as it is there, and iced leaves out one that has none.
+    let none = |sized: fn(Size) -> Message| {
+        let art = PictureCanvas {
+            picture: None,
+            scale: 1.0,
+            sized: move |_| sized(Size::ZERO),
+        };
+        canvas(art).width(1).height(1)
+    };
+    row![
+        first_keyboard(tokens, wizard),
+        none(Message::SheetSized),
+        none(Message::BoardSized),
+    ]
+    .into()
+}
+
+fn picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Piece<'a> {
+    let drawn = wizard.drawn();
+    let (keyboards, keyboard) = keyboards(wizard);
     let words = match keyboard {
         Some(_) => "It has the right cap on every key.",
         None if keyboards.is_empty() => {
@@ -523,14 +534,8 @@ fn picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Piece
             "Kit Sheet",
             column![sheet, chips(tokens, wizard)].spacing(8)
         ),
-        failed,
-        select(
-            tokens,
-            "First Keyboard",
-            choices,
-            Some(&keyboard),
-            Message::Keyboard
-        ),
+        failed(tokens, wizard),
+        first_keyboard(tokens, wizard),
         board,
         label(words, SANS, XS, tokens.subtle),
     ];

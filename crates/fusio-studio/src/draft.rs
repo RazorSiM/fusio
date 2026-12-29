@@ -4,8 +4,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fusio_core::FusioError;
+use fusio_core::colour::HexColour;
 use fusio_core::kit::keyset::{KEYSET_FILE, MemoryFiles};
-use fusio_core::schema::{self, KeysetFile, KitFile, LayoutFile, LayoutRef};
+use fusio_core::schema::{
+    self, KeysetFile, KitFile, LayoutFile, LayoutRef, NameMap, PaletteColour,
+};
 
 /// The files of a project that Studio can change. A copy shares all that is the same, so keeping
 /// one for every step back costs next to nothing.
@@ -90,6 +93,43 @@ impl ProjectDraft {
         changed.map(|(path, _)| path).collect()
     }
 
+    /// Whether the keyboards of another draft wear the same caps, because the two differ in nothing
+    /// but the palettes' colours and where keys lie on the kit sheet. That is what changes while
+    /// something is dragged.
+    #[must_use]
+    pub fn wears_the_same(&self, other: &Self) -> bool {
+        let keyset = |draft: &Self| {
+            let mut keyset = KeysetFile::clone(draft.keyset.as_ref()?);
+            uncolour(&mut keyset.palette);
+            let mut colourways = NameMap::default();
+            for (name, colourway) in keyset.colourways.iter() {
+                let mut colourway = colourway.clone();
+                uncolour(&mut colourway.palette);
+                colourways.insert(name, colourway);
+            }
+            keyset.colourways = colourways;
+            Some(keyset)
+        };
+        let is_moved = |kit: &Arc<KitFile>, other: &Arc<KitFile>| {
+            let mut moved = KitFile::clone(kit);
+            for (key, other) in moved.keys.iter_mut().zip(&other.keys) {
+                (key.x, key.y) = (other.x, other.y);
+            }
+            moved == **other
+        };
+        self.kits.len() == other.kits.len()
+            && self.layouts.len() == other.layouts.len()
+            && self.differs_from(other).iter().all(|path| {
+                let kits = self.kits.iter().zip(&other.kits);
+                let mut kits = kits.filter(|((id, _), _)| kit_path(id) == *path);
+                path == KEYSET_FILE
+                    || kits.any(|((id, kit), (other_id, other))| {
+                        id == other_id && is_moved(kit, other)
+                    })
+            })
+            && keyset(self) == keyset(other)
+    }
+
     /// The files' texts, for [`Keyset::load_draft`](fusio_core::kit::keyset::Keyset::load_draft).
     pub fn memory(&self) -> Result<MemoryFiles, FusioError> {
         let files = self.files().into_iter();
@@ -110,4 +150,10 @@ impl ProjectDraft {
         });
         kits.chain(layouts).collect()
     }
+}
+
+/// Leave only the names of colours.
+fn uncolour(palette: &mut NameMap<PaletteColour>) {
+    let black = |name: &str| (name.to_owned(), HexColour::new(0, 0, 0).into());
+    *palette = palette.names().map(black).collect();
 }

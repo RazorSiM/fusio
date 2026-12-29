@@ -1,13 +1,15 @@
 //! What a keyset gives to others: how many caps of each kind it has, and files for other programs.
 
 use fusio_studio::export::{Counts, Exported};
-use iced::widget::{Column, Row, button, column, container, row, scrollable, space, text};
-use iced::{Element, Length, alignment};
+use iced::widget::{
+    Column, Row, button, column, container, responsive, row, scrollable, space, text,
+};
+use iced::{Element, Length, Size, alignment};
 
 use super::render::bytes_for_people;
 use crate::app::{Message as AppMessage, Studio};
 use crate::components::{
-    Tone, badge_mono, card, dialog, dialog_head, ghost, hairline, label, note, secondary,
+    Tone, badge_mono, card, dialog, dialog_head, ghost, hairline, label, note, room, secondary,
     section_header, thin_scrollbar,
 };
 use crate::render::{Export, Message, Target};
@@ -18,13 +20,35 @@ use crate::theme::{
 /// So many kits have a column of their own in the table.
 const COLUMNS: usize = 6;
 
+/// How wide it is at the most, and how high what is in it.
+const WIDEST: f32 = 1000.0;
+const HIGHEST: f32 = 552.0;
+/// In a window that is narrower, the files are below what there is to make.
+const NARROW: f32 = 900.0;
+
 pub fn view(studio: &Studio) -> Option<Element<'_, AppMessage>> {
     let export = Some(&studio.render.export).filter(|export| export.is_open)?;
+    let page = responsive(move |window| open(studio, export, room(window, WIDEST)));
+    Some(page.into())
+}
+
+fn open<'a>(studio: &'a Studio, export: &'a Export, room: Size) -> Element<'a, AppMessage> {
     let tokens = studio.tokens;
-    let content = row![
-        container(counts(tokens, &export.counts)).width(Length::FillPortion(11)),
-        container(targets(studio, export)).width(Length::FillPortion(10)),
-    ];
+    let (counts, targets) = (counts(tokens, &export.counts), targets(studio, export));
+    let scrolls = |content| {
+        let content = container(content).padding(iced::padding::right(10));
+        thin_scrollbar(tokens, scrollable(content).width(Length::Fill))
+    };
+    let content: Element<_> = if room.width < NARROW {
+        scrolls(column![counts, targets].spacing(22).into())
+    } else {
+        // Each side scrolls by itself, so that neither takes the other out of sight.
+        let sides = row![
+            container(scrolls(counts)).width(Length::FillPortion(11)),
+            container(scrolls(targets)).width(Length::FillPortion(10)),
+        ];
+        sides.spacing(12).into()
+    };
     let close = AppMessage::InRender(Message::CloseExport);
     let head = dialog_head(
         tokens,
@@ -36,14 +60,15 @@ pub fn view(studio: &Studio) -> Option<Element<'_, AppMessage>> {
         space::horizontal(),
         secondary(tokens, "Close", close.clone())
     ];
-    Some(dialog(
+    let content = container(content).padding(20);
+    dialog(
         tokens,
-        1000.0,
+        room.width,
         head,
-        container(content.spacing(22)).padding(20).into(),
+        content.max_height(room.height.min(HIGHEST)).into(),
         footer.into(),
         close,
-    ))
+    )
 }
 
 fn counts<'a>(tokens: &'static Tokens, counts: &'a Counts) -> Element<'a, AppMessage> {
@@ -143,16 +168,12 @@ fn targets<'a>(studio: &'a Studio, export: &'a Export) -> Element<'a, AppMessage
         let press = AppMessage::InRender(Message::Export(target));
         let action: Element<_> = if is_at_work {
             label("Writing…", SANS_MEDIUM, SM, tokens.muted).into()
-        } else if studio.render.can_write() {
+        } else if studio.render.can_write(target) {
             secondary(tokens, "Export", press)
         } else {
             ghost(tokens, "Export", None)
         };
-        target_card(tokens, name, about, None, action, result)
-    };
-    let planned = |name: &'a str, about: &'a str| {
-        let badge = badge_mono(tokens, Tone::Warn, "PLANNED");
-        target_card(tokens, name, about, Some(badge), space().into(), None)
+        target_card(tokens, name, about, action, result)
     };
     let cards = column![
         live(
@@ -170,40 +191,21 @@ fn targets<'a>(studio: &'a Studio, export: &'a Export) -> Element<'a, AppMessage
             "Kit sheets for the web",
             "The final renders with their labels, as WebP and AVIF",
         ),
-        planned(
-            "Keyboard in 3D with its legends",
-            "One .glb for viewers on the web"
-        ),
-        planned(
-            "Request for a quote",
-            "The table on the left as CSV and PDF"
-        ),
-        planned("Keyboard Layout Editor", "The kits as KLE JSON"),
     ];
-    column![
-        section_header(tokens, "Files", None),
-        thin_scrollbar(tokens, scrollable(cards.spacing(8)).height(470)),
-    ]
-    .spacing(12)
-    .into()
+    column![section_header(tokens, "Files", None), cards.spacing(8),]
+        .spacing(12)
+        .into()
 }
 
 fn target_card<'a>(
     tokens: &'static Tokens,
     name: &'a str,
     about: &'a str,
-    badge: Option<Element<'a, AppMessage>>,
     action: Element<'a, AppMessage>,
     result: Option<Element<'a, AppMessage>>,
 ) -> Element<'a, AppMessage> {
-    let ink = if badge.is_some() {
-        tokens.muted
-    } else {
-        tokens.ink
-    };
-    let title = row![label(name, SANS_SEMIBOLD, SM + 1.0, ink), badge];
     let copy = column![
-        title.spacing(8).align_y(alignment::Vertical::Center),
+        label(name, SANS_SEMIBOLD, SM + 1.0, tokens.ink),
         text(about).font(SANS).size(XS).color(tokens.muted),
     ];
     let line = row![copy.spacing(3).width(Length::Fill), action];

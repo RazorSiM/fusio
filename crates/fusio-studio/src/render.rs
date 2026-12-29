@@ -187,6 +187,12 @@ pub struct WebFile {
     pub bytes: u64,
 }
 
+/// Whether some pictures of a shot are there, but not all.
+#[must_use]
+pub fn is_begun(shot: &ShotState) -> bool {
+    shot.is == Taken::Missing && shot.files.iter().any(|file| file.is_file())
+}
+
 /// The final kit sheets that there are for the web and are not older than what they show.
 #[must_use]
 pub fn web_files(project: &Path) -> Vec<WebFile> {
@@ -254,6 +260,8 @@ pub struct Progress {
     /// The pictures that are still to be taken, in their order.
     left: Vec<PathBuf>,
     done: Vec<PathBuf>,
+    /// How many Blender says there are. It knows best, as the project may have changed on disk.
+    told: usize,
     /// How much of the first of them is done, from 0 to 1.
     part: f32,
 }
@@ -290,14 +298,18 @@ impl Progress {
     /// How many pictures are done, and how many there are.
     #[must_use]
     pub fn count(&self) -> (usize, usize) {
-        (self.done.len(), self.done.len() + self.left.len())
+        let known = self.done.len() + self.left.len();
+        (self.done.len(), known.max(self.told))
     }
 
     pub fn hear(&mut self, event: &Event) {
         match event {
             Event::Waiting => self.stage = Stage::Waiting,
             Event::Building => (self.stage, self.part) = (Stage::Building, 0.0),
-            Event::Rendering { .. } => (self.stage, self.part) = (Stage::Rendering, 0.0),
+            Event::Rendering { pictures } => {
+                (self.stage, self.part) = (Stage::Rendering, 0.0);
+                self.told = self.done.len() + pictures;
+            }
             Event::Progress { done, of, .. } if self.stage == Stage::Rendering => {
                 self.part = (*done as f32 / (*of).max(1) as f32).clamp(0.0, 1.0);
             }
@@ -335,6 +347,10 @@ impl Progress {
         });
         match (done, left) {
             (0, 0) => None,
+            // More of them follow, though nobody knew of any before.
+            (_, 0) if done < shot.files.len() => {
+                Some(Place::Now(done as f32 / shot.files.len() as f32))
+            }
             (_, 0) => Some(Place::Done),
             _ if is_first && self.stage == Stage::Rendering => {
                 Some(Place::Now((done as f32 + self.part) / (done + left) as f32))

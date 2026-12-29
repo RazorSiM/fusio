@@ -26,7 +26,7 @@ use crate::components::{
 };
 use crate::icons::colour;
 use crate::panel::{Panel, Shelf};
-use crate::render::{Message, Subject, Trouble};
+use crate::render::{Message, Subject, Target, Trouble};
 use crate::theme::{
     BASE, FULL, MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens, XS, line,
 };
@@ -77,11 +77,7 @@ pub fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
         actions.push(primary(tokens, "Render Outdated", "R", None));
     } else if outdated > 0 {
         let words = format!("Render Outdated ({outdated})");
-        let has_blender = render
-            .overview
-            .as_ref()
-            .is_some_and(|it| it.trouble.is_none());
-        let take = has_blender.then_some(tell(Message::Take(None)));
+        let take = render.can_take().then_some(tell(Message::Take(None)));
         actions.push(primary(tokens, words, "R", take));
     } else if has_shots {
         actions.push(badge(tokens, Tone::Ok, "All up to date"));
@@ -161,7 +157,7 @@ fn shot_row<'a>(studio: &'a Studio, shot: &ShotState) -> Element<'a, AppMessage>
         (Some(Place::Queued), _) => badge_mono(tokens, Tone::Neutral, "Queued"),
         (Some(Place::Done), _) | (None, Taken::Current) => badge(tokens, Tone::Ok, "Up to date"),
         (None, Taken::Outdated) => badge(tokens, Tone::Warn, "Out of date"),
-        (None, Taken::Missing) if shot.files.iter().any(|file| file.is_file()) => {
+        (None, Taken::Missing) if render.begun.contains(&subject) => {
             badge(tokens, Tone::Warn, "Not complete")
         }
         (None, Taken::Missing) => badge_mono(tokens, Tone::Neutral, "Not taken"),
@@ -395,7 +391,11 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         };
         return words(about).into();
     };
-    if let Some(run) = render.run_here() {
+    // A run may take others than these.
+    let is_taken = render
+        .shot()
+        .is_some_and(|shot| render.place(shot).is_some());
+    if let Some(run) = render.run_here().filter(|_| is_taken) {
         let about = match run.progress.stage {
             Stage::Exporting => "Exporting the keyset",
             Stage::Waiting => "Another run is at work on this keyset. This one waits for it.",
@@ -404,11 +404,6 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         };
         return words(about).into();
     }
-    let can = render.run.is_none()
-        && render
-            .overview
-            .as_ref()
-            .is_some_and(|it| it.trouble.is_none());
     let take = tell(Message::Take(Some(chosen.clone())));
     let usual = match render.quality {
         Quality::Preview => {
@@ -425,7 +420,7 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         label(title, SANS_SEMIBOLD, MD, tokens.ink),
         words(unseen.unwrap_or(usual)),
         space().height(2),
-        primary(tokens, "Render This", "", can.then_some(take)),
+        primary(tokens, "Render This", "", render.can_take().then_some(take)),
     ]
     .spacing(8)
     .align_x(alignment::Horizontal::Center)
@@ -492,7 +487,9 @@ fn colours(studio: &Studio) -> Option<Element<'_, AppMessage>> {
         ),
     ];
     let title = title.spacing(8).align_y(alignment::Vertical::Center);
-    let palette = studio.keyset.palette.iter();
+    // Renders have the keyset's own colours, whichever show elsewhere.
+    let own = studio.compiled.keyset.as_ref().unwrap_or(&studio.keyset);
+    let palette = own.palette.iter();
     let measured = palette.filter_map(|(name, own)| Some((name, own.hex, worst(check, own.hex)?)));
     let cards = measured.map(|(name, hex, off)| {
         let ink = if off <= LIMITS[1] {
@@ -611,12 +608,7 @@ fn chosen(studio: &Studio) -> Option<Element<'_, AppMessage>> {
     let subject = render.chosen.as_ref()?;
     let shot = render.shot();
     let again = shot.is_some_and(|shot| shot.is == Taken::Current);
-    let can = render.run.is_none()
-        && render
-            .overview
-            .as_ref()
-            .is_some_and(|it| it.trouble.is_none());
-    let take = can.then(|| {
+    let take = render.can_take().then(|| {
         let words = if again { "Render Again" } else { "Render This" };
         wide_secondary(tokens, words, tell(Message::Take(Some(subject.clone()))))
     });
@@ -723,10 +715,7 @@ fn notes(studio: &Studio) -> Element<'_, AppMessage> {
         ];
         column![line, bar(tokens, run.progress.fraction())].spacing(6)
     });
-    // Those of this run, or else those of the last build.
-    let last = render.overview.iter().flat_map(|it| &it.warnings);
-    let last = last.filter(|_| render.warnings.is_empty() && render.run.is_none());
-    let warnings = render.warnings.iter().chain(last).take(3);
+    let warnings = render.warnings().iter().take(3);
     let warnings = warnings.map(|it| note(&it.message, tokens.warn, tokens.warn_soft));
     let warnings = Column::with_children(warnings.collect::<Vec<_>>()).spacing(6);
     column![trouble, warnings, run].spacing(6).into()
@@ -777,7 +766,7 @@ fn web(studio: &Studio) -> Element<'_, AppMessage> {
         wide_primary(
             tokens,
             verb,
-            render.can_write().then_some(tell(Message::Pack))
+            render.can_write(Target::Web).then_some(tell(Message::Pack))
         ),
     ]
     .spacing(8)

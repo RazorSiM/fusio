@@ -191,7 +191,11 @@ fn icons_say_which_legends_print_them() {
 fn nothing_is_written_over_another_file() {
     let open = Open::new();
     let first = open.from("wave.svg", &wave());
-    let copy = |file: &Path| copy_in(open.path(), "novelties", file, &[]).unwrap();
+    let add = |file: &Path| copy_in(open.path(), "novelties", file, &[]).unwrap();
+    let copy = |file: &Path| add(file).what;
+    let new = open.from("new.svg", &wave().replace("Ember", "Damson"));
+    assert_eq!(add(&new).made.as_deref(), Some("novelties/new.svg"));
+    assert_eq!(add(&new).made, None, "it is there already");
     assert_eq!(copy(&first), "novelties/wave.svg");
     assert_eq!(
         copy(&first),
@@ -285,7 +289,7 @@ fn a_glyph_needs_a_cell() {
     let open = Open::new();
     let good = open.from("zero.svg", &anchor());
     assert_eq!(
-        add_glyph(open.path(), &good).unwrap(),
+        add_glyph(open.path(), &good).unwrap().what,
         Glyph::File("icons/zero.svg".to_owned())
     );
     let bare = open.from("bare.svg", &anchor().replace(r#"viewBox="0 0 10 8""#, ""));

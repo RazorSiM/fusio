@@ -98,7 +98,8 @@ files, and they show when you come back.
 - **Colour Check** says how far each plastic is from the colour that you wrote down, as a CIEDE2000
   difference. Below 1 nobody sees it.
 - **For the Web** writes the final kit sheets as WebP and AVIF, see
-  [pictures](pictures.md#for-the-web).
+  [pictures](pictures.md#for-the-web). It reads the renders, so it waits while Blender takes some, and
+  Blender waits for it.
 
 **Export** counts the caps of each kind and kit, and writes files for other programs: what [another
 renderer](export.md) needs into `export/`, and flat [previews](pictures.md#previews) into `previews/`.

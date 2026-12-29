@@ -428,3 +428,135 @@ fn without_qmks_keyboards_there_is_an_offer() {
     }
     assert!(!studio.is_changed());
 }
+
+/// The field for the angle is not there for a kit, and nobody could correct what is in it.
+#[test]
+fn a_kit_does_not_lean_whatever_was_typed_for_a_keyboard() {
+    let folder = copy();
+    let mut studio = started(folder.path());
+    send(&mut studio, Message::OpenOn(Source::Kle));
+    paste(&mut studio, KLE);
+    for bad in ["", "90"] {
+        send(&mut studio, Message::Target(Target::Layout));
+        send(&mut studio, Message::Angle(bad.to_owned()));
+        assert!(studio.import.found().is_none());
+        send(&mut studio, Message::Target(Target::Kit));
+        assert!(
+            matches!(studio.import.found(), Some(Found::Kit(_))),
+            "{bad}"
+        );
+    }
+    // Also when it is closed meanwhile.
+    send(&mut studio, Message::Close);
+    send(&mut studio, Message::Open);
+    let kits = studio.keyset.kits.len();
+    click(&mut studio, "Import Kit");
+    assert_eq!(studio.keyset.kits.len(), kits + 1);
+}
+
+/// Do what is begun, and keep what it finds.
+fn answers(studio: &mut Studio) -> Vec<app::Message> {
+    let mut news = Vec::new();
+    for work in studio.take_work() {
+        work(&mut |message| news.push(message));
+    }
+    news
+}
+
+#[test]
+fn what_was_found_before_a_change_is_looked_up_again() {
+    let folder = copy();
+    let mut studio = started(folder.path());
+    send(&mut studio, Message::OpenOn(Source::Qmk));
+    let ask = |studio: &mut Studio| {
+        studio.change(app::Message::InImport(Message::Search("harb".to_owned())));
+        studio.change(app::Message::InImport(Message::Search("60 pi".to_owned())));
+    };
+    let covered = |studio: &Studio| {
+        let (seen, is_current) = studio.import.seen().unwrap();
+        (seen.totals.unwrap().missing, is_current)
+    };
+    ask(&mut studio);
+    settle(&mut studio);
+    let before = covered(&studio);
+    assert_eq!(before.0, 0);
+
+    // Somebody looks, and an agent takes the kits away before there is an answer.
+    studio.change(app::Message::InImport(Message::Sized(Size::new(
+        300.0, 200.0,
+    ))));
+    let late = answers(&mut studio);
+    assert_eq!(late.len(), 1);
+    let text = fs::read_to_string(folder.path().join("keyset.json")).unwrap();
+    let mut keyset: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let kits = keyset["kits"].as_array_mut().unwrap();
+    kits.retain(|kit| kit["kit"] == "numpad");
+    keyset["placements"] = json!({});
+    keyset["cameras"] = json!({});
+    fs::write(folder.path().join("keyset.json"), keyset.to_string()).unwrap();
+    let change = fusio_studio::watch::Change::Files(vec!["keyset.json".to_owned()]);
+    studio.change(app::Message::Follow(change));
+    for message in late {
+        studio.change(message);
+    }
+    assert!(studio.import.found().is_none(), "it is of another keyset");
+    settle(&mut studio);
+    let now = covered(&studio);
+    assert!(now.0 > 0 && now.1, "{now:?}");
+
+    // The same with newer keyboards of QMK.
+    studio.change(app::Message::InImport(Message::Sized(Size::new(
+        310.0, 200.0,
+    ))));
+    let late = answers(&mut studio);
+    studio.import_listed(false);
+    for message in late {
+        studio.change(message);
+    }
+    assert!(studio.import.found().is_none());
+    settle(&mut studio);
+    assert!(studio.import.found().is_some());
+}
+
+/// An import is done, and what was looked up for it comes afterwards.
+#[test]
+fn an_answer_to_an_import_that_is_over_is_for_nobody() {
+    let folder = copy();
+    let mut studio = started(folder.path());
+    send(&mut studio, Message::OpenOn(Source::Qmk));
+    send(&mut studio, Message::Choose("60_pier".to_owned()));
+    // It is looked up once more for another size, and taken in meanwhile.
+    studio.change(app::Message::InImport(Message::Sized(Size::new(
+        300.0, 200.0,
+    ))));
+    let late = answers(&mut studio);
+    assert_eq!(late.len(), 1);
+    studio.change(app::Message::InImport(Message::Import));
+    assert!(!studio.import.is_open, "{:?}", studio.refused);
+    send(&mut studio, Message::Open);
+    send(&mut studio, Message::Choose("oakmaker/harbour".to_owned()));
+    let file = studio.import.file().to_owned();
+    for message in late {
+        studio.change(message);
+    }
+    assert_eq!(studio.import.file(), file);
+    assert!(studio.import.found().is_some());
+}
+
+#[test]
+fn a_keyboard_has_no_layouts_of_another_one() {
+    let folder = copy();
+    let mut studio = started(folder.path());
+    send(&mut studio, Message::OpenOn(Source::Qmk));
+    send(&mut studio, Message::Choose("oakmaker/harbour".to_owned()));
+    assert_eq!(studio.import.variants().0.len(), 3);
+    let change = |studio: &mut Studio, message| studio.change(app::Message::InImport(message));
+    let row = "LAYOUT_harbour_row";
+    change(&mut studio, Message::Variant(row.to_owned()));
+    let (all, chosen) = studio.import.variants();
+    assert_eq!((all.len(), chosen.map(|own| &**own)), (3, Some(row)));
+    change(&mut studio, Message::Choose("60_pier".to_owned()));
+    assert_eq!(studio.import.variants(), (&[][..], None));
+    settle(&mut studio);
+    assert_eq!(studio.import.variants().0.len(), 1);
+}

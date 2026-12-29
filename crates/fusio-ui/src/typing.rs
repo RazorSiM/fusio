@@ -185,11 +185,14 @@ impl Studio {
                 let Some(Subject::Camera(name)) = &self.render.chosen else {
                     return None;
                 };
-                let mut cameras = keyset.cameras.clone();
-                // One that is taken stays as it was.
-                cameras
-                    .rename(name, filled()?)
-                    .then_some(Edit::SetCameras(cameras))
+                let new = filled()?;
+                // One that is taken stays as it was, and the usual cameras have no name of their own.
+                let is_free = new == *name || !keyset.cameras.contains(&new);
+                let can = is_free && keyset.cameras.contains(name);
+                can.then(|| Edit::RenameCamera {
+                    name: name.clone(),
+                    new,
+                })
             }
             Field::ColourwayName => Some(Edit::RenameColourway {
                 name: self.colourway.clone(),

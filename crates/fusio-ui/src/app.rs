@@ -1,8 +1,10 @@
 //! What the window knows, and what happens in it.
 
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -41,7 +43,7 @@ use crate::jobs::{Board, Done, Job, Picture, Sheet};
 use crate::legends::{self, Legends};
 use crate::panel::Panel;
 use crate::qmk::{self, Qmk};
-use crate::render::{self, Render};
+use crate::render::{self, Render, Subject};
 use crate::theme::Tokens;
 use crate::typing::{Field, Typing};
 use crate::views::compare;
@@ -76,9 +78,11 @@ pub enum Message {
     ShowKit(usize),
     Select(Vec<KeyAt>),
     /// Move the selected keys by so much from where they were when this began, in units.
-    Drag(Vec2),
+    Drag(Grip, Vec2),
     /// Leave them there.
     Drop,
+    /// Nobody would hear where the pointer lets go: leave what it drags where it is.
+    LetGo,
     /// Change something, as one step.
     Edit(Edit),
     SelectAll,
@@ -107,7 +111,7 @@ pub enum Message {
     /// Close what is open, or else select nothing.
     Leave,
     /// The colour whose editor is open is this one now, while the pointer is down.
-    PickColour(Hsv),
+    PickColour(Grip, Hsv),
     KeepColour,
     AddColour,
     AddStyle,
@@ -161,27 +165,38 @@ pub enum Message {
     /// The system's window for files is closed, and this comes of it if one was chosen.
     Asked(Option<Box<Message>>),
     Drawn(Done),
+    /// What the files came to after so many moves of the pointer.
+    Loaded(u64, Arc<Result<Compiled, String>>),
     /// So many pixels of the screen are one of the window.
     Scaled(f32),
 }
 
+/// Which drag something is about, by [`Studio::grip`] when it began. The pointer moves many times in a
+/// moment, so it may still say where it drags something that was let go for it.
+pub type Grip = u64;
+
 /// Something that takes time, to be done beside the window's own work. It tells what it finds as often
 /// as it wants.
 pub type Work = Box<dyn FnOnce(&mut dyn FnMut(Message)) + Send>;
-
-/// The system's window for files.
-enum Dialog {
-    Closed,
-    /// It is to open.
-    Opens(Task<Message>),
-    Open,
-}
 
 /// Where somebody has done something last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Used {
     Sheet,
     Panel,
+    /// They have typed there, and maybe go on.
+    Field,
+}
+
+/// What the pointer drags is loaded beside the window's own work, because the pointer moves more often
+/// than all of a project can be loaded. What has moved meanwhile is loaded after it, once. Whatever
+/// else happens is about what the files say by then, so before that the last moves are loaded at once.
+#[derive(Debug, Clone, Copy, Default)]
+struct Moves {
+    made: u64,
+    /// So many of them are in what shows.
+    loaded: u64,
+    is_loading: bool,
 }
 
 /// A part of the split view.
@@ -206,8 +221,13 @@ pub struct Studio {
     pub listing: Option<Arc<Archive>>,
     /// What is to be done beside the window's own work, until somebody begins with it.
     work: Vec<Work>,
-    dialog: Dialog,
+    /// The system's window for files, until somebody opens it.
+    dialog: Option<Task<Message>>,
+    /// Whether that is open, or the one for folders. All that can open one share this.
+    pub is_asking: Rc<Cell<bool>>,
     last_used: Used,
+    /// Counts what the pointer dragged and was let go for it.
+    pub grip: Grip,
     /// Counts what is asked to be saved.
     changes: u64,
     /// Why something could not be saved.
@@ -216,6 +236,7 @@ pub struct Studio {
     pub assets: u64,
     /// What the files come to.
     pub compiled: Compiled,
+    moves: Moves,
     /// The keyset to show: the last one that could be loaded.
     pub keyset: Arc<Keyset>,
     pub looks: Arc<Looks>,
@@ -288,8 +309,10 @@ impl Studio {
             catalogue: None,
             listing: None,
             work: Vec::new(),
-            dialog: Dialog::Closed,
+            dialog: None,
+            is_asking: Rc::default(),
             last_used: Used::Sheet,
+            grip: 0,
             changes: 0,
             unsaved: None,
             assets: 0,
@@ -311,6 +334,7 @@ impl Studio {
             typed: 0,
             going_on: String::new(),
             compiled,
+            moves: Moves::default(),
             keyset,
             shown: Shown::Split,
             selected: Vec::new(),
@@ -338,7 +362,8 @@ impl Studio {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let before = (self.changes, self.typed);
-        self.change(message);
+        self.hear(message);
+        let load = self.next_load().map(beside);
         let seek = self.seek();
         let after = |pause: Duration, message| {
             beside(move || {
@@ -352,17 +377,9 @@ impl Studio {
         let work = std::mem::take(&mut self.work).into_iter();
         let work = work.map(beside_with_news);
         let begin = self.import.begin();
-        let dialog = match std::mem::replace(&mut self.dialog, Dialog::Closed) {
-            Dialog::Opens(dialog) => {
-                self.dialog = Dialog::Open;
-                dialog
-            }
-            other => {
-                self.dialog = other;
-                Task::none()
-            }
-        };
-        Task::batch(waits.chain(work).chain([seek, begin, dialog, self.jobs()]))
+        let dialog = self.dialog.take().unwrap_or_else(Task::none);
+        let rest = load.into_iter().chain([seek, begin, dialog, self.jobs()]);
+        Task::batch(waits.chain(work).chain(rest))
     }
 
     /// Let somebody choose a file in the system's own window. There is one at a time: whoever clicks
@@ -374,8 +391,8 @@ impl Studio {
     ) where
         F: Future<Output = Option<rfd::FileHandle>> + Send + 'static,
     {
-        if matches!(self.dialog, Dialog::Closed) {
-            self.dialog = Dialog::Opens(Task::perform(open(), |file| {
+        if !self.is_asking.replace(true) {
+            self.dialog = Some(Task::perform(open(), |file| {
                 Message::Asked(file.map(|file| Box::new(then(file.path().to_owned()))))
             }));
         }
@@ -384,12 +401,6 @@ impl Studio {
     /// Do something beside the window's own work, and let it tell what comes of it.
     pub fn later(&mut self, work: impl FnOnce(&mut dyn FnMut(Message)) + Send + 'static) {
         self.work.push(Box::new(work));
-    }
-
-    /// Save without a pause, for tests with a stand-in for Blender, which is a shell script.
-    #[cfg(all(test, unix))]
-    pub fn save_now(&mut self) {
-        self.save();
     }
 
     /// What nobody has begun with, for tests.
@@ -479,15 +490,34 @@ impl Studio {
     /// Leave the project, with everything saved. Whether that is possible: if something could not be
     /// saved it is not, and whoever tries it again knows.
     pub fn finish(&mut self) -> bool {
-        if self.render.asks_before_it_ends() {
-            self.refused = Some(render::GOES_ON.to_owned());
+        if let Some(why) = self.render.asks_before_it_ends() {
+            self.refused = Some(why.to_owned());
             return false;
         }
         let was_told = self.unsaved.is_some();
-        self.finish_typing();
-        self.keep_going_on();
+        self.leave_off();
         self.save();
         self.unsaved.is_none() || was_told
+    }
+
+    /// Be done with what is typed and dragged.
+    pub fn leave_off(&mut self) {
+        self.finish_typing();
+        self.let_go();
+    }
+
+    /// Leave what is dragged where it is, whatever the pointer still says about it.
+    fn let_go(&mut self) {
+        self.legends.leave_art();
+        if self.project.history().is_live() {
+            self.keep_going_on();
+            self.grip += 1;
+        }
+    }
+
+    /// Whether something lies over all of the project that has to be done with first.
+    pub fn is_covered(&self) -> bool {
+        self.import.is_open || self.render.export.is_open
     }
 
     /// Show the window in other colours.
@@ -504,7 +534,13 @@ impl Studio {
         Task::batch(tasks)
     }
 
+    /// Do what a message says, with all that comes of it at once.
     pub fn change(&mut self, message: Message) {
+        self.hear(message);
+        self.catch_up();
+    }
+
+    fn hear(&mut self, message: Message) {
         // Whoever clicks a picture sees it, and does not want it to move.
         let was_clicked = matches!(message, Message::ShowColourway(_));
         let before = self.place();
@@ -531,54 +567,68 @@ impl Studio {
         operation::snap_to(compare::ATTEMPTS, RelativeOffset { x: 0.0, y })
     }
 
-    /// Be done with what was going on, if somebody goes on with something else.
-    fn go_on_with(&mut self, message: &Message) {
-        let is_passive = matches!(
-            message,
-            Message::Drawn(_)
-                | Message::SheetSized(_)
-                | Message::BoardSized(_)
-                | Message::AttemptSized(..)
-                | Message::Scaled(_)
-                | Message::Save(_)
-                | Message::Rest(_)
-                | Message::Look(_)
-                | Message::Resize(_)
-                | Message::Follow(_)
-                | Message::Asked(_)
-                | Message::InQmk(_)
-                | Message::InImport(import::Message::Came(_) | import::Message::Sized(_))
-        ) || matches!(message, Message::InBoards(message) if message.is_passive())
-            || matches!(message, Message::InLegends(message) if message.is_passive())
-            || matches!(message, Message::InRender(message) if message.is_passive());
-        if matches!(message, Message::Go(_) | Message::Render | Message::Leave) {
-            // What is dragged does not show any more, so nobody would hear where it is left.
-            self.legends.leave_art();
-            self.keep_going_on();
+    /// Be done with what was going on, if somebody goes on with something else. What that is about may
+    /// have another name then.
+    fn go_on_with(&mut self, message: &mut Message) {
+        if message.is_passive() {
+            return;
         }
-        if !is_passive {
-            self.refused = None;
-            self.news = None;
-            let goes_on = |typing: &Typing| matches!(message, Message::Type(field, _) if *field == typing.field);
-            if !self.typing.as_ref().is_some_and(goes_on) {
-                self.finish_typing();
+        self.refused = None;
+        self.news = None;
+        let goes_on =
+            |typing: &Typing| matches!(message, Message::Type(field, _) if *field == typing.field);
+        if !self.typing.as_ref().is_some_and(goes_on) {
+            if let Some(renaming) = self.finish_typing() {
+                message.follow(&renaming);
+            }
+            // Undo takes back what is dragged.
+            if !message.is_of_a_drag() && !matches!(message, Message::Undo) {
+                self.let_go();
             }
         }
+        self.last_used = self.used_by(message);
+    }
+
+    /// Where somebody does this.
+    fn used_by(&self, message: &Message) -> Used {
         match message {
-            Message::Select(_) | Message::SelectKit(_) | Message::ShowKey(_) | Message::Drag(_) => {
-                self.last_used = Used::Sheet;
-            }
-            Message::Open(_)
-            | Message::OpenColour(_)
-            | Message::OpenStyle(_)
-            | Message::PickColour(_)
-            | Message::Type(..) => self.last_used = Used::Panel,
-            _ => {}
+            Message::Type(..) | Message::Submit => Used::Field,
+            Message::Select(_)
+            | Message::SelectKit(_)
+            | Message::ShowKey(_)
+            | Message::Drag(..)
+            | Message::Drop
+            | Message::ClosePanel
+            | Message::Leave => Used::Sheet,
+            // These are keys as well, which people press wherever they are.
+            Message::SelectAll
+            | Message::Duplicate
+            | Message::Delete
+            | Message::Nudge(_)
+            | Message::Undo
+            | Message::Redo
+            | Message::Fit => self.last_used,
+            Message::Open(_) | Message::OpenColour(_) | Message::OpenStyle(_) => Used::Panel,
+            _ if self.panel.is_some() => Used::Panel,
+            _ => Used::Sheet,
         }
     }
 
-    fn make(&mut self, message: Message) {
-        self.go_on_with(&message);
+    /// Whether this is about a drag that is over.
+    fn is_late(&self, message: &Message) -> bool {
+        matches!(message, Message::Drag(grip, _)
+            | Message::PickColour(grip, _)
+            | Message::InLegends(legends::Message::Drag(grip, _)) if *grip != self.grip)
+    }
+
+    fn make(&mut self, mut message: Message) {
+        if self.is_late(&message) {
+            return;
+        }
+        if !message.is_a_move() && !matches!(message, Message::Drawn(_) | Message::Loaded(..)) {
+            self.catch_up();
+        }
+        self.go_on_with(&mut message);
         match message {
             Message::Show(shown) => self.show(shown),
             Message::SheetSized(size) => {
@@ -609,6 +659,8 @@ impl Studio {
                 self.selected = keys;
                 self.caps.clear();
             }
+            // Whoever types goes on with that, and it is kept after a while.
+            Message::LetGo if self.typing.is_none() => self.let_go(),
             Message::Save(change) if change == self.changes => self.save(),
             // If somebody types no more, what goes on is something else, such as a drag.
             Message::Rest(typed) if typed == self.typed && self.typing.is_some() => {
@@ -651,6 +703,13 @@ impl Studio {
                 self.told_of(&reloaded);
             }
             Message::Drawn(done) => self.drawn(done),
+            Message::Loaded(moves, compiled) => {
+                self.moves.is_loading = false;
+                // Everything may have been loaded since.
+                if moves > self.moves.loaded {
+                    self.loaded(moves, Result::clone(&compiled));
+                }
+            }
             Message::DrawAgain => {
                 self.failed = None;
                 self.recompile();
@@ -661,6 +720,7 @@ impl Studio {
                 if self.fitted {
                     self.fit();
                 }
+                self.draw_view();
             }
             _ => self.change_files(message),
         }
@@ -676,8 +736,10 @@ impl Studio {
             Message::InRender(message) => self.in_render(message),
             Message::InImport(message) => self.in_import(message),
             Message::InQmk(message) => self.in_qmk(message),
+            Message::Dropped(_) if self.render.export.is_open => {}
             Message::Dropped(file) => match kind_of(&file).as_deref() {
-                Some("svg" | "ttf" | "otf") => {
+                // What is open over everything takes other files.
+                Some("svg" | "ttf" | "otf") if !self.import.is_open => {
                     self.go(Tab::Legends);
                     self.in_legends(legends::Message::Dropped(file));
                 }
@@ -687,7 +749,7 @@ impl Studio {
                 _ => {}
             },
             Message::Asked(chosen) => {
-                self.dialog = Dialog::Closed;
+                self.is_asking.set(false);
                 if let Some(message) = chosen {
                     self.make(*message);
                 }
@@ -748,13 +810,13 @@ impl Studio {
     fn change_files(&mut self, message: Message) {
         match message {
             Message::Type(field, text) => self.type_in(field, text),
-            Message::PickColour(hsv) => self.pick(hsv),
+            Message::PickColour(_, hsv) => self.pick(hsv),
             Message::AddColour => self.add_colour(),
             Message::AddStyle => self.add_style(),
             Message::TryAnother => self.try_another(),
             Message::AddPreset(preset) => self.add_preset(preset),
             Message::AddMissing { kit, cap } => self.add_missing(&kit, &cap),
-            Message::Drag(by) => self.edit(true, |keys| Edit::MoveKeys {
+            Message::Drag(_, by) => self.edit(true, |keys| Edit::MoveKeys {
                 keys,
                 by: [by.x, by.y],
             }),
@@ -769,8 +831,7 @@ impl Studio {
             }
             Message::Duplicate if !self.selected.is_empty() => self.duplicate(),
             Message::Delete if !self.selected.is_empty() => {
-                self.edit(false, Edit::DeleteKeys);
-                if self.refused.is_none() {
+                if self.edited(false, Edit::DeleteKeys) {
                     self.selected.clear();
                 }
             }
@@ -780,6 +841,7 @@ impl Studio {
             Message::Undo => {
                 if let Some(reloaded) = self.project.undo() {
                     self.legends.leave_art();
+                    self.grip += 1;
                     self.changes += 1;
                     self.recompile();
                     self.told_of(&reloaded);
@@ -1004,7 +1066,7 @@ impl Studio {
         !self.project.unsaved().is_empty()
     }
 
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let saved = self.project.save();
         let failed = saved.failed.first();
         self.unsaved = failed.map(|(file, error)| format!("{file} cannot be saved: {error}"));
@@ -1044,14 +1106,22 @@ impl Studio {
     /// Make a change to the selected keys or anything else, for now or as a step. If it is about
     /// colours, it is to the colourway that shows.
     pub fn edit(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) {
+        self.edited(is_live, edit);
+    }
+
+    /// The same, and whether it was possible. If not, `refused` says why.
+    pub fn edited(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) -> bool {
+        if !is_live {
+            // It may come of something that ends while somebody types or drags.
+            self.let_go();
+        }
         let edit = edit(self.selected_keys()).in_colourway(&self.colourway);
         let done = if is_live {
             self.project.edit_live(&edit)
         } else {
-            let reloaded = self.project.stop();
-            self.told_of(&reloaded);
             self.project.edit(&edit)
         };
+        let is_done = done.is_ok();
         match done {
             Ok(()) => {
                 if is_live {
@@ -1068,10 +1138,15 @@ impl Studio {
                     Edit::RenameLegend { new, .. } => self.legend_is_now(new),
                     _ => {}
                 }
-                self.recompile();
+                if is_live {
+                    self.moves.made += 1;
+                } else {
+                    self.recompile();
+                }
             }
             Err(error) => self.refused = Some(error.to_string()),
         }
+        is_done
     }
 
     /// Make a step of a change that is going on.
@@ -1083,16 +1158,46 @@ impl Studio {
         }
     }
 
+    /// Load what has changed, if that has not happened yet.
+    pub fn catch_up(&mut self) {
+        if self.moves.loaded < self.moves.made {
+            self.load(self.project.compile_after(&self.compiled)());
+        }
+    }
+
+    /// Loading the last moves of the pointer, if nobody does that yet.
+    fn next_load(&mut self) -> Option<impl FnOnce() -> Message + Send + use<>> {
+        let Moves { made, loaded, .. } = self.moves;
+        if loaded == made || std::mem::replace(&mut self.moves.is_loading, true) {
+            return None;
+        }
+        let compile = self.project.compile_after(&self.compiled);
+        Some(move || {
+            let compiled = compile().map_err(|error| error.to_string());
+            Message::Loaded(made, Arc::new(compiled))
+        })
+    }
+
     /// Load the project again after a change of its files.
     fn recompile(&mut self) {
-        match self.project.compile() {
+        self.load(self.project.compile());
+    }
+
+    fn load(&mut self, compiled: Result<Compiled, FusioError>) {
+        self.loaded(self.moves.made, compiled.map_err(|error| error.to_string()));
+    }
+
+    /// Go on with what the files came to after so many moves.
+    fn loaded(&mut self, moves: u64, compiled: Result<Compiled, String>) {
+        self.moves.loaded = moves;
+        match compiled {
             Ok(compiled) => {
                 self.compiled = compiled;
                 // What could not be drawn may be another thing now.
                 self.failed = None;
             }
             Err(error) => {
-                self.failed = Some(error.to_string());
+                self.failed = Some(error);
                 return;
             }
         }
@@ -1143,9 +1248,14 @@ impl Studio {
     }
 
     /// Whether Delete, the arrows and the like are for the keys on the sheet. In a panel, somebody who
-    /// has typed or picked something presses them without a thought of what is selected below it.
+    /// has typed or picked something presses them without a thought of what is selected below it. A
+    /// field without a panel keeps the keys that it knows, and up and down are none of those.
     fn keys_are_for_sheet(&self) -> bool {
-        self.panel.is_none() || self.last_used == Used::Sheet
+        match self.last_used {
+            Used::Sheet => true,
+            Used::Panel => self.panel.is_none(),
+            Used::Field => false,
+        }
     }
 
     /// Go where keys show.
@@ -1173,8 +1283,7 @@ impl Studio {
     fn try_another(&mut self) {
         let name = free_name("attempt", "-", self.keyset.colourway_names());
         let like = self.colourway.clone();
-        self.edit(false, |_| Edit::AddColourway { name, like });
-        if self.refused.is_none() {
+        if self.edited(false, |_| Edit::AddColourway { name, like }) {
             self.show(Shown::Compare);
         }
     }
@@ -1208,7 +1317,9 @@ impl Studio {
             .into_iter()
             .map(|(kit, keys)| Edit::AddKeys { kit, keys });
         let edits = edits.collect();
-        self.edit(false, |_| Edit::Several(edits));
+        if !self.edited(false, |_| Edit::Several(edits)) {
+            return;
+        }
         let new = spatial::keys(&self.keyset).map(|(at, _, _)| at);
         self.selected = new
             .filter(|at| before.get(at.kit).is_none_or(|n| at.key >= *n))
@@ -1226,13 +1337,92 @@ impl Studio {
     }
 }
 
+impl Message {
+    /// Whether it only tells what has come of something, and nobody has done anything.
+    fn is_passive(&self) -> bool {
+        match self {
+            Self::Drawn(_)
+            | Self::Loaded(..)
+            | Self::SheetSized(_)
+            | Self::BoardSized(_)
+            | Self::AttemptSized(..)
+            | Self::Scaled(_)
+            | Self::Save(_)
+            | Self::Rest(_)
+            | Self::Look(_)
+            | Self::Resize(_)
+            | Self::LetGo
+            | Self::Follow(_)
+            | Self::Asked(_)
+            | Self::InQmk(_)
+            | Self::InImport(import::Message::Came(_) | import::Message::Sized(_)) => true,
+            Self::InBoards(message) => message.is_passive(),
+            Self::InLegends(message) => message.is_passive(),
+            Self::InRender(message) => message.is_passive(),
+            _ => false,
+        }
+    }
+
+    /// Whether the pointer says it that drags something.
+    fn is_of_a_drag(&self) -> bool {
+        self.is_a_move()
+            || matches!(
+                self,
+                Self::Drop | Self::KeepColour | Self::InLegends(legends::Message::Drop)
+            )
+    }
+
+    /// Whether it says where something is dragged now.
+    fn is_a_move(&self) -> bool {
+        matches!(
+            self,
+            Self::Drag(..) | Self::PickColour(..) | Self::InLegends(legends::Message::Drag(..))
+        )
+    }
+
+    /// Be about the same thing after `renaming` has given it another name, see [`Edit::follow`].
+    fn follow(&mut self, renaming: &Edit) {
+        match (renaming, self) {
+            (_, Self::Edit(edit)) => edit.follow(renaming),
+            (Edit::RenameColour { name, new }, Self::OpenColour(own))
+            | (Edit::RenameStyle { name, new }, Self::OpenStyle(own))
+            | (
+                Edit::RenameColourway { name, new },
+                Self::ShowColourway(own) | Self::FindColourway(own),
+            )
+            | (
+                Edit::RenamePlacement { name, new },
+                Self::ShowSeat(own, _)
+                | Self::InBoards(boards::Message::Choose(own) | boards::Message::Delete(own))
+                | Self::InRender(
+                    render::Message::Choose(Subject::Placement(own))
+                    | render::Message::Take(Some(Subject::Placement(own))),
+                ),
+            )
+            | (
+                Edit::RenameCamera { name, new },
+                Self::InRender(
+                    render::Message::Choose(Subject::Camera(own))
+                    | render::Message::Take(Some(Subject::Camera(own)))
+                    | render::Message::DeleteCamera(own),
+                ),
+            )
+            | (
+                Edit::RenameLegend { id: name, new },
+                Self::InLegends(legends::Message::ChooseLegend(own)),
+            ) if own == name => new.clone_into(own),
+            _ => {}
+        }
+    }
+}
+
 /// What happens outside the window's own parts. `is_covered`: something lies over all of it.
 pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> {
     let folder = studio.project.folder().to_owned();
     // What is below a window that has to be done with first is not to be changed by keys.
     let keys = if is_covered {
         Subscription::none()
-    } else if studio.import.is_open || studio.render.export.is_open {
+    } else if studio.is_covered() {
         event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
     } else if studio.keys_are_for_sheet() {
         keyboard::listen().filter_map(shortcut)
@@ -1389,7 +1579,7 @@ mod tests {
         let start = studio.key(at).1.rect;
         studio.change(Message::Select(vec![at]));
         for by in [0.25, 0.5, 1.0] {
-            studio.change(Message::Drag(Vec2::new(by, 0.0)));
+            studio.change(Message::Drag(studio.grip, Vec2::new(by, 0.0)));
         }
         studio.change(Message::Drop);
         assert_eq!(studio.key(at).1.rect, start + Vec2::new(1.0, 0.0));
@@ -1675,7 +1865,7 @@ mod tests {
         // The sheet beside the panel can be worked on all the same.
         studio.change(Message::Select(vec![at]));
         assert!(studio.panel.is_some() && studio.keys_are_for_sheet());
-        studio.change(Message::PickColour(BLUE));
+        studio.change(Message::PickColour(studio.grip, BLUE));
         studio.change(Message::KeepColour);
         assert!(!studio.keys_are_for_sheet());
         studio.change(Message::ClosePanel);
@@ -1702,10 +1892,8 @@ mod tests {
         let browse = || Message::InImport(import::Message::Browse);
         let opens = |studio: &mut Studio| {
             studio.change(browse());
-            let opens = matches!(studio.dialog, Dialog::Opens(_));
-            drop(studio.update(Message::Snap));
-            assert!(matches!(studio.dialog, Dialog::Open));
-            opens
+            assert!(studio.is_asking.get());
+            studio.dialog.take().is_some()
         };
         assert!(opens(&mut studio));
         assert!(!opens(&mut studio), "the first is still open");
@@ -1714,7 +1902,7 @@ mod tests {
         let file = folder().join("keyset.json");
         let chosen = Message::InImport(import::Message::Dropped(file));
         studio.change(Message::Asked(Some(Box::new(chosen))));
-        assert!(studio.import.is_open && matches!(studio.dialog, Dialog::Closed));
+        assert!(studio.import.is_open && !studio.is_asking.get());
     }
 
     #[test]
@@ -1826,10 +2014,10 @@ mod tests {
         let at = named(&studio, "F1");
         let start = studio.key(at).1.rect;
         studio.change(Message::Select(vec![at]));
-        studio.change(Message::Drag(Vec2::new(0.0, -1.0)));
+        studio.change(Message::Drag(studio.grip, Vec2::new(0.0, -1.0)));
         studio.change(Message::Rest(studio.typed));
         assert!(studio.project.history().is_live());
-        studio.change(Message::Drag(Vec2::new(0.0, -2.0)));
+        studio.change(Message::Drag(studio.grip, Vec2::new(0.0, -2.0)));
         studio.change(Message::Drop);
         assert_eq!(studio.key(at).1.rect, start + Vec2::new(0.0, -2.0));
     }
@@ -1840,7 +2028,7 @@ mod tests {
         for leave in [Message::Go(Tab::Boards), Message::Leave] {
             let mut studio = opened(&DARK);
             studio.change(Message::OpenColour("Ember".to_owned()));
-            studio.change(Message::PickColour(BLUE));
+            studio.change(Message::PickColour(studio.grip, BLUE));
             assert!(studio.project.history().is_live());
             studio.change(leave);
             assert!(!studio.project.history().is_live());
@@ -1867,7 +2055,7 @@ mod tests {
             Err("no room for it".to_owned()),
         )));
         studio.change(Message::OpenColour("Ember".to_owned()));
-        studio.change(Message::PickColour(BLUE));
+        studio.change(Message::PickColour(studio.grip, BLUE));
         assert!(studio.next_job().is_some());
         settle(&mut studio);
         assert_eq!(studio.failed, None);
@@ -1998,11 +2186,14 @@ mod tests {
         let hex =
             |studio: &Studio, name: &str| studio.keyset.palette.get(name).unwrap().hex.to_string();
         for hue in [100.0, 200.0, 240.0] {
-            studio.change(Message::PickColour(Hsv {
-                hue,
-                saturation: 1.0,
-                value: 1.0,
-            }));
+            studio.change(Message::PickColour(
+                studio.grip,
+                Hsv {
+                    hue,
+                    saturation: 1.0,
+                    value: 1.0,
+                },
+            ));
         }
         assert_eq!(hex(&studio, "Ember"), "#0000FF");
         studio.change(Message::KeepColour);
@@ -2171,7 +2362,7 @@ mod tests {
         settle(&mut studio);
         studio.change(Message::OpenColour("Ember".to_owned()));
         settle(&mut studio);
-        studio.change(Message::PickColour(BLUE));
+        studio.change(Message::PickColour(studio.grip, BLUE));
         let job = studio.next_job();
         assert!(matches!(&job, Some(Job::Attempt(name, ..)) if name == "attempt"));
         studio.change(Message::Drawn(job.unwrap().run()));
@@ -2429,5 +2620,423 @@ mod tests {
         // Another one is looked at, and changes nothing.
         studio.change(Message::ShowColourway("default".to_owned()));
         assert_eq!(studio.keyset.backdrop.hex.to_string(), "#9C9088");
+    }
+
+    /// The keys of a file that is broken now cannot be changed.
+    fn break_base(studio: &mut Studio, folder: &Path) {
+        std::fs::write(folder.join("kits/base.json"), "{").unwrap();
+        let change = Change::Files(vec!["kits/base.json".to_owned()]);
+        studio.change(Message::Follow(change));
+    }
+
+    /// Whatever somebody does while the button is down, what was dragged stays where it was, and the
+    /// pointer that goes on does not move it once more.
+    #[test]
+    fn what_is_dragged_is_let_go_wherever_somebody_goes() {
+        for go in [
+            Message::Go(Tab::Boards),
+            Message::Leave,
+            Message::LetGo,
+            Message::Show(Shown::Compare),
+            Message::Show(Shown::Keyboard),
+            Message::OpenColour("Ember".to_owned()),
+            Message::OpenStyle("mod".to_owned()),
+            Message::Open(Panel::Presets),
+            Message::ClosePanel,
+            Message::Render,
+            Message::InImport(import::Message::Open),
+            Message::InRender(render::Message::OpenExport),
+            Message::InLegends(legends::Message::Show(legends::Screen::Novelties)),
+            Message::InLegends(legends::Message::OpenFace("Jost".to_owned())),
+            Message::Edit(Edit::SetName("Harbour".to_owned())),
+        ] {
+            let mut studio = opened(&DARK);
+            let at = named(&studio, "F1");
+            let start = studio.key(at).1.rect;
+            studio.change(Message::Select(vec![at]));
+            let (grip, by) = (studio.grip, Vec2::new(0.0, -1.0));
+            studio.change(Message::Drag(grip, by));
+            studio.change(go.clone());
+            assert!(!studio.project.history().is_live(), "{go:?}");
+            assert_eq!(studio.key(at).1.rect, start + by, "{go:?}");
+            // It may have moved on before it heard of that.
+            studio.change(Message::Drag(grip, by * 2.0));
+            studio.change(Message::Drop);
+            assert_eq!(studio.key(at).1.rect, start + by, "{go:?}");
+            assert!(!studio.project.history().is_live());
+            // The next drag is one of its own.
+            studio.change(Message::Select(vec![at]));
+            studio.change(Message::Drag(studio.grip, by));
+            studio.change(Message::Drop);
+            assert_eq!(studio.key(at).1.rect, start + by * 2.0, "{go:?}");
+        }
+    }
+
+    #[test]
+    fn a_colour_is_let_go_as_well() {
+        let green = Hsv { hue: 120.0, ..BLUE };
+        let mut studio = opened(&DARK);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        let grip = studio.grip;
+        studio.change(Message::PickColour(grip, BLUE));
+        studio.change(Message::OpenColour("Damson".to_owned()));
+        // The editor is the same one in the window, for another colour.
+        studio.change(Message::PickColour(grip, green));
+        assert_eq!(in_file(&studio, "default", "Ember"), "#0000FF");
+        assert_eq!(in_file(&studio, "default", "Damson"), "#5B4C5C");
+        studio.change(Message::PickColour(studio.grip, green));
+        studio.change(Message::KeepColour);
+        assert_eq!(in_file(&studio, "default", "Damson"), "#00FF00");
+    }
+
+    /// The pointer moves more often than the window is drawn.
+    #[test]
+    fn many_moves_of_a_moment_are_loaded_once() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        let ember = |studio: &Studio| studio.keyset.palette.get("Ember").unwrap().hex;
+        let pick = |studio: &mut Studio, hue| {
+            studio.hear(Message::PickColour(studio.grip, Hsv { hue, ..BLUE }));
+            Hsv { hue, ..BLUE }.hex()
+        };
+        let before = ember(&studio);
+        assert!(studio.next_load().is_none(), "nothing has moved");
+        let red = pick(&mut studio, 0.0);
+        let first = studio.next_load().unwrap();
+        for hue in [60.0, 120.0, 240.0] {
+            pick(&mut studio, hue);
+            assert!(studio.next_load().is_none(), "one at a time");
+        }
+        assert_eq!(ember(&studio), before);
+        // The editor and the palette show it already.
+        assert_eq!(in_file(&studio, "default", "Ember"), "#0000FF");
+        studio.hear(first());
+        assert_eq!(ember(&studio), red, "as it was when that began");
+        let second = studio.next_load().unwrap();
+        studio.hear(second());
+        assert_eq!(ember(&studio), BLUE.hex());
+        assert!(studio.next_load().is_none());
+        assert!(studio.project.history().is_live(), "it goes on");
+
+        // Whatever comes next is about what the files say by then, and what is late counts no more.
+        pick(&mut studio, 60.0);
+        let late = studio.next_load().unwrap();
+        let green = pick(&mut studio, 120.0);
+        studio.hear(Message::KeepColour);
+        assert_eq!(ember(&studio), green);
+        studio.hear(late());
+        assert_eq!(ember(&studio), green);
+        studio.hear(Message::Undo);
+        assert_eq!(ember(&studio), before);
+        // The next drag is loaded as well.
+        pick(&mut studio, 0.0);
+        let next = studio.next_load().unwrap();
+        studio.hear(next());
+        assert_eq!(ember(&studio), red);
+    }
+
+    /// Undo takes it back, and does not keep it first.
+    #[test]
+    fn a_step_back_in_the_middle_of_a_drag_ends_it() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "F1");
+        let start = studio.key(at).1.rect;
+        studio.change(Message::Select(vec![at]));
+        let grip = studio.grip;
+        studio.change(Message::Drag(grip, Vec2::new(0.0, -1.0)));
+        studio.change(Message::Undo);
+        studio.change(Message::Drag(grip, Vec2::new(0.0, -2.0)));
+        assert_eq!(studio.key(at).1.rect, start);
+        assert!(!studio.is_changed() && studio.project.history().redo_label().is_none());
+    }
+
+    /// The pointer over the sheet as the window has it: the view is another one after each message.
+    #[test]
+    fn the_pointer_drags_nothing_twice_and_other_buttons_do_not_matter() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "Esc");
+        let start = studio.key(at).1.rect;
+        let (left, right) = (mouse::Button::Left, mouse::Button::Right);
+        let moved = mouse::Event::CursorMoved {
+            position: iced::Point::ORIGIN,
+        };
+        let place = Point::new(0.4, 0.6);
+        // A step of the grid is one.
+        let up = |steps: f64| place - Vec2::new(0.0, steps * GRID);
+        let mut pointer = Pointer::default();
+        let mut say = |studio: &mut Studio, event, at| {
+            let told = over_sheet(studio, &mut pointer, event, Some(at));
+            let words = format!("{told:?}");
+            if let Some(message) = told {
+                studio.change(message);
+            }
+            words
+        };
+        for event in [moved, moved, mouse::Event::ButtonPressed(left)] {
+            say(&mut studio, event, place);
+        }
+        say(&mut studio, moved, up(1.0));
+        assert_eq!(studio.key(at).1.rect, start - Vec2::new(0.0, 1.0 * GRID));
+        for event in [
+            mouse::Event::ButtonPressed(right),
+            mouse::Event::ButtonReleased(right),
+        ] {
+            assert_eq!(say(&mut studio, event, up(1.0)), "None");
+        }
+        say(&mut studio, moved, up(2.0));
+        assert!(studio.project.history().is_live(), "the drag goes on");
+        assert_eq!(studio.key(at).1.rect, start - Vec2::new(0.0, 2.0 * GRID));
+
+        // Ctrl 1, and the button is still down.
+        studio.change(Message::Go(Tab::Kits));
+        say(&mut studio, moved, up(3.0));
+        assert_eq!(studio.key(at).1.rect, start - Vec2::new(0.0, 2.0 * GRID));
+        assert_eq!(
+            say(&mut studio, mouse::Event::ButtonReleased(left), up(3.0)),
+            "Some(Drop)"
+        );
+        assert!(!studio.project.history().is_live());
+
+        // It went up again where nobody heard it: the next click ends that, and the one after it counts.
+        let now = up(2.0);
+        for (event, at) in [
+            (mouse::Event::ButtonPressed(left), now),
+            (moved, up(3.0)),
+            (mouse::Event::ButtonPressed(left), up(3.0)),
+        ] {
+            say(&mut studio, event, at);
+        }
+        assert!(!studio.project.history().is_live());
+        assert_eq!(studio.key(at).1.rect, start - Vec2::new(0.0, 3.0 * GRID));
+        for (event, at) in [
+            (mouse::Event::ButtonPressed(left), up(3.0)),
+            (moved, up(4.0)),
+            (mouse::Event::ButtonReleased(left), up(4.0)),
+        ] {
+            say(&mut studio, event, at);
+        }
+        assert_eq!(studio.key(at).1.rect, start - Vec2::new(0.0, 4.0 * GRID));
+    }
+
+    /// A key is pressed, and the button goes up in another window.
+    #[test]
+    fn a_key_does_not_follow_a_pointer_that_has_let_it_go_elsewhere() {
+        let studio = opened(&DARK);
+        let place = Point::new(0.4, 0.6);
+        let moved = mouse::Event::CursorMoved {
+            position: iced::Point::ORIGIN,
+        };
+        let pressed = mouse::Event::ButtonPressed(mouse::Button::Left);
+        for is_left in [false, true] {
+            let mut pointer = Pointer::default();
+            for event in [moved, moved, pressed] {
+                over_sheet(&studio, &mut pointer, event, Some(place));
+            }
+            if is_left {
+                let left = iced::Event::Window(windows::Event::Unfocused);
+                let bounds = iced::Rectangle::with_size(studio.sheet_size);
+                let cursor = mouse::Cursor::Unavailable;
+                let told = Overlay(&studio).update(&mut pointer, &left, bounds, cursor);
+                assert!(told.is_none());
+            }
+            let far = place + Vec2::new(1.0, 0.0);
+            let dragged = over_sheet(&studio, &mut pointer, moved, Some(far));
+            assert_eq!(matches!(dragged, Some(Message::Drag(..))), !is_left);
+        }
+    }
+
+    /// Whoever types goes to another window and comes back, and has not finished.
+    #[test]
+    fn what_is_typed_outlives_a_look_at_another_window() {
+        let mut studio = opened(&DARK);
+        type_into(&mut studio, Field::KeysetName, &["Harb"]);
+        studio.change(Message::LetGo);
+        assert!(studio.typing.is_some() && studio.project.history().is_live());
+        type_into(&mut studio, Field::KeysetName, &["Harbour"]);
+        studio.change(Message::Submit);
+        studio.change(Message::Undo);
+        assert!(!studio.is_changed(), "it is one step");
+    }
+
+    /// The button was drawn before the name was finished, and is about what has it.
+    #[test]
+    fn a_name_that_is_typed_counts_for_what_is_clicked_next() {
+        let colours = |studio: &Studio| studio.keyset.palette.names().len();
+        let mut studio = opened(&DARK);
+        let before = colours(&studio);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        type_into(&mut studio, Field::ColourName, &["Leaf"]);
+        click(&mut studio, "Metallic ABS");
+        let leaf = studio.seen().unwrap().colour("Leaf").unwrap();
+        assert_eq!(leaf.finish, fusio_core::material::Finish::Metallic);
+        assert!(studio.seen().unwrap().colour("Ember").is_none());
+        assert_eq!((colours(&studio), &studio.refused), (before, &None));
+        // Its name is free, and it is in use.
+        type_into(&mut studio, Field::ColourName, &["Moss"]);
+        click(&mut studio, "Delete");
+        assert!(
+            studio
+                .refused
+                .as_ref()
+                .is_some_and(|why| why.contains("'Moss' is in use")),
+            "{:?}",
+            studio.refused
+        );
+        studio.change(Message::AddColour);
+        type_into(&mut studio, Field::ColourName, &["Gone"]);
+        click(&mut studio, "Delete");
+        assert_eq!((colours(&studio), &studio.refused), (before, &None));
+
+        studio.change(Message::OpenStyle("mod".to_owned()));
+        let styles = studio.keyset.styles.len();
+        type_into(&mut studio, Field::StyleName, &["mods"]);
+        click(&mut studio, "uv-print");
+        assert_eq!(
+            (studio.keyset.styles.len(), &studio.refused),
+            (styles, &None)
+        );
+        assert!(
+            studio
+                .keyset
+                .styles
+                .iter()
+                .any(|style| style.name == "mods")
+        );
+        assert!(matches!(&studio.panel, Some(Panel::Style { name }) if name == "mods"));
+        studio.change(Message::AddStyle);
+        type_into(&mut studio, Field::StyleName, &["gone"]);
+        click(&mut studio, "Delete");
+        assert_eq!(
+            (studio.keyset.styles.len(), &studio.refused),
+            (styles, &None)
+        );
+
+        for (words, left) in [("Use This One", 2), ("Delete This Attempt", 1)] {
+            studio.change(Message::TryAnother);
+            type_into(&mut studio, Field::ColourwayName, &["lagoon"]);
+            click(&mut studio, words);
+            assert_eq!(studio.refused, None);
+            assert_eq!(studio.colourway, DEFAULT_COLOURWAY);
+            assert_eq!(studio.keyset.colourway_names().len(), left, "{words}");
+            studio.change(Message::Edit(Edit::DeleteColourway("earlier".to_owned())));
+        }
+    }
+
+    /// If the name was not possible, all is as it was, and the click is about that.
+    #[test]
+    fn a_name_that_is_taken_changes_nothing_for_the_next_click() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        type_into(&mut studio, Field::ColourName, &["Ink"]);
+        click(&mut studio, "Metallic ABS");
+        assert!(studio.refused.is_some());
+        let ember = studio.seen().unwrap().colour("Ember").unwrap();
+        assert_eq!(ember.finish, fusio_core::material::Finish::Metallic);
+        // It says so, and something that comes after it is possible all the same.
+        type_into(&mut studio, Field::ColourName, &["Ink"]);
+        studio.change(Message::AddColour);
+        assert!(matches!(&studio.panel, Some(Panel::Colour { name, .. }) if name == "New colour"));
+    }
+
+    #[test]
+    fn keys_that_cannot_be_copied_stay_selected() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let at = named(&studio, "F1");
+        break_base(&mut studio, folder.path());
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Duplicate);
+        assert!(studio.refused.is_some());
+        assert_eq!(studio.selected, [at]);
+    }
+
+    /// Files wait while something is dragged. When a copy is made they are there, and none of their
+    /// keys is a copy.
+    #[test]
+    fn copies_are_told_from_keys_that_others_add_meanwhile() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Drag(studio.grip, Vec2::new(0.0, -2.0)));
+        let file = folder.path().join("kits/numpad.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut kit: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let keys = kit["keys"].as_array_mut().unwrap();
+        let mut new = keys[0].clone();
+        new["y"] = 9.into();
+        keys.push(new);
+        std::fs::write(&file, kit.to_string()).unwrap();
+        let change = Change::Files(vec!["kits/numpad.json".to_owned()]);
+        studio.change(Message::Follow(change));
+        studio.change(Message::Duplicate);
+        assert_eq!(studio.selected.len(), 1);
+        assert_eq!(studio.key(studio.selected[0]).0.id, "base");
+    }
+
+    /// The field of the inspector has no use for up and down, and the keys below have.
+    #[test]
+    fn keys_pressed_in_a_field_are_not_for_the_sheet() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        type_into(&mut studio, Field::KeyX, &["2"]);
+        assert!(studio.panel.is_none() && !studio.keys_are_for_sheet());
+        studio.change(Message::Submit);
+        assert!(!studio.keys_are_for_sheet(), "the field is still there");
+        for next in [
+            Message::ShowKit(0),
+            Message::Select(vec![at]),
+            Message::Edit(Edit::SetName("Harbour".to_owned())),
+        ] {
+            type_into(&mut studio, Field::KeyX, &["2"]);
+            studio.change(next);
+            assert!(studio.keys_are_for_sheet());
+        }
+
+        // A click in a panel is one in the panel, whatever it is on.
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        studio.change(Message::Select(vec![at]));
+        assert!(studio.keys_are_for_sheet());
+        click(&mut studio, "Metallic ABS");
+        assert!(studio.panel.is_some() && !studio.keys_are_for_sheet());
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Nudge([0.0, 0.25]));
+        studio.change(Message::Undo);
+        assert!(studio.keys_are_for_sheet(), "keys do not change that");
+    }
+
+    #[test]
+    fn what_cannot_be_drawn_is_no_success() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::Open(Panel::Problems(Shelf::All)));
+        assert!(window(&studio).find("exit code 0").is_ok());
+        studio.change(Message::Drawn(Done::Sheet(Err("no room".to_owned()))));
+        assert!(window(&studio).find("1 to correct").is_ok());
+        assert!(window(&studio).find("exit code 0").is_err());
+        assert!(window(&studio).find("exit code 1").is_ok());
+        studio.change(Message::DrawAgain);
+        studio.change(Message::Nudge([0.0, 0.0]));
+        studio.change(Message::Select(vec![named(&studio, "F2")]));
+        studio.change(Message::Nudge([-0.5, 0.0]));
+        studio.change(Message::Open(Panel::Problems(Shelf::All)));
+        assert!(window(&studio).find("exit code 2").is_ok());
+    }
+
+    /// Each of these windows takes its own files, or none.
+    #[test]
+    fn a_file_is_not_for_what_is_below_another_window() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::InImport(import::Message::Open));
+        studio.change(Message::Dropped(PathBuf::from("wave.svg")));
+        assert_eq!(studio.tab, Tab::Kits);
+        studio.change(Message::Dropped(PathBuf::from("mine.kle")));
+        assert_eq!(studio.import.source, import::Source::Kle);
+        studio.change(Message::Leave);
+        studio.change(Message::InRender(render::Message::OpenExport));
+        for file in ["wave.svg", "mine.kle"] {
+            studio.change(Message::Dropped(PathBuf::from(file)));
+            assert!(!studio.import.is_open && studio.tab == Tab::Kits, "{file}");
+        }
     }
 }
