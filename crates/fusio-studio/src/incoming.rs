@@ -324,9 +324,6 @@ fn adapt(kit: &mut KitFile, rows: Rows) -> Vec<String> {
             key.row = near;
             moved += 1;
         }
-        if let Some(shape) = key.shape.and_then(|shape| numbers.l_shape(shape)) {
-            key.row = shape.row;
-        }
     }
     if moved > 0 {
         said.push(format!(
@@ -343,6 +340,12 @@ fn adapt(kit: &mut KitFile, rows: Rows) -> Vec<String> {
         let sculpted = on_seats(rows, &places.collect::<Vec<_>>());
         for (key, row) in kit.keys.iter_mut().zip(sculpted) {
             key.row = row;
+        }
+    }
+    // Wherever it lies, an L-shaped Enter has one row.
+    for key in &mut kit.keys {
+        if let Some(shape) = key.shape.and_then(|shape| numbers.l_shape(shape)) {
+            key.row = shape.row;
         }
     }
     said

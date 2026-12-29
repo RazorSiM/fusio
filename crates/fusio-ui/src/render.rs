@@ -24,7 +24,8 @@ use crate::panel::{Panel, Shelf};
 pub enum Message {
     /// Something may have changed on disk.
     Look,
-    Looked(Result<Arc<Overview>, String>),
+    /// What there is, and the files for the web.
+    Looked(Result<Arc<Overview>, String>, Vec<WebFile>),
     /// See the pictures of a camera or a placement.
     Choose(Subject),
     See(Pass),
@@ -35,8 +36,8 @@ pub enum Message {
     /// Take these pictures, or all that are out of date.
     Take(Option<Subject>),
     Heard(Event),
-    /// Another second has gone by.
-    Tick,
+    /// Another second of the run that began then has gone by.
+    Tick(Instant),
     /// The run is over. If something went wrong, this is what.
     Ended(Result<(), Trouble>),
     Stop,
@@ -44,7 +45,8 @@ pub enum Message {
     Opened(Asked, Result<Option<Arc<Opened>>, String>),
     /// The viewer is so large.
     Sized(Size),
-    Drawn(Asked, Arc<Picture>),
+    /// The viewer's picture, and whether it has every pixel.
+    Drawn(Asked, bool, Arc<Picture>),
     /// See every pixel, or all of the picture.
     Near(bool),
     /// Move the picture by so many pixels of the window.
@@ -63,12 +65,32 @@ pub enum Message {
     EditLabels,
     /// Write the kit sheets for the web.
     Pack,
-    Packed(Result<Vec<WebFile>, String>),
+    /// The files that are there now, and why there are not more.
+    Packed(Vec<WebFile>, Option<String>),
 
     OpenExport,
     CloseExport,
     Export(Target),
     Exported(Target, Result<Exported, String>),
+}
+
+impl Message {
+    /// Whether it only tells what has come of something, and nobody has done anything.
+    pub fn is_passive(&self) -> bool {
+        matches!(
+            self,
+            Self::Look
+                | Self::Looked(..)
+                | Self::Heard(_)
+                | Self::Tick(_)
+                | Self::Ended(_)
+                | Self::Opened(..)
+                | Self::Sized(_)
+                | Self::Drawn(..)
+                | Self::Packed(..)
+                | Self::Exported(..)
+        )
+    }
 }
 
 /// Files for other programs.
@@ -79,12 +101,13 @@ pub enum Target {
     Web,
 }
 
-/// The window for that, while it is open.
-#[derive(Debug)]
+/// The window for that. What it has begun goes on when it is closed.
+#[derive(Debug, Default)]
 pub struct Export {
+    pub is_open: bool,
     pub counts: Counts,
     pub at_work: Option<Target>,
-    /// What came of it.
+    /// What came of it, until somebody has seen it.
     pub done: Vec<(Target, Result<Exported, String>)>,
 }
 
@@ -114,6 +137,9 @@ pub enum Trouble {
     Failed(String, String),
 }
 
+/// What somebody who wants to leave is told.
+pub const GOES_ON: &str = "a render is going on: leave again to stop it";
+
 impl From<FusioError> for Trouble {
     fn from(error: FusioError) -> Self {
         match error {
@@ -137,9 +163,9 @@ pub struct Asked {
     time: u64,
 }
 
-/// Whether somebody looks what there is on disk.
+/// Whether somebody is at something beside the window, such as looking what there is on disk.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-enum Looking {
+enum Doing {
     #[default]
     Not,
     Once,
@@ -153,10 +179,24 @@ pub struct Run {
     pub progress: Progress,
     pub began: Instant,
     pub is_stopping: bool,
+    /// What its pictures are taken with.
+    with: Options,
     /// Whether somebody who wanted to leave knows that it goes on.
     is_told: bool,
     cancel: Cancel,
 }
+
+/// What somebody has asked for before it was known what there is.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Wish {
+    #[default]
+    Nothing,
+    /// Render all that is out of date.
+    AllOutdated,
+}
+
+/// What somebody can choose for pictures. Others are other pictures.
+type Options = (Renderer, Quality, bool);
 
 /// What this part knows besides the project.
 #[derive(Debug)]
@@ -171,7 +211,8 @@ pub struct Render {
     pub overview: Option<Arc<Overview>>,
     /// Why that cannot be said.
     blind: Option<String>,
-    looking: Looking,
+    looking: Doing,
+    wish: Wish,
 
     pub run: Option<Run>,
     pub trouble: Option<Trouble>,
@@ -191,11 +232,12 @@ pub struct Render {
     /// What of the picture is in the middle, from 0 to 1.
     middle: [f64; 2],
     size: Size,
+    drawing: Doing,
 
     pub web: Vec<WebFile>,
     pub is_packing: bool,
     pub unpacked: Option<String>,
-    pub export: Option<Export>,
+    pub export: Export,
 }
 
 impl Default for Render {
@@ -207,7 +249,8 @@ impl Default for Render {
             is_hollow: false,
             overview: None,
             blind: None,
-            looking: Looking::default(),
+            looking: Doing::default(),
+            wish: Wish::default(),
             run: None,
             trouble: None,
             warnings: Vec::new(),
@@ -221,10 +264,11 @@ impl Default for Render {
             is_near: false,
             middle: [0.5; 2],
             size: Size::ZERO,
+            drawing: Doing::default(),
             web: Vec::new(),
             is_packing: false,
             unpacked: None,
-            export: None,
+            export: Export::default(),
         }
     }
 }
@@ -257,9 +301,25 @@ impl Render {
         run.is_some_and(|run| !run.is_stopping && !std::mem::replace(&mut run.is_told, true))
     }
 
-    /// Where a shot is in the run that goes on.
+    fn options(&self) -> Options {
+        (self.renderer, self.quality, self.is_hollow)
+    }
+
+    /// The run that goes on, if it takes the pictures that show. Somebody may look at others
+    /// meanwhile.
+    pub fn run_here(&self) -> Option<&Run> {
+        self.run.as_ref().filter(|run| run.with == self.options())
+    }
+
+    /// Where a shot is in that run.
     pub fn place(&self, shot: &ShotState) -> Option<Place> {
-        self.run.as_ref()?.progress.of(shot)
+        self.run_here()?.progress.of(shot)
+    }
+
+    /// Whether files for others can be written now: one kind at a time, as some go into the same
+    /// folder.
+    pub fn can_write(&self) -> bool {
+        self.export.at_work.is_none() && !self.is_packing
     }
 }
 
@@ -301,7 +361,7 @@ impl Studio {
     pub fn in_render(&mut self, message: Message) {
         match message {
             Message::Look => self.look_for_pictures(),
-            Message::Looked(looked) => self.looked(looked),
+            Message::Looked(looked, web) => self.looked(looked, web),
             Message::Choose(subject) => {
                 let is_camera = matches!(subject, Subject::Camera(_));
                 let was_camera = matches!(self.render.chosen, Some(Subject::Camera(_)));
@@ -345,9 +405,19 @@ impl Studio {
             Message::Ended(ended) => {
                 self.render.run = None;
                 self.render.trouble = ended.err();
+                self.refused = self.refused.take().filter(|why| why != GOES_ON);
                 self.look_for_pictures();
             }
-            Message::Tick if self.render.run.is_some() => self.wait_a_second(),
+            // One of a run that was stopped ends there.
+            Message::Tick(began)
+                if self
+                    .render
+                    .run
+                    .as_ref()
+                    .is_some_and(|run| run.began == began) =>
+            {
+                self.wait_a_second(began);
+            }
             Message::Stop => {
                 if let Some(run) = &mut self.render.run {
                     run.is_stopping = true;
@@ -378,9 +448,15 @@ impl Studio {
                 self.render.size = size;
                 self.draw_view();
             }
-            Message::Drawn(asked, view) if self.render.asked.as_ref() == Some(&asked) => {
-                if !self.render.is_near {
-                    self.render.view = Some(view);
+            Message::Drawn(asked, is_near, view) => {
+                let render = &mut self.render;
+                let is_old = std::mem::take(&mut render.drawing) == Doing::Again;
+                // Until there is a newer one, one from a moment ago is better than none.
+                if render.asked.as_ref() == Some(&asked) && render.is_near == is_near {
+                    render.view = Some(view);
+                }
+                if is_old {
+                    self.draw_view();
                 }
             }
             Message::Near(is_near) => {
@@ -408,6 +484,15 @@ impl Studio {
         let mut cameras = cameras.unwrap_or_default();
         match message {
             Message::AddCamera => {
+                if cameras.is_empty() {
+                    // The usual ones are there only as long as the file names none.
+                    let kits = &self.keyset.kits;
+                    for usual in &self.keyset.cameras {
+                        let shown = usual.kits.iter().filter_map(|&kit| kits.get(kit));
+                        let shown = shown.map(|kit| kit.id.clone());
+                        cameras.insert(usual.name.clone(), shown.collect());
+                    }
+                }
                 let name = free_name("Camera", " ", cameras.names());
                 let kits = self.keyset.kits.iter().map(|kit| kit.id.clone());
                 cameras.insert(name.clone(), kits.collect());
@@ -449,20 +534,22 @@ impl Studio {
                     self.show_file(&self.project.folder().join(labels), None);
                 }
             }
-            Message::Pack if !self.render.is_packing => {
+            Message::Pack if self.render.can_write() => {
                 self.render.is_packing = true;
                 let project = self.project.folder().to_owned();
                 self.later(move |send| {
-                    let packed = engine::pack_for_web(&project);
-                    send(tell(Message::Packed(packed.map_err(|error| plain(&error)))));
+                    send(tell(match engine::pack_for_web(&project) {
+                        Ok(files) => Message::Packed(files, None),
+                        // Those that were written before an error are there all the same.
+                        Err(error) => {
+                            Message::Packed(engine::web_files(&project), Some(plain(&error)))
+                        }
+                    }));
                 });
             }
-            Message::Packed(packed) => {
+            Message::Packed(files, why) => {
                 self.render.is_packing = false;
-                self.render.unpacked = packed.as_ref().err().cloned();
-                // Those that were written before an error are there all the same.
-                let project = self.project.folder();
-                self.render.web = packed.unwrap_or_else(|_| engine::web_files(project));
+                (self.render.web, self.render.unpacked) = (files, why);
             }
             _ => {}
         }
@@ -470,30 +557,28 @@ impl Studio {
 
     /// What happens in the window for files.
     fn export(&mut self, message: Message) {
-        let Some(open) = &mut self.render.export else {
-            if matches!(message, Message::OpenExport) {
-                self.render.export = Some(Export {
-                    counts: Counts::of(&self.keyset),
-                    at_work: None,
-                    done: Vec::new(),
-                });
-            }
-            return;
-        };
         match message {
-            Message::CloseExport => self.render.export = None,
-            Message::Exported(target, done) => {
-                open.at_work = None;
-                open.done.push((target, done));
-                self.render.web = engine::web_files(self.project.folder());
+            Message::OpenExport => {
+                self.render.export.is_open = true;
+                self.count_caps();
             }
-            Message::Export(target) if open.at_work.is_none() => {
-                open.done.retain(|(done, _)| *done != target);
-                open.at_work = Some(target);
+            Message::CloseExport => {
+                self.render.export.is_open = false;
+                self.render.export.done.clear();
+            }
+            Message::Exported(target, done) => {
+                self.render.export.at_work = None;
+                self.render.export.done.push((target, done));
+                self.look_for_pictures();
+            }
+            Message::Export(target) if self.render.can_write() => {
                 if !self.is_ready() {
-                    self.render.export = None;
+                    self.render.export.is_open = false;
                     return;
                 }
+                let export = &mut self.render.export;
+                export.done.retain(|(done, _)| *done != target);
+                export.at_work = Some(target);
                 let project = self.project.folder().to_owned();
                 let keyset = self.compiled.keyset.clone();
                 let is_hollow = self.render.is_hollow;
@@ -513,6 +598,15 @@ impl Studio {
                 });
             }
             _ => {}
+        }
+    }
+
+    /// Count what there is to make, while somebody looks at that. It is what goes to others: the
+    /// keyset in its own colours, whichever show.
+    pub fn count_caps(&mut self) {
+        if self.render.export.is_open {
+            let keyset = self.compiled.keyset.as_deref();
+            self.render.export.counts = keyset.map(Counts::of).unwrap_or_default();
         }
     }
 
@@ -541,28 +635,30 @@ impl Studio {
         if self.tab != Tab::Render {
             return;
         }
-        if self.render.looking != Looking::Not {
-            self.render.looking = Looking::Again;
+        if self.render.looking != Doing::Not {
+            self.render.looking = Doing::Again;
             return;
         }
-        self.render.looking = Looking::Once;
+        self.render.looking = Doing::Once;
         let order = self.order();
         self.later(move |send| {
             let looked = order.look().map(Arc::new);
-            send(tell(Message::Looked(looked.map_err(|error| plain(&error)))));
+            let looked = looked.map_err(|error| plain(&error));
+            let web = engine::web_files(&order.project);
+            send(tell(Message::Looked(looked, web)));
         });
     }
 
     /// Why it is not known what there is, unless that is solved: then Studio looks as soon as it is
     /// saved.
     pub fn blind(&self) -> Option<&str> {
-        let looks = self.render.looking != Looking::Not || self.is_changed();
+        let looks = self.render.looking != Doing::Not || self.is_changed();
         let is_solved = looks && self.compiled.errors.is_empty();
         self.render.blind.as_deref().filter(|_| !is_solved)
     }
 
-    fn looked(&mut self, looked: Result<Arc<Overview>, String>) {
-        if std::mem::take(&mut self.render.looking) == Looking::Again {
+    fn looked(&mut self, looked: Result<Arc<Overview>, String>, web: Vec<WebFile>) {
+        if std::mem::take(&mut self.render.looking) == Doing::Again {
             self.look_for_pictures();
             return;
         }
@@ -580,8 +676,12 @@ impl Studio {
             let is_camera = matches!(self.render.chosen, Some(Subject::Camera(_)));
             self.render.pass = first_pass(is_camera);
         }
-        self.render.web = engine::web_files(self.project.folder());
+        self.render.web = web;
         self.open_picture();
+        let wish = std::mem::take(&mut self.render.wish);
+        if wish == Wish::AllOutdated && self.render.overview.is_some() {
+            self.take(None);
+        }
     }
 
     /// Read the picture that is chosen, if it is not the one that is there.
@@ -590,6 +690,10 @@ impl Studio {
             (self.render.opened, self.render.view) = (None, None);
             return;
         };
+        // A keyboard may have fewer cameras now.
+        if matches!(self.render.pass, Pass::File(n) if n >= shot.files.len()) {
+            self.render.pass = first_pass(!shot.is_placement);
+        }
         self.render.time += 1;
         let asked = Asked {
             subject: Subject::of(&shot),
@@ -624,7 +728,8 @@ impl Studio {
         });
     }
 
-    /// Bring what the viewer shows to its size.
+    /// Bring what the viewer shows to its size, beside the window: a large picture has some
+    /// megabytes, and a pointer that moves it asks for it hundreds of times in a second.
     fn draw_view(&mut self) {
         let (Some(opened), Some(asked)) = (&self.render.opened, &self.render.asked) else {
             self.render.view = None;
@@ -635,23 +740,38 @@ impl Studio {
         if frame.contains(&0) {
             return;
         }
-        if self.render.is_near {
-            let (part, middle) = opened.image.part(frame, self.render.middle);
-            self.render.middle = middle;
-            self.render.view = Some(Arc::new(Picture::of(&part)));
+        let is_near = self.render.is_near;
+        if is_near {
+            self.render.middle = opened.image.nearest(frame, self.render.middle);
+        }
+        if self.render.drawing != Doing::Not {
+            self.render.drawing = Doing::Again;
             return;
         }
-        let (opened, asked) = (Arc::clone(opened), asked.clone());
+        self.render.drawing = Doing::Once;
+        let (opened, asked, middle) = (Arc::clone(opened), asked.clone(), self.render.middle);
         self.later(move |send| {
-            let small = opened.image.smaller(opened.image.fitted(frame));
-            send(tell(Message::Drawn(asked, Arc::new(Picture::of(&small)))));
+            let view = if is_near {
+                opened.image.part(frame, middle)
+            } else {
+                opened.image.smaller(opened.image.fitted(frame))
+            };
+            send(tell(Message::Drawn(
+                asked,
+                is_near,
+                Arc::new(Picture::of(&view)),
+            )));
         });
     }
 
     /// Render, wherever this is asked for: first go where that shows.
     pub fn render_outdated(&mut self) {
         if self.tab == Tab::Render {
-            self.take(None);
+            if self.render.overview.is_none() && self.blind().is_none() {
+                self.render.wish = Wish::AllOutdated;
+            } else {
+                self.take(None);
+            }
         } else {
             self.go(Tab::Render);
         }
@@ -682,11 +802,12 @@ impl Studio {
             None => {}
         }
         let overview = self.render.overview.clone().unwrap_or_default();
-        let cancel = Cancel::new();
+        let (cancel, began) = (Cancel::new(), Instant::now());
         self.render.run = Some(Run {
             progress: Progress::new(&overview, &pictures, again),
-            began: Instant::now(),
+            began,
             is_stopping: false,
+            with: self.render.options(),
             is_told: false,
             cancel: cancel.clone(),
         });
@@ -698,14 +819,14 @@ impl Studio {
             });
             send(tell(Message::Ended(done.map(drop).map_err(Into::into))));
         });
-        self.wait_a_second();
+        self.wait_a_second(began);
     }
 
     /// Blender may say nothing for a while, and the clock goes on.
-    fn wait_a_second(&mut self) {
-        self.later(|send| {
+    fn wait_a_second(&mut self, began: Instant) {
+        self.later(move |send| {
             thread::sleep(Duration::from_secs(1));
-            send(tell(Message::Tick));
+            send(tell(Message::Tick(began)));
         });
     }
 }
@@ -737,6 +858,7 @@ fn show(file: &Path, with: Option<&Path>) -> Result<(), String> {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use fusio_core::schema::NameMap;
     use tempfile::TempDir;
 
     use super::*;
@@ -775,6 +897,21 @@ mod tests {
     fn states(studio: &Studio) -> Vec<Taken> {
         let shots = studio.render.overview.iter().flat_map(|it| &it.shots);
         shots.map(|shot| shot.is).collect()
+    }
+
+    /// Do what is begun beside the window, and what comes of that. How much it was.
+    fn go_on(studio: &mut Studio) -> usize {
+        let mut done = 0;
+        loop {
+            let work = studio.take_work();
+            if work.is_empty() {
+                return done;
+            }
+            done += work.len();
+            for work in work {
+                work(&mut |message| studio.change(message));
+            }
+        }
     }
 
     fn camera(name: &str) -> Subject {
@@ -885,6 +1022,7 @@ mod tests {
         // Not through the window, which would tell its own size again.
         let near = |studio: &mut Studio, message| {
             studio.change(tell(message));
+            go_on(studio);
             studio.render.view.as_ref().map(|view| view.size_px)
         };
         assert_eq!(near(&mut studio, Message::Near(true)), Some([200, 160]));
@@ -892,9 +1030,90 @@ mod tests {
         assert_eq!(studio.render.middle, [1.0 - 100.0 / 640.0, 80.0 / 440.0]);
         near(&mut studio, Message::Pan(Vec2::new(16.0, 0.0)));
         assert_eq!(studio.render.middle[0], 1.0 - 132.0 / 640.0);
+        // However often the pointer moves, there is one picture under way, and then the last one.
+        for _ in 0..50 {
+            studio.change(tell(Message::Pan(Vec2::new(1.0, 0.0))));
+        }
+        assert_eq!(go_on(&mut studio), 2);
         studio.change(tell(Message::Near(false)));
         settle(&mut studio);
         assert!(!studio.render.is_near && studio.render.view.is_some());
+    }
+
+    /// Previews can be looked at while final pictures are taken.
+    #[test]
+    fn a_run_is_about_the_pictures_that_it_takes() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        studio.change(tell(Message::Take(None)));
+        let place = |studio: &Studio| {
+            let shot = studio.render.overview.as_ref().unwrap().shots[0].clone();
+            studio.render.place(&shot)
+        };
+        assert!(place(&studio).is_some());
+        studio.change(tell(Message::Quality(Quality::Final)));
+        assert!(place(&studio).is_none() && studio.render.run.is_some());
+        assert!(window(&studio).find("Queued").is_err());
+        studio.change(tell(Message::Quality(Quality::Preview)));
+        assert!(place(&studio).is_some());
+    }
+
+    #[test]
+    fn a_keyboard_with_fewer_cameras_shows_from_one_that_it_has() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        let set = |studio: &mut Studio, cameras: &str| {
+            let keyset = studio.project.now().keyset.as_deref().unwrap();
+            let mut placement = keyset.placements.get("hhkb").unwrap().clone();
+            placement.camera = serde_json::from_str(cameras).unwrap();
+            let name = "hhkb".to_owned();
+            studio.change(App::Edit(Edit::SetPlacement { name, placement }));
+            studio.save_now();
+            settle(studio);
+        };
+        set(&mut studio, r#"["front", "left"]"#);
+        let hhkb = Subject::Placement("hhkb".to_owned());
+        studio.change(tell(Message::Take(Some(hhkb.clone()))));
+        settle(&mut studio);
+        studio.change(tell(Message::Choose(hhkb)));
+        studio.change(tell(Message::See(Pass::File(1))));
+        settle(&mut studio);
+        assert_eq!(studio.render.pass, Pass::File(1));
+        set(&mut studio, r#""front""#);
+        assert_eq!(studio.render.pass, Pass::File(0));
+    }
+
+    #[test]
+    fn what_the_last_build_had_to_say_is_still_there() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        studio.change(tell(Message::Take(None)));
+        settle(&mut studio);
+        let mut overview = studio.render.overview.as_deref().unwrap().clone();
+        let words = "the lights could not be made right";
+        overview.warnings = vec![Diagnostic::new("", "", "colour-check", words)];
+        overview.colour.as_mut().unwrap().rig_scale = Some(1.04);
+        studio.render.overview = Some(Arc::new(overview));
+        studio.render.warnings.clear();
+        let mut ui = window(&studio);
+        assert!(ui.find(words).is_ok());
+        assert!(
+            ui.find("CIEDE2000 · build/colour-report.txt · Key 1.04×")
+                .is_ok()
+        );
+        drop(ui);
+        picture(&studio, "render-warning.png");
+    }
+
+    #[test]
+    fn the_usual_cameras_stay_when_there_is_one_more() {
+        let project = copy();
+        let mut studio = opened_in(project.path(), &DARK);
+        studio.change(App::Edit(Edit::SetCameras(NameMap::default())));
+        studio.change(App::Go(Tab::Render));
+        let usual: Vec<_> = studio.keyset.cameras.clone();
+        assert_eq!(usual.len(), 7, "each kit, and all of them");
+        studio.change(tell(Message::AddCamera));
+        assert_eq!(studio.keyset.cameras[..7], usual[..]);
+        assert_eq!(studio.keyset.cameras[7].name, "Camera");
+        assert_eq!(studio.compiled.errors, []);
     }
 
     #[test]
@@ -927,6 +1146,58 @@ mod tests {
         let overview = studio.render.overview.as_ref().unwrap();
         assert!(overview.trouble.is_some());
         picture(&studio, "render-no-blender.png");
+    }
+
+    /// Blender goes on for minutes, and somebody works on in the other parts meanwhile.
+    #[test]
+    fn a_run_does_not_get_in_the_way() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        studio.change(tell(Message::Take(None)));
+        let began = studio.render.run.as_ref().unwrap().began;
+        studio.change(App::Go(Tab::Kits));
+        let news = || {
+            [
+                Message::Tick(began),
+                Message::Heard(Event::Building),
+                Message::Looked(Ok(Arc::default()), Vec::new()),
+                Message::Look,
+            ]
+        };
+        type_into(&mut studio, Field::KeysetName, &["H", "Ha"]);
+        for message in news() {
+            studio.change(tell(message));
+        }
+        assert!(studio.typing.is_some() && studio.project.history().is_live());
+        type_into(&mut studio, Field::KeysetName, &["Har"]);
+        studio.change(App::Submit);
+        assert_eq!(studio.keyset.name, "Har");
+        assert!(!studio.finish(), "it asks");
+        for message in news() {
+            studio.change(tell(message));
+        }
+        assert_eq!(studio.refused.as_deref(), Some(GOES_ON));
+        studio.change(tell(Message::Ended(Ok(()))));
+        assert_eq!(studio.refused, None);
+    }
+
+    #[test]
+    fn each_run_has_one_clock() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        let ticks = |studio: &mut Studio, message| {
+            studio.take_work();
+            studio.change(tell(message));
+            studio.take_work().len()
+        };
+        studio.change(tell(Message::Take(None)));
+        let first = studio.render.run.as_ref().unwrap().began;
+        assert_eq!(ticks(&mut studio, Message::Tick(first)), 1);
+        // It ends, and another one begins before the second is over.
+        studio.change(tell(Message::Ended(Err(Trouble::Stopped))));
+        thread::sleep(Duration::from_millis(2));
+        studio.change(tell(Message::Take(None)));
+        let second = studio.render.run.as_ref().unwrap().began;
+        assert_eq!(ticks(&mut studio, Message::Tick(first)), 0);
+        assert_eq!(ticks(&mut studio, Message::Tick(second)), 1);
     }
 
     #[test]
@@ -1025,14 +1296,14 @@ mod tests {
     fn files_are_exported_and_said_to_be_there() {
         let (project, _tools, mut studio) = with_blender(&DARK);
         click(&mut studio, "Export");
-        let counts = &studio.render.export.as_ref().unwrap().counts;
+        let counts = &studio.render.export.counts;
         assert_eq!((counts.keys, counts.caps.len()), (215, 24));
         for target in [Target::Renderer, Target::Previews, Target::Web] {
             studio.change(tell(Message::Export(target)));
             studio.change(tell(Message::Export(target)));
             settle(&mut studio);
         }
-        let done = &studio.render.export.as_ref().unwrap().done;
+        let done = &studio.render.export.done;
         let is_done: Vec<_> = done
             .iter()
             .map(|(target, done)| (*target, done.is_ok()))
@@ -1050,7 +1321,39 @@ mod tests {
         assert!(project.path().join("previews/kits.svg").is_file());
         picture(&studio, "export.png");
         click(&mut studio, "Close");
-        assert!(studio.render.export.is_none());
+        assert!(!studio.render.export.is_open);
+    }
+
+    #[test]
+    fn one_export_at_a_time_also_if_its_window_is_closed() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        studio.change(tell(Message::OpenExport));
+        studio.change(tell(Message::Export(Target::Previews)));
+        let going_on = studio.take_work();
+        for message in [Message::Export(Target::Renderer), Message::Pack] {
+            studio.change(tell(message));
+        }
+        // Escape closes the window, and what is below it is left alone.
+        studio.change(App::Leave);
+        assert!(!studio.render.export.is_open);
+        studio.change(tell(Message::OpenExport));
+        assert!(window(&studio).find("Writing…").is_ok());
+        studio.change(tell(Message::Export(Target::Previews)));
+        assert!(studio.take_work().is_empty(), "nothing else has begun");
+        studio.change(tell(Message::CloseExport));
+        for work in going_on {
+            work(&mut |message| studio.change(message));
+        }
+        studio.change(tell(Message::OpenExport));
+        assert!(matches!(
+            studio.render.export.done[..],
+            [(Target::Previews, Ok(_))]
+        ));
+
+        // What others change counts at once.
+        let before = studio.render.export.counts.keys;
+        studio.change(App::Edit(Edit::DeleteKit("kana".to_owned())));
+        assert!(studio.render.export.counts.keys < before);
     }
 
     #[test]
@@ -1076,6 +1379,67 @@ mod tests {
         for tab in Tab::ALL {
             click(&mut studio, tab.name());
             assert_eq!(studio.tab, tab);
+        }
+    }
+
+    /// The shortcut is there before Studio knows what there is.
+    #[test]
+    fn a_render_that_is_asked_for_early_begins_when_it_is_known_of_what() {
+        let project = copy();
+        let mut studio = opened_in(project.path(), &DARK);
+        studio.change(App::Go(Tab::Render));
+        studio.change(App::Render);
+        assert!(studio.render.run.is_none());
+        for work in studio.take_work() {
+            work(&mut |message| studio.change(message));
+        }
+        let run = studio.render.run.as_ref().expect("it has begun");
+        assert_eq!(run.progress.count(), (0, 11), "a camera has two");
+        run.cancel.cancel();
+    }
+
+    /// A window of the usual size at 130%, and half of a large screen.
+    #[test]
+    fn a_narrow_bar_has_all_that_leads_somewhere() {
+        let (_project, _tools, mut studio) = with_blender(&DARK);
+        studio.change(App::Edit(Edit::SetName(
+            "A long name of a keyset".to_owned(),
+        )));
+        for (tab, last) in [
+            (Tab::Kits, "Render"),
+            (Tab::Boards, "Render"),
+            (Tab::Legends, "Render"),
+            (Tab::Render, "Render Outdated (6)"),
+        ] {
+            studio.change(App::Go(tab));
+            studio.legends.screen = crate::legends::Screen::Novelties;
+            settle(&mut studio);
+            for width in [1107.0, 1280.0, 1440.0] {
+                let settings = iced::Settings {
+                    fonts: crate::theme::FONTS.map(Into::into).to_vec(),
+                    default_font: crate::theme::SANS,
+                    ..iced::Settings::default()
+                };
+                let view = crate::views::project::view(&studio);
+                let mut ui: iced_test::Simulator<'_, App> =
+                    iced_test::Simulator::with_size(settings, Size::new(width, 692.0), view);
+                let mut before = 0.0;
+                for words in [
+                    "Kits & Colours",
+                    "Render Studio",
+                    "Settings",
+                    "Projects",
+                    last,
+                ] {
+                    let bounds = ui.find(words).unwrap().bounds();
+                    assert!(
+                        bounds.x >= before,
+                        "{words} at {width} in {tab:?}: {bounds:?}"
+                    );
+                    before = bounds.x + bounds.width;
+                }
+                assert!(before <= width - 14.0, "{tab:?} at {width}: {before}");
+            }
         }
     }
 }

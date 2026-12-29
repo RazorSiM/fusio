@@ -13,8 +13,9 @@ use fusio_studio::draft::ProjectDraft;
 use fusio_studio::edit::{Edit, KeyChange, KeyRef};
 use fusio_studio::specimen::{self, Atlas, Specimen};
 use fusio_studio::typography::{
-    From, Use, add_font, can_be_glyph, faces, free_face, keys_with, make_default, new_legend,
-    rules, scooped, take_out, turn_script, with_base, with_rule, with_script, without_rule,
+    From, Use, add_font, can_be_glyph, faces, free_face, items, keys_with, make_default,
+    new_legend, rules, scooped, take_out, turn_script, with_base, with_rule, with_script,
+    without_rule,
 };
 use tempfile::TempDir;
 
@@ -181,6 +182,25 @@ fn a_font_of_the_project_is_copied_once_and_taken_out_wherever_it_is_used() {
     let own = open.draft.keyset.clone().unwrap();
     open.make(&take_out(&own, "Noto Sans KR 2"));
     assert_eq!(open.draft.keyset.as_ref().unwrap().fonts, demo_file().fonts);
+
+    // Legends of the keyset's own may name it, all of one or a part.
+    open.add_font(KOREAN);
+    let legends = r#"{
+        "Whole": {"items": [{"text": "a"}], "family": "Noto Sans KR 2"},
+        "Part": {"items": [{"text": "a", "family": "Noto Sans KR 2"}, {"text": "b", "family": "Jost"}]},
+        "More": {"base": "Esc", "add": [{"text": "a", "family": "Noto Sans KR 2"}]}
+    }"#;
+    let legends: fusio_core::schema::NameMap<LegendEntry> = serde_json::from_str(legends).unwrap();
+    for (id, legend) in legends {
+        open.make(&Edit::SetLegend { id, legend });
+    }
+    let own = open.draft.keyset.clone().unwrap();
+    open.make(&take_out(&own, "Noto Sans KR 2"));
+    let own = open.draft.keyset.clone().unwrap();
+    assert!(!own.fonts.faces.contains("Noto Sans KR 2"));
+    let families = own.legends.iter().flat_map(|(_, legend)| items(legend));
+    let families: Vec<_> = families.map(|item| item.family.as_deref()).collect();
+    assert_eq!(families, [None, None, Some("Jost"), None]);
     // The file stays, and the same one is not copied again.
     open.add_font(KOREAN);
     let files = fs::read_dir(open.folder.path().join("fonts")).unwrap();
@@ -386,6 +406,9 @@ fn a_legend_is_renamed_wherever_it_is_named() {
     };
     assert!(refused(rename("Layer", "Esc"), &open).contains("already"));
     assert!(refused(rename("Layer", " "), &open).contains("empty"));
+    // On a key that would be the text itself.
+    assert!(refused(rename("Layer", "text:Layer"), &open).contains("only a text"));
+    assert!(refused(set("text:Mine", text("M")), &open).contains("only a text"));
 
     open.make(&rename("Layer", "Momentary"));
     let own = open.draft.keyset.clone().unwrap();
@@ -419,6 +442,34 @@ fn a_legend_is_renamed_wherever_it_is_named() {
     open.make(&set("Esc", text("out")));
     open.make(&Edit::DeleteLegend("Esc".to_owned()));
     assert_eq!(open.keyset().1, []);
+}
+
+/// One that takes the name of a standard legend takes its place on keyboards as well.
+#[test]
+fn a_renamed_legend_keeps_the_kit_that_a_keyboard_takes_it_from() {
+    let mut open = Open::new();
+    open.make(&Edit::SetLegend {
+        id: "Layer".to_owned(),
+        legend: new_legend(LegendContent::Text("FN".to_owned())),
+    });
+    let keyset = open.draft.keyset.clone().unwrap();
+    let mut placement = keyset.placements.get("hhkb").unwrap().clone();
+    placement.swap = [("Fn", "base"), ("Layer", "extras")]
+        .map(|(legend, kit)| (legend, kit.to_owned()))
+        .into_iter()
+        .collect();
+    open.make(&Edit::SetPlacement {
+        name: "hhkb".to_owned(),
+        placement,
+    });
+    open.make(&Edit::RenameLegend {
+        id: "Layer".to_owned(),
+        new: "Fn".to_owned(),
+    });
+    let keyset = open.draft.keyset.clone().unwrap();
+    let swap = &keyset.placements.get("hhkb").unwrap().swap;
+    let swap: Vec<_> = swap.iter().map(|(id, kit)| (id, &**kit)).collect();
+    assert_eq!(swap, [("Fn", "extras")]);
 }
 
 #[test]

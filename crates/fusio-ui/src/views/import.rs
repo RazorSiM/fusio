@@ -16,9 +16,9 @@ use super::project::{count, thousands, vertical};
 use crate::app::{Message as Outer, Studio};
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, Tone, badge, badge_mono, dialog, dialog_head, ghost, hairline, input_style, label,
-    list_row, named, note, primary, room, secondary, section_header, segments, select,
-    thin_scrollbar, toggle_row,
+    Choice, Tone, badge, badge_mono, beside_unit, dialog, dialog_head, ghost, hairline,
+    input_style, label, list_or, list_row, named, note, primary, room, secondary, section_header,
+    segments, thin_scrollbar, toggle_row,
 };
 use crate::icons::colour;
 use crate::import::{Found, Message, Seen, Source, Target};
@@ -353,7 +353,7 @@ fn layout_fields<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
     let is_good = import.found().is_none() || studio.import_unfit().is_none();
     let file = entry(tokens, import.file(), Message::File, is_good);
     let has_angle = import.angle().is_some();
-    let angle = entry(tokens, &import.angle, Message::Angle, has_angle);
+    let angle = entry(tokens, &import.angle, Message::Angle, has_angle).padding(beside_unit("deg"));
     let unit = container(label("deg", MONO, XS, tokens.subtle))
         .align_right(Length::Fill)
         .center_y(30)
@@ -370,14 +370,10 @@ fn layout_fields<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
         });
         let choices = variants.iter().zip(choices);
         let choices = choices.map(|((value, ..), name)| Choice::new(value.clone(), name));
-        let chosen = seen.and_then(|seen| seen.variant.clone());
-        select(
-            tokens,
-            "Layout Variant",
-            choices.collect(),
-            Some(&chosen.unwrap_or_default()),
-            |variant| put(Message::Variant(variant)),
-        )
+        let chosen = seen.and_then(|seen| seen.variant.as_ref());
+        let choose = |variant| put(Message::Variant(variant));
+        let list = list_or(tokens, "Looking…", choices.collect(), chosen, choose);
+        named(tokens, "Layout Variant", list)
     });
     let places = toggle_row(
         tokens,

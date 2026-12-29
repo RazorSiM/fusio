@@ -49,6 +49,7 @@ impl Image {
         if size_px == self.size_px {
             return self.clone();
         }
+        let size_px = size_px.map(|side| side.max(1));
         let [width, height] = size_px.map(|side| side as usize);
         let from = self.size_px.map(|side| side as usize);
         // Where the pixels begin and end that a new one is made of. There is always one.
@@ -60,13 +61,13 @@ impl Image {
         let rows = rgba.par_chunks_mut(width * 4).enumerate();
         rows.for_each(|(y, row)| {
             for (x, pixel) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-                let (mut sum, mut count) = ([0u32; 3], 0);
+                let (mut sum, mut count) = ([0u64; 3], 0);
                 for y in span(y, height, from[1]) {
                     let across = span(x, width, from[0]);
                     let part = (y * from[0] + across.start) * 4..(y * from[0] + across.end) * 4;
                     for pixel in self.rgba[part].as_chunks::<4>().0 {
                         for (sum, value) in sum.iter_mut().zip(pixel) {
-                            *sum += u32::from(*value);
+                            *sum += u64::from(*value);
                         }
                         count += 1;
                     }
@@ -79,10 +80,8 @@ impl Image {
         Self { size_px, rgba }
     }
 
-    /// A part of it in its own size, with `middle` in the middle as far as that is possible, and
-    /// where that is then. Both are parts of the whole, from 0 to 1.
-    #[must_use]
-    pub fn part(&self, size_px: [u32; 2], middle: [f64; 2]) -> (Self, [f64; 2]) {
+    /// The size and the first pixel of a part with `middle` in its middle, as far as it can be there.
+    fn part_at(&self, size_px: [u32; 2], middle: [f64; 2]) -> ([u32; 2], [usize; 2]) {
         let size = [0, 1].map(|n| size_px[n].min(self.size_px[n]).max(1));
         let first = [0, 1].map(|n| {
             let (whole, part) = (f64::from(self.size_px[n]), f64::from(size[n]));
@@ -90,6 +89,22 @@ impl Image {
                 .round()
                 .clamp(0.0, whole - part) as usize
         });
+        (size, first)
+    }
+
+    /// Where the middle of a part of so many pixels is that comes nearest to `middle`. Both are parts
+    /// of the whole, from 0 to 1.
+    #[must_use]
+    pub fn nearest(&self, size_px: [u32; 2], middle: [f64; 2]) -> [f64; 2] {
+        let (size, first) = self.part_at(size_px, middle);
+        [0, 1].map(|n| (first[n] as f64 + f64::from(size[n]) / 2.0) / f64::from(self.size_px[n]))
+    }
+
+    /// A part of it in its own size, with `middle` in the middle as far as that is possible, see
+    /// [`Image::nearest`].
+    #[must_use]
+    pub fn part(&self, size_px: [u32; 2], middle: [f64; 2]) -> Self {
+        let (size, first) = self.part_at(size_px, middle);
         let [width, height] = size.map(|side| side as usize);
         let whole = self.size_px[0] as usize;
         let mut rgba = Vec::with_capacity(width * height * 4);
@@ -97,15 +112,10 @@ impl Image {
             let row = (y * whole + first[0]) * 4;
             rgba.extend_from_slice(&self.rgba[row..row + width * 4]);
         }
-        let middle = [0, 1]
-            .map(|n| (first[n] as f64 + f64::from(size[n]) / 2.0) / f64::from(self.size_px[n]));
-        (
-            Self {
-                size_px: size,
-                rgba,
-            },
-            middle,
-        )
+        Self {
+            size_px: size,
+            rgba,
+        }
     }
 }
 
@@ -129,6 +139,13 @@ mod tests {
         let odd = image(5, 3).smaller([2, 2]);
         assert_eq!((odd.size_px, odd.rgba.len()), ([2, 2], 16));
         assert_eq!(image(3, 3).smaller([3, 3]), image(3, 3));
+        assert_eq!(image(3, 3).smaller([0, 2]).size_px, [1, 2]);
+        // All of a large render in one pixel.
+        let white = Image {
+            size_px: [4200, 4100],
+            rgba: vec![255; 4200 * 4100 * 4],
+        };
+        assert_eq!(white.smaller([1, 1]).rgba, [255; 4]);
     }
 
     #[test]
@@ -143,11 +160,14 @@ mod tests {
     #[test]
     fn a_part_stays_inside() {
         let whole = image(4, 4);
-        let (part, middle) = whole.part([2, 2], [0.5, 0.5]);
-        assert_eq!((part.rgba[0], middle), (5, [0.5, 0.5]));
-        let (part, middle) = whole.part([2, 2], [9.0, -9.0]);
-        assert_eq!((part.rgba[0], middle), (2, [0.75, 0.25]));
-        let (part, middle) = whole.part([99, 2], [0.0, 1.0]);
-        assert_eq!((part.size_px, middle), ([4, 2], [0.5, 0.75]));
+        for (size, middle, at, first, part) in [
+            ([2, 2], [0.5, 0.5], [0.5, 0.5], 5, [2, 2]),
+            ([2, 2], [9.0, -9.0], [0.75, 0.25], 2, [2, 2]),
+            ([99, 2], [0.0, 1.0], [0.5, 0.75], 8, [4, 2]),
+        ] {
+            assert_eq!(whole.nearest(size, middle), at);
+            let own = whole.part(size, middle);
+            assert_eq!((own.rgba[0], own.size_px), (first, part));
+        }
     }
 }

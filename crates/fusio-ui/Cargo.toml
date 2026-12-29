@@ -2,7 +2,8 @@
 name = "fusio-ui"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# What the newest of its dependencies needs (rfd).
+rust-version = "1.92"
 license.workspace = true
 description = "Fusio Studio: a desktop window on a keyset project"
 homepage.workspace = true

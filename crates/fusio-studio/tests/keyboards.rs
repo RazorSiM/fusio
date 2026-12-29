@@ -99,6 +99,12 @@ fn a_keyboard_of_qmk_is_taken_with_one_of_its_layouts() {
     let origin = origin(&taken.layout.name);
     assert_eq!(origin, ("maker/birch/rev1", Some("LAYOUT_a")));
 
+    // Windows takes this one for a device.
+    let info = r#"{"layouts": {"LAYOUT": {"layout": [{"x": 0, "y": 0}]}}}"#;
+    let file = ("keyboards/maker/con/keyboard.json".to_owned(), info.into());
+    let device = fusio_core::qmk::archive::Archive::from_files("0", "2026-12-21", [file]);
+    let taken = take(&device, "maker/con", None, rows).unwrap();
+    assert_eq!(taken.name, "keyboard-con");
     let why = |board, layout| take(&archive, board, layout, rows).unwrap_err();
     assert!(why("maker/birch/rev1", None).contains("several layouts"));
     assert!(why("maker/birch/rev1", Some("LAYOUT_all")).contains("another of its layouts"));
@@ -141,7 +147,7 @@ fn a_built_in_keyboard_is_added_copied_and_taken_back() {
     );
 
     for _ in 0..3 {
-        assert!(project.undo());
+        assert!(project.undo().is_some());
     }
     assert!(project.save().failed.is_empty());
     let keyset = project.now().keyset.as_deref().unwrap();

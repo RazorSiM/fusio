@@ -30,6 +30,8 @@ use crate::typing::number;
 
 /// The most keyboards that are listed at once. Whoever looks further types more of the name.
 const MOST: usize = 60;
+/// How the names of Keyboard Layout Editor's files end.
+pub const KLE_FILES: [&str; 3] = ["json", "txt", "kle"];
 /// A file that is larger is no keyboard. The largest that people draw have a hundredth of it.
 const LARGEST: u64 = 4_000_000;
 
@@ -474,14 +476,15 @@ impl Studio {
                 import.variant = Some(variant);
                 import.file = None;
             }
-            Message::Browse => self.later(|tell| {
-                let dialog = rfd::FileDialog::new()
+            Message::Browse => {
+                let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Import a file of Keyboard Layout Editor")
-                    .add_filter("Keyboard Layout Editor", &["json", "txt", "kle"]);
-                if let Some(file) = dialog.pick_file() {
-                    tell(app::Message::InImport(Message::Dropped(file)));
-                }
-            }),
+                    .add_filter("Keyboard Layout Editor", &KLE_FILES);
+                self.ask(
+                    move || dialog.pick_file(),
+                    |file| app::Message::InImport(Message::Dropped(file)),
+                );
+            }
             Message::Text(action) => {
                 let is_edit = action.is_edit();
                 import.text.perform(action);

@@ -6,7 +6,9 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::Duration;
 
+use fusio_core::schema::{LayoutRef, Placement};
 use fusio_studio::edit::{Edit, EditError, KeyRef};
+use fusio_studio::keyboards::is_own;
 use fusio_studio::project::{Project, Reloaded};
 use fusio_studio::watch::{Change, watch};
 use tempfile::TempDir;
@@ -106,7 +108,7 @@ fn only_what_was_changed_is_written_and_it_is_no_news() {
     assert_eq!(project.history().undo_label(), Some("Move a key"));
 
     // Taking it back is a change as well.
-    assert!(project.undo());
+    assert!(project.undo().is_some());
     assert_eq!(project.save().written, ["kits/base.json"]);
     assert_eq!(all(&folder), before);
     assert!(project.redo() && project.save().written.len() == 1);
@@ -151,7 +153,7 @@ fn what_others_change_in_one_go_is_one_step() {
     assert_eq!(project.unsaved(), [""; 0]);
 
     // Back, and the files with it. That of the new kit stays, and nothing names it.
-    assert!(project.undo() && project.history().undo_label().is_none());
+    assert!(project.undo().is_some() && project.history().undo_label().is_none());
     assert_eq!(project.now().kits.len(), 6);
     assert_eq!(project.save().written, ["keyset.json", "kits/base.json"]);
     assert!(read(&folder, "kits/base.json").contains(r#""legend": "Esc""#));
@@ -216,8 +218,8 @@ fn while_something_is_dragged_neither_side_touches_the_other() {
     assert_eq!(name(&project), "Second Pour");
     assert_eq!(project.now().kits["base"].keys[0].x, 2.0, "the drag stays");
     assert_eq!(project.save().written, ["kits/base.json"]);
-    assert!(project.undo() && name(&project) == "First Pour");
-    assert!(project.undo() && project.now().kits["base"].keys[0].x == 0.0);
+    assert!(project.undo().is_some() && name(&project) == "First Pour");
+    assert!(project.undo().is_some() && project.now().kits["base"].keys[0].x == 0.0);
 }
 
 /// While somebody types, a file is no JSON for a while.
@@ -258,14 +260,14 @@ fn a_broken_file_leaves_its_last_good_version_and_is_not_written() {
         project.edit(&move_key("kana", 0.5)).unwrap();
         assert_eq!(project.save().written, ["kits/kana.json"]);
         assert_eq!(read(&folder, file), broken);
-        assert!(project.undo());
+        assert!(project.undo().is_some());
         project.save();
 
         fs::write(folder.path().join(file), good).unwrap();
         let reloaded = project.reload(paths(&[file]));
         assert_eq!(reloaded.broken, [file]);
         assert_eq!(codes(&project), [""; 0]);
-        assert!(project.edit(&edit).is_ok() && project.undo());
+        assert!(project.edit(&edit).is_ok() && project.undo().is_some());
         project = Project::open(folder.path());
     }
 }
@@ -321,7 +323,7 @@ fn of_a_change_on_both_sides_that_on_disk_counts() {
     assert_eq!(project.unsaved(), [""; 0]);
 
     // Whoever wants their own again takes a step back.
-    assert!(project.undo());
+    assert!(project.undo().is_some());
     assert_eq!(project.now().kits["base"].keys[0].x, 0.5);
     assert_eq!(project.save().written, ["kits/base.json"]);
     assert!(!read(&folder, "kits/base.json").contains("Theirs"));
@@ -342,7 +344,7 @@ fn a_file_that_is_deleted_comes_back_with_a_step_back() {
         project.save().written.is_empty(),
         "it is not simply written again"
     );
-    assert!(project.undo());
+    assert!(project.undo().is_some());
     assert_eq!(project.save().written, ["kits/kana.json"]);
     assert_eq!(read(&folder, "kits/kana.json"), before);
 }
@@ -366,12 +368,266 @@ fn a_new_kit_does_not_write_over_a_file_that_is_there() {
     project.edit(&add("other")).unwrap();
     assert_eq!(project.save().written, ["keyset.json", "kits/other.json"]);
     // Back and forth, its file stays, and it is Studio's own.
-    assert!(project.undo());
+    assert!(project.undo().is_some());
     project.save();
     project.edit(&add("other")).unwrap();
     project.save();
     assert_eq!(read(&folder, "kits/mine.json"), "my notes");
     assert_eq!(codes(&project), ["kits/other.json duplicate-name"]);
+}
+
+/// Nobody tells of a change of a file that the keyset does not name.
+#[test]
+fn a_kit_that_changed_while_it_was_not_wanted_is_looked_at_when_it_is_back() {
+    let kana = "kits/kana.json";
+    let delete = Edit::DeleteKit("kana".to_owned());
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let before = all(&folder);
+    let away = |project: &mut Project| {
+        project.edit(&delete).unwrap();
+        assert_eq!(project.save().written, ["keyset.json"]);
+    };
+
+    // It is gone.
+    away(&mut project);
+    fs::remove_file(folder.path().join(kana)).unwrap();
+    assert!(project.reload(paths(&[kana])).is_empty());
+    assert!(project.undo().is_some());
+    assert_eq!(project.unsaved(), ["keyset.json", kana]);
+    assert_eq!(project.save().written, ["keyset.json", kana]);
+    assert_eq!(all(&folder), before);
+    assert_eq!(codes(&project), [""; 0]);
+
+    // It says something else. That counts, and what was here is a step back.
+    away(&mut project);
+    replace(&folder, kana, "\"name\": \"Kana\"", "\"name\": \"Theirs\"");
+    assert!(project.undo().is_some());
+    let saved = project.save();
+    assert_eq!(
+        (&saved.reloaded.over[..], &saved.written[..]),
+        (&paths(&[kana])[..], &paths(&["keyset.json"])[..])
+    );
+    assert_eq!(project.now().kits["kana"].name, "Theirs");
+    assert!(read(&folder, kana).contains("Theirs"));
+    assert!(project.undo().is_some());
+    assert_eq!(project.save().written, [kana]);
+    assert_eq!(all(&folder), before);
+
+    // Another one of that name goes where the first one was.
+    away(&mut project);
+    fs::remove_file(folder.path().join(kana)).unwrap();
+    let kit = (*project.now().kits["numpad"]).clone();
+    let add = Edit::AddKit {
+        id: "kana".to_owned(),
+        kit,
+        at: [40.0, 0.0],
+    };
+    project.edit(&add).unwrap();
+    let saved = project.save();
+    assert_eq!(saved.written, ["keyset.json", kana]);
+    assert!(saved.reloaded.is_empty());
+}
+
+#[test]
+fn a_broken_file_that_nothing_names_is_nobodys_concern() {
+    let folder = demo();
+    let kana = "kits/kana.json";
+    let good = read(&folder, kana);
+    let mut project = Project::open(folder.path());
+    fs::write(folder.path().join(kana), "{").unwrap();
+    project.reload(paths(&[kana]));
+    assert_eq!(project.locked().collect::<Vec<_>>(), [kana]);
+    let kit = (*project.now().kits["numpad"]).clone();
+    project.edit(&Edit::DeleteKit("kana".to_owned())).unwrap();
+    project.save();
+    assert_eq!(project.locked().count(), 0);
+    // Its file is still somebody's work.
+    let add = Edit::AddKit {
+        id: "kana".to_owned(),
+        kit,
+        at: [40.0, 0.0],
+    };
+    let error = project.edit(&add).unwrap_err();
+    assert!(matches!(error, EditError::Taken { .. }), "{error}");
+    assert_eq!(read(&folder, kana), "{");
+    // With the kit, the mistake is back.
+    assert!(project.undo().is_some());
+    assert_eq!(project.save().written, ["keyset.json"]);
+    assert_eq!(project.locked().collect::<Vec<_>>(), [kana]);
+    assert_eq!(codes(&project), [format!("{kana} not-json")]);
+    fs::write(folder.path().join(kana), good).unwrap();
+    project.reload(paths(&[kana]));
+    assert_eq!(codes(&project), [""; 0]);
+
+    // Once it is gone, there is room for another one.
+    fs::write(folder.path().join(kana), "{").unwrap();
+    project.reload(paths(&[kana]));
+    project.edit(&Edit::DeleteKit("kana".to_owned())).unwrap();
+    project.save();
+    fs::remove_file(folder.path().join(kana)).unwrap();
+    project.edit(&add).unwrap();
+    assert_eq!(project.save().written, ["keyset.json", kana]);
+}
+
+#[test]
+fn whoever_takes_a_drag_back_sees_what_others_did_meanwhile() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    project.edit_live(&move_key("base", 1.0)).unwrap();
+    replace(&folder, "keyset.json", "First Pour", "Second Pour");
+    assert!(project.reload(paths(&["keyset.json"])).is_empty());
+    let reloaded = project.undo().unwrap();
+    assert_eq!(reloaded.files, ["keyset.json"]);
+    assert_eq!(name(&project), "Second Pour");
+    assert_eq!(project.now().kits["base"].keys[0].x, 0.0);
+
+    // The same if nobody knows what has changed.
+    project.edit_live(&move_key("base", 1.0)).unwrap();
+    replace(&folder, "keyset.json", "Second Pour", "Third Pour");
+    assert!(project.follow(Change::Anything).is_empty());
+    assert!(project.reload(paths(&["novelties/a.svg"])).is_empty());
+    let reloaded = project.keep("Move a key");
+    assert_eq!(
+        (&reloaded.files[..], reloaded.assets),
+        (&paths(&["keyset.json"])[..], true)
+    );
+    assert_eq!(project.stop(), Reloaded::default(), "only once");
+}
+
+/// What is dragged may come to another file on its way.
+#[test]
+fn a_drag_does_not_come_to_a_file_that_is_broken() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    fs::write(folder.path().join("kits/kana.json"), "{").unwrap();
+    project.reload(paths(&["kits/kana.json"]));
+    project.edit_live(&move_key("base", 1.0)).unwrap();
+    let error = project.edit_live(&move_key("kana", 1.0)).unwrap_err();
+    assert_eq!(error, EditError::Locked("kits/kana.json".to_owned()));
+    assert_eq!(project.now().kits["base"].keys[0].x, 1.0, "it stays there");
+}
+
+#[test]
+fn a_layout_goes_nowhere_but_to_a_layout() {
+    let folder = tempfile::tempdir().unwrap();
+    let inside = folder.path().join("project");
+    fs::create_dir(&inside).unwrap();
+    for (file, text) in all(&demo()) {
+        fs::create_dir_all(inside.join(&file).parent().unwrap()).unwrap();
+        fs::write(inside.join(file), text).unwrap();
+    }
+    let mut project = Project::open(&inside);
+    let layout = fusio_core::layout::ExampleBoard::Hhkb7u.layout();
+    let mut placement = project
+        .now()
+        .keyset
+        .as_ref()
+        .unwrap()
+        .placements
+        .get("hhkb")
+        .unwrap()
+        .clone();
+    let elsewhere = folder.path().join("evil.json");
+    for path in [
+        "../evil.json",
+        "layouts/../../evil.json",
+        "layouts\\..\\..\\evil.json",
+        elsewhere.to_str().unwrap(),
+        "C:evil.json",
+        "keyset.json",
+        "./keyset.json",
+        "Keyset.JSON",
+        "kits/base.json",
+        "KITS//base.json",
+        "layouts/evil.svg",
+        "",
+    ] {
+        let edit = Edit::SetLayout {
+            path: path.to_owned(),
+            layout: layout.clone(),
+        };
+        assert!(
+            matches!(project.edit(&edit), Err(EditError::BadName { .. })),
+            "{path}"
+        );
+        assert!(project.edit_live(&edit).is_err(), "{path}");
+        placement.layout = LayoutRef::File(path.to_owned());
+        let edit = Edit::SetPlacement {
+            name: "mine".to_owned(),
+            placement: placement.clone(),
+        };
+        assert!(project.edit(&edit).is_err(), "{path}");
+        assert!(!is_own(path) || path == "layouts/evil.svg", "{path}");
+    }
+    assert_eq!(project.unsaved(), [""; 0]);
+    for path in [
+        "layouts/mine.json",
+        "boards/mine.json",
+        "./layouts/other.json",
+    ] {
+        let layout = layout.clone();
+        let path = path.to_owned();
+        project.edit(&Edit::SetLayout { path, layout }).unwrap();
+    }
+    assert!(!elsewhere.exists());
+}
+
+/// Somebody has to be able to mend a keyboard bit by bit.
+#[test]
+fn a_keyboard_whose_layout_is_elsewhere_can_be_changed_otherwise() {
+    let folder = demo();
+    replace(&folder, "keyset.json", "example:hhkb-7u", "../hhkb.json");
+    let mut project = Project::open(folder.path());
+    let keyset = project.now().keyset.clone().unwrap();
+    let mut placement = keyset.placements.get("hhkb").unwrap().clone();
+    placement.fill = Some("mod".to_owned());
+    let set = |placement: &Placement| Edit::SetPlacement {
+        name: "hhkb".to_owned(),
+        placement: placement.clone(),
+    };
+    project.edit(&set(&placement)).unwrap();
+    placement.layout = LayoutRef::File("../other.json".to_owned());
+    assert!(project.edit(&set(&placement)).is_err());
+}
+
+/// Both ways to write a path lead to the same file.
+#[test]
+fn a_layout_may_be_named_by_a_longer_way() {
+    let folder = demo();
+    let layout = fusio_core::layout::ExampleBoard::Hhkb7u.layout();
+    let text = fusio_core::schema::write(&layout).unwrap();
+    fs::create_dir(folder.path().join("layouts")).unwrap();
+    fs::write(folder.path().join("layouts/mine.json"), text).unwrap();
+    replace(
+        &folder,
+        "keyset.json",
+        "example:hhkb-7u",
+        "./layouts/mine.json",
+    );
+    let mut project = Project::open(folder.path());
+    let name = |project: &Project| project.compile().unwrap().boards[0].layout.clone();
+    let named = |name: &str| fusio_core::schema::LayoutFile {
+        name: name.to_owned(),
+        ..layout.clone()
+    };
+    let edit = Edit::SetLayout {
+        path: "./layouts/mine.json".to_owned(),
+        layout: named("Mine"),
+    };
+    project.edit(&edit).unwrap();
+    assert_eq!(
+        name(&project).as_deref(),
+        Some("Mine"),
+        "before it is saved"
+    );
+    project.save();
+    let theirs = fusio_core::schema::write(&named("Theirs")).unwrap();
+    fs::write(folder.path().join("layouts/mine.json"), theirs).unwrap();
+    // The watcher knows nothing of the longer way.
+    let reloaded = project.reload(paths(&["layouts/mine.json"]));
+    assert_eq!(reloaded.files, ["./layouts/mine.json"]);
+    assert_eq!(name(&project).as_deref(), Some("Theirs"));
 }
 
 #[test]

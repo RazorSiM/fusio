@@ -193,7 +193,8 @@ impl Studio {
             Some(Cap::Novelty(_, key)) => key.clone(),
             _ => None,
         };
-        // The atlas takes longest, and says least while something is dragged.
+        // What takes longest says least while something is dragged: the atlas, and the list of all
+        // artwork, for which every file of it is read.
         let is_live = self.project.history().is_live();
         let drawn = &mut self.legends.drawn;
         drawn.follow(&self.keyset, self.assets);
@@ -216,7 +217,8 @@ impl Studio {
             ..plain.clone()
         };
         let fits = |of: &Of| of.size.width > 1.0 && of.size.height > 1.0;
-        let (of, what) = if drawn.artwork.wants(&plain) {
+        let waits = is_live && drawn.artwork.what.is_some();
+        let (of, what) = if !waits && drawn.artwork.wants(&plain) {
             (plain, What::Artwork(self.compiled.errors.clone()))
         } else if let Some(cap) = cap.filter(|_| fits(&of_cap) && drawn.cap.wants(&of_cap)) {
             (of_cap, What::Cap(cap))

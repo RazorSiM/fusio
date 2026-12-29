@@ -69,11 +69,11 @@ pub struct Wanted {
     scale: f32,
 }
 
-/// What a start comes to, and its pictures.
+/// What a start comes to, and its pictures as far as there is room for them.
 #[derive(Debug)]
 pub struct Drawn {
-    pub outlook: Outlook,
-    pub sheet: Picture,
+    pub outlook: Arc<Outlook>,
+    pub sheet: Option<Picture>,
     pub board: Option<Picture>,
 }
 
@@ -81,7 +81,8 @@ pub struct Drawn {
 #[derive(Debug, Clone)]
 pub enum Job {
     Site(Asked),
-    Draw(Wanted),
+    /// If it is known what the start comes to, only its pictures are new.
+    Draw(Wanted, Option<Arc<Outlook>>),
     /// Count the keyboards that this keyset fits. Without keyboards, they are read first.
     Count(Arc<Keyset>, Option<Designs>),
     Make(Box<Order>),
@@ -141,8 +142,8 @@ impl Job {
                 let site = look_at_site(&asked.0, &asked.1);
                 Message::Site(asked, site)
             }
-            Self::Draw(wanted) => {
-                let drawn = wanted.draw().map(Arc::new);
+            Self::Draw(wanted, known) => {
+                let drawn = wanted.draw(known).map(Arc::new);
                 Message::Drawn(wanted, drawn.map_err(|error| said(&error)))
             }
             Self::Count(keyset, designs) => {
@@ -163,18 +164,24 @@ impl Job {
 }
 
 impl Wanted {
-    fn draw(&self) -> Result<Drawn, fusio_core::FusioError> {
-        let outlook = self.start.outlook("Preview")?;
+    fn draw(&self, known: Option<Arc<Outlook>>) -> Result<Drawn, fusio_core::FusioError> {
+        let outlook = match known {
+            Some(outlook) => outlook,
+            None => Arc::new(self.start.outlook("Preview")?),
+        };
         let keyset = &outlook.keyset;
+        let has_room = |size: Size| size.width > 0.0 && size.height > 0.0;
         let fitted =
             |subject: Subject<'_>, size| Picture::fitted(keyset, subject, size, self.scale);
-        let board = keyset.placements.first().map(|placement| {
+        let first = keyset.placements.first();
+        let board = first.filter(|_| has_room(self.board)).map(|placement| {
             let layout = Layout::of(&placement.layout, keyset.rows())?;
             let placed = place(keyset, &layout, Some(placement));
             fitted(Subject::Keyboard(&placed), self.board)
         });
+        let sheet = has_room(self.sheet).then(|| fitted(Subject::Sheet, self.sheet));
         Ok(Drawn {
-            sheet: fitted(Subject::Sheet, self.sheet)?,
+            sheet: sheet.transpose()?,
             board: board.transpose()?,
             outlook,
         })
@@ -332,10 +339,13 @@ impl Wizard {
             scale,
         };
         // In a narrow window there is no picture, and still everything else to know.
-        let has_room = sheet.width > 0.0 && board.width > 0.0;
-        if self.drawing.is_none() && has_room && self.answered.as_ref() != Some(&wanted) {
+        if self.drawing.is_none() && self.answered.as_ref() != Some(&wanted) {
+            let answered = self.answered.as_ref().filter(|_| self.failed.is_none());
+            let is_known = answered.is_some_and(|answered| answered.start == wanted.start);
+            let known = self.drawn.as_ref().filter(|_| is_known);
+            let known = known.map(|drawn| Arc::clone(&drawn.outlook));
             self.drawing = Some(wanted.clone());
-            jobs.push(Job::Draw(wanted));
+            jobs.push(Job::Draw(wanted, known));
         }
         if self.drawing.is_none() {
             jobs.extend(self.count(designs));

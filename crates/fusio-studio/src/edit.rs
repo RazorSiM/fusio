@@ -6,10 +6,11 @@
 //! for an edit to say: people have to get from one good state to the next.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::sync::Arc;
 
 use fusio_core::files;
-use fusio_core::kit::keyset::DEFAULT_COLOURWAY;
+use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, KEYSET_FILE};
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{
     Art, ColourRef, Colourway, FontFace, Glyph, KeyEntry, KeyHoming, KeysetFile, KitEntry, KitFile,
@@ -222,6 +223,8 @@ pub enum EditError {
     },
     #[error("there is no key {} in {}", .0.key, kit_path(&.0.kit))]
     NoKey(KeyRef),
+    #[error("a place, a size or an angle is a number, and this is none")]
+    NoNumber,
 }
 
 pub(crate) type Done = Result<(), EditError>;
@@ -242,6 +245,7 @@ fn tidy(units: f64) -> f64 {
 impl Edit {
     /// Make the change. If it is not possible, a part of it may have been made: apply it to a copy.
     pub fn apply(&self, draft: &mut ProjectDraft) -> Done {
+        self.check_numbers()?;
         match self {
             Self::Several(edits) => return edits.iter().try_for_each(|edit| edit.apply(draft)),
             Self::AddKit { .. }
@@ -310,14 +314,7 @@ impl Edit {
                 keyset.styles.insert(name, style);
             }
             Self::RenameStyle { name, new } => rename_style(draft, &name, &new)?,
-            Self::DeleteStyle(name) => {
-                for (_, colourway) in keyset.colourways.iter_mut() {
-                    colourway.styles.remove(&name);
-                }
-                let gone = keyset.styles.remove(&name);
-                gone.ok_or_else(|| unknown("style", &name))?;
-                colourways::share_unused(keyset);
-            }
+            Self::DeleteStyle(name) => delete_style(keyset, &name)?,
             Self::SetColourway { name, colourway } => colourways::set(keyset, &name, colourway)?,
             Self::AddColourway { name, like } => colourways::add(keyset, &name, &like)?,
             Self::RenameColourway { name, new } => colourways::rename(keyset, &name, &new)?,
@@ -327,7 +324,7 @@ impl Edit {
                 gone.ok_or_else(|| unknown("colourway", &name))?;
             }
             Self::SetPlacement { name, placement } => {
-                check_file_name("keyboard", &name)?;
+                check_placement(keyset, &name, &placement)?;
                 keyset.placements.insert(name, placement);
                 forget_layouts(draft);
             }
@@ -338,6 +335,7 @@ impl Edit {
                 forget_layouts(draft);
             }
             Self::SetLayout { path, layout } => {
+                check_layout_path(&path)?;
                 draft.layouts.insert(path, Arc::new(layout));
             }
             _ => unreachable!("done above"),
@@ -371,7 +369,7 @@ impl Edit {
                 gone.ok_or_else(|| unknown("glyph", &name))?;
             }
             Self::SetLegend { id, legend } => {
-                check_not_empty("legend", &id)?;
+                typography::check_name(&id)?;
                 keyset.legends.insert(id, legend);
             }
             Self::DeleteLegend(id) => {
@@ -454,6 +452,34 @@ impl Edit {
             _ => unreachable!("not about keys"),
         }
         Ok(())
+    }
+
+    /// Whether its lengths and angles are numbers. JSON has no word for those that are none, so nothing
+    /// could read the file again.
+    fn check_numbers(&self) -> Done {
+        let numbers = match self {
+            Self::SetSheet { margin, .. } => vec![*margin],
+            Self::AddKit { at, .. } | Self::MoveKit { at, .. } => at.to_vec(),
+            Self::MoveKeys { by, .. } => by.to_vec(),
+            Self::AddKeys { keys, .. } => {
+                let numbers = keys.iter().flat_map(|key| {
+                    let KeyEntry { x, y, w, h, .. } = key;
+                    [*x, *y, *w, *h, key.rotation_deg]
+                });
+                numbers.collect()
+            }
+            Self::ChangeKeys { change, .. } => {
+                let KeyChange { x, y, w, h, .. } = change;
+                let numbers = [*x, *y, *w, *h, change.rotation_deg].into_iter();
+                numbers.flatten().collect()
+            }
+            _ => Vec::new(),
+        };
+        if numbers.iter().all(|number| number.is_finite()) {
+            Ok(())
+        } else {
+            Err(EditError::NoNumber)
+        }
     }
 
     /// This change as somebody makes it who looks at a colourway, see [`Edit::InColourway`].
@@ -569,7 +595,7 @@ fn key<'a>(draft: &'a mut ProjectDraft, at: &KeyRef) -> Result<&'a mut KeyEntry,
 
 // -------------------------------------------------------------------------------------- names
 
-fn bad_name(kind: &'static str, name: &str, why: impl Into<String>) -> EditError {
+pub(crate) fn bad_name(kind: &'static str, name: &str, why: impl Into<String>) -> EditError {
     EditError::BadName {
         kind,
         name: name.to_owned(),
@@ -586,6 +612,24 @@ pub(crate) fn check_not_empty(kind: &'static str, name: &str) -> Done {
 
 fn check_file_name(kind: &'static str, name: &str) -> Done {
     files::unfit(name).map_or(Ok(()), |why| Err(bad_name(kind, name, why)))
+}
+
+/// A layout is a JSON file in the project's folder, and none that is something else already.
+fn check_layout_path(path: &str) -> Done {
+    // Some systems take names in another case for the same.
+    let lower = path.to_lowercase();
+    let parts = lower.split(['/', '\\']);
+    let parts: Vec<&str> = parts.filter(|part| !matches!(*part, "" | ".")).collect();
+    let why = if files::leads_outside(path) {
+        "it is outside the project"
+    } else if Path::new(path).extension() != Some("json".as_ref()) {
+        "it does not end with .json"
+    } else if matches!(parts[..], ["kits", _] | [KEYSET_FILE]) {
+        "it is that of the keyset or a kit"
+    } else {
+        return Ok(());
+    };
+    Err(bad_name("layout", path, why))
 }
 
 /// Something that starts with `#` is a colour itself and not the name of one.
@@ -655,14 +699,14 @@ fn rename_colour(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
     check_colour_name(new)?;
     let palettes = || keyset.colourways.iter().map(|(_, of)| &of.palette);
     let has = |name: &str| palettes().any(|palette| palette.contains(name));
-    if new != name && has(new) {
+    if new != name && (has(new) || keyset.palette.contains(new)) {
         return Err(EditError::Taken {
             kind: "colour",
             name: new.to_owned(),
         });
     }
     // One that only colourways have has no other place.
-    if keyset.palette.contains(name) || keyset.palette.contains(new) || !has(name) {
+    if keyset.palette.contains(name) || !has(name) {
         rename(&mut keyset.palette, "colour", name, new)?;
     }
     let in_backdrop = |backdrop: &mut ColourRef| {
@@ -747,6 +791,16 @@ fn rename_style(draft: &mut ProjectDraft, name: &str, new: &str) -> Done {
     Ok(())
 }
 
+fn delete_style(keyset: &mut KeysetFile, name: &str) -> Done {
+    for (_, colourway) in keyset.colourways.iter_mut() {
+        colourway.styles.remove(name);
+    }
+    let gone = keyset.styles.remove(name);
+    gone.ok_or_else(|| unknown("style", name))?;
+    colourways::share_unused(keyset);
+    Ok(())
+}
+
 fn check_style_is_free(draft: &ProjectDraft, name: &str) -> Done {
     let mut kits = draft.kits.iter();
     let kit = kits.find(|(_, kit)| kit.keys.iter().any(|key| key.style == name));
@@ -780,7 +834,9 @@ fn delete_kit(draft: &mut ProjectDraft, id: &str) -> Done {
             by: "the keyset, which has no other".to_owned(),
         });
     }
-    let only = keyset.placements.iter().find(|(_, of)| of.kits == [id]);
+    // It may be there twice, which is a mistake, and still the only one.
+    let is_only = |kits: &[String]| !kits.is_empty() && kits.iter().all(|kit| kit == id);
+    let only = keyset.placements.iter().find(|(_, of)| is_only(&of.kits));
     if let Some((name, _)) = only {
         return Err(EditError::InUse {
             kind: "kit",
@@ -806,15 +862,35 @@ fn delete_kit(draft: &mut ProjectDraft, id: &str) -> Done {
 
 fn rename_placement(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
     check_file_name("keyboard", new)?;
-    // Its pictures are files, and some systems take names in another case for the same.
-    let is_other = |other: &&str| *other != name && other.to_lowercase() == new.to_lowercase();
-    if let Some(other) = keyset.placements.names().find(is_other) {
-        return Err(EditError::Taken {
+    check_other_case(keyset, new, Some(name))?;
+    rename(&mut keyset.placements, "keyboard", name, new)
+}
+
+/// Whether a keyboard can be called this and have this layout. One that it has already may stay,
+/// whatever is wrong with that: people mend one thing after the other.
+fn check_placement(keyset: &KeysetFile, name: &str, placement: &Placement) -> Done {
+    check_file_name("keyboard", name)?;
+    check_other_case(keyset, name, None)?;
+    let before = keyset.placements.get(name).map(|own| &own.layout);
+    match &placement.layout {
+        LayoutRef::File(file) if before != Some(&placement.layout) => check_layout_path(file),
+        _ => Ok(()),
+    }
+}
+
+/// A keyboard's pictures are files, and some systems take names in another case for the same.
+/// `before`: what it is called until now.
+fn check_other_case(keyset: &KeysetFile, name: &str, before: Option<&str>) -> Done {
+    let is_other = |other: &&str| {
+        *other != name && Some(*other) != before && other.to_lowercase() == name.to_lowercase()
+    };
+    match keyset.placements.names().find(is_other) {
+        Some(other) => Err(EditError::Taken {
             kind: "keyboard",
             name: other.to_owned(),
-        });
+        }),
+        None => Ok(()),
     }
-    rename(&mut keyset.placements, "keyboard", name, new)
 }
 
 /// Forget the layouts that no placement names any more. Their files stay.

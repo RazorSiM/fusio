@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use fusio_core::files;
 use fusio_core::profile::bottom_row::Rows;
+use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::survey::Keyboards;
 use fusio_studio::audit::Audit;
 use fusio_studio::compiled::MissingCap;
@@ -22,14 +23,23 @@ const PAUSE: Duration = Duration::from_millis(400);
 /// Where a report goes, in the project's folder.
 const REPORT: &str = "coverage.json";
 
-/// What a count is of: the mark of the kits, and the archive.
-type State = (u64, usize);
+/// What a count is of: the mark of the kits, and the archive. As long as it is held, no other one can
+/// be at the same place in memory.
+#[derive(Debug, Clone)]
+pub struct State(u64, Arc<Archive>);
+
+impl PartialEq for State {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0 && Arc::ptr_eq(&self.1, &other.1)
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum Message {
     /// Count, if nothing else is to be counted by now.
     Count(State),
-    Counted(State, Arc<Audit>, Arc<Keyboards>),
+    /// With the keyboards as they are for these rows, for the next time.
+    Counted(State, Arc<Audit>, Rows, Arc<Keyboards>),
     /// The kit that the caps of all steps go to.
     Into(String),
     /// Add the caps of a step to it.
@@ -77,7 +87,7 @@ pub struct Counting {
     asked: Option<State>,
     is_running: bool,
     /// The keyboards of an archive for some rows. They take the longest.
-    keyboards: Option<(usize, Rows, Arc<Keyboards>)>,
+    keyboards: Option<(Arc<Archive>, Rows, Arc<Keyboards>)>,
     pub exported: Option<Exported>,
     /// Whether all steps show, and not only the first ones.
     pub shows_all: bool,
@@ -90,7 +100,7 @@ impl Counting {
 
     /// Whether the kits have changed since the last count.
     pub fn is_old(&self) -> bool {
-        self.audit.as_ref().map(|(state, _)| *state) != self.asked
+        self.audit.as_ref().map(|(state, _)| state) != self.asked.as_ref()
     }
 }
 
@@ -101,16 +111,22 @@ fn tell(message: Message) -> crate::app::Message {
 impl Studio {
     pub fn in_audit(&mut self, message: Message) {
         match message {
-            Message::Count(state) if self.boards.counting.asked == Some(state) => self.count(),
+            Message::Count(state) if self.boards.counting.asked.as_ref() == Some(&state) => {
+                self.count();
+            }
             Message::Count(_) => {}
-            Message::Counted(state, audit, keyboards) => {
-                let rows = self.boards.counting.keyboards.take();
-                let rows = rows.map_or_else(|| self.keyset.rows(), |(_, rows, _)| rows);
+            Message::Counted(state, audit, rows, keyboards) => {
                 let counting = &mut self.boards.counting;
                 counting.is_running = false;
-                counting.keyboards = Some((state.1, rows, keyboards));
+                counting.keyboards = Some((Arc::clone(&state.1), rows, keyboards));
+                let is_new = counting.audit.as_ref().is_none_or(|(old, _)| *old != state);
+                if is_new && !matches!(counting.exported, Some(Exported::Asks)) {
+                    // The report says what was so before.
+                    counting.exported = None;
+                }
+                let is_last = counting.asked.as_ref() == Some(&state);
                 counting.audit = Some((state, audit));
-                if counting.asked != Some(state) {
+                if !is_last {
                     self.count();
                 }
             }
@@ -132,13 +148,13 @@ impl Studio {
         let Some((archive, mark)) = self.to_count() else {
             return;
         };
-        let state = (mark, Arc::as_ptr(archive).addr());
+        let state = State(mark, Arc::clone(archive));
         let counting = &mut self.boards.counting;
-        if counting.asked == Some(state) {
+        if counting.asked.as_ref() == Some(&state) {
             return;
         }
         // The first one has nothing to wait for.
-        let is_first = counting.asked.replace(state).is_none();
+        let is_first = counting.asked.replace(state.clone()).is_none();
         self.later(move |tell_all| {
             if !is_first {
                 thread::sleep(PAUSE);
@@ -153,18 +169,18 @@ impl Studio {
         };
         let (archive, keyset) = (Arc::clone(archive), Arc::clone(&self.keyset));
         let counting = &mut self.boards.counting;
-        let Some(state) = counting.asked.filter(|_| !counting.is_running) else {
+        let Some(state) = counting.asked.clone().filter(|_| !counting.is_running) else {
             return;
         };
         counting.is_running = true;
         let rows = keyset.rows();
         let known = counting.keyboards.take();
-        let known = known.filter(|(of, own, _)| *of == state.1 && *own == rows);
+        let known = known.filter(|(of, own, _)| Arc::ptr_eq(of, &state.1) && *own == rows);
         let known = known.map(|(_, _, keyboards)| keyboards);
         self.later(move |tell_all| {
             let keyboards = known.unwrap_or_else(|| Arc::new(Keyboards::new(&archive, rows)));
             let audit = Arc::new(Audit::new(&keyset, &archive, &keyboards));
-            tell_all(tell(Message::Counted(state, audit, keyboards)));
+            tell_all(tell(Message::Counted(state, audit, rows, keyboards)));
         });
     }
 

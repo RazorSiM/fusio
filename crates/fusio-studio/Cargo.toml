@@ -2,7 +2,8 @@
 name = "fusio-studio"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
+# What the newest of its dependencies needs (notify, and rfd in the window, which goes with it).
+rust-version = "1.92"
 license.workspace = true
 description = "The engine of Fusio Studio: edits to a keyset project, undo, saving and following its files"
 homepage.workspace = true

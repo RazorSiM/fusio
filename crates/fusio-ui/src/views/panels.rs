@@ -10,7 +10,8 @@ use fusio_studio::compiled::Advisory;
 use fusio_studio::edit::Edit;
 use fusio_studio::spatial::KeyAt;
 use iced::widget::{
-    Column, button, canvas, column, container, opaque, row, scrollable, space, text,
+    Column, Row, button, canvas, column, container, opaque, responsive, row, scrollable, space,
+    text,
 };
 use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
@@ -27,8 +28,8 @@ use crate::hsv::Hsv;
 use crate::icons::colour;
 use crate::panel::{Entry, Panel, Shelf};
 use crate::theme::{
-    BASE, MD, MEDIUM, MONO, MONO_MEDIUM, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL,
-    Tokens, XS, line,
+    BASE, LG, MD, MEDIUM, MONO, MONO_MEDIUM, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM,
+    SMALL, Tokens, XS, line,
 };
 use crate::typing::Field;
 
@@ -38,19 +39,31 @@ pub const EDITOR: f32 = 420.0;
 /// The editor that is open, if one is, for a column of its own.
 pub fn editor(studio: &Studio) -> Option<Element<'_, Message>> {
     match studio.panel.as_ref()? {
-        Panel::Colour { name, hsv } => Some(of_colour(studio, name, *hsv)),
-        Panel::Style { name } => Some(of_style(studio, name)),
+        Panel::Colour { name, hsv } => Some(of_colour(studio, name, *hsv, None)),
+        Panel::Style { name } => Some(of_style(studio, name, None)),
         Panel::Problems(_) | Panel::Presets => None,
     }
 }
 
-/// The panel that is open, where it belongs.
+/// How much of the window's height is not the panel's: the bar at the top, and a little below it.
+const AROUND: f32 = 56.0 + 12.0;
+/// How high its title and its footer are at the most, with the lines round and between them.
+const BARS: f32 = 2.0 * 47.0 + 4.0;
+
+/// The panel that is open, where it belongs. What is between its title and its footer scrolls if the
+/// window is too low for it.
 pub fn view<'a>(studio: &'a Studio, panel: &'a Panel) -> Element<'a, Message> {
+    responsive(move |window| placed(studio, panel, (window.height - AROUND - BARS).max(60.0)))
+        .into()
+}
+
+fn placed<'a>(studio: &'a Studio, panel: &'a Panel, room: f32) -> Element<'a, Message> {
+    let room = Some(room);
     let (content, width) = match panel {
-        Panel::Colour { name, hsv } => (of_colour(studio, name, *hsv), EDITOR),
-        Panel::Style { name } => (of_style(studio, name), EDITOR),
-        Panel::Problems(shelf) => (problems(studio, *shelf), 480.0),
-        Panel::Presets => (presets(studio), EDITOR),
+        Panel::Colour { name, hsv } => (of_colour(studio, name, *hsv, room), EDITOR),
+        Panel::Style { name } => (of_style(studio, name, room), EDITOR),
+        Panel::Problems(shelf) => (problems(studio, *shelf, room), 480.0),
+        Panel::Presets => (presets(studio, room), EDITOR),
     };
     let tokens = studio.tokens;
     let panel = container(content)
@@ -81,12 +94,14 @@ pub fn view<'a>(studio: &'a Studio, panel: &'a Panel) -> Element<'a, Message> {
     .into()
 }
 
-/// A panel's title, what it is about, and what is below that.
+/// A panel's title, what it is about, and what is below that. `room`: as high as what it is about may
+/// be. `None`: something round it scrolls.
 fn frame<'a>(
     tokens: &'static Tokens,
     title: Element<'a, Message>,
     content: Element<'a, Message>,
     footer: Element<'a, Message>,
+    room: Option<f32>,
 ) -> Element<'a, Message> {
     let bar = |content| {
         let bar = container(content).padding([10, 16]).width(Length::Fill);
@@ -96,10 +111,17 @@ fn frame<'a>(
             ..container::Style::default()
         })
     };
+    let content = container(content).padding(16);
+    let content: Element<_> = match room {
+        Some(room) => container(thin_scrollbar(tokens, scrollable(content)))
+            .max_height(room)
+            .into(),
+        None => content.into(),
+    };
     column![
         bar(title),
         hairline(tokens),
-        container(content).padding(16),
+        content,
         hairline(tokens),
         bar(footer),
     ]
@@ -118,7 +140,12 @@ fn centred(row: iced::widget::Row<'_, Message>, spacing: f32) -> Element<'_, Mes
 
 // ----------------------------------------------------------------------------------- a colour
 
-fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Message> {
+fn of_colour<'a>(
+    studio: &'a Studio,
+    name: &'a str,
+    hsv: Hsv,
+    room: Option<f32>,
+) -> Element<'a, Message> {
     let tokens = studio.tokens;
     let own = studio.seen().and_then(|seen| seen.colour(name));
     let own = own.cloned().unwrap_or(PaletteColour::from(hsv.hex()));
@@ -139,22 +166,6 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
         border: line(tokens.divider, SMALL),
         ..container::Style::default()
     });
-    let finish = |finish: Finish, name: &'a str, hint: &'a str| {
-        let edit = Edit::SetColour {
-            name: studio.panel_name().to_owned(),
-            colour: PaletteColour {
-                finish,
-                ..own.clone()
-            },
-        };
-        card(
-            tokens,
-            name,
-            hint,
-            own.finish == finish,
-            Some(Message::Edit(edit)),
-        )
-    };
     let content = column![
         colour_field(tokens, hsv),
         hue_line(tokens, hsv),
@@ -178,16 +189,7 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
         .spacing(8),
         lab,
         section_header(tokens, "Plastic Finish", None),
-        row![
-            finish(Finish::Solid, "Solid ABS", "3-scale dome grain"),
-            finish(Finish::Metallic, "Metallic ABS", "Aluminium flake + swirl"),
-        ]
-        .spacing(8),
-        row![
-            card(tokens, "Matte PBT", "Planned", false, None),
-            card(tokens, "Frosted PC", "Planned", false, None),
-        ]
-        .spacing(8),
+        plastics(studio, &own),
     ];
     let (used, caps) = colour_uses(studio, name);
     let head = row![
@@ -215,17 +217,54 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
         centred(head, 8.0),
         content.spacing(12).into(),
         centred(footer, 8.0),
+        room,
     )
 }
 
-/// How much a colour is used, and the caps that are moulded in it.
+/// What caps in a colour can be made of.
+fn plastics<'a>(studio: &'a Studio, own: &PaletteColour) -> Element<'a, Message> {
+    let tokens = studio.tokens;
+    let finish = |finish: Finish, name, hint| {
+        let edit = Edit::SetColour {
+            name: studio.panel_name().to_owned(),
+            colour: PaletteColour {
+                finish,
+                ..own.clone()
+            },
+        };
+        let is_chosen = own.finish == finish;
+        card(tokens, name, hint, is_chosen, Some(Message::Edit(edit)))
+    };
+    let planned = |name, hint| card(tokens, name, hint, false, None);
+    column![
+        row![
+            finish(Finish::Solid, "Solid ABS", "3-scale dome grain"),
+            finish(Finish::Metallic, "Metallic ABS", "Aluminium flake + swirl"),
+        ]
+        .spacing(8),
+        row![
+            planned("Matte PBT", "Coarse, chalky grain"),
+            planned("Frosted PC", "Tinted, and lets light in"),
+        ]
+        .spacing(8),
+    ]
+    .spacing(12)
+    .into()
+}
+
+/// How much a colour is used, and the caps that have it, as their plastic or in what they print.
 fn colour_uses(studio: &Studio, name: &str) -> (String, Vec<KeyAt>) {
     let styles = studio.seen().into_iter().flat_map(Seen::styles);
     let names = |style: &Style| {
         style.cap == name || InkChannel::ALL.iter().any(|ink| style.ink(*ink) == name)
     };
     let styles = styles.filter(|(_, style)| names(style)).count();
-    let caps = studio.keys_like(|style| style.cap.name.as_deref() == Some(name));
+    let caps = studio.keys_like(|style| {
+        let inks = [&style.inks.legend, &style.inks.sub, &style.inks.sub2];
+        let inks = inks.into_iter().map(|ink| &ink.colour);
+        let mut colours = inks.chain([&style.cap]);
+        colours.any(|colour| colour.name.as_deref() == Some(name))
+    });
     let used = format!(
         "In {}, on {}",
         count(styles, "style"),
@@ -234,7 +273,7 @@ fn colour_uses(studio: &Studio, name: &str) -> (String, Vec<KeyAt>) {
     (used, caps)
 }
 
-/// A choice with a line about it.
+/// A choice with a line about it. Without a message, it is one that is planned.
 fn card<'a>(
     tokens: &'static Tokens,
     name: &'a str,
@@ -247,8 +286,16 @@ fn card<'a>(
     } else {
         tokens.subtle
     };
-    let copy = column![
+    let planned = press
+        .is_none()
+        .then(|| badge_mono(tokens, Tone::Warn, "PLANNED"));
+    let title = row![
         label(name, SANS_MEDIUM, SM, ink),
+        space::horizontal(),
+        planned
+    ];
+    let copy = column![
+        title.align_y(alignment::Vertical::Center),
         label(hint, SANS, XS, tokens.subtle),
     ];
     button(copy.spacing(2))
@@ -280,7 +327,7 @@ fn card<'a>(
 
 // ------------------------------------------------------------------------------------ a style
 
-fn of_style<'a>(studio: &'a Studio, name: &'a str) -> Element<'a, Message> {
+fn of_style<'a>(studio: &'a Studio, name: &'a str, room: Option<f32>) -> Element<'a, Message> {
     let tokens = studio.tokens;
     let seen = studio.seen();
     let Some(own) = seen.and_then(|seen| seen.style(name)) else {
@@ -303,7 +350,7 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str) -> Element<'a, Message> {
             .collect()
     };
 
-    let preview = style_preview(studio, &caps);
+    let preview = style_preview(studio, name, &caps);
     let cap = {
         let (own, set) = (own.clone(), set.clone());
         let chosen = Some(own.cap.clone());
@@ -361,11 +408,31 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str) -> Element<'a, Message> {
         centred(head, 8.0),
         content.spacing(12).into(),
         centred(footer, 8.0),
+        room,
     )
 }
 
-/// A cap that has a style, if there is one.
-fn style_preview<'a>(studio: &'a Studio, caps: &[KeyAt]) -> Element<'a, Message> {
+/// The colours of a style that no cap has yet.
+fn sample<'a>(studio: &Studio, name: &str) -> Element<'a, Message> {
+    let own = studio.keyset.styles.iter().find(|style| style.name == name);
+    let Some(own) = own else {
+        return chip(studio.tokens, Color::TRANSPARENT, 64.0);
+    };
+    let (cap, ink) = (colour(own.cap.hex), colour(own.inks.legend.colour.hex));
+    let letter = label("A", SANS_SEMIBOLD, LG, ink);
+    let sample = container(letter).padding([8, 12]).width(64).height(64);
+    let edge = studio.tokens.divider;
+    sample
+        .style(move |_| container::Style {
+            background: Some(cap.into()),
+            border: line(edge, SMALL),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// A cap that has a style, or else a sample of its colours.
+fn style_preview<'a>(studio: &'a Studio, name: &str, caps: &[KeyAt]) -> Element<'a, Message> {
     let tokens = studio.tokens;
     let shown = caps.iter().copied().min_by_key(|&at| {
         // A 1u or 1.25u cap with something on it shows most.
@@ -374,7 +441,7 @@ fn style_preview<'a>(studio: &'a Studio, caps: &[KeyAt]) -> Element<'a, Message>
         (is_odd, (key.cap.width() * 100.0) as i32, at)
     });
     let picture: Element<_> = shown.map_or_else(
-        || chip(tokens, Color::TRANSPARENT, 64.0),
+        || sample(studio, name),
         |key| {
             canvas(CapCanvas { studio, key })
                 .width(76)
@@ -466,9 +533,9 @@ fn ink_row<'a>(
 
 // ------------------------------------------------------------------------------- the problems
 
-fn problems(studio: &Studio, shelf: Shelf) -> Element<'_, Message> {
+fn problems(studio: &Studio, shelf: Shelf, room: Option<f32>) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    let entries = Entry::all(&studio.compiled);
+    let entries = Entry::all(&studio.compiled, studio.failed.as_deref());
     let on = |shelf: Shelf| {
         entries
             .iter()
@@ -506,7 +573,7 @@ fn problems(studio: &Studio, shelf: Shelf) -> Element<'_, Message> {
             })
             .into()
     });
-    let shelves = iced::widget::Row::with_children(shelves).spacing(6);
+    let shelves = Row::with_children(shelves).spacing(6);
     let shown = entries
         .into_iter()
         .filter(|entry| shelf == Shelf::All || entry.shelf() == shelf);
@@ -517,7 +584,9 @@ fn problems(studio: &Studio, shelf: Shelf) -> Element<'_, Message> {
     let shown = container(Column::with_children(shown).spacing(8)).padding(iced::padding::right(8));
     let shown = scrollable(shown).width(Length::Fill);
     let content = column![shelves, nothing, thin_scrollbar(tokens, shown)].spacing(12);
-    let content = container(content).max_height(620);
+    // The list scrolls below the shelves, and not with them.
+    let height = room.map_or(620.0, |room| room.min(652.0) - 32.0);
+    let content = container(content).max_height(height);
 
     let active = match (errors, hints) {
         (0, 0) => badge(tokens, Tone::Ok, "All right"),
@@ -540,27 +609,40 @@ fn problems(studio: &Studio, shelf: Shelf) -> Element<'_, Message> {
         space::horizontal(),
         label(code, MONO, MONO_SMALL, ink),
     ];
-    frame(tokens, centred(head, 8.0), content.into(), footer.into())
+    frame(
+        tokens,
+        centred(head, 8.0),
+        content.into(),
+        footer.into(),
+        None,
+    )
 }
 
 fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
     let tokens = studio.tokens;
     match entry {
+        Entry::Failed(why) => item(
+            tokens,
+            tokens.error,
+            "cannot-draw".into(),
+            String::new(),
+            (*why).to_owned(),
+            vec![secondary(tokens, "Try Again", Message::DrawAgain)],
+        ),
         Entry::Error(error) => {
             let place = match error.path.as_str() {
                 "" => error.file.clone(),
                 path => format!("{} · {path}", error.file),
             };
-            let show = studio
-                .key_of(error)
-                .map(|at| ("Show the key", Message::ShowKey(at)));
-            diagnostic_item(
+            let show = studio.key_of(error).map(Message::ShowKey);
+            let show = show.map(|show| secondary(tokens, "Show the key", show));
+            item(
                 tokens,
                 tokens.error,
                 error.code.to_string(),
                 place,
                 error.message.clone(),
-                show,
+                show.into_iter().collect(),
             )
         }
         Entry::Missing(board, cap) => {
@@ -569,13 +651,15 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
                 1 => format!("Its kits have no {own}."),
                 count => format!("Its kits lack {count} of {own}."),
             };
-            let action = studio.kit_for(board).map(|kit| {
+            let see = Message::ShowSeat((*board).to_owned(), cap.seats.first().cloned());
+            let see = ghost(tokens, "Inspect Board", Some(see));
+            let add = studio.kit_for(board).map(|kit| {
                 let name = format!("+ Add {} to {kit}", cap.legend);
                 let add = Message::AddMissing {
                     kit,
                     cap: (*cap).clone(),
                 };
-                (name, add)
+                secondary(tokens, name, add)
             });
             item(
                 tokens,
@@ -583,7 +667,7 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
                 "missing-cap".into(),
                 format!("placements.{board}"),
                 words,
-                action,
+                [see].into_iter().chain(add).collect(),
             )
         }
         Entry::Hint(hint) => {
@@ -594,24 +678,25 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
                 hint.needs.row()
             );
             let place = format!("placements.{} · {}", hint.board, hint.seat);
-            diagnostic_item(
+            let see = Message::ShowSeat(hint.board.clone(), Some(hint.seat.clone()));
+            item(
                 tokens,
                 tokens.warn,
                 Advisory::CODE.to_owned(),
                 place,
                 words,
-                None,
+                vec![secondary(tokens, "Jump to Seat", see)],
             )
         }
         Entry::Covered(board, seats) => {
             let words = format!("Every one of its {seats} seats has the right cap.");
-            diagnostic_item(
+            item(
                 tokens,
                 tokens.ok,
                 "covered".into(),
                 format!("placements.{board}"),
                 words,
-                None,
+                Vec::new(),
             )
         }
         Entry::Valid => {
@@ -619,21 +704,16 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
             let caps: usize = keyset.kits.iter().map(|kit| kit.keys.len()).sum();
             let place = format!("{} kits · {caps} caps", keyset.kits.len());
             let words = "No key lies on another, and every colour, style and legend is there.";
-            diagnostic_item(tokens, tokens.ok, "valid".into(), place, words.into(), None)
+            item(
+                tokens,
+                tokens.ok,
+                "valid".into(),
+                place,
+                words.into(),
+                Vec::new(),
+            )
         }
     }
-}
-
-fn diagnostic_item<'a>(
-    tokens: &'static Tokens,
-    ink: Color,
-    code: String,
-    place: String,
-    words: String,
-    action: Option<(&str, Message)>,
-) -> Element<'a, Message> {
-    let action = action.map(|(name, press)| (name.to_owned(), press));
-    item(tokens, ink, code, place, words, action)
 }
 
 /// What is so, where, and what can be done.
@@ -643,7 +723,7 @@ fn item<'a>(
     code: String,
     place: String,
     words: String,
-    action: Option<(String, Message)>,
+    actions: Vec<Element<'a, Message>>,
 ) -> Element<'a, Message> {
     let place = container(label(place, MONO, MONO_SMALL, tokens.subtle)).clip(true);
     let head = row![
@@ -652,14 +732,14 @@ fn item<'a>(
         place
     ]
     .spacing(8);
-    let action = action.map(|(name, press)| {
-        let button = secondary(tokens, name, press);
-        container(button).align_right(Length::Fill)
+    let actions = (!actions.is_empty()).then(|| {
+        let actions = Row::with_children(actions).spacing(6);
+        container(actions).align_right(Length::Fill)
     });
     let copy = column![
         head,
         text(words).font(SANS).size(SM).color(tokens.ink),
-        action
+        actions
     ]
     .spacing(4);
     let card = move |ground: Color| {
@@ -695,7 +775,7 @@ pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
     }
 }
 
-fn presets(studio: &Studio) -> Element<'_, Message> {
+fn presets(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let rows = KitPreset::ALL.iter().map(|&preset| {
         let (name, hint) = about_preset(preset);
@@ -722,7 +802,7 @@ fn presets(studio: &Studio) -> Element<'_, Message> {
     );
     let footer = label(words, SANS, XS, tokens.subtle);
     let rows = Column::with_children(rows).spacing(2);
-    frame(tokens, centred(head, 8.0), rows.into(), footer.into())
+    frame(tokens, centred(head, 8.0), rows.into(), footer.into(), room)
 }
 
 /// The name of a colour or a style that may be typed right now.

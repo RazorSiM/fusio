@@ -380,7 +380,7 @@ fn nearest<'a>(studio: &'a Studio, audit: &'a Audit) -> Option<Element<'a, app::
     if nearest.is_empty() {
         return None;
     }
-    let taking = studio.boards.taking.is_some();
+    let taking = !studio.boards.taking.is_empty();
     let boards = nearest.into_iter().map(|(report, lacks)| {
         let press = tell(Message::Open(report.layout.clone()));
         let name = format!("{} (−{lacks})", report.name);

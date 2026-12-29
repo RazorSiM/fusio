@@ -49,7 +49,8 @@ pub enum Message {
     AddExample(ExampleBoard),
     /// Take one of QMK's keyboards, with one of its layouts if it has several.
     Take(String, Option<String>),
-    Took(Result<Box<Taken>, String>),
+    /// What came of taking the keyboard of this name.
+    Took(String, Result<Box<Taken>, String>),
     /// What there was to know about it is known.
     HideNotes,
 
@@ -121,6 +122,8 @@ pub struct Boards {
     pub view: View,
     /// The keyboard that is looked at. All parts of the studio show it, unless it cannot be shown.
     chosen: Option<String>,
+    /// The place of the one that the other parts showed when this one did last.
+    left_at: Option<usize>,
 
     /// Whether its card has to come into view, if it is not there.
     is_sought: bool,
@@ -128,8 +131,8 @@ pub struct Boards {
     pub search: String,
     /// The keyboard of QMK's whose layouts show.
     pub unfolded: Option<String>,
-    /// The keyboard that is being taken in.
-    pub taking: Option<String>,
+    /// The keyboards that are being taken in, in the order that somebody clicked them.
+    pub taking: Vec<String>,
     /// What there is to know about the keyboard that was taken in last, with its name.
     notes: Option<(String, Vec<String>)>,
 
@@ -197,7 +200,9 @@ impl Boards {
                 new.clone_into(own);
             }
         }
-        if let Some(card) = self.cards.remove(name) {
+        if let Some(mut card) = self.cards.remove(name) {
+            // Whoever draws it brings it under the name that it had.
+            card.is_drawing = false;
             self.cards.insert(new.to_owned(), card);
         }
     }
@@ -234,7 +239,7 @@ impl Studio {
             }
             Message::AddExample(board) => self.add_board(New::Example(board), Vec::new()),
             Message::Take(board, layout) => self.take_board(board, layout),
-            Message::Took(taken) => self.took(taken),
+            Message::Took(board, taken) => self.took(&board, taken),
             Message::HideNotes => self.boards.notes = None,
 
             Message::CardSized(size) => self.boards.card_size = size,
@@ -395,20 +400,38 @@ impl Studio {
         self.boards.view = View::Placements;
     }
 
+    /// See one of the keyset's keyboards, with what there is to do about a seat open beside it.
+    pub fn show_seat(&mut self, board: String, seat: Option<&str>) {
+        // Whatever this part does when it opens comes first.
+        self.follow_boards();
+        self.show_new_board(board);
+        self.follow_boards();
+        let seats = self.boards.seats.as_ref();
+        self.boards.offers_styles = false;
+        self.boards.open = seat.zip(seats).and_then(|(seat, seats)| {
+            let mut seats = seats.0.iter();
+            seats.position(|own| own.report.seat == seat)
+        });
+    }
+
     fn take_board(&mut self, board: String, layout: Option<String>) {
         let Some(catalogue) = self.catalogue.clone() else {
             return;
         };
+        // A second click would add it twice.
+        if self.boards.taking.contains(&board) {
+            return;
+        }
         let rows = self.keyset.rows();
-        self.boards.taking = Some(board.clone());
+        self.boards.taking.push(board.clone());
         self.later(move |tell_all| {
             let taken = keyboards::take(catalogue.archive(), &board, layout.as_deref(), rows);
-            tell_all(tell(Message::Took(taken.map(Box::new))));
+            tell_all(tell(Message::Took(board, taken.map(Box::new))));
         });
     }
 
-    fn took(&mut self, taken: Result<Box<Taken>, String>) {
-        let board = self.boards.taking.take().unwrap_or_default();
+    fn took(&mut self, board: &str, taken: Result<Box<Taken>, String>) {
+        self.boards.taking.retain(|own| own != board);
         match taken {
             Ok(taken) => {
                 let notes = taken.notes.iter().map(|note| capital(&note.message));
@@ -542,11 +565,16 @@ impl Studio {
     /// Do what this part needs after anything has happened anywhere, while it shows.
     pub fn follow_boards(&mut self) {
         if self.tab != Tab::Boards {
-            self.boards.is_open = false;
+            if std::mem::take(&mut self.boards.is_open) {
+                self.boards.left_at = Some(self.placement);
+            }
             return;
         }
         if !std::mem::replace(&mut self.boards.is_open, true) {
-            self.boards.chosen = None;
+            // One that cannot be shown is chosen only here.
+            if self.boards.left_at != Some(self.placement) {
+                self.boards.chosen = None;
+            }
             self.boards.is_sought = true;
             self.boards.open = None;
             self.boards.over = None;

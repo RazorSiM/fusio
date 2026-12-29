@@ -54,6 +54,8 @@ impl From<Overview> for Card {
 /// The programs and files that Studio works with, as far as they are there.
 #[derive(Debug, Clone, Default)]
 pub struct Toolchain {
+    /// The Blender that this is about. `None`: the one on the `PATH`.
+    pub asked: Option<PathBuf>,
     /// The version of Blender, or why there is none.
     pub blender: Option<Result<String, String>>,
     /// Whether QMK's keyboards have been fetched.
@@ -98,6 +100,7 @@ impl Look {
             }
             Self::ForTools(blender) => Seen::Tools(Toolchain {
                 blender: Some(version_of(blender.as_deref())),
+                asked: blender,
                 qmk: Some(Cache::of_this_system().is_ok_and(|cache| cache.file().exists())),
             }),
         }

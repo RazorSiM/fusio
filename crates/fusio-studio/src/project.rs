@@ -35,6 +35,8 @@ pub struct Project {
     disk: OnDisk,
     /// Files that have changed on disk while something was dragged.
     waiting: BTreeSet<String>,
+    /// Whether anything else may have changed as well meanwhile.
+    is_all_waiting: bool,
     /// Files that were not there before they were written here.
     created: BTreeSet<String>,
     /// Those of them whose making was taken back.
@@ -88,6 +90,7 @@ impl Project {
             folder,
             disk,
             waiting: BTreeSet::new(),
+            is_all_waiting: false,
             created: BTreeSet::new(),
             unmade: BTreeSet::new(),
         }
@@ -135,45 +138,53 @@ impl Project {
     /// Make a change, as one step.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), EditError> {
         self.stop();
-        let known = self.check(edit, self.now())?;
+        let seen = self.check(edit)?;
         self.history.edit(edit)?;
-        for path in known {
-            self.disk.take_in(&self.folder, &path);
-        }
+        self.see_again(seen);
         Ok(())
     }
 
     /// Show a change that is not decided yet, see [`History::edit_live`].
     pub fn edit_live(&mut self, edit: &Edit) -> Result<(), EditError> {
-        if !self.history.is_live() {
-            self.check(edit, self.now())?;
-        }
-        self.history.edit_live(edit)
+        let seen = self.check(edit)?;
+        self.history.edit_live(edit)?;
+        self.see_again(seen);
+        Ok(())
     }
 
-    /// Whether an edit would change files that nothing may write. Returns those that nobody knew of
-    /// and that say on disk already what they would.
-    fn check(&self, edit: &Edit, now: &ProjectDraft) -> Result<Vec<String>, EditError> {
-        let mut next = now.clone();
+    /// Whether an edit would change files that nothing may write. Returns those of them that are not
+    /// as they are known here: they are gone, or say already what they would.
+    fn check(&self, edit: &Edit) -> Result<Vec<String>, EditError> {
+        let before = self.history.before();
+        let mut next = before.clone();
         edit.apply(&mut next)?;
-        let files = now.files();
-        let mut known = Vec::new();
-        for path in next.differs_from(now) {
-            if self.disk.broken.contains_key(&path) {
+        let files = before.files();
+        let mut seen = Vec::new();
+        for path in next.differs_from(before) {
+            if self.is_locked(&path) {
                 return Err(EditError::Locked(path));
             }
-            let is_new = !files.contains_key(&path) && !self.disk.hashes.contains_key(&path);
-            if is_new && self.folder.join(&path).exists() {
-                if !self.says(&path, next.files().get(&path)) {
-                    return Err(EditError::Taken {
-                        kind: "file",
-                        name: path,
-                    });
-                }
-                known.push(path);
+            // Nobody tells of a file that the project does not name.
+            let is_known = !self.is_changed(&path) && !self.disk.broken.contains_key(&path);
+            if files.contains_key(&path) || is_known {
+                continue;
             }
+            if self.folder.join(&path).exists() && !self.says(&path, next.files().get(&path)) {
+                return Err(EditError::Taken {
+                    kind: "file",
+                    name: path,
+                });
+            }
+            seen.push(path);
         }
-        Ok(known)
+        Ok(seen)
+    }
+
+    /// Know files as they are on disk now.
+    fn see_again(&mut self, files: Vec<String>) {
+        for path in files {
+            self.disk.take_in(&self.folder, &path);
+        }
     }
 
     /// Whether a file on disk is written like this already.
@@ -212,23 +223,48 @@ impl Project {
 
     fn catch_up(&mut self) -> Reloaded {
         let waiting = std::mem::take(&mut self.waiting);
+        if std::mem::take(&mut self.is_all_waiting) {
+            return self.reload_all(waiting);
+        }
         self.reload(waiting)
     }
 
-    /// Take back the last step. A file that it made goes as well, when this is saved.
-    pub fn undo(&mut self) -> bool {
-        let before = self.now().files().into_keys();
-        let before: Vec<String> = before.filter(|path| self.created.contains(path)).collect();
-        let is_done = self.history.undo();
+    /// Take back the last step. A file that it made goes as well, when this is saved. While a change
+    /// is going on it is that one, and then files count that have changed meanwhile. `None`: there is
+    /// no step.
+    pub fn undo(&mut self) -> Option<Reloaded> {
+        if self.history.is_live() {
+            return Some(self.stop());
+        }
+        let before: BTreeSet<String> = self.now().files().into_keys().collect();
+        if !self.history.undo() {
+            return None;
+        }
         let now = self.now().files();
-        let gone = before.into_iter().filter(|path| !now.contains_key(path));
+        let gone = before.iter().filter(|path| !now.contains_key(*path));
+        let gone = gone.filter(|path| self.created.contains(*path)).cloned();
         let gone: Vec<String> = gone.collect();
         self.unmade.extend(gone);
+        self.remember(&before);
+        Some(Reloaded::default())
+    }
+
+    /// Make the step again that was taken back last. Whether there was one.
+    pub fn redo(&mut self) -> bool {
+        let before: BTreeSet<String> = self.now().files().into_keys().collect();
+        let is_done = self.history.redo();
+        self.remember(&before);
         is_done
     }
 
-    pub fn redo(&mut self) -> bool {
-        self.history.redo()
+    /// After a step, look at the files that are back: while the project did not name them, nobody
+    /// told of their changes. One that is not as it was known is no longer known.
+    fn remember(&mut self, before: &BTreeSet<String>) {
+        let now = self.now().files().into_keys();
+        let back = now.filter(|path| !before.contains(path) && self.is_changed(path));
+        for path in back.collect::<Vec<_>>() {
+            self.disk.forget(&path);
+        }
     }
 
     // ---------------------------------------------------------------------------------- saving
@@ -243,7 +279,21 @@ impl Project {
 
     /// The files that nothing writes until they are right again.
     pub fn locked(&self) -> impl Iterator<Item = &str> {
-        self.disk.broken.keys().map(String::as_str)
+        let named = self.named();
+        let broken = self.disk.broken.keys().map(String::as_str);
+        broken.filter(move |path| named.contains(*path))
+    }
+
+    fn is_locked(&self, path: &str) -> bool {
+        self.disk.broken.contains_key(path) && self.named().contains(path)
+    }
+
+    /// The paths of the project's own files, whether they are there or not. One that was broken when
+    /// the keyset named it is nobody's concern any more when it does not.
+    fn named(&self) -> BTreeSet<String> {
+        let keyset = self.now().keyset.iter();
+        let named = keyset.flat_map(|keyset| ProjectDraft::named(keyset));
+        named.chain([KEYSET_FILE.to_owned()]).collect()
     }
 
     /// Write what is unsaved. While something is dragged, nothing is.
@@ -308,16 +358,20 @@ impl Project {
     pub fn follow(&mut self, change: Change) -> Reloaded {
         match change {
             Change::Files(files) => self.reload(files),
-            Change::Anything => {
-                let now = self.now();
-                let keyset = now.keyset.iter();
-                let named = keyset.flat_map(|keyset| ProjectDraft::named(keyset));
-                let files: Vec<String> = named.chain([KEYSET_FILE.to_owned()]).collect();
-                Reloaded {
-                    assets: true,
-                    ..self.reload(files)
-                }
+            Change::Anything if self.history.is_live() => {
+                self.is_all_waiting = true;
+                Reloaded::default()
             }
+            Change::Anything => self.reload_all(BTreeSet::new()),
+        }
+    }
+
+    /// Take in all of the project's files, and these.
+    fn reload_all(&mut self, mut files: BTreeSet<String>) -> Reloaded {
+        files.extend(self.named());
+        Reloaded {
+            assets: true,
+            ..self.reload(files)
         }
     }
 
@@ -345,6 +399,9 @@ impl Project {
             .flat_map(|keyset| ProjectDraft::named(keyset))
             .collect();
         for path in paths {
+            // The keyset may say `./layouts/65.json` for it.
+            let as_named = named.iter().find(|own| files::plain(own) == path).cloned();
+            let path = as_named.unwrap_or(path);
             if !named.contains(&path) {
                 // A kit that nobody names makes no difference, nor does one's `.json` elsewhere.
                 reloaded.assets |= Path::new(&path).extension() != Some("json".as_ref());
@@ -456,9 +513,10 @@ impl Project {
 }
 
 impl OnDisk {
-    /// Note that a file is gone.
+    /// Note that nothing is known of a file, or that it is gone.
     fn forget(&mut self, path: &str) {
         self.hashes.remove(path);
+        self.broken.remove(path);
         match kit_id(path) {
             Some(id) => drop(self.draft.kits.remove(id)),
             None => drop(self.draft.layouts.remove(path)),

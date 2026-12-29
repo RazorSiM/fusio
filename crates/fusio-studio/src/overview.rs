@@ -71,7 +71,7 @@ fn draw(keyset: &Keyset, width: u32) -> Result<Bitmap, FusioError> {
 /// When one of a project's files was changed last.
 fn changed(folder: &Path) -> Option<SystemTime> {
     let time = |file: &Path| fs::metadata(file).ok()?.modified().ok();
-    let folders = ["kits", "layouts", "icons", "novelties"].into_iter();
+    let folders = ["kits", "layouts", "icons", "novelties", "fonts"].into_iter();
     let files = folders.flat_map(|name| fs::read_dir(folder.join(name)).into_iter().flatten());
     let files = files.filter_map(|file| time(&file.ok()?.path()));
     files.chain(time(&folder.join(KEYSET_FILE))).max()

@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use fusio_core::kit::keyset::Keyset;
+use fusio_core::kit::keyset::{Keyset, MemoryFiles};
 use fusio_studio::export::{Counts, for_renderer, previews};
 use tempfile::TempDir;
 
@@ -81,6 +81,38 @@ fn every_kit_and_keyboard_is_drawn_in_every_colourway() {
         "compare_kit_base.png",
     ] {
         assert!(exported.folder.join(name).is_file(), "{name}");
+    }
+}
+
+/// A keyset that is worked on may have names that no file can have.
+#[test]
+fn nothing_is_written_outside_the_folder() {
+    let outer = tempfile::tempdir().unwrap();
+    let (folder, _) = demo();
+    let inside = outer.path().join("project");
+    fs::rename(folder.path(), &inside).unwrap();
+    let good = fs::read_to_string(inside.join("keyset.json")).unwrap();
+    let night = "\"colourways\": {\"../../out\": {}}, \"kits\"";
+    for (text, what) in [
+        (
+            good.replace("\"hhkb\":", "\"../../../out/hhkb\":"),
+            "a keyboard",
+        ),
+        (good.replacen("\"kits\"", night, 1), "a colourway"),
+    ] {
+        assert_ne!(text, good);
+        fs::write(inside.join("keyset.json"), text).unwrap();
+        let draft = Keyset::load_draft(&inside, &MemoryFiles::default());
+        assert!(!draft.diagnostics.is_empty(), "{what}");
+        let keyset = draft.keyset.unwrap();
+        let error = previews(&inside, &keyset).unwrap_err();
+        assert!(error.to_string().contains("outside the folder"), "{error}");
+        if what == "a keyboard" {
+            assert!(for_renderer(&inside, &keyset, false).is_err());
+            assert!(!inside.join("export").exists());
+        }
+        let there = fs::read_dir(outer.path()).unwrap().count();
+        assert_eq!(there, 1, "{what}");
     }
 }
 

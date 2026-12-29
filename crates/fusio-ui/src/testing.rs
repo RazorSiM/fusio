@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use fusio_core::kit::keyset::Keyset;
 use fusio_studio::spatial::{self, KeyAt};
+use iced::advanced::renderer::Headless as _;
+use iced::futures::executor::block_on;
 use iced::{Settings, Size, window as windows};
 use iced_test::Simulator;
 use tempfile::TempDir;
@@ -30,6 +32,12 @@ pub fn window(studio: &Studio) -> Simulator<'_, Message> {
         ..Settings::default()
     };
     Simulator::with_size(settings, WINDOW, crate::views::project::view(studio))
+}
+
+/// What draws a canvas that is in no window.
+pub fn renderer() -> iced::Renderer {
+    let renderer = iced::Renderer::new(SANS, 13.into(), None);
+    block_on(renderer).expect("one that needs no screen")
 }
 
 /// Let the window go on until there is nothing left to draw.

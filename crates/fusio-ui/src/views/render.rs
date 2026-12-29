@@ -395,7 +395,7 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         };
         return words(about).into();
     };
-    if let Some(run) = &render.run {
+    if let Some(run) = render.run_here() {
         let about = match run.progress.stage {
             Stage::Exporting => "Exporting the keyset",
             Stage::Waiting => "Another run is at work on this keyset. This one waits for it.",
@@ -404,10 +404,11 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         };
         return words(about).into();
     }
-    let can = render
-        .overview
-        .as_ref()
-        .is_some_and(|it| it.trouble.is_none());
+    let can = render.run.is_none()
+        && render
+            .overview
+            .as_ref()
+            .is_some_and(|it| it.trouble.is_none());
     let take = tell(Message::Take(Some(chosen.clone())));
     let usual = match render.quality {
         Quality::Preview => {
@@ -468,6 +469,9 @@ fn colours(studio: &Studio) -> Option<Element<'_, AppMessage>> {
     let check = studio.render.overview.as_ref()?.colour.as_ref()?;
     let ColourCheck { mean, max, .. } = check;
     let tone = |value: f64, limit: f64| if value <= limit { Tone::Ok } else { Tone::Warn };
+    // How strong the key light had to be for that.
+    let key = check.rig_scale;
+    let key = key.map_or_else(String::new, |scale| format!(" · Key {scale:.2}×"));
     let title = row![
         label("Colour Check", SANS_SEMIBOLD, BASE, tokens.ink),
         badge(tokens, tone(*mean, LIMITS[0]), format!("Mean ΔE {mean:.2}")),
@@ -479,7 +483,7 @@ fn colours(studio: &Studio) -> Option<Element<'_, AppMessage>> {
         space::horizontal(),
         label(
             format!(
-                "CIEDE2000 · build/{}",
+                "CIEDE2000 · build/{}{key}",
                 colour_report(studio.render.renderer)
             ),
             MONO,
@@ -708,14 +712,21 @@ fn notes(studio: &Studio) -> Element<'_, AppMessage> {
     });
     let run = render.run.as_ref().map(|run| {
         let elapsed = elapsed(run.began.elapsed());
+        let what = match render.run_here() {
+            Some(_) => "Rendering",
+            None => "Rendering with other options",
+        };
         let line = row![
-            label("Rendering", SANS_MEDIUM, SM, tokens.ink),
+            label(what, SANS_MEDIUM, SM, tokens.ink),
             space::horizontal(),
             label(elapsed, MONO, MONO_SMALL, tokens.muted),
         ];
         column![line, bar(tokens, run.progress.fraction())].spacing(6)
     });
-    let warnings = render.warnings.iter().take(3);
+    // Those of this run, or else those of the last build.
+    let last = render.overview.iter().flat_map(|it| &it.warnings);
+    let last = last.filter(|_| render.warnings.is_empty() && render.run.is_none());
+    let warnings = render.warnings.iter().chain(last).take(3);
     let warnings = warnings.map(|it| note(&it.message, tokens.warn, tokens.warn_soft));
     let warnings = Column::with_children(warnings.collect::<Vec<_>>()).spacing(6);
     column![trouble, warnings, run].spacing(6).into()
@@ -763,7 +774,11 @@ fn web(studio: &Studio) -> Element<'_, AppMessage> {
         about,
         there,
         why,
-        wide_primary(tokens, verb, tell(Message::Pack)),
+        wide_primary(
+            tokens,
+            verb,
+            render.can_write().then_some(tell(Message::Pack))
+        ),
     ]
     .spacing(8)
     .into()

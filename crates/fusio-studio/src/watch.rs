@@ -7,12 +7,14 @@ use std::time::Duration;
 use notify_debouncer_mini::notify::{self, RecommendedWatcher, RecursiveMode};
 use notify_debouncer_mini::{DebounceEventResult, DebouncedEventBatch, Debouncer, new_debouncer};
 
+use crate::export::{PREVIEWS, RENDERER};
+
 /// How long files have to be left alone before they are told of: what one program writes in one go
 /// comes together.
 const QUIET: Duration = Duration::from_millis(50);
 
 /// The folders that Fusio writes pictures and meshes to. They are large, and none of them is read.
-const OUTPUT: [&str; 2] = ["build", "renders"];
+const OUTPUT: [&str; 4] = ["build", "renders", RENDERER, PREVIEWS];
 
 /// What has changed on disk.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +131,8 @@ mod tests {
             ".git/index",
             "build/manifest.json",
             "renders/a.png",
+            "export/caps.glb",
+            "previews/night/kits.svg",
             "a.tmp",
             "",
         ];

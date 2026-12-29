@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
 
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_studio::config::{Config, Renderer, ThemeMode};
@@ -11,12 +13,15 @@ use iced::widget::operation;
 use iced::{Element, Size, Subscription, Task, window};
 
 use crate::app::{self, Studio, beside};
-use crate::hub::{Hub, Seen};
+use crate::hub::{Hub, Look, Seen, Toolchain};
 use crate::import::{self, Source};
 use crate::render;
 use crate::theme::{DARK, FONTS, LIGHT, SANS, Tokens};
 use crate::views;
 use crate::wizard::{self, Wizard};
+
+/// How long nobody has to type before what is typed counts.
+const REST: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -29,14 +34,16 @@ pub enum Message {
     Dropped(PathBuf),
     /// Ask for a folder to open.
     Browse,
-    /// Nobody chose a folder.
-    Nothing,
+    /// The system's window for folders is closed, and this comes of it if one was chosen.
+    Asked(Option<Box<Message>>),
     Forget(PathBuf),
     Filter(String),
     Saw(Seen),
 
     /// Put a new project together, beginning with these choices.
     New(Scaffold),
+    /// The same with the usual ones, from wherever somebody is.
+    NewFromAnywhere,
     InNew(wizard::Message),
     CloseNew,
 
@@ -48,7 +55,10 @@ pub enum Message {
     Theme(ThemeMode),
     UiScale(f32),
     Snap(Option<f64>),
+    /// The path of Blender is typed.
     Blender(String),
+    /// Nothing was typed there for a while since this was counted.
+    Rest(u64),
     Renderer(Renderer),
     /// See a page of the documentation.
     Documentation,
@@ -70,6 +80,10 @@ pub struct Shell {
     pub settings: bool,
     /// The path of Blender as it is typed.
     pub blender: String,
+    /// Counts what is typed there.
+    typed: u64,
+    /// Whether the system's window for folders is open.
+    is_asking: bool,
     screen_scale: f32,
 }
 
@@ -119,9 +133,20 @@ impl Shell {
             blender: blender
                 .map(|path| path.display().to_string())
                 .unwrap_or_default(),
+            typed: 0,
+            is_asking: false,
             screen_scale: 1.0,
             config,
             file,
+        }
+    }
+
+    /// The theme that is on.
+    pub fn theme(&self) -> ThemeMode {
+        if self.tokens.is_dark() {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
         }
     }
 
@@ -141,6 +166,7 @@ impl Shell {
         let page = match &self.studio {
             Some(studio) => views::project::view(studio).map(|message| match message {
                 app::Message::Projects => Message::Projects,
+                app::Message::Settings => Message::Settings(true),
                 app::Message::InRender(render::Message::Renderer(renderer)) => {
                     Message::Renderer(renderer)
                 }
@@ -188,10 +214,25 @@ impl Shell {
                     _ => self.open(&path),
                 };
             }
-            Message::Browse => return pick("Open a keyset project", None, Message::Open),
+            Message::Browse => return self.pick("Open a keyset project", None, Message::Open),
+            Message::Asked(chosen) => {
+                self.is_asking = false;
+                return chosen.map_or_else(Task::none, |message| self.act(*message));
+            }
+            // Another Blender was asked for since.
+            Message::Saw(Seen::Tools(tools)) if tools.asked != self.config.blender => {}
             Message::Saw(seen) => self.hub.saw(seen),
             Message::InNew(message) => return self.in_new(message),
             Message::ImportInto(source) => return self.import_into(source),
+            // What is over everything has to be done with first.
+            Message::NewFromAnywhere if self.settings || self.hub.new.is_some() => {}
+            Message::NewFromAnywhere => {
+                let closed = self.close_project();
+                if self.studio.is_none() {
+                    return Task::batch([closed, self.act(Message::New(Scaffold::Tkl))]);
+                }
+                return closed;
+            }
             Message::New(scaffold) => {
                 self.hub.refused = None;
                 let parent = self.config.projects_folder();
@@ -202,12 +243,26 @@ impl Shell {
             }
             Message::Blender(path) => {
                 self.blender = path;
-                let path = self.blender.trim();
-                self.config.blender = (!path.is_empty()).then(|| path.into());
-                self.remember();
-                let look = crate::hub::Look::ForTools(self.config.blender.clone());
-                let look = beside(move || Message::Saw(look.run()));
-                return Task::batch([look, self.tell_of_renderer()]);
+                self.typed += 1;
+                let typed = self.typed;
+                return beside(move || {
+                    thread::sleep(REST);
+                    Message::Rest(typed)
+                });
+            }
+            Message::Rest(typed) if typed == self.typed => return self.use_blender(),
+            Message::Settings(is_open) => {
+                self.settings = is_open;
+                // Whoever opened a project at once has not seen the first screen, which looks.
+                return if is_open && self.hub.tools.blender.is_none() {
+                    self.look_for_tools()
+                } else {
+                    self.use_blender()
+                };
+            }
+            Message::Leave if self.settings => {
+                self.settings = false;
+                return self.use_blender();
             }
             Message::Scaled(scale) => {
                 self.screen_scale = scale;
@@ -219,6 +274,7 @@ impl Shell {
                 return self.scaled();
             }
             Message::Close(window) => {
+                drop(self.use_blender());
                 let can_close = self.studio.as_mut().is_none_or(|studio| studio.finish());
                 return if can_close {
                     window::close(window)
@@ -252,8 +308,6 @@ impl Shell {
                 self.remember();
             }
             Message::Filter(filter) => self.hub.filter = filter,
-            Message::Settings(open) => self.settings = open,
-            Message::Leave if self.settings => self.settings = false,
             Message::Leave | Message::CloseNew => self.hub.new = None,
             Message::Theme(theme) => {
                 self.config.theme = theme;
@@ -286,6 +340,28 @@ impl Shell {
         Task::batch(looks.map(|look| beside(move || Message::Saw(look.run()))))
     }
 
+    /// Find out what there is of the programs that Studio works with.
+    fn look_for_tools(&mut self) -> Task<Message> {
+        self.hub.tools = Toolchain {
+            blender: None,
+            ..std::mem::take(&mut self.hub.tools)
+        };
+        let look = Look::ForTools(self.config.blender.clone());
+        beside(move || Message::Saw(look.run()))
+    }
+
+    /// Go on with the Blender whose path was typed, if it is another one.
+    fn use_blender(&mut self) -> Task<Message> {
+        let path = self.blender.trim();
+        let path: Option<PathBuf> = (!path.is_empty()).then(|| path.into());
+        if path == self.config.blender {
+            return Task::none();
+        }
+        self.config.blender = path;
+        self.remember();
+        Task::batch([self.look_for_tools(), self.tell_of_renderer()])
+    }
+
     /// Let the project know what renders its pictures.
     fn tell_of_renderer(&mut self) -> Task<Message> {
         let Some(studio) = &mut self.studio else {
@@ -312,7 +388,11 @@ impl Shell {
         })
     }
 
+    /// Open a project. One that is open already is left first, with everything saved.
     pub fn open(&mut self, project: &Path) -> Task<Message> {
+        if self.studio.as_mut().is_some_and(|studio| !studio.finish()) {
+            return Task::none();
+        }
         match Studio::open(project, self.tokens) {
             Ok(mut studio) => {
                 studio.snap = self.config.snap;
@@ -327,7 +407,10 @@ impl Shell {
                     .first()
                     .map(ToString::to_string)
                     .unwrap_or_default();
-                self.hub.refused = Some(why);
+                match &mut self.studio {
+                    Some(studio) => studio.refused = Some(why),
+                    None => self.hub.refused = Some(why),
+                }
                 Task::none()
             }
         }
@@ -337,7 +420,9 @@ impl Shell {
         if self.studio.as_mut().is_some_and(|studio| !studio.finish()) {
             return Task::none();
         }
-        self.studio = None;
+        if self.studio.take().is_none() {
+            return Task::none();
+        }
         self.look()
     }
 
@@ -377,7 +462,7 @@ impl Shell {
         if matches!(message, wizard::Message::Browse) {
             let from = full(&new.parent);
             let chosen = |folder| Message::InNew(wizard::Message::Chosen(folder));
-            return pick("Where the new project goes", Some(&from), chosen);
+            return self.pick("Where the new project goes", Some(&from), chosen);
         }
         if let wizard::Message::Made(Ok(made)) = &message {
             return self.made(made);
@@ -399,6 +484,27 @@ impl Shell {
         task
     }
 
+    /// Let somebody choose a folder, with the system's own dialog. There is one at a time.
+    fn pick(
+        &mut self,
+        title: &str,
+        from: Option<&Path>,
+        chosen: impl Fn(PathBuf) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        if std::mem::replace(&mut self.is_asking, true) {
+            return Task::none();
+        }
+        let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+        // It may still have to be made.
+        let there = from.iter().flat_map(|folder| folder.ancestors());
+        if let Some(from) = there.into_iter().find(|folder| folder.is_dir()) {
+            dialog = dialog.set_directory(from);
+        }
+        Task::perform(dialog.pick_folder(), move |folder| {
+            Message::Asked(folder.map(|folder| Box::new(chosen(folder.path().to_owned()))))
+        })
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let events = iced::event::listen_with(|event, _, _| match event {
             event if app::is_escape(&event) => Some(Message::Leave),
@@ -409,9 +515,9 @@ impl Shell {
             _ => None,
         });
         let shortcuts = keyboard::listen().filter_map(shortcut);
-        let studio = self.studio.as_ref().filter(|_| !self.settings);
+        let studio = self.studio.as_ref();
         let studio = studio.map_or_else(Subscription::none, |studio| {
-            app::subscription(studio).map(Message::Studio)
+            app::subscription(studio, self.settings).map(Message::Studio)
         });
         let close = window::close_requests().map(Message::Close);
         Subscription::batch([events, shortcuts, studio, close])
@@ -425,25 +531,9 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
     match key.as_ref() {
         keyboard::Key::Character(",") if modifiers.command() => Some(Message::Settings(true)),
         keyboard::Key::Character("o") if modifiers.command() => Some(Message::Browse),
+        keyboard::Key::Character("n") if modifiers.command() => Some(Message::NewFromAnywhere),
         _ => None,
     }
-}
-
-/// Let somebody choose a folder, with the system's own dialog.
-fn pick(
-    title: &str,
-    from: Option<&Path>,
-    chosen: impl Fn(PathBuf) -> Message + Send + 'static,
-) -> Task<Message> {
-    let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
-    // It may still have to be made.
-    let there = from.iter().flat_map(|folder| folder.ancestors());
-    if let Some(from) = there.into_iter().find(|folder| folder.is_dir()) {
-        dialog = dialog.set_directory(from);
-    }
-    Task::perform(dialog.pick_folder(), move |folder| {
-        folder.map_or(Message::Nothing, |folder| chosen(folder.path().to_owned()))
-    })
 }
 
 /// Open a page with whatever the system opens pages with.
@@ -478,12 +568,16 @@ mod tests {
     use fusio_studio::scaffold::Order;
     use std::sync::Arc;
 
+    use std::hash::Hasher as _;
+
     use iced::Settings;
+    use iced::advanced::subscription::{Hasher, into_recipes};
     use iced_test::Simulator;
     use tempfile::TempDir;
 
     use super::*;
-    use crate::hub::Look;
+    use crate::panel::{Panel, Shelf};
+    use crate::typing::Field;
 
     const WINDOW: Size = Size::new(1440.0, 900.0);
 
@@ -739,15 +833,45 @@ mod tests {
         assert_eq!(counted, [2, 3], "once for each choice of kits");
         drop(shell.act(Message::CloseNew));
         assert!(shell.hub.designs.is_some());
-        let order = Order {
-            name: "Mine".to_owned(),
-            parent: folder.path().to_owned(),
-            start: Scaffold::Tkl.start(),
-            has_git: false,
-            has_schemas: false,
-        };
-        drop(shell.open(&order.make().unwrap().folder));
+        drop(shell.open(&made(&folder, "Mine")));
         assert!(shell.hub.designs.is_none());
+    }
+
+    /// There is no picture there, and everything else is as in a wide one.
+    #[test]
+    fn in_a_narrow_window_all_is_known_but_no_picture() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        drop(shell.act(Message::New(Scaffold::Tkl)));
+        let mut counts = 0;
+        let mut go_on = |shell: &mut Shell| {
+            loop {
+                let jobs = shell.jobs();
+                if jobs.is_empty() {
+                    return;
+                }
+                for job in jobs {
+                    counts += usize::from(matches!(job, wizard::Job::Count(..)));
+                    let news = match job {
+                        wizard::Job::Count(keyset, _) => wizard::Message::Counted(keyset, None),
+                        job => job.run(),
+                    };
+                    drop(shell.act(Message::InNew(news)));
+                }
+            }
+        };
+        go_on(&mut shell);
+        let drawn = new(&shell).drawn().expect("it is known what it comes to");
+        assert!(drawn.sheet.is_none() && drawn.board.is_none());
+        assert_eq!(drawn.outlook.keyset.kits.len(), 2);
+        // The window gets wider, and nothing is counted again for that.
+        for sized in [wizard::Message::SheetSized, wizard::Message::BoardSized] {
+            drop(shell.act(Message::InNew(sized(Size::new(400.0, 200.0)))));
+        }
+        go_on(&mut shell);
+        let drawn = new(&shell).drawn().unwrap();
+        assert!(drawn.sheet.is_some() && drawn.board.is_some());
+        assert_eq!(counts, 1);
     }
 
     #[test]
@@ -783,6 +907,131 @@ mod tests {
         assert!(!folder.path().join("keysets").exists(), "nothing is made");
     }
 
+    /// In a window that is this high.
+    fn low_window(shell: &Shell, height: f32) -> Simulator<'_, Message> {
+        let settings = Settings {
+            fonts: FONTS.map(Into::into).to_vec(),
+            default_font: SANS,
+            ..Settings::default()
+        };
+        Simulator::with_size(settings, Size::new(1100.0, height), shell.view())
+    }
+
+    #[test]
+    fn a_low_window_has_everything_in_reach() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let is_inside = |shell: &Shell, words: &str| {
+            let bounds = low_window(shell, 480.0).find(words).unwrap().bounds();
+            bounds.y >= 0.0 && bounds.y + bounds.height <= 480.0 && bounds.height > 0.0
+        };
+        assert!(is_inside(&shell, "LOCAL TOOLCHAIN"));
+        assert!(is_inside(&shell, "QMK Snapshot"));
+        drop(shell.open(&made(&folder, "Mine")));
+        let keyset = Arc::clone(&shell.studio.as_ref().unwrap().keyset);
+        let colour = keyset.palette.names().next().unwrap();
+        for message in [
+            app::Message::OpenColour(colour.to_owned()),
+            app::Message::OpenStyle(keyset.styles[0].name.clone()),
+            app::Message::Open(Panel::Presets),
+            app::Message::Open(Panel::Problems(Shelf::All)),
+        ] {
+            let last = match &message {
+                app::Message::OpenColour(_) | app::Message::OpenStyle(_) => "Done",
+                app::Message::Open(Panel::Presets) => {
+                    "They are Cherry caps, in the keyset's own styles."
+                }
+                _ => "fusio validate",
+            };
+            drop(shell.act(Message::Studio(message)));
+            assert!(shell.studio.as_ref().unwrap().panel.is_some(), "{last}");
+            assert!(is_inside(&shell, last), "{last}");
+        }
+    }
+
+    #[test]
+    fn a_blender_counts_when_its_path_is_typed() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        drop(shell.open(&made(&folder, "Mine")));
+        // Nobody has looked for the tools yet, as the first screen would have.
+        assert!(shell.act(Message::Settings(true)).units() > 0);
+        let paths = ["/no", "/no/such", "/no/such/blender"];
+        for path in paths {
+            drop(shell.act(Message::Blender(path.to_owned())));
+            assert_eq!(shell.config.blender, None, "only half of it is there");
+        }
+        drop(shell.act(Message::Rest(shell.typed - 1)));
+        assert_eq!(shell.config.blender, None);
+        drop(shell.act(Message::Rest(shell.typed)));
+        assert_eq!(shell.config.blender.as_deref(), Some(Path::new(paths[2])));
+        let studio = shell.studio.as_ref().unwrap();
+        assert_eq!(studio.render.blender, shell.config.blender);
+        // An answer about another one comes late.
+        assert!(shell.hub.tools.blender.is_none());
+        for (asked, counts) in [(None, false), (Some(paths[2].into()), true)] {
+            let tools = Toolchain {
+                asked,
+                blender: Some(Ok("5.3".to_owned())),
+                qmk: None,
+            };
+            drop(shell.act(Message::Saw(Seen::Tools(tools))));
+            assert_eq!(shell.hub.tools.blender.is_some(), counts);
+        }
+        // Whoever is done at once has typed it as well.
+        drop(shell.act(Message::Blender(String::new())));
+        drop(shell.act(Message::Settings(false)));
+        assert_eq!(shell.config.blender, None);
+    }
+
+    #[test]
+    fn the_settings_show_the_theme_that_is_on() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        shell.wear(ThemeMode::Light);
+        assert_eq!(shell.config.theme, ThemeMode::Dark, "for this time only");
+        assert_eq!(shell.theme(), ThemeMode::Light);
+    }
+
+    #[test]
+    fn a_new_project_and_the_settings_are_at_hand_in_a_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Mine");
+        drop(shell.open(&project));
+        click(&mut shell, "Settings");
+        assert!(shell.settings);
+        send(&mut shell, Message::NewFromAnywhere);
+        assert!(
+            shell.studio.is_some() && shell.settings,
+            "one after the other"
+        );
+        picture(&shell, "settings-in-project.png");
+        send(&mut shell, Message::Leave);
+        let typed = app::Message::Type(Field::KeysetName, "Harbour".to_owned());
+        drop(shell.act(Message::Studio(typed)));
+        send(&mut shell, Message::NewFromAnywhere);
+        assert!(shell.studio.is_none() && shell.hub.new.is_some());
+        let file = std::fs::read_to_string(project.join(KEYSET_FILE)).unwrap();
+        assert!(file.contains("Harbour"), "it was saved");
+        put(&mut shell, wizard::Message::Name("Quay".to_owned()));
+        send(&mut shell, Message::NewFromAnywhere);
+        assert_eq!(new(&shell).name, "Quay", "what is begun stays");
+    }
+
+    #[test]
+    fn there_is_one_window_for_folders_at_a_time() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Mine");
+        assert!(shell.act(Message::Browse).units() > 0);
+        assert_eq!(shell.act(Message::Browse).units(), 0);
+        drop(shell.act(Message::Asked(None)));
+        assert!(shell.act(Message::Browse).units() > 0);
+        drop(shell.act(Message::Asked(Some(Box::new(Message::Open(project))))));
+        assert!(shell.studio.is_some() && !shell.is_asking);
+    }
+
     #[test]
     fn a_project_that_is_gone_can_be_forgotten() {
         let folder = tempfile::tempdir().unwrap();
@@ -797,19 +1046,89 @@ mod tests {
         assert_eq!(Config::load(shell.file.as_ref().unwrap()).recent, []);
     }
 
-    #[test]
-    fn settings_count_at_once_and_stay() {
-        let folder = tempfile::tempdir().unwrap();
-        let mut shell = started(&folder);
+    /// A new project in a folder of its own.
+    fn made(folder: &TempDir, name: &str) -> PathBuf {
         let order = Order {
-            name: "Mine".to_owned(),
+            name: name.to_owned(),
             parent: folder.path().to_owned(),
             start: Scaffold::Tkl.start(),
             has_git: false,
             has_schemas: false,
         };
-        let project = order.make().unwrap().folder;
-        drop(shell.open(&project));
+        order.make().unwrap().folder
+    }
+
+    #[test]
+    fn whoever_opens_another_project_loses_nothing_of_the_first() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let [first, second] = ["First", "Second"].map(|name| made(&folder, name));
+        send(&mut shell, Message::Open(first.clone()));
+        let type_name = |shell: &mut Shell, name: &str| {
+            let typed = app::Message::Type(Field::KeysetName, name.to_owned());
+            send(shell, Message::Studio(typed));
+        };
+        type_name(&mut shell, "Harbour");
+        send(&mut shell, Message::Open(second.clone()));
+        assert_eq!(shell.studio.as_ref().unwrap().keyset.name, "Second");
+        let file = std::fs::read_to_string(first.join(KEYSET_FILE)).unwrap();
+        assert!(file.contains("Harbour"), "it was typed a moment before");
+
+        // The same one again: what is on disk is what was here.
+        type_name(&mut shell, "Quay");
+        send(&mut shell, Message::Dropped(second.clone()));
+        assert_eq!(shell.studio.as_ref().unwrap().keyset.name, "Quay");
+
+        // One that cannot be opened leaves the one that is, and says why.
+        send(&mut shell, Message::Open(folder.path().join("none")));
+        let studio = shell.studio.as_ref().unwrap();
+        assert_eq!(studio.keyset.name, "Quay");
+        assert!(studio.refused.is_some() && shell.hub.refused.is_none());
+
+        // A render that goes on is not stopped before somebody knows.
+        let take = render::Message::Take(None);
+        drop(shell.act(Message::Studio(app::Message::InRender(take))));
+        assert!(shell.studio.as_ref().unwrap().render.run.is_some());
+        drop(shell.act(Message::Open(first.clone())));
+        let studio = shell.studio.as_ref().unwrap();
+        assert_eq!(studio.keyset.name, "Quay");
+        assert_eq!(studio.refused.as_deref(), Some(render::GOES_ON));
+        drop(shell.act(Message::Open(first)));
+        assert_eq!(shell.studio.as_ref().unwrap().keyset.name, "Harbour");
+    }
+
+    /// What a subscription listens to, by what tells one from another.
+    fn heard(shell: &Shell) -> Vec<u64> {
+        let recipes = into_recipes(shell.subscription());
+        let recipes = recipes.iter().map(|recipe| {
+            let mut hasher = Hasher::default();
+            recipe.hash(&mut hasher);
+            hasher.finish()
+        });
+        recipes.collect()
+    }
+
+    #[test]
+    fn changes_on_disk_are_heard_below_the_settings() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let before = heard(&shell);
+        drop(shell.open(&made(&folder, "First")));
+        let open = heard(&shell);
+        send(&mut shell, Message::Settings(true));
+        let below = heard(&shell);
+        assert_eq!(
+            (open.len(), below.len()),
+            (before.len() + 2, before.len() + 1)
+        );
+        assert!(below.iter().all(|own| open.contains(own)), "it is the same");
+    }
+
+    #[test]
+    fn settings_count_at_once_and_stay() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        drop(shell.open(&made(&folder, "Mine")));
         send(&mut shell, Message::Settings(true));
         picture(&shell, "settings.png");
         for words in ["Light", "115%", "0.125u"] {

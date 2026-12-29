@@ -7,8 +7,8 @@ use iced::{Element, Length, alignment};
 use super::render::bytes_for_people;
 use crate::app::{Message as AppMessage, Studio};
 use crate::components::{
-    Tone, badge_mono, card, dialog, dialog_head, hairline, label, note, secondary, section_header,
-    thin_scrollbar,
+    Tone, badge_mono, card, dialog, dialog_head, ghost, hairline, label, note, secondary,
+    section_header, thin_scrollbar,
 };
 use crate::render::{Export, Message, Target};
 use crate::theme::{
@@ -19,7 +19,7 @@ use crate::theme::{
 const COLUMNS: usize = 6;
 
 pub fn view(studio: &Studio) -> Option<Element<'_, AppMessage>> {
-    let export = studio.render.export.as_ref()?;
+    let export = Some(&studio.render.export).filter(|export| export.is_open)?;
     let tokens = studio.tokens;
     let content = row![
         container(counts(tokens, &export.counts)).width(Length::FillPortion(11)),
@@ -140,14 +140,13 @@ fn targets<'a>(studio: &'a Studio, export: &'a Export) -> Element<'a, AppMessage
             Ok(exported) => said(tokens, exported),
             Err(why) => note(why, tokens.error, tokens.error_soft),
         });
+        let press = AppMessage::InRender(Message::Export(target));
         let action: Element<_> = if is_at_work {
             label("Writing…", SANS_MEDIUM, SM, tokens.muted).into()
+        } else if studio.render.can_write() {
+            secondary(tokens, "Export", press)
         } else {
-            secondary(
-                tokens,
-                "Export",
-                AppMessage::InRender(Message::Export(target)),
-            )
+            ghost(tokens, "Export", None)
         };
         target_card(tokens, name, about, None, action, result)
     };

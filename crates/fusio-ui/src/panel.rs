@@ -31,6 +31,8 @@ pub enum Shelf {
 /// A line in the list of problems.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<'a> {
+    /// The project cannot be drawn, whatever its files say.
+    Failed(&'a str),
     Error(&'a Diagnostic),
     /// A cap that this keyboard needs and no kit has.
     Missing(&'a str, &'a MissingCap),
@@ -47,14 +49,14 @@ const MISSING: &str = "missing-cap";
 impl Entry<'_> {
     pub fn shelf(&self) -> Shelf {
         match self {
-            Self::Error(_) | Self::Missing(..) => Shelf::Errors,
+            Self::Failed(_) | Self::Error(_) | Self::Missing(..) => Shelf::Errors,
             Self::Hint(_) => Shelf::Hints,
             Self::Covered(..) | Self::Valid => Shelf::Passed,
         }
     }
 
-    /// All that there is to say about a project, the worst first.
-    pub fn all(compiled: &Compiled) -> Vec<Entry<'_>> {
+    /// All that there is to say about a project, the worst first. `failed` is why it cannot be drawn.
+    pub fn all<'a>(compiled: &'a Compiled, failed: Option<&'a str>) -> Vec<Entry<'a>> {
         // Seats without a cap are told by the cap, because that is what can be added.
         let errors = compiled.errors.iter().filter(|error| error.code != MISSING);
         let boards = compiled.boards.iter();
@@ -69,8 +71,9 @@ impl Entry<'_> {
         let covered = covered.map(|board| Entry::Covered(&board.name, board.totals.seats));
         let errors: Vec<_> = errors.map(Entry::Error).collect();
         let valid = errors.is_empty().then_some(Entry::Valid);
-        errors
-            .into_iter()
+        let failed = failed.map(Entry::Failed).into_iter();
+        failed
+            .chain(errors)
             .chain(missing)
             .chain(hints)
             .chain(valid)

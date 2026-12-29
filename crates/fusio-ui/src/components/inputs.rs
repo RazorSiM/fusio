@@ -5,7 +5,7 @@ use std::fmt;
 use iced::widget::{
     Row, button, column, container, overlay::menu, pick_list, row, space, stack, text, text_input,
 };
-use iced::{Color, Element, Length, Shadow, Vector, alignment};
+use iced::{Color, Element, Length, Padding, Shadow, Vector, alignment};
 
 use super::{input_style, label};
 use crate::app::{Message, Studio};
@@ -75,7 +75,7 @@ pub fn entry<'a>(
         .on_submit(Message::Submit)
         .font(SANS)
         .size(BASE)
-        .padding(iced::padding::horizontal(9).vertical(6))
+        .padding(beside_unit(unit))
         .style(move |_, status| input_style(tokens, status, is_good));
     if unit.is_empty() {
         return input.into();
@@ -85,6 +85,16 @@ pub fn entry<'a>(
         .center_y(30)
         .padding([0, 9]);
     stack![input, unit].into()
+}
+
+/// How much of a field is free round what is typed, so that it does not run into its unit.
+pub fn beside_unit(unit: &str) -> Padding {
+    let all = iced::padding::horizontal(9).vertical(6);
+    match unit.chars().count() {
+        0 => all,
+        // Every character of this face is 0.6 of its size wide.
+        letters => all.right(9.0 + letters as f32 * XS * 0.6 + 6.0),
+    }
 }
 
 /// Something to type that is no value of the project. `is_good`: whether it can be what it is for.

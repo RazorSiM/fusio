@@ -127,6 +127,8 @@ pub enum Message {
     AttemptSized(Size, usize),
     /// The keyset's keyboard at this place.
     ShowBoard(usize),
+    /// See a keyboard by its name, and what there is to do about a seat of it.
+    ShowSeat(String, Option<String>),
     Resize(pane_grid::ResizeEvent),
     Undo,
     Redo,
@@ -136,10 +138,14 @@ pub enum Message {
     Follow(Change),
     /// See the first screen again.
     Projects,
+    /// See the settings.
+    Settings,
     /// See another part of the studio.
     Go(Tab),
     /// Render what is out of date, wherever this is asked for.
     Render,
+    /// Draw again after that has failed.
+    DrawAgain,
     InBoards(boards::Message),
     InLegends(legends::Message),
     InRender(render::Message),
@@ -147,6 +153,8 @@ pub enum Message {
     InQmk(qmk::Message),
     /// A file was dropped on the window that is no project.
     Dropped(PathBuf),
+    /// The system's window for files is closed, and this comes of it if one was chosen.
+    Asked(Option<Box<Message>>),
     Drawn(Done),
     /// So many pixels of the screen are one of the window.
     Scaled(f32),
@@ -189,6 +197,21 @@ pub enum Shown {
     Compare,
 }
 
+/// The system's window for files.
+enum Dialog {
+    Closed,
+    /// It is to open.
+    Opens(Task<Message>),
+    Open,
+}
+
+/// Where somebody has done something last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Used {
+    Sheet,
+    Panel,
+}
+
 /// A part of the split view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
@@ -211,6 +234,8 @@ pub struct Studio {
     pub listing: Option<Arc<Archive>>,
     /// What is to be done beside the window's own work, until somebody begins with it.
     work: Vec<Work>,
+    dialog: Dialog,
+    last_used: Used,
     /// Counts what is asked to be saved.
     changes: u64,
     /// Why something could not be saved.
@@ -289,6 +314,8 @@ impl Studio {
             catalogue: None,
             listing: None,
             work: Vec::new(),
+            dialog: Dialog::Closed,
+            last_used: Used::Sheet,
             changes: 0,
             unsaved: None,
             assets: 0,
@@ -350,7 +377,33 @@ impl Studio {
         let work = std::mem::take(&mut self.work).into_iter();
         let work = work.map(beside_with_news);
         let begin = self.import.begin();
-        Task::batch(waits.chain(work).chain([seek, begin, self.jobs()]))
+        let dialog = match std::mem::replace(&mut self.dialog, Dialog::Closed) {
+            Dialog::Opens(dialog) => {
+                self.dialog = Dialog::Open;
+                dialog
+            }
+            other => {
+                self.dialog = other;
+                Task::none()
+            }
+        };
+        Task::batch(waits.chain(work).chain([seek, begin, dialog, self.jobs()]))
+    }
+
+    /// Let somebody choose a file in the system's own window. There is one at a time: whoever clicks
+    /// again while it is open finds that one.
+    pub fn ask<F>(
+        &mut self,
+        open: impl FnOnce() -> F,
+        then: impl FnOnce(PathBuf) -> Message + Send + 'static,
+    ) where
+        F: Future<Output = Option<rfd::FileHandle>> + Send + 'static,
+    {
+        if matches!(self.dialog, Dialog::Closed) {
+            self.dialog = Dialog::Opens(Task::perform(open(), |file| {
+                Message::Asked(file.map(|file| Box::new(then(file.path().to_owned()))))
+            }));
+        }
     }
 
     /// Do something beside the window's own work, and let it tell what comes of it.
@@ -374,8 +427,7 @@ impl Studio {
     /// saved it is not, and whoever tries it again knows.
     pub fn finish(&mut self) -> bool {
         if self.render.asks_before_it_ends() {
-            let why = "a render is going on: leave again to stop it";
-            self.refused = Some(why.to_owned());
+            self.refused = Some(render::GOES_ON.to_owned());
             return false;
         }
         let was_told = self.unsaved.is_some();
@@ -426,7 +478,8 @@ impl Studio {
         operation::snap_to(compare::ATTEMPTS, RelativeOffset { x: 0.0, y })
     }
 
-    fn make(&mut self, message: Message) {
+    /// Be done with what was going on, if somebody goes on with something else.
+    fn go_on_with(&mut self, message: &Message) {
         let is_passive = matches!(
             message,
             Message::Drawn(_)
@@ -439,18 +492,40 @@ impl Studio {
                 | Message::Look(_)
                 | Message::Resize(_)
                 | Message::Follow(_)
+                | Message::Asked(_)
                 | Message::InQmk(_)
                 | Message::InImport(import::Message::Came(_) | import::Message::Sized(_))
-        ) || matches!(&message, Message::InBoards(message) if message.is_passive())
-            || matches!(&message, Message::InLegends(message) if message.is_passive());
+        ) || matches!(message, Message::InBoards(message) if message.is_passive())
+            || matches!(message, Message::InLegends(message) if message.is_passive())
+            || matches!(message, Message::InRender(message) if message.is_passive());
+        if matches!(message, Message::Go(_) | Message::Render | Message::Leave) {
+            // What is dragged does not show any more, so nobody would hear where it is left.
+            self.legends.leave_art();
+            self.keep_going_on();
+        }
         if !is_passive {
             self.refused = None;
             self.news = None;
-            let goes_on = |typing: &Typing| matches!(&message, Message::Type(field, _) if *field == typing.field);
+            let goes_on = |typing: &Typing| matches!(message, Message::Type(field, _) if *field == typing.field);
             if !self.typing.as_ref().is_some_and(goes_on) {
                 self.finish_typing();
             }
         }
+        match message {
+            Message::Select(_) | Message::SelectKit(_) | Message::ShowKey(_) | Message::Drag(_) => {
+                self.last_used = Used::Sheet;
+            }
+            Message::Open(_)
+            | Message::OpenColour(_)
+            | Message::OpenStyle(_)
+            | Message::PickColour(_)
+            | Message::Type(..) => self.last_used = Used::Panel,
+            _ => {}
+        }
+    }
+
+    fn make(&mut self, message: Message) {
+        self.go_on_with(&message);
         match message {
             Message::Show(shown) => self.show(shown),
             Message::SheetSized(size) => {
@@ -467,6 +542,7 @@ impl Studio {
             Message::Fit => self.fit(),
             Message::Select(mut keys) => {
                 self.see_keys();
+                keys.retain(|&at| spatial::has(&self.keyset, at));
                 keys.sort_unstable();
                 keys.dedup();
                 if let Some(first) = keys.first() {
@@ -476,7 +552,10 @@ impl Studio {
                 self.caps.clear();
             }
             Message::Save(change) if change == self.changes => self.save(),
-            Message::Rest(typed) if typed == self.typed => self.keep_going_on(),
+            // If somebody types no more, what goes on is something else, such as a drag.
+            Message::Rest(typed) if typed == self.typed && self.typing.is_some() => {
+                self.keep_going_on();
+            }
             Message::Snap => {
                 self.snap = match self.snap {
                     Some(snap) if snap > 0.2 => Some(GRID / 2.0),
@@ -497,6 +576,9 @@ impl Studio {
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
             Message::ClosePanel => self.panel = None,
             Message::Leave if self.import.is_open => self.import.is_open = false,
+            Message::Leave if self.render.export.is_open => {
+                self.in_render(render::Message::CloseExport);
+            }
             // What lies over everything goes first.
             Message::Leave
                 if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() => {}
@@ -511,6 +593,10 @@ impl Studio {
                 self.told_of(&reloaded);
             }
             Message::Drawn(done) => self.drawn(done),
+            Message::DrawAgain => {
+                self.failed = None;
+                self.recompile();
+            }
             Message::Scaled(scale) => {
                 self.scale = scale;
                 self.caps.clear();
@@ -537,9 +623,17 @@ impl Studio {
                     self.go(Tab::Legends);
                     self.in_legends(legends::Message::Dropped(file));
                 }
-                Some("json") => self.in_import(import::Message::Dropped(file)),
+                Some(kind) if import::KLE_FILES.contains(&kind) => {
+                    self.in_import(import::Message::Dropped(file));
+                }
                 _ => {}
             },
+            Message::Asked(chosen) => {
+                self.dialog = Dialog::Closed;
+                if let Some(message) = chosen {
+                    self.make(*message);
+                }
+            }
             _ => {}
         }
     }
@@ -557,7 +651,8 @@ impl Studio {
             }
             Message::SelectKit(kit) => {
                 self.see_keys();
-                let keys = 0..self.keyset.kits[kit].keys.len();
+                let own = self.keyset.kits.get(kit);
+                let keys = 0..own.map_or(0, |kit| kit.keys.len());
                 self.selected = keys.map(|key| KeyAt { kit, key }).collect();
                 self.caps.clear();
             }
@@ -572,6 +667,11 @@ impl Studio {
             }
             Message::AttemptSized(size, columns) => self.attempts.sized(size, columns),
             Message::ShowBoard(place) => self.show_board(place),
+            Message::ShowSeat(board, seat) => {
+                self.panel = None;
+                self.go(Tab::Boards);
+                self.show_seat(board, seat.as_deref());
+            }
             _ => self.in_part(message),
         }
     }
@@ -610,14 +710,20 @@ impl Studio {
             Message::Duplicate if !self.selected.is_empty() => self.duplicate(),
             Message::Delete if !self.selected.is_empty() => {
                 self.edit(false, Edit::DeleteKeys);
-                self.selected.clear();
+                if self.refused.is_none() {
+                    self.selected.clear();
+                }
             }
             Message::Nudge(by) if !self.selected.is_empty() => {
                 self.edit(false, |keys| Edit::MoveKeys { keys, by });
             }
-            Message::Undo if self.project.undo() => {
-                self.changes += 1;
-                self.recompile();
+            Message::Undo => {
+                if let Some(reloaded) = self.project.undo() {
+                    self.legends.leave_art();
+                    self.changes += 1;
+                    self.recompile();
+                    self.told_of(&reloaded);
+                }
             }
             Message::Redo if self.project.redo() => {
                 self.changes += 1;
@@ -737,10 +843,12 @@ impl Studio {
 
     /// See a kit, and work on it.
     pub fn show_kit(&mut self, kit: usize) {
+        let Some(own) = self.keyset.kits.get(kit) else {
+            return;
+        };
+        let area = (own.bounds() + own.at.to_vec2()).inflate(1.75, 0.75);
         self.kit = kit;
         self.selected.clear();
-        let kit = &self.keyset.kits[kit];
-        let area = (kit.bounds() + kit.at.to_vec2()).inflate(1.75, 0.75);
         self.look_at(Camera::on(area, self.sheet_size, self.scale));
     }
 
@@ -876,7 +984,11 @@ impl Studio {
     /// Load the project again after a change of its files.
     fn recompile(&mut self) {
         match self.project.compile() {
-            Ok(compiled) => self.compiled = compiled,
+            Ok(compiled) => {
+                self.compiled = compiled;
+                // What could not be drawn may be another thing now.
+                self.failed = None;
+            }
             Err(error) => {
                 self.failed = Some(error.to_string());
                 return;
@@ -897,13 +1009,13 @@ impl Studio {
         self.placement = self
             .placement
             .min(self.keyset.placements.len().saturating_sub(1));
-        let kits = &self.keyset.kits;
-        let is_there = |at: &KeyAt| kits.get(at.kit).is_some_and(|kit| at.key < kit.keys.len());
-        self.selected.retain(is_there);
-        self.kit = self.kit.min(kits.len().saturating_sub(1));
+        let keyset = &self.keyset;
+        self.selected.retain(|&at| spatial::has(keyset, at));
+        self.kit = self.kit.min(keyset.kits.len().saturating_sub(1));
         self.caps.clear();
         self.find_overlaps();
         self.follow_attempts();
+        self.count_caps();
     }
 
     fn show(&mut self, shown: Shown) {
@@ -925,6 +1037,12 @@ impl Studio {
             self.panel = None;
         }
         self.look_for_pictures();
+    }
+
+    /// Whether Delete, the arrows and the like are for the keys on the sheet. In a panel, somebody who
+    /// has typed or picked something presses them without a thought of what is selected below it.
+    fn keys_are_for_sheet(&self) -> bool {
+        self.panel.is_none() || self.last_used == Used::Sheet
     }
 
     /// Go where keys show.
@@ -1005,13 +1123,18 @@ impl Studio {
     }
 }
 
-pub fn subscription(studio: &Studio) -> Subscription<Message> {
+/// What happens outside the window's own parts. `is_covered`: something lies over all of it.
+pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> {
     let folder = studio.project.folder().to_owned();
     // What is below a window that has to be done with first is not to be changed by keys.
-    let keys = if studio.import.is_open {
+    let keys = if is_covered {
+        Subscription::none()
+    } else if studio.import.is_open || studio.render.export.is_open {
         event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
-    } else {
+    } else if studio.keys_are_for_sheet() {
         keyboard::listen().filter_map(shortcut)
+    } else {
+        keyboard::listen().filter_map(shortcut_in_panel)
     };
     Subscription::batch([
         keys,
@@ -1071,6 +1194,16 @@ pub fn is_escape(event: &Event) -> bool {
     matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if *key == escape)
 }
 
+/// The same without what is for the keys on the sheet.
+fn shortcut_in_panel(event: keyboard::Event) -> Option<Message> {
+    shortcut(event).filter(|message| {
+        !matches!(
+            message,
+            Message::Delete | Message::Nudge(_) | Message::SelectAll | Message::Duplicate
+        )
+    })
+}
+
 fn shortcut(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
@@ -1110,13 +1243,16 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
 
 #[cfg(test)]
 mod tests {
+    use iced::widget::canvas::Program as _;
     use iced::{Vector, mouse, window as windows};
     use kurbo::Point;
 
     use super::*;
+    use crate::canvas::overlay::{Overlay, Pointer};
     use crate::panel::{Entry, Shelf};
     use crate::testing::{
-        click, copy, demo, named, opened, opened_in, picture, settle, type_into, window,
+        click, copy, demo, folder, named, opened, opened_in, picture, renderer, settle, type_into,
+        window,
     };
     use crate::theme::{DARK, LIGHT};
 
@@ -1303,6 +1439,268 @@ mod tests {
         settle(&mut studio);
     }
 
+    /// The sheet's overlay, with the pointer somewhere, and what an event there comes to.
+    fn over_sheet(
+        studio: &Studio,
+        pointer: &mut Pointer,
+        event: mouse::Event,
+        at: Option<Point>,
+    ) -> Option<Message> {
+        let bounds = iced::Rectangle::with_size(studio.sheet_size);
+        let camera = studio.camera.unwrap();
+        let cursor = at.map(|at| camera.to_screen(at, studio.sheet_size));
+        let cursor = cursor.map_or(mouse::Cursor::Unavailable, mouse::Cursor::Available);
+        let event = iced::Event::Mouse(event);
+        let action = Overlay(studio).update(pointer, &event, bounds, cursor);
+        action.and_then(|action| action.into_inner().0)
+    }
+
+    /// Draw it, without a window.
+    fn draw_overlay(studio: &Studio, pointer: &Pointer) {
+        let renderer = renderer();
+        let bounds = iced::Rectangle::with_size(studio.sheet_size);
+        let theme = studio.tokens.theme();
+        Overlay(studio).draw(
+            pointer,
+            &renderer,
+            &theme,
+            bounds,
+            mouse::Cursor::Unavailable,
+        );
+    }
+
+    #[test]
+    fn a_key_that_is_gone_is_below_the_pointer_no_more() {
+        let mut studio = opened(&DARK);
+        let last = spatial::keys(&studio.keyset).map(|(at, _, _)| at).max();
+        let last = last.unwrap();
+        let (kit, key) = studio.key(last);
+        let place = spatial::rect(kit, key).center();
+        let moved = |place: Point| mouse::Event::CursorMoved {
+            position: iced::Point::new(place.x as f32, place.y as f32),
+        };
+        let left = mouse::Button::Left;
+        for is_held in [false, true] {
+            let mut pointer = Pointer::default();
+            let first = over_sheet(&studio, &mut pointer, moved(place), Some(place));
+            assert!(matches!(first, Some(Message::SheetSized(_))));
+            over_sheet(&studio, &mut pointer, moved(place), Some(place));
+            if is_held {
+                let pressed = mouse::Event::ButtonPressed(left);
+                over_sheet(&studio, &mut pointer, pressed, Some(place));
+            }
+            studio.change(Message::Select(vec![last]));
+            studio.change(Message::Delete);
+            assert!(!spatial::has(&studio.keyset, last));
+            draw_overlay(&studio, &pointer);
+            let far = place + Vec2::new(3.0, 0.0);
+            let dragged = over_sheet(&studio, &mut pointer, moved(far), Some(far));
+            assert!(dragged.is_none(), "{dragged:?}");
+            // It may come from a view that is older than the change.
+            for late in [
+                Message::Select(vec![last]),
+                Message::ShowKey(last),
+                Message::ShowKit(99),
+                Message::SelectKit(99),
+            ] {
+                studio.change(late);
+                assert_eq!(studio.selected, []);
+            }
+            studio.change(Message::Undo);
+        }
+    }
+
+    #[test]
+    fn a_button_that_is_let_go_outside_the_window_is_up() {
+        let mut studio = opened(&DARK);
+        let place = Point::new(0.4, 0.6);
+        let far = place + Vec2::new(1.0, 0.0);
+        let (left, moved) = (
+            mouse::Button::Left,
+            mouse::Event::CursorMoved {
+                position: iced::Point::ORIGIN,
+            },
+        );
+        let mut pointer = Pointer::default();
+        for (event, at) in [
+            (moved, Some(place)),
+            (moved, Some(place)),
+            (mouse::Event::ButtonPressed(left), Some(place)),
+            (moved, Some(far)),
+        ] {
+            if let Some(message) = over_sheet(&studio, &mut pointer, event, at) {
+                studio.change(message);
+            }
+        }
+        assert!(studio.project.history().is_live());
+        let dropped = over_sheet(
+            &studio,
+            &mut pointer,
+            mouse::Event::ButtonReleased(left),
+            None,
+        );
+        assert!(matches!(dropped, Some(Message::Drop)), "{dropped:?}");
+        studio.change(dropped.unwrap());
+        assert!(!studio.project.history().is_live() && studio.is_changed());
+    }
+
+    #[test]
+    fn keys_pressed_in_a_panel_are_not_for_the_sheet() {
+        let mut studio = opened(&DARK);
+        let pressed = |key: Named| keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(key),
+            modified_key: keyboard::Key::Named(key),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        assert!(studio.keys_are_for_sheet());
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        type_into(&mut studio, Field::ColourHex, &["#00F"]);
+        assert!(!studio.keys_are_for_sheet());
+        for key in [Named::Backspace, Named::Delete, Named::ArrowLeft] {
+            assert!(shortcut(pressed(key)).is_some());
+            assert!(shortcut_in_panel(pressed(key)).is_none());
+        }
+        assert!(shortcut_in_panel(pressed(Named::Escape)).is_some());
+        // The sheet beside the panel can be worked on all the same.
+        studio.change(Message::Select(vec![at]));
+        assert!(studio.panel.is_some() && studio.keys_are_for_sheet());
+        studio.change(Message::PickColour(BLUE));
+        studio.change(Message::KeepColour);
+        assert!(!studio.keys_are_for_sheet());
+        studio.change(Message::ClosePanel);
+        assert!(studio.keys_are_for_sheet());
+    }
+
+    #[test]
+    fn keys_that_cannot_be_deleted_stay_selected() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let at = named(&studio, "F1");
+        std::fs::write(folder.path().join("kits/base.json"), "{").unwrap();
+        let change = Change::Files(vec!["kits/base.json".to_owned()]);
+        studio.change(Message::Follow(change));
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Delete);
+        assert!(studio.refused.is_some());
+        assert_eq!(studio.selected, [at]);
+    }
+
+    #[test]
+    fn there_is_one_window_for_files_at_a_time() {
+        let mut studio = opened(&DARK);
+        let browse = || Message::InImport(import::Message::Browse);
+        let opens = |studio: &mut Studio| {
+            studio.change(browse());
+            let opens = matches!(studio.dialog, Dialog::Opens(_));
+            drop(studio.update(Message::Snap));
+            assert!(matches!(studio.dialog, Dialog::Open));
+            opens
+        };
+        assert!(opens(&mut studio));
+        assert!(!opens(&mut studio), "the first is still open");
+        studio.change(Message::Asked(None));
+        assert!(opens(&mut studio));
+        let file = folder().join("keyset.json");
+        let chosen = Message::InImport(import::Message::Dropped(file));
+        studio.change(Message::Asked(Some(Box::new(chosen))));
+        assert!(studio.import.is_open && matches!(studio.dialog, Dialog::Closed));
+    }
+
+    #[test]
+    fn a_file_of_keyboard_layout_editor_may_be_called_anything() {
+        for name in ["mine.json", "mine.txt", "mine.KLE"] {
+            let mut studio = opened(&DARK);
+            studio.change(Message::Dropped(PathBuf::from(name)));
+            assert!(studio.import.is_open, "{name}");
+        }
+        let mut studio = opened(&DARK);
+        studio.change(Message::Dropped(PathBuf::from("mine.png")));
+        assert!(!studio.import.is_open);
+    }
+
+    /// The pause after typing makes a step of what was typed, and not of what comes after it.
+    #[test]
+    fn a_drag_right_after_typing_is_one_step() {
+        let mut studio = opened(&DARK);
+        type_into(&mut studio, Field::KeysetName, &["Harbour"]);
+        let at = named(&studio, "F1");
+        let start = studio.key(at).1.rect;
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Drag(Vec2::new(0.0, -1.0)));
+        studio.change(Message::Rest(studio.typed));
+        assert!(studio.project.history().is_live());
+        studio.change(Message::Drag(Vec2::new(0.0, -2.0)));
+        studio.change(Message::Drop);
+        assert_eq!(studio.key(at).1.rect, start + Vec2::new(0.0, -2.0));
+    }
+
+    /// The part that the drag is in does not show any more, so it hears nothing of the pointer.
+    #[test]
+    fn a_drag_ends_where_its_part_of_the_studio_does() {
+        for leave in [Message::Go(Tab::Boards), Message::Leave] {
+            let mut studio = opened(&DARK);
+            studio.change(Message::OpenColour("Ember".to_owned()));
+            studio.change(Message::PickColour(BLUE));
+            assert!(studio.project.history().is_live());
+            studio.change(leave);
+            assert!(!studio.project.history().is_live());
+            assert_eq!(in_file(&studio, "default", "Ember"), "#0000FF");
+        }
+    }
+
+    #[test]
+    fn what_cannot_be_drawn_says_why_and_is_tried_again() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::Drawn(Done::Sheet(
+            Err("no room for it".to_owned()),
+        )));
+        studio.change(Message::Snap);
+        assert!(studio.failed.is_some() && studio.next_job().is_none());
+        click(&mut studio, "Cannot draw");
+        assert!(window(&studio).find("no room for it").is_ok());
+        picture(&studio, "cannot-draw.png");
+        click(&mut studio, "Try Again");
+        assert_eq!(studio.failed, None);
+
+        // Any change may be the one that helps.
+        studio.change(Message::Drawn(Done::Sheet(
+            Err("no room for it".to_owned()),
+        )));
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        studio.change(Message::PickColour(BLUE));
+        assert!(studio.next_job().is_some());
+        settle(&mut studio);
+        assert_eq!(studio.failed, None);
+    }
+
+    /// A cap with something wrong shows nowhere, so it cannot be selected.
+    #[test]
+    fn a_cap_or_a_kit_that_cannot_be_loaded_is_added_all_the_same() {
+        let mut studio = opened(&DARK);
+        let cap = MissingCap {
+            cap: "cherry R3 1u".parse().unwrap(),
+            legend: "No such legend".to_owned(),
+            count: 2,
+            seats: Vec::new(),
+        };
+        let before = studio.keyset.kits[0].keys.len();
+        let kit = studio.keyset.kits[0].id.clone();
+        studio.change(Message::AddMissing { kit, cap });
+        let now = &studio.keyset.kits[0];
+        let new = studio.selected.iter().map(|at| now.keys[at.key].index);
+        assert!(new.clone().all(|index| index >= before));
+        assert_eq!(new.count(), now.keys.len() - before);
+        assert_ne!(studio.compiled.errors, []);
+    }
+
     #[test]
     fn what_is_done_is_saved_and_what_others_do_shows() {
         let folder = copy();
@@ -1479,12 +1877,13 @@ mod tests {
         studio.change(Message::Edit(edit));
         studio.change(Message::ShowBoard(1));
         for _ in 0..100 {
-            let next = Entry::all(&studio.compiled)
-                .into_iter()
-                .find_map(|entry| match entry {
-                    Entry::Missing(board, cap) => Some((board.to_owned(), cap.clone())),
-                    _ => None,
-                });
+            let next =
+                Entry::all(&studio.compiled, None)
+                    .into_iter()
+                    .find_map(|entry| match entry {
+                        Entry::Missing(board, cap) => Some((board.to_owned(), cap.clone())),
+                        _ => None,
+                    });
             let Some((board, cap)) = next else { break };
             let kit = studio.kit_for(&board).unwrap();
             assert_eq!(kit, "numpad");
@@ -1514,12 +1913,36 @@ mod tests {
         studio.change(Message::OpenStyle("kana".to_owned()));
         settle(&mut studio);
         picture(&studio, "style.png");
+        studio.change(Message::AddStyle);
+        settle(&mut studio);
+        assert!(window(&studio).find("On 0 caps in 0 kits").is_ok());
+        picture(&studio, "style-new.png");
+        studio.change(Message::Undo);
         studio.change(Message::OpenColour("Ember".to_owned()));
         settle(&mut studio);
         picture(&studio, "colour.png");
         studio.change(Message::Open(Panel::Presets));
         settle(&mut studio);
         picture(&studio, "presets.png");
+    }
+
+    /// A colour that only prints is on caps as much as one that they are moulded in.
+    #[test]
+    fn a_colour_says_how_many_caps_have_it() {
+        let mut studio = opened(&DARK);
+        let legends = |style: &fusio_core::kit::kit::Style| {
+            let inks = [&style.inks.legend, &style.inks.sub, &style.inks.sub2];
+            let mut inks = inks.into_iter().map(|ink| ink.colour.name.as_deref());
+            style.cap.name.as_deref() == Some("Ink") || inks.any(|name| name == Some("Ink"))
+        };
+        let caps = studio.keys_like(legends);
+        let moulded = studio.keys_like(|style| style.cap.name.as_deref() == Some("Ink"));
+        assert!(caps.len() > moulded.len());
+        let styles = studio.keyset.styles.iter().filter(|style| legends(style));
+        let words = format!("In {} styles, on {} caps", styles.count(), caps.len());
+        studio.change(Message::OpenColour("Ink".to_owned()));
+        click(&mut studio, &words);
+        assert_eq!(studio.selected, caps);
     }
 
     /// A colour as the files have it: of the keyset itself, or of a colourway.
@@ -1700,6 +2123,15 @@ mod tests {
             settle(&mut studio);
         }
         picture(&studio, "no-kit.png");
+        // What has nothing to do with a kit can be typed.
+        type_into(&mut studio, Field::KeysetName, &["Harbour"]);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        type_into(&mut studio, Field::ColourHex, &["#112233"]);
+        type_into(&mut studio, Field::KitName, &["None"]);
+        assert!(!studio.typing.as_ref().unwrap().is_good);
+        studio.change(Message::ClosePanel);
+        assert_eq!(studio.keyset.name, "Harbour");
+        assert_eq!(in_file(&studio, "default", "Ember"), "#112233");
         click(&mut studio, "Add a Kit");
         studio.change(Message::AddPreset(KitPreset::ALL[0]));
         settle(&mut studio);

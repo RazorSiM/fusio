@@ -6,6 +6,9 @@ mod placing;
 mod rules;
 mod typography;
 
+#[cfg(test)]
+pub use custom::icon_names;
+
 use iced::widget::{column, container, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 

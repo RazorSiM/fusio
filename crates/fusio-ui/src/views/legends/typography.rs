@@ -466,22 +466,23 @@ pub fn pictures(studio: &Studio) -> Element<'_, Message> {
 fn scripts(studio: &Studio, room: Size) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let made = &studio.legends.drawn.scripts;
-    let missing = made.what.iter().flat_map(|sheet| &sheet.missing);
-    let missing: Vec<_> = missing
-        .filter_map(|missing| missing.script.map(script_name))
-        .collect();
-    let names = if missing.is_empty() {
+    let names = missing(tokens, made).unwrap_or_else(|| {
         let names = Script::ALL.iter().map(|script| script_name(*script));
         badge_mono(tokens, Tone::Brand, names.collect::<Vec<_>>().join(" · "))
-    } else {
-        badge(
-            tokens,
-            Tone::Warn,
-            format!("Glyphs are missing: {}", missing.join(", ")),
-        )
-    };
+    });
     let title = "Scripts Beside the Letters";
     sheet(studio, (title, names), made, Slot::Scripts, room)
+}
+
+/// Which scripts lack glyphs on these caps, if any do.
+fn missing<'a>(tokens: &'static Tokens, made: &Made<Sheet>) -> Option<Element<'a, Message>> {
+    let all = made.what.iter().flat_map(|sheet| &sheet.missing);
+    let mut names: Vec<_> = all
+        .map(|missing| missing.script.map_or("Latin", script_name))
+        .collect();
+    names.dedup();
+    let words = format!("Glyphs are missing: {}", names.join(", "));
+    (!names.is_empty()).then(|| badge(tokens, Tone::Warn, words))
 }
 
 fn modifiers(studio: &Studio, room: Size) -> Element<'_, Message> {
@@ -489,7 +490,7 @@ fn modifiers(studio: &Studio, room: Size) -> Element<'_, Message> {
     let made = &studio.legends.drawn.forms;
     let id = studio.keyset.kits.get(studio.kit).map(|kit| &*kit.id);
     let about = format!("below: as {} prints them", id.unwrap_or_default());
-    let badge = badge_mono(tokens, Tone::Neutral, about);
+    let badge = missing(tokens, made).unwrap_or_else(|| badge_mono(tokens, Tone::Neutral, about));
     let title = "Modifiers as Text, Icon and Both";
     sheet(studio, (title, badge), made, Slot::Forms, room)
 }
@@ -643,4 +644,51 @@ pub fn atlas(studio: &Studio) -> Option<Element<'_, Message>> {
     ];
     let content = column![hairline(tokens), row].spacing(10);
     Some(content.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use fusio_studio::specimen::Missing;
+    use iced_test::Simulator;
+
+    use super::*;
+    use crate::jobs::Picture;
+    use crate::theme::DARK;
+
+    #[test]
+    fn letters_that_are_missing_are_told_as_well() {
+        let sheet = |scripts: &[Option<Script>]| {
+            let mut made = Made::default();
+            let missing = scripts.iter().map(|&script| Missing {
+                script,
+                face: "Mine".to_owned(),
+                characters: "Q".to_owned(),
+            });
+            made.what = Some(Arc::new(Sheet {
+                picture: Picture {
+                    px_per_mm: 1.0,
+                    look: (0, 0),
+                    size_mm: [1.0; 2],
+                    origin_mm: [0.0; 2],
+                    strips: Vec::new(),
+                    size_px: [1; 2],
+                },
+                missing: missing.collect(),
+            }));
+            made
+        };
+        assert!(missing(&DARK, &sheet(&[])).is_none());
+        for (scripts, words) in [
+            (&[None][..], "Glyphs are missing: Latin"),
+            (
+                &[None, Some(Script::Greek)],
+                "Glyphs are missing: Latin, Greek",
+            ),
+        ] {
+            let told = missing(&DARK, &sheet(scripts)).unwrap();
+            assert!(Simulator::new(told).find(words).is_ok(), "{words}");
+        }
+    }
 }

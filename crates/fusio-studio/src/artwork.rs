@@ -308,35 +308,42 @@ pub fn copy_in(
     let bytes = read(file)?;
     let extension = file.extension().unwrap_or_default().to_string_lossy();
     let extension = extension.to_lowercase();
-    if is_there(file) && file.extension().is_some_and(|own| *own == *extension) {
+    let own = file.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = tidy(&own, folder == ICONS);
+    let own_extension = file.extension().unwrap_or_default();
+    // One whose name says something else, or nothing, needs another one as well.
+    let is_free = |name: &str| !taken.contains(&name);
+    if is_there(file) && *own_extension == *extension && own == stem && is_free(&stem) {
         return Ok(format!("{folder}/{}", file_name(file)));
     }
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
-    let stem = tidy(&stem, folder == ICONS);
     let there = fs::read_dir(&into).into_iter().flatten();
-    let there: Vec<PathBuf> = there.filter_map(|file| Some(file.ok()?.path())).collect();
-    let of_kind = |file: &&PathBuf| {
+    let there = there.filter_map(|file| Some(file.ok()?.path()));
+    let there = there.filter(|file| {
         let own = file.extension().unwrap_or_default().to_string_lossy();
         own.eq_ignore_ascii_case(&extension)
-    };
-    let there = there.iter().filter(of_kind);
-    let names: Vec<String> = there
-        .clone()
-        .filter_map(|file| Some(file.file_stem()?.to_str()?.to_owned()))
+    });
+    let there: Vec<(PathBuf, String)> = there
+        .filter_map(|file| {
+            let name = file.file_stem()?.to_str()?.to_owned();
+            Some((file, name))
+        })
         .collect();
     // The same file twice is one.
-    let same = there.zip(&names).find(|(file, name)| {
+    let same = there.iter().find(|(file, name)| {
         let is_alike = name.to_lowercase().starts_with(&stem.to_lowercase());
-        is_alike && fs::read(file).is_ok_and(|own| own == bytes)
+        let is_fit = is_free(name) && tidy(name, folder == ICONS) == *name;
+        is_alike && is_fit && fs::read(file).is_ok_and(|own| own == bytes)
     });
     if let Some((file, _)) = same {
         return Ok(format!("{folder}/{}", file_name(file)));
     }
-    let taken = names
-        .iter()
-        .map(String::as_str)
-        .chain(taken.iter().copied());
-    let path = format!("{folder}/{}.{extension}", free_name(&stem, "-", taken));
+    let names = there.iter().map(|(_, name)| name.as_str());
+    let name = free_name(&stem, "-", names.chain(taken.iter().copied()));
+    let path = if extension.is_empty() {
+        format!("{folder}/{name}")
+    } else {
+        format!("{folder}/{name}.{extension}")
+    };
     files::create(&project.join(&path), &bytes)?;
     Ok(path)
 }

@@ -76,8 +76,12 @@ impl canvas::Program<Message> for Overlay<'_> {
         let Event::Mouse(event) = event else {
             return None;
         };
-        // While a button is down, the pointer may leave the sheet.
-        let at = cursor.position_from(bounds.position())?;
+        // While a button is down, the pointer may leave the sheet, and the window as well.
+        let at = cursor.position_from(bounds.position());
+        if let mouse::Event::ButtonReleased(_) = event {
+            return self.release(pointer, at, camera, size);
+        }
+        let at = at?;
         let is_over = cursor.is_over(bounds);
         match event {
             // At the lower edge it is the divider that is pressed.
@@ -87,7 +91,6 @@ impl canvas::Program<Message> for Overlay<'_> {
                 self.press(pointer, *button, at, camera, size)
             }
             mouse::Event::CursorMoved { .. } => self.drag(pointer, at, camera, size, is_over),
-            mouse::Event::ButtonReleased(_) => self.release(pointer, at, camera, size),
             mouse::Event::WheelScrolled { delta } if is_over => {
                 let zoomed = |steps: f32| {
                     let factor = 1.12_f64.powf(steps.clamp(-4.0, 4.0).into());
@@ -142,7 +145,7 @@ impl canvas::Program<Message> for Overlay<'_> {
             Does::Pan(_) | Does::Drag { .. } => Interaction::Grabbing,
             Does::Box(_) => Interaction::Crosshair,
             _ if !cursor.is_over(bounds) => Interaction::None,
-            _ if pointer.over.is_some() => Interaction::Pointer,
+            _ if self.over(pointer).is_some() => Interaction::Pointer,
             _ => Interaction::Idle,
         }
     }
@@ -150,6 +153,11 @@ impl canvas::Program<Message> for Overlay<'_> {
 
 /// What the pointer does.
 impl Overlay<'_> {
+    /// The key below the pointer. It may be gone since the pointer moved last.
+    fn over(&self, pointer: &Pointer) -> Option<KeyAt> {
+        pointer.over.filter(|&at| spatial::has(&self.0.keyset, at))
+    }
+
     fn press(
         &self,
         pointer: &mut Pointer,
@@ -215,6 +223,10 @@ impl Overlay<'_> {
                 let by = Vec2::new((at.x - from.x).into(), (at.y - from.y).into());
                 Some(Action::publish(Message::Look(camera.moved(by))).and_capture())
             }
+            Does::Hold(key, _) if !spatial::has(&self.0.keyset, key) => {
+                pointer.does = Does::Nothing;
+                None
+            }
             Does::Hold(key, from) if distance(at, from) > SLACK => {
                 let (kit, found) = self.0.key(key);
                 let start = spatial::rect(kit, found).origin();
@@ -232,10 +244,11 @@ impl Overlay<'_> {
         }
     }
 
+    /// The button is up again, here, or somewhere that nobody knows.
     fn release(
         &self,
         pointer: &mut Pointer,
-        at: Point,
+        at: Option<Point>,
         camera: Camera,
         size: Size,
     ) -> Option<Action<Message>> {
@@ -247,7 +260,10 @@ impl Overlay<'_> {
             }
             Does::Pan(_) | Does::Hold(..) => Some(Action::capture()),
             Does::Drag { .. } => Some(Action::publish(Message::Drop).and_capture()),
-            Does::Box(from) if distance(at, from) > SLACK => {
+            Does::Box(from) => {
+                let Some(at) = at.filter(|at| distance(*at, from) > SLACK) else {
+                    return Some(Action::request_redraw().and_capture());
+                };
                 let corners = [from, at].map(|corner| camera.to_sheet(corner, size));
                 let mut keys = keys_in(&self.0.keyset, Rect::from_points(corners[0], corners[1]));
                 if pointer.modifiers.shift() {
@@ -255,7 +271,6 @@ impl Overlay<'_> {
                 }
                 Some(Action::publish(Message::Select(keys)).and_capture())
             }
-            Does::Box(_) => Some(Action::request_redraw().and_capture()),
         }
     }
 }
@@ -348,14 +363,17 @@ impl Overlay<'_> {
         };
         let line = |colour: Color, width| Stroke::default().with_color(colour).with_width(width);
 
-        if let Does::Drag { key, .. } = pointer.does {
+        if let Does::Drag { key, .. } = pointer.does
+            && spatial::has(&studio.keyset, key)
+        {
             self.guides(frame, camera, key);
         }
         for &at in &studio.overlapping {
             frame.fill(&ring(at), tokens.error_soft);
             frame.stroke(&ring(at), line(tokens.error, 1.5));
         }
-        if let Some(over) = pointer.over.filter(|over| !studio.selected.contains(over)) {
+        let over = self.over(pointer);
+        if let Some(over) = over.filter(|over| !studio.selected.contains(over)) {
             frame.stroke(&ring(over), line(tokens.brand_line, 1.5));
         }
         for &at in &studio.selected {

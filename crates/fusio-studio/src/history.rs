@@ -55,11 +55,17 @@ impl History {
     /// Show a change that is not decided yet. It counts from how it all was when it began, so that
     /// each one replaces the one before: where a pointer went on its way does not matter.
     pub fn edit_live(&mut self, edit: &Edit) -> Result<(), EditError> {
-        let mut draft = self.live.as_ref().unwrap_or(&self.now).clone();
+        let mut draft = self.before().clone();
         edit.apply(&mut draft)?;
         let before = std::mem::replace(&mut self.now, draft);
         self.live.get_or_insert(before);
         Ok(())
+    }
+
+    /// How it all is without the change that is going on.
+    #[must_use]
+    pub fn before(&self) -> &ProjectDraft {
+        self.live.as_ref().unwrap_or(&self.now)
     }
 
     /// Whether a change is going on.

@@ -186,11 +186,43 @@ pub fn take_out(file: &KeysetFile, name: &str) -> Edit {
         .map(|(script, face)| (*script, face.clone()))
         .collect();
     let default = fonts.default.clone().filter(|face| face != name);
+    let mut edits = Vec::new();
+    if default != fonts.default || scripts != fonts.scripts {
+        edits.push(Edit::SetFonts { default, scripts });
+    }
+    for (id, legend) in file.legends.iter() {
+        let mut other = legend.clone();
+        let (items, all) = match &mut other {
+            LegendEntry::Items { items, family, .. } => (items, Some(family)),
+            LegendEntry::Extended { add, .. } => (add, None),
+        };
+        let families = items.iter_mut().map(|item| &mut item.family).chain(all);
+        for family in families.filter(|family| family.as_deref() == Some(name)) {
+            *family = None;
+        }
+        if other != *legend {
+            edits.push(Edit::SetLegend {
+                id: id.to_owned(),
+                legend: other,
+            });
+        }
+    }
     let delete = Edit::DeleteFace(name.to_owned());
-    if default == fonts.default && scripts == fonts.scripts {
+    if edits.is_empty() {
         return delete;
     }
-    Edit::Several(vec![Edit::SetFonts { default, scripts }, delete])
+    edits.push(delete);
+    Edit::Several(edits)
+}
+
+/// A key says `text:` before what it prints as it is, so no legend's name can begin with that.
+pub(crate) fn check_name(name: &str) -> Done {
+    check_not_empty("legend", name)?;
+    if name.starts_with(TEXT) {
+        let why = format!("only a text on a key starts with '{TEXT}'");
+        return Err(edit::bad_name("legend", name, why));
+    }
+    Ok(())
 }
 
 /// Copy a font into the project, for a face. The name is the one that the font says it has.
@@ -489,7 +521,7 @@ pub fn keys_with(id: &str, draft: &ProjectDraft) -> Vec<KeyRef> {
 
 /// Give a legend another name, wherever keys and other legends name it.
 pub(crate) fn rename(draft: &mut ProjectDraft, id: &str, new: &str) -> Done {
-    check_not_empty("legend", new)?;
+    check_name(new)?;
     let keyset = edit::keyset(draft)?;
     edit::rename(&mut keyset.legends, "legend", id, new)?;
     for (own, legend) in keyset.legends.iter_mut() {
@@ -501,7 +533,12 @@ pub(crate) fn rename(draft: &mut ProjectDraft, id: &str, new: &str) -> Done {
         }
     }
     for (_, placement) in keyset.placements.iter_mut() {
-        placement.swap.rename(id, new);
+        // A standard legend may have had that name, with a kit of its own. This one takes its place.
+        if !placement.swap.rename(id, new)
+            && let Some(kit) = placement.swap.remove(id)
+        {
+            placement.swap.insert(new, kit);
+        }
     }
     for kit in draft.kits.values_mut() {
         if kit.keys.iter().any(|key| names(key, id)) {

@@ -173,11 +173,20 @@ pub fn free_place(keyset: &Keyset, kit: &str, size: [f64; 2]) -> Point {
     places.into_iter().find(is_free).unwrap_or_default()
 }
 
+/// Whether a keyset has such a key. It may have gone since somebody knew of it.
+#[must_use]
+pub fn has(keyset: &Keyset, at: KeyAt) -> bool {
+    let kit = keyset.kits.get(at.kit);
+    kit.is_some_and(|kit| at.key < kit.keys.len())
+}
+
 /// How far to move something at `from`, dragged by `by`, so that it stops on a grid. `None`: it
 /// stops anywhere.
 #[must_use]
 pub fn snapped(from: Point, by: Vec2, step: Option<f64>) -> Vec2 {
-    let Some(step) = step else { return by };
+    let Some(step) = step.filter(|step| *step > 0.0) else {
+        return by;
+    };
     let on_grid = |at: f64| (at / step).round() * step;
     let to = from + by;
     Point::new(on_grid(to.x), on_grid(to.y)) - from
@@ -235,7 +244,9 @@ mod tests {
         let by = Vec2::new(0.55, -0.1);
         let to = from + snapped(from, by, Some(0.25));
         assert!((to - Point::new(0.75, 1.0)).hypot() < 1e-9, "{to:?}");
-        assert_eq!(snapped(from, by, None), by);
+        for no_grid in [None, Some(0.0)] {
+            assert_eq!(snapped(from, by, no_grid), by);
+        }
     }
 
     #[test]

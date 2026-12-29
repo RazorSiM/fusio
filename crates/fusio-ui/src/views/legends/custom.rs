@@ -1,5 +1,7 @@
 //! Legends of the keyset's own: a cap with the one that is worked on, and all that it can be.
 
+use std::collections::HashSet;
+
 use fusio_core::JsonPath;
 use fusio_core::schema::{LegendContent, LegendEntry, LegendItem};
 use fusio_core::surface::fonts::BundledFont;
@@ -335,8 +337,8 @@ fn item<'a>(studio: &'a Studio, legend: &'a LegendEntry) -> Option<Element<'a, M
     Some(content.spacing(8).into())
 }
 
-/// The icons that there are, built in or of the project's own.
-fn icons<'a>(studio: &'a Studio, chosen: &str) -> Element<'a, Message> {
+/// The names of the icons that there are, built in or of the project's own, each once.
+pub fn icon_names(studio: &Studio) -> Vec<String> {
     let own = studio
         .artwork()
         .into_iter()
@@ -349,7 +351,14 @@ fn icons<'a>(studio: &'a Studio, chosen: &str) -> Element<'a, Message> {
         .into_iter()
         .flat_map(|file| file.icons.names());
     let built_in = BuiltinIcon::ALL.iter().map(ToString::to_string);
+    // One may be a file and in the keyset as well, and either can stand for a built-in one.
+    let mut known = HashSet::new();
     let names = own.chain(written.map(str::to_owned)).chain(built_in);
+    names.filter(|name| known.insert(name.clone())).collect()
+}
+
+fn icons<'a>(studio: &'a Studio, chosen: &str) -> Element<'a, Message> {
+    let names = icon_names(studio).into_iter();
     let names = names.map(|name| Choice::new(name.clone(), name)).collect();
     select(
         studio.tokens,

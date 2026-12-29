@@ -114,6 +114,8 @@ impl Tokens {
 pub const SMALL: f32 = 5.0;
 /// The corners of cards and pictures.
 pub const MEDIUM: f32 = 8.0;
+/// The corners of windows over the others.
+pub const LARGE: f32 = 12.0;
 /// The corners of pills.
 pub const FULL: f32 = 999.0;
 
@@ -124,6 +126,7 @@ pub const XS: f32 = 11.0;
 pub const SM: f32 = 12.0;
 pub const BASE: f32 = 13.0;
 pub const MD: f32 = 15.0;
+pub const LG: f32 = 18.0;
 pub const XL: f32 = 26.0;
 
 pub const SANS: Font = Font::with_name("Instrument Sans");

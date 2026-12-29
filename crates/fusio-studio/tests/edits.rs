@@ -537,3 +537,110 @@ fn only_what_looks_different_is_drawn_again() {
     });
     assert_eq!(differ(&coloured), expected);
 }
+
+#[test]
+fn a_colour_of_a_colourway_cannot_have_the_name_of_another() {
+    let mut draft = demo();
+    let night = Colourway {
+        palette: [(
+            "Fog",
+            PaletteColour::from(fusio_core::colour::HexColour::new(1, 2, 3)),
+        )]
+        .into_iter()
+        .collect(),
+        ..Colourway::default()
+    };
+    let set = Edit::SetColourway {
+        name: text("night"),
+        colourway: night,
+    };
+    set.apply(&mut draft).unwrap();
+    let rename = |new: &str| Edit::RenameColour {
+        name: text("Fog"),
+        new: text(new),
+    };
+    let error = rename("Plaster").apply(&mut draft.clone()).unwrap_err();
+    assert_eq!(error.to_string(), "there is a colour 'Plaster' already");
+    rename("Mist").apply(&mut draft).unwrap();
+    let night = keyset(&draft).colourways.get("night").unwrap();
+    assert!(night.palette.contains("Mist") && !night.palette.contains("Fog"));
+}
+
+#[test]
+fn the_only_kit_of_a_keyboard_stays_even_if_it_is_there_twice() {
+    let mut draft = demo();
+    let mut placement = keyset(&draft).placements.get("hhkb").unwrap().clone();
+    placement.kits = vec![text("kana"), text("kana")];
+    let set = Edit::SetPlacement {
+        name: text("twice"),
+        placement,
+    };
+    set.apply(&mut draft).unwrap();
+    let error = Edit::DeleteKit(text("kana")).apply(&mut draft).unwrap_err();
+    assert!(matches!(error, EditError::InUse { .. }), "{error}");
+}
+
+#[test]
+fn keyboards_have_names_that_every_system_tells_apart() {
+    let placement = keyset(&demo()).placements.get("hhkb").unwrap().clone();
+    let set = |name: &str| Edit::SetPlacement {
+        name: text(name),
+        placement: placement.clone(),
+    };
+    assert_eq!(refused(&set("HHKB")), "there is a keyboard 'hhkb' already");
+    done(&set("hhkb"));
+}
+
+#[test]
+fn what_is_no_number_goes_into_no_file() {
+    let change = |change: KeyChange| Edit::ChangeKeys {
+        keys: keys("base", [0]),
+        change,
+    };
+    let edits = [
+        Edit::MoveKeys {
+            keys: keys("base", [0]),
+            by: [f64::NAN, 0.0],
+        },
+        Edit::MoveKit {
+            id: text("base"),
+            at: [0.0, f64::INFINITY],
+        },
+        Edit::SetSheet {
+            size: [100, 100],
+            margin: f64::NAN,
+        },
+        change(KeyChange {
+            w: Some(f64::NEG_INFINITY),
+            ..KeyChange::default()
+        }),
+        change(KeyChange {
+            rotation_deg: Some(f64::NAN),
+            ..KeyChange::default()
+        }),
+    ];
+    for edit in edits {
+        assert!(refused(&edit).contains("this is none"));
+        assert!(refused(&Edit::Several(vec![edit])).contains("this is none"));
+    }
+}
+
+#[test]
+fn an_empty_swatch_is_none() {
+    let edit = Edit::SetColour {
+        name: text("Fog"),
+        colour: PaletteColour {
+            swatch: Some(text(" ")),
+            ..fusio_core::colour::HexColour::new(1, 2, 3).into()
+        },
+    };
+    let draft = done(&edit);
+    let written = draft.memory().unwrap();
+    assert!(
+        written
+            .get("keyset.json")
+            .unwrap()
+            .contains("\"Fog\": \"#010203\"")
+    );
+    assert_eq!(errors(&draft), [""; 0]);
+}

@@ -14,6 +14,7 @@ mod tests;
 use std::path::PathBuf;
 
 use fusio_core::kit::kit::Key;
+use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{Art, KeysetFile, KitFile, LegendContent, LegendEntry};
 use fusio_core::surface::Anchor;
 use fusio_core::surface::legends::{ModifierForm, standard};
@@ -42,8 +43,10 @@ pub enum Message {
     /// These files were chosen for it.
     Take(Wanted, PathBuf),
     Took(Result<Taken, String>),
-    /// Save a template for the cap that shows.
+    /// Ask where a template for the cap that shows is to go.
     ExportTemplate,
+    /// Save it there.
+    SaveTemplate(CapSpec, PathBuf),
     /// The picture there may be so large.
     Sized(Slot, Size),
 
@@ -151,6 +154,13 @@ pub struct Legends {
     pub drawn: Drawn,
 }
 
+impl Legends {
+    /// Nobody drags artwork any more.
+    pub fn leave_art(&mut self) {
+        self.dragged = None;
+    }
+}
+
 impl Studio {
     /// Something happened in this part.
     pub fn in_legends(&mut self, message: Message) {
@@ -190,14 +200,15 @@ impl Studio {
             Message::PutOn(keys) => self.put_on(keys),
             Message::Drag(by) => self.drag_art(by),
             Message::Drop => {
-                own.dragged = None;
+                own.leave_art();
                 self.keep_going_on();
             }
             Message::Dropped(_)
             | Message::Browse(_)
             | Message::Take(..)
             | Message::Took(_)
-            | Message::ExportTemplate => self.with_files(message),
+            | Message::ExportTemplate
+            | Message::SaveTemplate(..) => self.with_files(message),
         }
     }
 

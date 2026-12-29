@@ -26,10 +26,16 @@ pub fn bar(studio: &Studio) -> Option<Element<'_, Message>> {
     if studio.keyset.placements.is_empty() {
         return None;
     }
-    let show = |name, of| (name, studio.compared == of, Some(Message::Compare(of)));
+    let show = |name, of, can: bool| {
+        let press = can.then_some(Message::Compare(of));
+        (name, studio.compared == of, press)
+    };
+    // One whose layout has problems cannot be drawn.
+    let board = studio.compiled.boards.get(studio.placement);
+    let has_board = board.is_some_and(|board| board.layout.is_some());
     let choices = [
-        show("Keyboard", Compared::Keyboard),
-        show("Kit Sheet", Compared::Sheet),
+        show("Keyboard", Compared::Keyboard, has_board),
+        show("Kit Sheet", Compared::Sheet, true),
     ];
     let bar = row![
         label("Each shows", SANS_MEDIUM, XS, tokens.muted),

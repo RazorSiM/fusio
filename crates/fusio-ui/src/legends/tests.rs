@@ -41,6 +41,72 @@ fn at_legends(tokens: &'static Tokens) -> (TempDir, Studio) {
     (folder, studio)
 }
 
+/// It could not be named in the keyset, and would lie there for nothing.
+#[test]
+fn a_font_is_not_copied_into_a_project_that_cannot_take_it() {
+    let (folder, mut studio) = at_legends(&DARK);
+    let file = folder.path().join("keyset.json");
+    let good = fs::read_to_string(&file).unwrap();
+    let change = || App::Follow(Change::Files(vec!["keyset.json".to_owned()]));
+    fs::write(&file, "{").unwrap();
+    studio.change(change());
+    drop_file(&mut studio, font("Jost/Jost[wght].ttf"));
+    assert!(
+        studio
+            .refused
+            .take()
+            .is_some_and(|why| why.contains("mistake"))
+    );
+    assert!(!folder.path().join("fonts").exists());
+    fs::write(&file, good).unwrap();
+    studio.change(change());
+    drop_file(&mut studio, font("Jost/Jost[wght].ttf"));
+    assert_eq!(studio.refused, None);
+    assert!(folder.path().join("fonts/Jost[wght].ttf").is_file());
+}
+
+#[test]
+fn each_icon_is_there_once_to_choose() {
+    let (folder, mut studio) = at_legends(&DARK);
+    write(folder.path(), "icons/enter.svg", &anchor());
+    write(folder.path(), "icons/mine.svg", &anchor());
+    let files = ["icons/enter.svg", "icons/mine.svg"].map(str::to_owned);
+    studio.change(App::Follow(Change::Files(files.to_vec())));
+    settle(&mut studio);
+    let names = crate::views::legends::icon_names(&studio);
+    let mut once = names.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), names.len());
+    assert!(names.contains(&"mine".to_owned()));
+}
+
+/// Every file is read for the list of all artwork, which nobody waits for while something moves.
+#[test]
+fn a_drag_does_not_read_all_artwork_again() {
+    let (folder, mut studio) = at_legends(&DARK);
+    let file = write(folder.path(), "elsewhere/wave.svg", &wave());
+    drop_file(&mut studio, file);
+    let at = named(&studio, "F1").in_file(&studio.keyset);
+    say(&mut studio, Message::PutOn(vec![at]));
+    let of = |studio: &Studio| {
+        std::sync::Arc::as_ptr(studio.legends.drawn.artwork.what.as_ref().unwrap())
+    };
+    let before = of(&studio);
+    for step in 1..4 {
+        studio.change(App::InLegends(Message::Drag(Vec2::new(
+            f64::from(step) * 0.2,
+            0.0,
+        ))));
+        settle(&mut studio);
+        let drawn = studio.legends.drawn.cap.what.as_ref().unwrap();
+        assert!(drawn.key.is_some(), "the cap follows");
+        assert_eq!(of(&studio), before);
+    }
+    say(&mut studio, Message::Drop);
+    assert_ne!(of(&studio), before);
+}
+
 fn write(folder: &Path, file: &str, text: &str) -> PathBuf {
     let path = folder.join(file);
     fs::create_dir_all(path.parent().unwrap()).unwrap();

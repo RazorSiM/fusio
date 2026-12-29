@@ -14,9 +14,9 @@ use fusio_core::profile::spec::CapSpec;
 use fusio_core::{FusioError, files};
 
 /// The folder of a project for what `fusio export` writes.
-const RENDERER: &str = "export";
+pub(crate) const RENDERER: &str = "export";
 /// The one for what `fusio preview` writes.
-const PREVIEWS: &str = "previews";
+pub(crate) const PREVIEWS: &str = "previews";
 
 /// Files that were written.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -120,6 +120,7 @@ pub fn previews(project: &Path, keyset: &Keyset) -> Result<Exported, FusioError>
         ..Exported::default()
     };
     for preview in draw_many(&keyset.context, &requests)? {
+        files::check_inside(&preview.name)?;
         for (bytes, kind) in [(preview.svg.as_bytes(), "svg"), (&preview.png[..], "png")] {
             let file = format!("{}.{kind}", preview.name);
             files::save(&exported.folder.join(file), bytes)?;

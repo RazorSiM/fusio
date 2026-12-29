@@ -176,10 +176,13 @@ impl Studio {
                 0.0
             },
         ];
+        let new = id.clone();
         self.edit(false, |_| Edit::AddKit { id, kit, at });
         if self.refused.is_none() {
             self.panel = None;
-            self.show_kit(self.keyset.kits.len() - 1);
+            if let Some(kit) = self.keyset.kits.iter().position(|kit| kit.id == new) {
+                self.show_kit(kit);
+            }
         }
     }
 
@@ -240,10 +243,10 @@ impl Studio {
             Some(key_for(cap, legend, style(missing)?, &own.legends, place))
         });
         let keys: Vec<_> = keys.collect();
-        let count = keys.len();
-        if count == 0 {
+        if keys.is_empty() {
             return;
         }
+        let first = own.keys.len();
         self.edit(false, |_| Edit::AddKeys {
             kit: kit.to_owned(),
             keys,
@@ -251,9 +254,14 @@ impl Studio {
         if self.refused.is_none()
             && let Some(kit) = self.keyset.kits.iter().position(|own| own.id == kit)
         {
-            let keys = self.keyset.kits[kit].keys.len();
-            self.show_key(KeyAt { kit, key: keys - 1 });
-            self.selected = (keys - count..keys).map(|key| KeyAt { kit, key }).collect();
+            // One with a problem does not show, so it cannot be selected.
+            let keys = self.keyset.kits[kit].keys.iter().enumerate();
+            let new = keys.filter(|(_, key)| key.index >= first);
+            let new: Vec<_> = new.map(|(key, _)| KeyAt { kit, key }).collect();
+            if let Some(&last) = new.last() {
+                self.show_key(last);
+                self.selected = new;
+            }
         }
     }
 
@@ -281,6 +289,9 @@ impl Studio {
 
     /// Bring a key into the middle and select it.
     pub fn show_key(&mut self, at: KeyAt) {
+        if !spatial::has(&self.keyset, at) {
+            return;
+        }
         let (kit, key) = self.key(at);
         let middle = spatial::rect(kit, key).center();
         if let Some(camera) = self.camera {

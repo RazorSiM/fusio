@@ -187,8 +187,8 @@ fn found(studio: &Studio) -> Element<'_, app::Message> {
         format!("and {more} more: type more of the name")
     });
     let none = (all == 0).then(|| "No keyboard has a name like that.".to_owned());
-    let taking = studio.boards.taking.as_ref();
-    let taking = taking.map(|board| format!("Taking {board}…"));
+    let taking = studio.boards.taking.join(" and ");
+    let taking = (!taking.is_empty()).then(|| format!("Taking {taking}…"));
     let says = |words| text(words).font(SANS).size(SM).color(tokens.muted);
     column![
         section_header(tokens, title, Some(all)),

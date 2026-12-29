@@ -4,14 +4,15 @@
 use std::path::{Path, PathBuf};
 
 use fusio_core::files;
+use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{FontFace, Glyph};
 use fusio_core::surface::novelties::template;
 use fusio_studio::artwork::{ICONS, Kind, NOVELTIES, add_glyph, add_svg, kind_of};
-use fusio_studio::edit::Edit;
+use fusio_studio::edit::{Edit, EditError};
 use fusio_studio::typography::{add_font, can_be_glyph, free_face};
 use fusio_studio::watch::Change;
-use rfd::FileDialog;
+use rfd::AsyncFileDialog;
 
 use super::{Chosen, Message, Placed, Screen};
 use crate::app::{self, Studio};
@@ -38,8 +39,8 @@ pub enum Taken {
 }
 
 impl Wanted {
-    fn dialog(&self) -> FileDialog {
-        let dialog = FileDialog::new();
+    fn dialog(&self) -> AsyncFileDialog {
+        let dialog = AsyncFileDialog::new();
         match self {
             Self::Font => dialog
                 .set_title("Add a font")
@@ -71,15 +72,25 @@ impl Studio {
                 let wanted = self.wanted_for(&file);
                 self.take_file(wanted, file);
             }
-            Message::Browse(wanted) => self.later(move |news| {
-                if let Some(file) = wanted.dialog().pick_file() {
-                    news(tell(Message::Take(wanted, file)));
-                }
-            }),
+            Message::Browse(wanted) => {
+                let dialog = wanted.dialog();
+                self.ask(
+                    move || dialog.pick_file(),
+                    |file| tell(Message::Take(wanted, file)),
+                );
+            }
             Message::Take(wanted, file) => self.take_file(wanted, file),
             Message::Took(Ok(taken)) => self.took_file(taken),
             Message::Took(Err(why)) => self.refused = Some(why),
             Message::ExportTemplate => self.export_template(),
+            Message::SaveTemplate(cap, path) => self.later(move |news| {
+                // The dialog has asked whether to write over one that is there.
+                let saved = files::save(&path, template(&cap).as_bytes());
+                let saved = saved.map(|()| Taken::Template(path));
+                news(tell(Message::Took(
+                    saved.map_err(|error| error.to_string()),
+                )));
+            }),
             _ => {}
         }
     }
@@ -103,6 +114,13 @@ impl Studio {
 
     /// Copy a file into the project.
     fn take_file(&mut self, wanted: Wanted, file: PathBuf) {
+        // Fonts and glyphs are named in the keyset. If that cannot be, the copy would be of no use.
+        let is_locked = self.project.locked().any(|own| own == KEYSET_FILE);
+        if wanted != Wanted::Artwork && (is_locked || self.own_file().is_none()) {
+            let why = EditError::Locked(KEYSET_FILE.to_owned());
+            self.refused = Some(why.to_string());
+            return;
+        }
         let project = self.project.folder().to_owned();
         let palette = self.keyset.palette.clone();
         let own = self
@@ -217,24 +235,17 @@ impl Studio {
             return;
         };
         let project = self.project.folder().to_owned();
-        self.later(move |news| {
-            let name: String = cap.to_string().replace(' ', "-");
-            let own = project.join(NOVELTIES);
-            let folder = if own.is_dir() { own } else { project };
-            let dialog = FileDialog::new()
-                .set_title("Save a template to draw in")
-                .set_directory(folder)
-                .set_file_name(format!("{name}.svg"))
-                .add_filter("SVG drawings", &["svg"]);
-            let Some(path) = dialog.save_file() else {
-                return;
-            };
-            // The dialog has asked whether to write over one that is there.
-            let saved = files::save(&path, template(&cap).as_bytes());
-            let saved = saved.map(|()| Taken::Template(path));
-            news(tell(Message::Took(
-                saved.map_err(|error| error.to_string()),
-            )));
-        });
+        let name: String = cap.to_string().replace(' ', "-");
+        let own = project.join(NOVELTIES);
+        let folder = if own.is_dir() { own } else { project };
+        let dialog = AsyncFileDialog::new()
+            .set_title("Save a template to draw in")
+            .set_directory(folder)
+            .set_file_name(format!("{name}.svg"))
+            .add_filter("SVG drawings", &["svg"]);
+        self.ask(
+            move || dialog.save_file(),
+            move |path| tell(Message::SaveTemplate(cap, path)),
+        );
     }
 }

@@ -214,6 +214,28 @@ fn nothing_is_written_over_another_file() {
     assert_eq!(copy(&odd), "novelties/what- a -wave.svg");
     let nothing = open.from("---.svg", &anchor().replace("M1", "M0"));
     assert_eq!(copy(&nothing), "novelties/drawing.svg");
+    let bare = open.from("myfont", "no extension");
+    assert_eq!(copy(&bare), "novelties/myfont", "and no dot at the end");
+}
+
+/// A file may be in the folder already, under a name that means something else or nothing at all.
+#[test]
+fn an_icon_that_nothing_could_name_gets_another_name() {
+    let open = Open::new();
+    let icons = open.path().join("icons");
+    fs::create_dir_all(&icons).unwrap();
+    for (file, name) in [("enter.svg", "enter-2"), ("my anchor.svg", "my-anchor")] {
+        let own = icons.join(file);
+        fs::write(&own, anchor()).unwrap();
+        let add = |file: &Path| add_svg(open.path(), file, Kind::Icon, &[]).unwrap();
+        assert_eq!(add(&own), name);
+        assert_eq!(add(&own), name, "and only once");
+        let elsewhere = open.from(file, &anchor());
+        assert_eq!(add(&elsewhere), name);
+        for file in [own, icons.join(format!("{name}.svg"))] {
+            fs::remove_file(file).unwrap();
+        }
+    }
 }
 
 #[test]

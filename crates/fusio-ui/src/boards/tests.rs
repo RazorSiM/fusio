@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use fusio_core::kit::templates::KitPreset;
+use fusio_core::profile::SculptRow;
 use fusio_studio::watch::Change;
 use iced::{Point, mouse};
 use serde_json::{Value, json};
@@ -8,7 +9,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::audit::{Exported, Over};
 use crate::canvas::seats_canvas::OnScreen;
-use crate::panel::Panel;
+use crate::panel::{Panel, Shelf};
 use crate::qmk::{self, Qmk};
 use crate::testing::{click, copy, opened, opened_in, picture, settle, type_into, window};
 use crate::theme::{DARK, LIGHT};
@@ -127,9 +128,9 @@ fn a_keyboard_is_found_added_and_taken_back() {
     // One of QMK's with one layout is a click away, and one with several a click more.
     send(&mut studio, Message::Search("alder".to_owned()));
     click(&mut studio, "maker/alder");
-    assert_eq!(studio.boards.taking.as_deref(), Some("maker/alder"));
+    assert_eq!(studio.boards.taking, ["maker/alder"]);
     settle(&mut studio);
-    assert_eq!(studio.boards.taking, None);
+    assert_eq!(studio.boards.taking, [""; 0]);
     send(&mut studio, Message::Search("birch".to_owned()));
     click(&mut studio, "maker/birch/rev1");
     settle(&mut studio);
@@ -165,6 +166,33 @@ fn a_keyboard_is_found_added_and_taken_back() {
             .len(),
         1
     );
+}
+
+/// Whoever clicks a second one before the first is there gets both, and hears of the right one.
+#[test]
+fn two_keyboards_are_taken_at_once() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let take = |name: &str, layout: Option<&str>| {
+        tell(Message::Take(name.to_owned(), layout.map(str::to_owned)))
+    };
+    studio.change(take("maker/birch/rev1", Some("LAYOUT_all")));
+    studio.change(take("maker/alder", None));
+    studio.change(take("maker/alder", None));
+    assert_eq!(studio.boards.taking, ["maker/birch/rev1", "maker/alder"]);
+    let mut news = Vec::new();
+    for work in studio.take_work() {
+        work(&mut |message| news.push(message));
+    }
+    // The one that cannot be taken is the first to answer.
+    let mut told = Vec::new();
+    for message in news {
+        studio.change(message);
+        told.extend(studio.refused.clone());
+    }
+    assert!(told[0].starts_with("maker/birch/rev1 cannot"), "{told:?}");
+    assert_eq!(names(&studio), ["hhkb", "alder"]);
+    assert_eq!(studio.boards.taking, [""; 0]);
 }
 
 #[test]
@@ -495,6 +523,23 @@ fn a_layout_that_is_broken_or_gone_is_told_and_can_be_repaired() {
     settle(&mut studio);
     assert!(studio.board.is_some());
 
+    // Whoever looks at one that cannot be shown comes back to it.
+    write(
+        &mut studio,
+        folder.path(),
+        "keyset.json",
+        &gone.replace("gone.json", "none.json"),
+    );
+    send(&mut studio, Message::Choose("hhkb".to_owned()));
+    for tab in [Tab::Kits, Tab::Boards] {
+        studio.change(app::Message::Go(tab));
+        settle(&mut studio);
+    }
+    assert_eq!(studio.own_board().unwrap().0, "hhkb");
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    send(&mut studio, Message::Choose("mine".to_owned()));
+
     // While the file is broken, what was good stays and nobody writes over it.
     write(&mut studio, folder.path(), "layouts/gone.json", "{");
     send(&mut studio, Message::Case(false));
@@ -504,6 +549,28 @@ fn a_layout_that_is_broken_or_gone_is_told_and_can_be_repaired() {
         "{"
     );
     assert!(studio.boards.seats.is_some());
+}
+
+/// Its picture comes back under the name that it had when somebody began to draw it.
+#[test]
+fn a_keyboard_that_is_renamed_while_it_is_drawn_is_drawn_again() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    for (n, board) in ExampleBoard::ALL.iter().take(3).enumerate() {
+        studio.change(tell(Message::AddExample(*board)));
+        let drawing = studio.take_work();
+        let new = format!("board {n}");
+        type_into(&mut studio, Field::BoardName, &[&new]);
+        studio.change(app::Message::Submit);
+        assert_eq!(studio.refused, None);
+        for work in drawing {
+            work(&mut |message| studio.change(message));
+        }
+    }
+    settle(&mut studio);
+    for name in names(&studio) {
+        assert!(studio.boards.picture(name).is_some(), "{name}");
+    }
 }
 
 #[test]
@@ -621,6 +688,54 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_ne!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
 }
 
+/// QMK's keyboards are read for the rows of a profile, which takes the longest.
+#[test]
+fn a_change_of_the_rows_while_it_counts_is_counted_for_the_new_ones() {
+    let count = |studio: &Studio| {
+        let audit = studio.boards.counting.audit().unwrap();
+        audit.json().unwrap()
+    };
+    let rows = |bottom_row| {
+        app::Message::Edit(Edit::SetProfile {
+            profile: fusio_core::profile::ProfileId::Cherry,
+            bottom_row: Some(bottom_row),
+        })
+    };
+    let [first, second] = [SculptRow::R4, SculptRow::R3];
+    let folder = copy();
+    let mut fresh = at_boards(folder.path());
+    fresh.change(rows(second));
+    send(&mut fresh, Message::See(View::Audit));
+    let expected = count(&fresh);
+    assert_ne!(expected, {
+        fresh.change(rows(first));
+        settle(&mut fresh);
+        count(&fresh)
+    });
+
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    studio.change(tell(Message::See(View::Audit)));
+    // Somebody counts, and has not told yet.
+    studio.boards.counting = Counting::default();
+    studio.count_again();
+    let mut told = Vec::new();
+    for work in studio.take_work() {
+        work(&mut |message| told.push(message));
+    }
+    for message in told {
+        studio.change(message);
+    }
+    let counting = studio.take_work();
+    assert_eq!(counting.len(), 1);
+    studio.change(rows(second));
+    for work in counting {
+        work(&mut |message| studio.change(message));
+    }
+    settle(&mut studio);
+    assert_eq!(count(&studio), expected);
+}
+
 #[test]
 fn a_near_miss_becomes_a_keyboard_of_the_keyset_once() {
     let folder = copy();
@@ -674,6 +789,11 @@ fn a_report_is_written_and_nothing_is_written_over_without_asking() {
     assert_eq!(std::fs::read_to_string(&report).unwrap(), "mine");
     audit(&mut studio, audit::Message::Export(Over::Write));
     assert_eq!(std::fs::read_to_string(&report).unwrap(), text);
+
+    // With other kits it says something else, and that is not written.
+    assert_eq!(studio.boards.counting.exported, written("coverage.json"));
+    audit(&mut studio, audit::Message::Add(0));
+    assert_eq!(studio.boards.counting.exported, None);
 }
 
 #[test]
@@ -695,6 +815,42 @@ fn the_problems_show_here_too() {
     );
     studio.change(app::Message::Leave);
     assert_eq!(studio.boards.open, None);
+}
+
+#[test]
+fn a_problem_leads_to_its_seat() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    for board in [ExampleBoard::Alice, ExampleBoard::SixtyFiveAnsi] {
+        send(&mut studio, Message::AddExample(board));
+    }
+    let hint = studio.compiled.advisories[0].clone();
+    let missing = &studio.compiled.boards[1];
+    let missing = (missing.name.clone(), missing.missing[0].seats[0].clone());
+    for (words, (board, seat), status) in [
+        ("Inspect Board", missing, SeatStatus::Missing),
+        (
+            "Jump to Seat",
+            (hint.board, hint.seat),
+            SeatStatus::WrongRow,
+        ),
+    ] {
+        studio.change(app::Message::Go(Tab::Kits));
+        let shelf = match status {
+            SeatStatus::Missing => Shelf::Errors,
+            _ => Shelf::Hints,
+        };
+        studio.change(app::Message::Open(Panel::Problems(shelf)));
+        settle(&mut studio);
+        picture(&studio, &format!("problems-{board}.png"));
+        click(&mut studio, words);
+        settle(&mut studio);
+        assert_eq!((studio.tab, studio.panel.is_none()), (Tab::Boards, true));
+        assert_eq!(studio.own_board().unwrap().0, board);
+        let open = studio.boards.open.expect("its seat is open");
+        let open = &studio.boards.seats.as_ref().unwrap().0[open];
+        assert_eq!((open.status(), &open.report.seat), (status, &seat));
+    }
 }
 
 #[test]

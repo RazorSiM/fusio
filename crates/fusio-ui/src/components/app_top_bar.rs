@@ -6,11 +6,13 @@ use crate::icons;
 use crate::theme::{BASE, MONO, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, TINY, Tokens, line};
 
 /// The bar at the top: the project, the parts of the studio, and what is always at hand.
+/// `has_numbers`: whether the parts show which key leads to them.
 pub fn app_top_bar<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     project: &'a str,
-    profile: String,
+    profile: Option<String>,
     tabs: impl IntoIterator<Item = (&'a str, bool, M)>,
+    has_numbers: bool,
     actions: Vec<Element<'a, M>>,
 ) -> Element<'a, M> {
     let edge = container(space().width(1).height(16)).style(|_| tokens.divider.into());
@@ -21,10 +23,12 @@ pub fn app_top_bar<'a, M: Clone + 'a>(
         container(label(project, SANS_SEMIBOLD, BASE, tokens.ink))
             .max_width(150)
             .clip(true),
-        badge_mono(tokens, Tone::Neutral, profile),
+        profile.map(|profile| badge_mono(tokens, Tone::Neutral, profile)),
     ];
     let tabs = tabs.into_iter().enumerate();
-    let tabs = tabs.map(|(n, (name, is_on, press))| nav_tab(tokens, n + 1, name, is_on, press));
+    let tabs = tabs.map(|(n, (name, is_on, press))| {
+        nav_tab(tokens, has_numbers.then_some(n + 1), name, is_on, press)
+    });
     let right = Row::with_children(actions).spacing(8);
     // As much space on both sides of the parts, however much there is to do.
     let bar = row![
@@ -44,7 +48,7 @@ pub fn app_top_bar<'a, M: Clone + 'a>(
 /// A part of the studio.
 fn nav_tab<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
-    number: usize,
+    number: Option<usize>,
     name: &'a str,
     is_on: bool,
     press: M,
@@ -54,7 +58,7 @@ fn nav_tab<'a, M: Clone + 'a>(
     } else {
         (SANS_MEDIUM, tokens.muted)
     };
-    let number = label(number.to_string(), MONO, TINY, ink.scale_alpha(0.65));
+    let number = number.map(|number| label(number.to_string(), MONO, TINY, ink.scale_alpha(0.65)));
     let content = row![number, label(name, font, BASE, ink)].spacing(6);
     let content = container(content.align_y(alignment::Vertical::Center)).center_y(30);
     button(content)

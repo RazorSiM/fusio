@@ -91,7 +91,7 @@ fn a_kit_brings_what_is_new_and_changes_nothing() {
     for (name, style) in own.styles.iter() {
         assert_eq!(now.styles.get(name), Some(style));
     }
-    assert!(project.undo());
+    assert!(project.undo().is_some());
     assert_eq!(*project.now(), before);
 }
 
@@ -141,6 +141,21 @@ fn a_kit_becomes_caps_of_the_keysets_profile() {
         [SculptRow::R2, SculptRow::R3, SculptRow::R4, SculptRow::R3]
     );
     assert_eq!((new.adapted.len(), new.kit.profile), (0, None));
+
+    // Wherever an L-shaped Enter lies, it has the one row that there is of it.
+    let text = r#"["Q"],["A",{"x":0.25,"w":1.5,"h":2,"w2":2.25,"h2":1,"x2":-0.75,"y2":1},"Enter"],["Z"],[{"w":2},"Ctrl"]"#;
+    let big = kit(&project, text, "With a large Enter");
+    let enter = big
+        .kit
+        .keys
+        .iter()
+        .find(|key| key.legend == "Enter")
+        .unwrap();
+    let shape = ProfileId::Sa
+        .profile()
+        .l_shape(enter.shape.unwrap())
+        .unwrap();
+    assert_eq!(enter.row, shape.row);
     project.edit(&new.edit).unwrap();
     assert_eq!(compiled(&project).keyset.unwrap().profile, ProfileId::Sa);
 }

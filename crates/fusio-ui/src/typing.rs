@@ -101,7 +101,8 @@ impl Studio {
     /// The edit that a text in a field asks for. `None` if the field cannot be that.
     pub fn typed_edit(&self, field: Field, text: &str) -> Option<Edit> {
         let keyset = self.project.now().keyset.as_ref()?;
-        let kit = &self.keyset.kits.get(self.kit)?.id;
+        // Only some fields are about a kit, and there may be none.
+        let kit = || Some(self.kit()?.id.clone());
         let positive = || number(text).filter(|number| *number > 0.0);
         let filled = || Some(text.trim().to_owned()).filter(|text| !text.is_empty());
         let keys = |change: KeyChange| {
@@ -111,12 +112,10 @@ impl Studio {
             })
         };
         let moved_to = |place: usize| {
-            let mut at = keyset.kits.iter().find(|entry| entry.kit == *kit)?.at;
+            let id = kit()?;
+            let mut at = keyset.kits.iter().find(|entry| entry.kit == id)?.at;
             at[place] = number(text)?;
-            Some(Edit::MoveKit {
-                id: kit.clone(),
-                at,
-            })
+            Some(Edit::MoveKit { id, at })
         };
         let none = KeyChange::default();
         match field {
@@ -126,7 +125,7 @@ impl Studio {
                 margin: number(text).filter(|margin| *margin >= 0.0)?,
             }),
             Field::KitName => Some(Edit::RenameKit {
-                id: kit.clone(),
+                id: kit()?,
                 name: filled()?,
             }),
             Field::KitX => moved_to(0),

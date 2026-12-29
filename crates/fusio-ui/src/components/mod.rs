@@ -31,7 +31,8 @@ pub use cross::cross;
 pub use dialog::{dialog, dialog_head, room};
 pub use drop_zone::drop_zone;
 pub use inputs::{
-    Choice, entry, field, list, list_or, named, plain_entry, segments, select, toggle_row,
+    Choice, beside_unit, entry, field, list, list_or, named, plain_entry, segments, select,
+    toggle_row,
 };
 pub use kit_list_row::kit_list_row;
 pub use link::{link, sign};

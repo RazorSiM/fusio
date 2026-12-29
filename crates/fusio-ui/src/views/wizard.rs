@@ -506,7 +506,7 @@ fn picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Piece
     let sheet = framed(
         tokens,
         wizard,
-        drawn.map(|drawn| &drawn.sheet),
+        drawn.and_then(|drawn| drawn.sheet.as_ref()),
         scale,
         Message::SheetSized,
     );

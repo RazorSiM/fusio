@@ -1,15 +1,15 @@
 //! A window over the others, that has to be done with or closed before anything else.
 
 use iced::widget::{button, column, container, opaque, row, space, stack};
-use iced::{Color, Element, Length, Size, alignment};
+use iced::{Color, Element, Length, Size, alignment, border};
 
-use super::{card, hairline, label};
-use crate::theme::{MD, SANS, SANS_SEMIBOLD, SM, Tokens};
+use super::{hairline, label};
+use crate::theme::{LARGE, LG, SANS, SANS_SEMIBOLD, SM, Tokens, line};
 
 /// How much of the window stays free round it.
 const FREE: f32 = 24.0;
 /// How much of its height its head and its footer take.
-const BARS: f32 = 138.0;
+const BARS: f32 = 142.0;
 
 /// The room for what is between the head and the footer, in a window of this size.
 pub fn room(window: Size, widest: f32) -> Size {
@@ -25,7 +25,7 @@ pub fn dialog_head<'a, M: Clone + 'a>(
     right: Element<'a, M>,
 ) -> Element<'a, M> {
     let copy = column![
-        label(title, SANS_SEMIBOLD, MD, tokens.ink),
+        label(title, SANS_SEMIBOLD, LG, tokens.ink),
         label(about, SANS, SM, tokens.muted),
     ];
     let copy = container(copy.spacing(3)).width(Length::Fill).clip(true);
@@ -44,18 +44,34 @@ pub fn dialog<'a, M: Clone + 'a>(
     footer: Element<'a, M>,
     close: M,
 ) -> Element<'a, M> {
+    // Inside the line round it, the corners are that much sharper.
+    let inner = LARGE - 1.0;
+    let bar = |content, corners: border::Radius| {
+        let bar = container(content).width(Length::Fill);
+        bar.style(move |_| container::Style {
+            background: Some(tokens.chrome.into()),
+            border: border::rounded(corners),
+            ..container::Style::default()
+        })
+    };
+    let footer = container(footer).padding([12, 24]).into();
     let panel = column![
-        head,
+        bar(head, border::top(inner)),
         hairline(tokens),
         content,
         hairline(tokens),
-        container(footer).padding([12, 24]),
+        bar(footer, border::bottom(inner)),
     ];
     // It has no shadow. Without a graphics card, iced draws those anew over what is there with each
     // change, and a large one is black in no time. The shade behind it does as well.
     let panel = container(panel)
         .width(width)
-        .style(|_| card(tokens.surface, tokens.border));
+        .padding(1)
+        .style(|_| container::Style {
+            background: Some(tokens.surface.into()),
+            border: line(tokens.border, LARGE),
+            ..container::Style::default()
+        });
     let shade = button(space().width(Length::Fill).height(Length::Fill))
         .padding(0)
         .on_press(close)

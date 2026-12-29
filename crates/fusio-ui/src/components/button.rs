@@ -120,16 +120,21 @@ fn small<'a, M: Clone + 'a>(content: Element<'a, M>, press: Option<M>) -> Button
     button(content).padding([0, 9]).on_press_maybe(press)
 }
 
-/// The main thing to do in a side panel, as wide as that.
+/// The main thing to do in a side panel, as wide as that. Without a message it cannot be done now.
 pub fn wide_primary<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     text: &'a str,
-    press: M,
+    press: impl Into<Option<M>>,
 ) -> Element<'a, M> {
+    let press = press.into();
+    let is_off = press.is_none();
     wide(
         label(text, SANS_MEDIUM, BASE, tokens.on_fill).into(),
         press,
         move |hovered| {
+            if is_off {
+                return (tokens.brand_fill.scale_alpha(0.45), Color::TRANSPARENT);
+            }
             let ground = if hovered {
                 tokens.brand_strong
             } else {
@@ -148,7 +153,7 @@ pub fn wide_secondary<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     wide(
         label(text, SANS_MEDIUM, BASE, tokens.ink).into(),
-        press,
+        Some(press),
         move |hovered| {
             let ground = if hovered {
                 tokens.hover
@@ -168,7 +173,7 @@ pub fn wide_ghost<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     wide(
         label(text, SANS_MEDIUM, SM, tokens.muted).into(),
-        press,
+        Some(press),
         move |hovered| {
             let ground = if hovered {
                 tokens.hover
@@ -182,13 +187,13 @@ pub fn wide_ghost<'a, M: Clone + 'a>(
 
 fn wide<'a, M: Clone + 'a>(
     content: Element<'a, M>,
-    press: M,
+    press: Option<M>,
     colours: impl Fn(bool) -> (Color, Color) + 'a,
 ) -> Element<'a, M> {
     button(container(content).center_x(Length::Fill).center_y(32))
         .padding(0)
         .width(Length::Fill)
-        .on_press(press)
+        .on_press_maybe(press)
         .style(move |_, status| {
             let (ground, edge) = colours(status == button::Status::Hovered);
             button::Style {

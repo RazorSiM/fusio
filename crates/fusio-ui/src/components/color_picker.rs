@@ -66,8 +66,8 @@ impl canvas::Program<Message> for Picker {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
-        let place = cursor.position_from(bounds.position())?;
         let pick = || {
+            let place = cursor.position_from(bounds.position())?;
             Some(Action::publish(Message::PickColour(self.at(place, bounds.size()))).and_capture())
         };
         match event {
@@ -76,6 +76,7 @@ impl canvas::Program<Message> for Picker {
                 pick()
             }
             Event::Mouse(mouse::Event::CursorMoved { .. }) if *is_down => pick(),
+            // Maybe outside the window.
             Event::Mouse(mouse::Event::ButtonReleased(Button::Left)) if *is_down => {
                 *is_down = false;
                 Some(Action::publish(Message::KeepColour).and_capture())

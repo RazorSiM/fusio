@@ -12,7 +12,7 @@ use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::board::Boards;
 use fusio_core::qmk::import;
 use fusio_core::schema::{KeyboardCameras, LayoutFile, LayoutRef, NameMap, Placement};
-use fusio_core::{Diagnostic, FusioError, ValidationError};
+use fusio_core::{Diagnostic, FusioError, ValidationError, files};
 
 use crate::catalogue::{Catalogue, Found, words};
 use crate::edit::{Edit, free_name};
@@ -101,8 +101,13 @@ pub fn take(
         let own = own.name.trim_start_matches("LAYOUT");
         name = format!("{name} {own}");
     }
+    let name = words(&name.to_lowercase()).join("-");
     Ok(Taken {
-        name: words(&name.to_lowercase()).join("-"),
+        // Not everything that QMK calls a keyboard can be the name of a file everywhere.
+        name: match files::unfit(&name) {
+            Some(_) => format!("keyboard-{name}").trim_end_matches('-').to_owned(),
+            None => name,
+        },
         layout: import.layout,
         notes: import.notes,
     })
@@ -206,5 +211,5 @@ pub fn harm(before: &LayoutFile, after: &LayoutFile, rows: Rows) -> Option<Diagn
 /// Whether a path is that of a layout in the usual folder.
 #[must_use]
 pub fn is_own(path: &str) -> bool {
-    Path::new(path).starts_with("layouts")
+    Path::new(path).starts_with("layouts") && !files::leads_outside(path)
 }

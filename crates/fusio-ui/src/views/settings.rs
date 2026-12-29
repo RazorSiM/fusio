@@ -22,7 +22,7 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
     };
     let themes = [("Dark", ThemeMode::Dark), ("Light", ThemeMode::Light)];
     let themes =
-        themes.map(|(name, theme)| (name, config.theme == theme, Some(Message::Theme(theme))));
+        themes.map(|(name, theme)| (name, shell.theme() == theme, Some(Message::Theme(theme))));
     let scales = [("90%", 0.9), ("100%", 1.0), ("115%", 1.15), ("130%", 1.3)];
     let scales = scales.map(|(name, scale)| {
         (

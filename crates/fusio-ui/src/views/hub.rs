@@ -24,8 +24,8 @@ use crate::icons::{self, colour};
 use crate::import::Source;
 use crate::shell::{Message, Shell};
 use crate::theme::{
-    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL, XS,
-    line,
+    BASE, FULL, LG, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL,
+    XS, line,
 };
 
 pub fn view(shell: &Shell) -> Element<'_, Message> {
@@ -103,11 +103,12 @@ fn side(shell: &Shell) -> Element<'_, Message> {
             ),
         ]
         .spacing(4),
-        space::vertical(),
-        toolchain(shell),
     ];
-    container(content.spacing(20))
-        .padding([20, 18])
+    // In a low window, this scrolls and the toolchain stays.
+    let content = container(content.spacing(20)).padding([20, 18]);
+    let content = thin_scrollbar(tokens, scrollable(content).height(Length::Fill));
+    let tools = container(toolchain(shell)).padding(iced::padding::all(18).top(8).bottom(20));
+    container(column![content, tools])
         .width(288)
         .height(Length::Fill)
         .style(|_| tokens.surface.into())
@@ -459,7 +460,7 @@ pub fn modal<'a>(
     footer: Element<'a, Message>,
     close: Message,
 ) -> Element<'a, Message> {
-    let title = container(label(title, SANS_SEMIBOLD, MD, tokens.ink)).padding([14, 24]);
+    let title = container(label(title, SANS_SEMIBOLD, LG, tokens.ink)).padding([14, 24]);
     let content = container(content).padding([18, 24]);
     dialog(tokens, 572.0, title.into(), content.into(), footer, close)
 }
