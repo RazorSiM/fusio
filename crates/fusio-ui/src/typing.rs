@@ -26,13 +26,17 @@ pub enum Field {
     /// What it is called on a physical swatch.
     ColourSwatch,
     StyleName,
+    ColourwayName,
 }
 
 impl Field {
     /// Whether what is typed shows at once. A name counts when it is finished: half of it may be the
     /// name of something else.
     pub fn is_live(self) -> bool {
-        !matches!(self, Self::ColourName | Self::StyleName)
+        !matches!(
+            self,
+            Self::ColourName | Self::StyleName | Self::ColourwayName
+        )
     }
 }
 
@@ -52,6 +56,17 @@ pub fn number(text: &str) -> Option<f64> {
 }
 
 impl Studio {
+    /// Another value for the colour whose editor is open.
+    fn colour_edit(&self, change: impl FnOnce(PaletteColour) -> PaletteColour) -> Option<Edit> {
+        let Some(Panel::Colour { name, .. }) = &self.panel else {
+            return None;
+        };
+        Some(Edit::SetColour {
+            name: name.clone(),
+            colour: change(self.seen()?.colour(name)?.clone()),
+        })
+    }
+
     /// The edit that a text in a field asks for. `None` if the field cannot be that.
     pub fn typed_edit(&self, field: Field, text: &str) -> Option<Edit> {
         let keyset = self.project.now().keyset.as_ref()?;
@@ -117,34 +132,16 @@ impl Studio {
                 _ => None,
             },
             Field::ColourHex => {
-                let Some(Panel::Colour { name, .. }) = &self.panel else {
-                    return None;
-                };
                 let hex: HexColour = format!("#{}", text.trim().trim_start_matches('#'))
                     .parse()
                     .ok()?;
-                let own = keyset.palette.get(name)?.clone();
-                let colour = PaletteColour { hex, ..own };
-                Some(Edit::SetColour {
-                    name: name.clone(),
-                    colour,
-                })
+                self.colour_edit(|own| PaletteColour { hex, ..own })
             }
-            Field::ColourSwatch => {
-                let Some(Panel::Colour { name, .. }) = &self.panel else {
-                    return None;
-                };
-                let own = keyset.palette.get(name)?.clone();
-                // Without anything in it, there is none.
-                let colour = PaletteColour {
-                    swatch: filled(),
-                    ..own
-                };
-                Some(Edit::SetColour {
-                    name: name.clone(),
-                    colour,
-                })
-            }
+            // Without anything in it, there is none.
+            Field::ColourSwatch => self.colour_edit(|own| PaletteColour {
+                swatch: filled(),
+                ..own
+            }),
             Field::StyleName => match &self.panel {
                 Some(Panel::Style { name }) => Some(Edit::RenameStyle {
                     name: name.clone(),
@@ -152,6 +149,10 @@ impl Studio {
                 }),
                 _ => None,
             },
+            Field::ColourwayName => Some(Edit::RenameColourway {
+                name: self.colourway.clone(),
+                new: filled()?,
+            }),
         }
     }
 }

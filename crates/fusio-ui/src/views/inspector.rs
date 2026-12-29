@@ -1,17 +1,20 @@
 //! The inspector: whatever is selected, or else the kit that is worked on and the keyset.
 
+use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::kit::kit::{Key, Kit};
 use fusio_core::material::InkProcess;
 use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
 use fusio_core::schema::{ColourRef, KeyHoming, KeysetFile};
 use fusio_core::surface::legends::ModifierForm;
 use fusio_core::surface::novelties::BundledNovelty;
+use fusio_studio::colourways::Seen;
 use fusio_studio::edit::{Edit, KeyChange};
 use fusio_studio::spatial::KeyAt;
 use iced::widget::{Column, column, container, row, scrollable, space};
 use iced::{Element, Length, alignment};
 
-use crate::app::{Message, Studio};
+use super::compare;
+use crate::app::{Message, Shown, Studio};
 use crate::components::{
     Choice, Tone, badge_mono, danger, field, hairline, label, note, secondary, section_header,
     segments, select, thin_scrollbar, toggle_row,
@@ -21,15 +24,32 @@ use crate::typing::Field;
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
+    let compares = studio.shown == Shown::Compare;
     let content = match studio.selected[..] {
+        _ if compares => compare::inspector(studio),
         [] => of_keyset(studio),
         [only] => of_key(studio, only),
         _ => of_keys(studio),
     };
     let content = container(content).padding(iced::padding::horizontal(16).top(14).bottom(10));
     let content = thin_scrollbar(tokens, scrollable(content).height(Length::Fill));
+    let deeds = if compares {
+        compare::deeds(studio)
+    } else {
+        None
+    };
+    let deeds =
+        deeds.map(|deeds| container(deeds).padding(iced::padding::horizontal(16).bottom(10)));
+    column![content, deeds, footer(studio)].into()
+}
 
-    let file = &studio.keyset.kits[studio.kit].file;
+/// Whether everything is saved, and what else there is to know.
+pub fn footer(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let file = match studio.shown {
+        Shown::Compare => KEYSET_FILE,
+        _ => &*studio.keyset.kits[studio.kit].file,
+    };
     let (state, ink) = if studio.unsaved.is_some() {
         ("● Not saved", tokens.error)
     } else if studio.project.locked().any(|locked| locked == file) {
@@ -51,7 +71,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     ];
     let footer = column![notes, hairline(tokens), footer].spacing(10);
     let footer = container(footer).padding(iced::padding::horizontal(16).bottom(14));
-    column![content, footer].into()
+    footer.into()
 }
 
 fn heading<'a>(
@@ -465,12 +485,12 @@ fn keyset_fields<'a>(studio: &'a Studio, own: &'a KeysetFile) -> Element<'a, Mes
     let bottom = bottom.map(|row| Choice::new(Some(row.value), row.name));
     let bottom = std::iter::once(Choice::new(None, usual)).chain(bottom);
     let profile = own.profile;
-    let backdrops = own
-        .palette
-        .names()
-        .map(|name| Choice::new(ColourRef::Name(name.to_owned()), name));
-    let hex = match &own.backdrop {
-        ColourRef::Hex(hex) => Some(Choice::new(own.backdrop.clone(), hex.to_string())),
+    let seen = studio.seen();
+    let backdrops = seen.into_iter().flat_map(Seen::colours);
+    let backdrops = backdrops.map(|name| Choice::new(ColourRef::Name(name.to_owned()), name));
+    let backdrop = seen.map_or(&own.backdrop, Seen::backdrop);
+    let hex = match backdrop {
+        ColourRef::Hex(hex) => Some(Choice::new(backdrop.clone(), hex.to_string())),
         ColourRef::Name(_) => None,
     };
     column![
@@ -503,7 +523,7 @@ fn keyset_fields<'a>(studio: &'a Studio, own: &'a KeysetFile) -> Element<'a, Mes
                 tokens,
                 "Backdrop",
                 backdrops.chain(hex).collect(),
-                Some(&own.backdrop),
+                Some(backdrop),
                 |colour| Message::Edit(Edit::SetBackdrop(colour)),
             ),
             field(studio, "Margin", Field::Margin, units(own.margin), "u"),

@@ -3,6 +3,7 @@
 //! - [`project`]: a project that is open, and keeping its files the same here and on disk.
 //! - [`draft`]: the project's files as they are being worked on.
 //! - [`edit`]: every change that can be made to them.
+//! - [`colourways`]: attempts at the colours, seen and changed one at a time.
 //! - [`history`]: undo, and changes that go on while a pointer moves.
 //! - [`compiled`]: what they come to: caps, keyboards and problems.
 //! - [`scaffold`] and [`overview`]: new projects, and those that there are, at a glance.
@@ -13,6 +14,7 @@
 //!
 //! None of it needs a screen, so all of it can be tested without one.
 
+pub mod colourways;
 pub mod compiled;
 pub mod config;
 pub mod disk;

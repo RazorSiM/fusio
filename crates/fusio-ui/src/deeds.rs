@@ -1,7 +1,7 @@
 //! What takes more than one edit, or needs to know what is there: adding things, typing, and showing
 //! what a problem is about.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use fusio_core::Diagnostic;
 use fusio_core::colour::HexColour;
@@ -9,7 +9,7 @@ use fusio_core::kit::kit::Style as Shown;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::schema::{PaletteColour, Style};
 use fusio_studio::compiled::{MissingCap, key_for};
-use fusio_studio::edit::Edit;
+use fusio_studio::edit::{Edit, free_name};
 use fusio_studio::spatial::{self, KeyAt, free_place};
 
 use crate::app::Studio;
@@ -17,15 +17,6 @@ use crate::canvas::camera::Camera;
 use crate::hsv::Hsv;
 use crate::panel::Panel;
 use crate::typing::{Field, Typing};
-
-/// A name that none of these has: `Colour`, `Colour 2`, `Colour 3`.
-fn new_name<'a>(name: &str, between: &str, taken: impl Iterator<Item = &'a str>) -> String {
-    let taken: BTreeSet<String> = taken.map(str::to_lowercase).collect();
-    let more = (2..).map(|n| format!("{name}{between}{n}"));
-    let mut names = std::iter::once(name.to_owned()).chain(more);
-    let free = names.find(|name| !taken.contains(&name.to_lowercase()));
-    free.unwrap_or_default()
-}
 
 impl Studio {
     // ------------------------------------------------------------------------------- typing
@@ -64,7 +55,9 @@ impl Studio {
         // The panel goes by the name.
         let new = typing.text.trim().to_owned();
         let before = self.panel.clone();
-        if let Some(Panel::Colour { name, .. } | Panel::Style { name }) = &mut self.panel {
+        if typing.field != Field::ColourwayName
+            && let Some(Panel::Colour { name, .. } | Panel::Style { name }) = &mut self.panel
+        {
             *name = new;
         }
         self.edit(false, |_| edit);
@@ -77,17 +70,20 @@ impl Studio {
 
     /// Keep the panel right after a change: close it if what it is about is gone.
     pub fn follow_panel(&mut self) {
-        let Some(keyset) = self.project.now().keyset.as_deref() else {
+        let mut panel = self.panel.take();
+        let Some(seen) = self.seen() else {
+            self.panel = panel;
             return;
         };
-        let stays = match &mut self.panel {
+        let stays = match &mut panel {
             Some(Panel::Colour { name, hsv }) => {
-                let own = keyset.palette.get(name);
+                let own = seen.colour(name);
                 own.map(|own| *hsv = hsv.of(own.hex)).is_some()
             }
-            Some(Panel::Style { name }) => keyset.styles.contains(name),
+            Some(Panel::Style { name }) => seen.style(name).is_some(),
             _ => true,
         };
+        self.panel = panel;
         if !stays {
             self.panel = None;
         }
@@ -100,8 +96,7 @@ impl Studio {
         };
         *hsv = picked;
         let name = name.clone();
-        let keyset = self.project.now().keyset.as_deref();
-        let own = keyset.and_then(|keyset| keyset.palette.get(&name)).cloned();
+        let own = self.seen().and_then(|seen| seen.colour(&name)).cloned();
         if let Some(own) = own {
             let hex = picked.hex();
             let colour = PaletteColour { hex, ..own };
@@ -111,7 +106,7 @@ impl Studio {
 
     pub fn add_colour(&mut self) {
         let hex = HexColour::new(0x8c, 0x8c, 0x92);
-        let name = new_name("New colour", " ", self.keyset.palette.names());
+        let name = free_name("New colour", " ", self.keyset.palette.names());
         let colour = PaletteColour::from(hex);
         let hsv = hex.into();
         self.edit(false, |_| Edit::SetColour {
@@ -127,7 +122,7 @@ impl Studio {
         let Some(keyset) = self.project.now().keyset.as_deref() else {
             return;
         };
-        let name = new_name("new-style", "-", keyset.styles.names());
+        let name = free_name("new-style", "-", keyset.styles.names());
         let mut colours: Vec<_> = keyset.palette.names().take(2).map(str::to_owned).collect();
         let legend = (colours.len() > 1).then(|| colours.remove(1));
         let cap = colours.pop();
@@ -157,8 +152,8 @@ impl Studio {
     pub fn add_preset(&mut self, preset: KitPreset) {
         let mut kit = preset.kit_of(self.keyset.rows());
         let kits = || self.keyset.kits.iter();
-        let id = new_name(preset.as_str(), "-", kits().map(|kit| &*kit.id));
-        kit.name = new_name(&kit.name, " ", kits().map(|kit| &*kit.name));
+        let id = free_name(preset.as_str(), "-", kits().map(|kit| &*kit.id));
+        kit.name = free_name(&kit.name, " ", kits().map(|kit| &*kit.name));
         // It has the usual styles, and the keyset may have none of these names.
         let known = |name: &str| self.keyset.styles.iter().any(|style| style.name == name);
         let first = self.keyset.styles.first().map(|style| style.name.clone());

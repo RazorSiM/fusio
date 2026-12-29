@@ -1,6 +1,7 @@
 //! Drawing caps and keyboards beside the window's own work.
 //!
-//! There is one job of a kind at a time. What has changed meanwhile is drawn after it, once.
+//! There is one job of a kind at a time, and one for each colourway that is compared. What has changed
+//! meanwhile is drawn after it, once.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::{Bitmap, CapLayers, Subject, draw_rgba, draw_sprites};
 use fusio_studio::compiled::Looks;
 use fusio_studio::edit::KeyRef;
+use iced::Size;
 use iced::widget::image::Handle;
 
 /// The caps of the kit sheet, to be put where their keys are.
@@ -35,20 +37,26 @@ pub struct Sprite {
     pub size_px: [u32; 2],
 }
 
-/// A keyboard that wears the keyset's caps.
+/// Something that is drawn as a whole.
 #[derive(Debug)]
-pub struct Board {
+pub struct Picture {
     pub px_per_mm: f64,
-    /// What it looked like when it was drawn, see [`Looks`], and which icons and fonts it is for.
+    /// What it looked like when it was drawn, and which icons and fonts it is for.
     pub look: (u64, u64),
-    /// What its placement calls its layout.
-    pub layout: String,
-    pub totals: Totals,
     pub size_mm: [f64; 2],
     /// The picture from the top down, each strip with its height in pixels. The graphics card gets a
     /// large picture a moment later than a small one, which would show as a flicker.
     pub strips: Vec<(Handle, u32)>,
     pub size_px: [u32; 2],
+}
+
+/// A keyboard that wears the keyset's caps.
+#[derive(Debug)]
+pub struct Board {
+    pub picture: Picture,
+    /// What its placement calls its layout.
+    pub layout: String,
+    pub totals: Totals,
 }
 
 /// Something to draw, for a screen with so many pixels to a millimetre of cap.
@@ -58,12 +66,16 @@ pub enum Job {
     Sheet(Arc<Keyset>, Arc<Looks>, f64, u64),
     /// The keyset's placement at this place.
     Board(Arc<Keyset>, usize, f64, (u64, u64)),
+    /// A colourway by its name, and the keyset in its colours: the placement at this place, or the
+    /// kit sheet without one.
+    Attempt(String, Arc<Keyset>, Option<usize>, f64, (u64, u64)),
 }
 
 #[derive(Debug, Clone)]
 pub enum Done {
     Sheet(Result<Arc<Sheet>, String>),
     Board(Result<Arc<Board>, String>),
+    Attempt(String, Result<Arc<Picture>, String>),
 }
 
 impl Job {
@@ -76,6 +88,18 @@ impl Job {
             Self::Board(keyset, placement, scale, look) => {
                 let board = Board::draw(&keyset, &keyset.placements[placement], scale, look);
                 Done::Board(board.map(Arc::new).map_err(|error| error.to_string()))
+            }
+            Self::Attempt(name, keyset, placement, scale, look) => {
+                let picture = match placement {
+                    Some(placement) => {
+                        let board =
+                            Board::draw(&keyset, &keyset.placements[placement], scale, look);
+                        board.map(|board| board.picture)
+                    }
+                    None => Picture::draw(&keyset, Subject::Sheet, scale, look),
+                };
+                let picture = picture.map(Arc::new).map_err(|error| error.to_string());
+                Done::Attempt(name, picture)
             }
         }
     }
@@ -131,6 +155,36 @@ impl Sheet {
     }
 }
 
+impl Picture {
+    fn draw(
+        keyset: &Keyset,
+        subject: Subject,
+        px_per_mm: f64,
+        look: (u64, u64),
+    ) -> Result<Self, FusioError> {
+        let bitmap = draw_rgba(keyset, &[subject], px_per_mm)?.remove(0);
+        Ok(Self {
+            px_per_mm,
+            look,
+            size_mm: bitmap.size_mm,
+            size_px: bitmap.size_px,
+            strips: strips(&bitmap),
+        })
+    }
+
+    /// How many pixels a millimetre has, so that all of something fits in a part of the window.
+    /// `scale` is that of the screen.
+    pub fn scale_for(size_mm: [f64; 2], part: Size, scale: f32) -> f64 {
+        let part = [part.width, part.height].map(|side| f64::from(side * scale));
+        let [across, down] = [0, 1].map(|n| part[n] / size_mm[n]);
+        across.min(down).max(0.1)
+    }
+
+    pub fn is_at(&self, px_per_mm: f64) -> bool {
+        (self.px_per_mm - px_per_mm).abs() < 1e-6
+    }
+}
+
 impl Board {
     fn draw(
         keyset: &Keyset,
@@ -140,15 +194,10 @@ impl Board {
     ) -> Result<Self, FusioError> {
         let layout = Layout::of(&placement.layout, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
-        let bitmap = draw_rgba(keyset, &[Subject::Keyboard(&placed)], px_per_mm)?.remove(0);
         Ok(Self {
-            px_per_mm,
-            look,
+            picture: Picture::draw(keyset, Subject::Keyboard(&placed), px_per_mm, look)?,
             layout: layout.name.clone(),
             totals: Coverage::new(&placed).totals,
-            size_mm: bitmap.size_mm,
-            size_px: bitmap.size_px,
-            strips: strips(&bitmap),
         })
     }
 }

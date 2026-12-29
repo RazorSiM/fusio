@@ -1,10 +1,10 @@
 //! The parts of the window that are drawn and not put together from widgets.
 
-pub mod board_canvas;
 pub mod camera;
 pub mod cap_canvas;
 pub mod kit_canvas;
 pub mod overlay;
+pub mod picture_canvas;
 
 use iced::widget::canvas::{Path, path::Builder};
 use iced::{Point, Vector};

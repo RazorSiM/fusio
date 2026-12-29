@@ -5,15 +5,16 @@ use iced::widget::pane_grid::{self, PaneGrid};
 use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack};
 use iced::{Color, Element, Length, alignment};
 
-use super::{inspector, panels};
+use super::{compare, inspector, panels};
 use crate::app::{DIVIDER, Message, Part, Shown, Studio, UNIT_MM};
-use crate::canvas::board_canvas::BoardCanvas;
+use crate::attempts::Compared;
 use crate::canvas::kit_canvas::KitCanvas;
 use crate::canvas::overlay::Overlay;
+use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::app_top_bar::app_top_bar;
 use crate::components::{
     Choice, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row, label, list,
-    list_row, primary, section_header_with, segments, thin_scrollbar,
+    list_row, primary, section_header_with, segments, select, thin_scrollbar,
 };
 use crate::icons::colour;
 use crate::panel::{Entry, Panel, Shelf};
@@ -28,18 +29,32 @@ const TABS: [(&str, bool); 4] = [
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
+    // Over the colourways, an editor would hide some of what it is there to compare.
+    let editor = (studio.shown == Shown::Compare)
+        .then(|| panels::editor(studio))
+        .flatten();
+    let has_editor = editor.is_some();
+    let right = match editor {
+        Some(editor) => {
+            let editor = thin_scrollbar(tokens, scrollable(editor).height(Length::Fill));
+            let content = column![editor, space().height(10), inspector::footer(studio)];
+            side(tokens, content.into(), panels::EDITOR)
+        }
+        None => side(tokens, inspector::view(studio), 304.0),
+    };
     let body = row![
         side(tokens, lists(studio), 268.0),
         vertical(tokens),
         middle(studio),
         vertical(tokens),
-        side(tokens, inspector::view(studio), 304.0),
+        right,
     ];
     let page = column![top_bar(studio), hairline(tokens), body.height(Length::Fill)];
     let page = container(page).style(|_| tokens.chrome.into());
     let panel = studio
         .panel
         .as_ref()
+        .filter(|_| !has_editor)
         .map(|panel| panels::view(studio, panel));
     stack![page, panel].into()
 }
@@ -100,6 +115,32 @@ fn vertical<'a>(tokens: &'static Tokens) -> Element<'a, Message> {
 }
 
 // -------------------------------------------------------------------------------- the lists
+
+/// Which colourway the colours below are of, once there are several.
+fn colourways(studio: &Studio) -> Option<Element<'_, Message>> {
+    let tokens = studio.tokens;
+    let names = studio.keyset.colourway_names();
+    if names.len() < 2 {
+        return None;
+    }
+    let title = section_header_with(
+        tokens,
+        "Colourway",
+        names.len(),
+        "+ Try Another",
+        Message::TryAnother,
+    );
+    let names = names.into_iter();
+    let names = names.map(|name| Choice::new(name.to_owned(), name));
+    let choose = select(
+        tokens,
+        "Changes go to",
+        names.collect(),
+        Some(&studio.colourway),
+        Message::FindColourway,
+    );
+    Some(column![title, choose].spacing(4).into())
+}
 
 fn lists(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
@@ -162,6 +203,7 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
     let kits = Column::with_children(kits).spacing(2);
 
     let upper = column![
+        colourways(studio),
         column![
             section_header_with(
                 tokens,
@@ -208,6 +250,7 @@ fn middle(studio: &Studio) -> Element<'_, Message> {
         show("Split View", Shown::Split),
         show("Kit Sheet", Shown::Sheet),
         show("Keyboard", Shown::Keyboard),
+        show("Compare", Shown::Compare),
     ];
     let zoom = studio.camera.map_or(0.0, |camera| camera.zoom);
     // At 100% a cap is as large as on paper, at the usual 96 pixels to an inch.
@@ -215,28 +258,24 @@ fn middle(studio: &Studio) -> Element<'_, Message> {
     let snap = studio
         .snap
         .map_or_else(|| "Snap off".to_owned(), |snap| format!("Snap {snap}u"));
-    let names = studio.keyset.colourway_names();
-    let colourways = (names.len() > 1).then(|| {
-        let names = names
-            .into_iter()
-            .map(|name| Choice::new(name.to_owned(), name))
-            .collect();
-        let names = list(
-            tokens,
-            names,
-            Some(&studio.colourway),
-            Message::ShowColourway,
-        );
-        container(names).width(150)
-    });
-    let bar = row![
-        segments(tokens, shown, Length::Shrink),
-        ghost(tokens, snap, Some(Message::Snap)),
-        space::horizontal(),
-        colourways,
-        ghost(tokens, "Fit", Some(Message::Fit)),
-        badge_mono(tokens, Tone::Neutral, format!("{zoom:.0}%")),
-    ];
+    let shown = segments(tokens, shown, Length::Shrink);
+    let bar = if studio.shown == Shown::Compare {
+        let boards = (studio.compared == Compared::Keyboard).then(|| boards(studio));
+        row![
+            shown,
+            space::horizontal(),
+            boards.flatten(),
+            compare::bar(studio)
+        ]
+    } else {
+        row![
+            shown,
+            ghost(tokens, snap, Some(Message::Snap)),
+            space::horizontal(),
+            ghost(tokens, "Fit", Some(Message::Fit)),
+            badge_mono(tokens, Tone::Neutral, format!("{zoom:.0}%")),
+        ]
+    };
     let bar = container(bar.spacing(10).align_y(alignment::Vertical::Center));
     let bar = bar.padding([8, 14]).style(|_| tokens.surface.into());
     let sheet = || sheet(studio);
@@ -244,6 +283,7 @@ fn middle(studio: &Studio) -> Element<'_, Message> {
     let content: Element<_> = match studio.shown {
         Shown::Sheet => sheet(),
         Shown::Keyboard => keyboard(),
+        Shown::Compare => compare::view(studio),
         Shown::Split => PaneGrid::new(&studio.panes, |_, part, _| {
             pane_grid::Content::new(match part {
                 Part::Sheet => sheet(),
@@ -307,6 +347,25 @@ fn sheet(studio: &Studio) -> Element<'_, Message> {
     column![container(title).padding([8, 14]), canvases].into()
 }
 
+/// Which of the keyset's keyboards shows, if there are several.
+fn boards(studio: &Studio) -> Option<Element<'_, Message>> {
+    let placements = &studio.keyset.placements;
+    if placements.len() < 2 {
+        return None;
+    }
+    let names = placements.iter().enumerate();
+    let names = names
+        .map(|(n, placement)| Choice::new(n, &placement.name))
+        .collect();
+    let names = list(
+        studio.tokens,
+        names,
+        Some(&studio.placement),
+        Message::ShowBoard,
+    );
+    Some(container(names).width(180).into())
+}
+
 fn keyboard(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let mut title = row![label("LIVE KEYBOARD PREVIEW", MONO, XS, tokens.canvas_ink)];
@@ -318,15 +377,7 @@ fn keyboard(studio: &Studio) -> Element<'_, Message> {
             (0, _) => Tone::Warn,
             _ => Tone::Error,
         };
-        let placements = &studio.keyset.placements;
-        if placements.len() > 1 {
-            let names = placements.iter().enumerate();
-            let names = names
-                .map(|(n, placement)| Choice::new(n, &placement.name))
-                .collect();
-            let names = list(tokens, names, Some(&studio.placement), Message::ShowBoard);
-            title = title.push(container(names).width(180));
-        }
+        title = title.push(boards(studio));
         title = title.push(badge_mono(tokens, Tone::Neutral, &board.layout));
         title = title.push(badge(
             tokens,
@@ -337,9 +388,12 @@ fn keyboard(studio: &Studio) -> Element<'_, Message> {
     let title = title.spacing(8).align_y(alignment::Vertical::Center);
     let backdrop = colour(studio.keyset.backdrop.hex);
     let edge = tokens.canvas_grid;
-    let picture = canvas(BoardCanvas(studio))
-        .width(Length::Fill)
-        .height(Length::Fill);
+    let picture = PictureCanvas {
+        picture: studio.board.as_ref().map(|board| &board.picture),
+        scale: studio.scale,
+        sized: Message::BoardSized,
+    };
+    let picture = canvas(picture).width(Length::Fill).height(Length::Fill);
     let picture = container(picture)
         .padding(1)
         .style(move |_| container::Style {

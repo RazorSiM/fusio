@@ -11,6 +11,7 @@
 //! What a project is and every change to it is in `fusio-studio`, which knows no window.
 
 mod app;
+mod attempts;
 mod canvas;
 mod components;
 mod deeds;

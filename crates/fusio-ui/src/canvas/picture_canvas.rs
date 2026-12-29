@@ -1,14 +1,22 @@
-//! The keyboard that wears the caps, as large as its part of the window allows.
+//! A picture as large as its part of the window allows: a keyboard that wears the caps, or a kit
+//! sheet.
 
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Image};
 use iced::widget::image::FilterMethod;
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
 
-use crate::app::{Message, Studio};
+use crate::app::Message;
+use crate::jobs::Picture;
 
-pub struct BoardCanvas<'a>(pub &'a Studio);
+pub struct PictureCanvas<'a, F> {
+    pub picture: Option<&'a Picture>,
+    /// So many pixels of the screen are one of the window.
+    pub scale: f32,
+    /// Whom to tell how large its part of the window is.
+    pub sized: F,
+}
 
-impl canvas::Program<Message> for BoardCanvas<'_> {
+impl<F: Fn(Size) -> Message> canvas::Program<Message> for PictureCanvas<'_, F> {
     /// The size that was last told.
     type State = Size;
 
@@ -22,7 +30,7 @@ impl canvas::Program<Message> for BoardCanvas<'_> {
         let size = bounds.size();
         (*told != size).then(|| {
             *told = size;
-            Action::publish(Message::BoardSized(size))
+            Action::publish((self.sized)(size))
         })
     }
 
@@ -34,12 +42,12 @@ impl canvas::Program<Message> for BoardCanvas<'_> {
         bounds: Rectangle,
         _: mouse::Cursor,
     ) -> Vec<Geometry> {
-        let Some(board) = &self.0.board else {
+        let Some(picture) = self.picture else {
             return Vec::new();
         };
         let mut frame = Frame::new(renderer, bounds.size());
-        let scale = self.0.scale;
-        let [width, height] = board.size_px.map(|side| side as f32 / scale);
+        let scale = self.scale;
+        let [width, height] = picture.size_px.map(|side| side as f32 / scale);
         // It may still be the picture for another size.
         let stretched = (bounds.width / width).min(bounds.height / height);
         let is_sharp = (stretched - 1.0).abs() < 0.01;
@@ -48,7 +56,7 @@ impl canvas::Program<Message> for BoardCanvas<'_> {
         let corner = Point::new(free.width / 2.0, free.height / 2.0);
         let corner = super::on_pixel(corner, bounds.position(), scale);
         let mut above = 0;
-        for (strip, rows) in &board.strips {
+        for (strip, rows) in &picture.strips {
             let long = |rows: u32| rows as f32 / scale * stretched;
             let area = Rectangle::new(
                 Point::new(corner.x, corner.y + long(above)),

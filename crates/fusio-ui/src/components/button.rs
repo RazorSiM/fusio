@@ -160,6 +160,26 @@ pub fn wide_secondary<'a, M: Clone + 'a>(
     )
 }
 
+/// Something to do there that is seldom wanted.
+pub fn wide_ghost<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    text: &'a str,
+    press: M,
+) -> Element<'a, M> {
+    wide(
+        label(text, SANS_MEDIUM, SM, tokens.muted).into(),
+        press,
+        move |hovered| {
+            let ground = if hovered {
+                tokens.hover
+            } else {
+                Color::TRANSPARENT
+            };
+            (ground, Color::TRANSPARENT)
+        },
+    )
+}
+
 fn wide<'a, M: Clone + 'a>(
     content: Element<'a, M>,
     press: M,

@@ -1,3 +1,4 @@
+pub mod compare;
 pub mod hub;
 pub mod inspector;
 pub mod kits;

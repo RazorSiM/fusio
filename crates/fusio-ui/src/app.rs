@@ -13,24 +13,28 @@ use fusio_core::kit::kit::{Key, Kit};
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
+use fusio_studio::colourways::Seen;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
-use fusio_studio::edit::{Edit, KeyRef};
+use fusio_studio::edit::{Edit, KeyRef, free_name};
 use fusio_studio::project::{Project, Reloaded};
 use fusio_studio::spatial::{self, KeyAt};
 use fusio_studio::watch::{Change, watch};
 use iced::futures::channel::oneshot;
 use iced::futures::{FutureExt, Stream, StreamExt, future};
 use iced::keyboard::{self, key::Named};
-use iced::widget::{canvas, pane_grid};
+use iced::widget::scrollable::RelativeOffset;
+use iced::widget::{canvas, operation, pane_grid};
 use iced::{Size, Subscription, Task};
 use kurbo::{Rect, Vec2};
 
+use crate::attempts::{Attempts, Compared};
 use crate::canvas::camera::Camera;
 use crate::hsv::Hsv;
-use crate::jobs::{Board, Done, Job, Sheet};
+use crate::jobs::{Board, Done, Job, Picture, Sheet};
 use crate::panel::Panel;
 use crate::theme::Tokens;
 use crate::typing::{Field, Typing};
+use crate::views::compare;
 
 /// How far apart the lines of the grid are that keys stop on, in units.
 pub const GRID: f64 = 0.25;
@@ -104,7 +108,16 @@ pub enum Message {
 
     /// The next one of the grids that keys stop on.
     Snap,
+    /// Work on the colourway whose picture was clicked.
     ShowColourway(String),
+    /// See a colourway, wherever it is, and work on it.
+    FindColourway(String),
+    /// Begin another colourway, which looks like the one that shows.
+    TryAnother,
+    /// Compare the colourways by their keyboards or by their kit sheets.
+    Compare(Compared),
+    /// So large may the picture of a colourway be, with so many beside each other.
+    AttemptSized(Size, usize),
     /// The keyset's keyboard at this place.
     ShowBoard(usize),
     Resize(pane_grid::ResizeEvent),
@@ -127,6 +140,8 @@ pub enum Shown {
     Split,
     Sheet,
     Keyboard,
+    /// Every colourway beside the others.
+    Compare,
 }
 
 /// A part of the split view.
@@ -152,8 +167,10 @@ pub struct Studio {
     looks: Arc<Looks>,
     /// The names of the novelties in the project's folder.
     pub novelties: Vec<String>,
-    /// The colourway that shows.
+    /// The colourway that shows. Changes to colours are to this one.
     pub colourway: String,
+    pub attempts: Attempts,
+    pub compared: Compared,
     /// The keyboard that shows, by its place among the keyset's.
     pub placement: usize,
     pub panes: pane_grid::State<Part>,
@@ -212,6 +229,8 @@ impl Studio {
             looks: Arc::new(compiled.looks.clone()),
             novelties: Vec::new(),
             colourway: DEFAULT_COLOURWAY.to_owned(),
+            attempts: Attempts::default(),
+            compared: Compared::default(),
             placement: 0,
             panes: pane_grid::State::with_configuration(pane_grid::Configuration::Split {
                 axis: pane_grid::Axis::Horizontal,
@@ -252,6 +271,7 @@ impl Studio {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         let before = (self.changes, self.typed);
         self.change(message);
+        let seek = self.seek();
         let after = |pause: Duration, message| {
             beside(move || {
                 thread::sleep(pause);
@@ -261,7 +281,7 @@ impl Studio {
         let save = (self.changes != before.0).then(|| after(PAUSE, Message::Save(self.changes)));
         let rest = (self.typed != before.1).then(|| after(REST, Message::Rest(self.typed)));
         let waits = [save, rest].into_iter().flatten();
-        Task::batch(waits.chain([self.jobs()]))
+        Task::batch(waits.chain([seek, self.jobs()]))
     }
 
     /// Leave the project, with everything saved. Whether that is possible: if something could not be
@@ -289,11 +309,35 @@ impl Studio {
     }
 
     fn change(&mut self, message: Message) {
+        // Whoever clicks a picture sees it, and does not want it to move.
+        let was_clicked = matches!(message, Message::ShowColourway(_));
+        let before = self.place();
+        self.make(message);
+        self.attempts.is_sought |= !was_clicked && self.place() != before;
+    }
+
+    /// Where the colourway that shows is among the others.
+    fn place(&self) -> Option<usize> {
+        let mut names = self.keyset.colourway_names().into_iter();
+        names.position(|name| name == self.colourway)
+    }
+
+    /// Bring the colourway that is worked on into view, if it may be out of it.
+    fn seek(&mut self) -> Task<Message> {
+        if self.shown != Shown::Compare || !std::mem::take(&mut self.attempts.is_sought) {
+            return Task::none();
+        }
+        let y = self.attempts.how_far(&self.colourway).unwrap_or_default();
+        operation::snap_to(compare::ATTEMPTS, RelativeOffset { x: 0.0, y })
+    }
+
+    fn make(&mut self, message: Message) {
         let is_passive = matches!(
             message,
             Message::Drawn(_)
                 | Message::SheetSized(_)
                 | Message::BoardSized(_)
+                | Message::AttemptSized(..)
                 | Message::Scaled(_)
                 | Message::Save(_)
                 | Message::Rest(_)
@@ -310,7 +354,7 @@ impl Studio {
             }
         }
         match message {
-            Message::Show(shown) => self.shown = shown,
+            Message::Show(shown) => self.show(shown),
             Message::SheetSized(size) => {
                 self.sheet_size = size;
                 if self.fitted || self.camera.is_none() {
@@ -323,8 +367,8 @@ impl Studio {
                 self.look_through(camera);
             }
             Message::Fit => self.fit(),
-            Message::ShowKit(kit) => self.show_kit(kit),
             Message::Select(mut keys) => {
+                self.see_keys();
                 keys.sort_unstable();
                 keys.dedup();
                 if let Some(first) = keys.first() {
@@ -342,21 +386,7 @@ impl Studio {
                     None => Some(GRID),
                 }
             }
-            Message::ShowColourway(name) => {
-                self.colourway = name;
-                self.recompile();
-            }
-            Message::ShowBoard(place) => {
-                self.placement = place;
-                self.board = None;
-            }
             Message::Resize(split) => self.panes.resize(split.split, split.ratio),
-            Message::ShowKey(at) => self.show_key(at),
-            Message::SelectKit(kit) => {
-                let keys = 0..self.keyset.kits[kit].keys.len();
-                self.selected = keys.map(|key| KeyAt { kit, key }).collect();
-                self.caps.clear();
-            }
             Message::Open(panel) => self.panel = Some(panel),
             Message::OpenColour(name) => {
                 let colour = self
@@ -386,7 +416,52 @@ impl Studio {
                     self.fit();
                 }
             }
+            Message::ShowKit(_)
+            | Message::ShowKey(_)
+            | Message::SelectKit(_)
+            | Message::ShowBoard(_)
+            | Message::ShowColourway(_)
+            | Message::FindColourway(_)
+            | Message::Compare(_)
+            | Message::AttemptSized(..) => self.look_elsewhere(message),
             _ => self.change_files(message),
+        }
+    }
+
+    /// What shows another kit, key, keyboard or colourway.
+    fn look_elsewhere(&mut self, message: Message) {
+        match message {
+            Message::ShowKit(kit) => {
+                self.see_keys();
+                self.show_kit(kit);
+            }
+            Message::ShowKey(at) => {
+                self.see_keys();
+                self.show_key(at);
+            }
+            Message::SelectKit(kit) => {
+                self.see_keys();
+                let keys = 0..self.keyset.kits[kit].keys.len();
+                self.selected = keys.map(|key| KeyAt { kit, key }).collect();
+                self.caps.clear();
+            }
+            Message::ShowColourway(name) | Message::FindColourway(name) => {
+                self.colourway = name;
+                self.recompile();
+            }
+            Message::Compare(compared) => {
+                self.compared = compared;
+                self.attempts.clear();
+                self.follow_attempts();
+            }
+            Message::AttemptSized(size, columns) => self.attempts.sized(size, columns),
+            Message::ShowBoard(place) => {
+                self.placement = place;
+                self.board = None;
+                self.attempts.clear();
+                self.follow_attempts();
+            }
+            _ => {}
         }
     }
 
@@ -397,6 +472,7 @@ impl Studio {
             Message::PickColour(hsv) => self.pick(hsv),
             Message::AddColour => self.add_colour(),
             Message::AddStyle => self.add_style(),
+            Message::TryAnother => self.try_another(),
             Message::AddPreset(preset) => self.add_preset(preset),
             Message::AddMissing { kit, cap } => self.add_missing(&kit, &cap),
             Message::Drag(by) => self.edit(true, |keys| Edit::MoveKeys {
@@ -405,7 +481,7 @@ impl Studio {
             }),
             Message::Drop | Message::KeepColour => self.keep_going_on(),
             Message::Edit(edit) => self.edit(false, |_| edit),
-            Message::SelectAll => {
+            Message::SelectAll if self.shown != Shown::Compare => {
                 self.selected = spatial::keys(&self.keyset).map(|(at, _, _)| at).collect();
                 self.caps.clear();
             }
@@ -440,6 +516,14 @@ impl Studio {
                 self.drawing_board = false;
                 board.map(|board| self.board = Some(board))
             }
+            Done::Attempt(name, picture) => {
+                let (picture, error) = match picture {
+                    Ok(picture) => (Some(picture), Ok(())),
+                    Err(error) => (None, Err(error)),
+                };
+                self.attempts.drawn(&name, picture);
+                error
+            }
         };
         if let Err(error) = failed {
             self.failed = Some(error);
@@ -450,6 +534,14 @@ impl Studio {
     fn next_job(&mut self) -> Option<Job> {
         if self.failed.is_some() {
             return None;
+        }
+        if self.shown == Shown::Compare {
+            let next = self
+                .attempts
+                .next_job(self.compared, self.placement, self.scale);
+            if next.is_some() {
+                return next;
+            }
         }
         let is =
             |drawn: Option<f64>, wanted: f64| drawn.is_some_and(|px| (px - wanted).abs() < 1e-6);
@@ -468,11 +560,11 @@ impl Studio {
         }
         let has_board = self.placement < self.keyset.placements.len();
         if !self.drawing_board && has_board && self.board_size.width > 0.0 {
-            let drawn = self.board.as_ref();
+            let drawn = self.board.as_ref().map(|board| &board.picture);
             // How large the keyboard is shows when it is drawn for the first time.
             let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
-            let is_new = drawn.is_none_or(|board| board.look != self.board_look());
-            if is_new || !is(drawn.map(|board| board.px_per_mm), wanted) {
+            let is_right = |board: &Picture| board.look == self.board_look() && board.is_at(wanted);
+            if !drawn.is_some_and(is_right) {
                 self.drawing_board = true;
                 let keyset = Arc::clone(&self.keyset);
                 return Some(Job::Board(
@@ -491,11 +583,8 @@ impl Studio {
     }
 
     /// How many pixels a millimetre of the keyboard has, so that all of it is in its place.
-    fn board_scale(&self, board: &Board) -> f64 {
-        let size = [self.board_size.width, self.board_size.height];
-        let fits = size.map(|side| f64::from(side * self.scale));
-        let [across, down] = [0, 1].map(|n| fits[n] / board.size_mm[n]);
-        across.min(down).max(0.1)
+    fn board_scale(&self, board: &Picture) -> f64 {
+        Picture::scale_for(board.size_mm, self.board_size, self.scale)
     }
 
     fn look_through(&mut self, camera: Camera) {
@@ -597,9 +686,10 @@ impl Studio {
         keys.map(|at| at.in_file(&self.keyset)).collect()
     }
 
-    /// Make a change to the selected keys or anything else, for now or as a step.
+    /// Make a change to the selected keys or anything else, for now or as a step. If it is about
+    /// colours, it is to the colourway that shows.
     pub fn edit(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) {
-        let edit = edit(self.selected_keys());
+        let edit = edit(self.selected_keys()).in_colourway(&self.colourway);
         let done = if is_live {
             self.project.edit_live(&edit)
         } else {
@@ -613,6 +703,14 @@ impl Studio {
                     self.going_on = edit.label();
                 }
                 self.changes += u64::from(!is_live);
+                match edit {
+                    Edit::AddColourway { name, .. } => self.colourway = name,
+                    Edit::RenameColourway { name, new } if name == self.colourway => {
+                        self.colourway = new;
+                    }
+                    Edit::UseColourway(_) => DEFAULT_COLOURWAY.clone_into(&mut self.colourway),
+                    _ => {}
+                }
                 self.recompile();
             }
             Err(error) => self.refused = Some(error.to_string()),
@@ -658,6 +756,52 @@ impl Studio {
         self.kit = self.kit.min(kits.len().saturating_sub(1));
         self.caps.clear();
         self.find_overlaps();
+        self.follow_attempts();
+    }
+
+    fn show(&mut self, shown: Shown) {
+        self.shown = shown;
+        if shown == Shown::Compare {
+            // Nobody sees which keys are selected there, so nothing can happen to them.
+            self.selected.clear();
+            self.caps.clear();
+            self.follow_attempts();
+            self.attempts.is_sought = true;
+        }
+    }
+
+    /// Go where keys show.
+    fn see_keys(&mut self) {
+        if self.shown == Shown::Compare {
+            self.shown = Shown::Split;
+        }
+    }
+
+    /// Compare the colourways as they are now, if they show.
+    fn follow_attempts(&mut self) {
+        if self.keyset.placements.is_empty() {
+            self.compared = Compared::Sheet;
+        }
+        if self.shown == Shown::Compare {
+            let (of, place) = (self.compared, self.placement);
+            self.attempts.follow(&self.keyset, of, place, self.assets);
+        }
+    }
+
+    /// Begin another colourway, and see it beside the one that it was made from.
+    fn try_another(&mut self) {
+        let name = free_name("attempt", "-", self.keyset.colourway_names());
+        let like = self.colourway.clone();
+        self.edit(false, |_| Edit::AddColourway { name, like });
+        if self.refused.is_none() {
+            self.show(Shown::Compare);
+        }
+    }
+
+    /// The colours, styles and backdrop of the colourway that shows, as the files have them.
+    pub fn seen(&self) -> Option<Seen<'_>> {
+        let keyset = self.project.now().keyset.as_deref()?;
+        Seen::of(keyset, &self.colourway)
     }
 
     /// Put copies of the selected keys beside them, as far as they reach themselves, and select those.
@@ -709,7 +853,6 @@ pub fn subscription(studio: &Studio) -> Subscription<Message> {
     ])
 }
 
-/// What others change in a folder, as long as somebody listens.
 /// Do something that takes time beside the window's own work. iced tries every task on the window's
 /// own thread first, so one that never waits for anything would hold it up.
 pub fn beside<M: Send + 'static>(work: impl FnOnce() -> M + Send + 'static) -> Task<M> {
@@ -722,6 +865,7 @@ pub fn beside<M: Send + 'static>(work: impl FnOnce() -> M + Send + 'static) -> T
     Task::stream(done.filter_map(|done| future::ready(done.ok())))
 }
 
+/// What others change in a folder, as long as somebody listens.
 #[expect(clippy::ptr_arg, reason = "a subscription passes what it is told by")]
 fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
     let folder = folder.clone();
@@ -869,7 +1013,7 @@ pub mod tests {
             assert!((sheet.px_per_mm - camera.px_per_mm(2.0)).abs() < 1e-6);
             assert!(sheet.has(&studio.looks));
             let board = studio.board.as_ref().unwrap();
-            assert!((board.px_per_mm - studio.board_scale(board)).abs() < 1e-6);
+            assert!(board.picture.is_at(studio.board_scale(&board.picture)));
             assert_eq!(board.totals.missing, 0);
             studio.change(Message::ShowKit(0));
             settle(&mut studio);
@@ -1267,30 +1411,220 @@ pub mod tests {
         picture(&studio, "presets.png");
     }
 
+    /// Click something by its words.
+    fn click(studio: &mut Studio, words: &str) {
+        let mut ui = window(studio);
+        ui.click(words).unwrap();
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            studio.change(message);
+        }
+    }
+
+    /// A colour as the files have it: of the keyset itself, or of a colourway.
+    fn in_file(studio: &Studio, colourway: &str, name: &str) -> String {
+        let keyset = studio.project.now().keyset.as_deref().unwrap();
+        let seen = Seen::of(keyset, colourway).unwrap();
+        seen.colour(name).unwrap().hex.to_string()
+    }
+
+    const BLUE: Hsv = Hsv {
+        hue: 240.0,
+        saturation: 1.0,
+        value: 1.0,
+    };
+
     #[test]
-    fn another_colourway_is_only_looked_at() {
+    fn attempts_are_compared_and_one_is_chosen() {
         let mut studio = opened(&DARK);
-        let night = serde_json::from_str(r##"{"palette": {"Plaster": "#101018"}}"##).unwrap();
-        let name = "night".to_owned();
-        studio.change(Message::Edit(Edit::SetColourway {
-            name: name.clone(),
-            colourway: night,
-        }));
-        let before = Arc::clone(&studio.looks);
-        studio.change(Message::ShowColourway(name.clone()));
-        assert_ne!(studio.looks, before);
+        click(&mut studio, "Compare");
         settle(&mut studio);
+        picture(&studio, "compare-first.png");
+        click(&mut studio, "Try Another");
         assert_eq!(
-            studio
-                .keyset
-                .palette
-                .get("Plaster")
-                .unwrap()
-                .hex
-                .to_string(),
-            "#101018"
+            (&*studio.colourway, studio.refused.take()),
+            ("attempt", None)
         );
-        studio.change(Message::Edit(Edit::DeleteColourway(name)));
-        assert_eq!((&*studio.colourway, &studio.looks), ("default", &before));
+        let drawn = studio.attempts.all[1].picture.as_ref().unwrap();
+        assert_eq!(
+            drawn.look,
+            studio.attempts.all[0].picture.as_ref().unwrap().look
+        );
+
+        // Only the picture of the one that changes is drawn again.
+        settle(&mut studio);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        settle(&mut studio);
+        studio.change(Message::PickColour(BLUE));
+        let job = studio.next_job();
+        assert!(matches!(&job, Some(Job::Attempt(name, ..)) if name == "attempt"));
+        studio.change(Message::Drawn(job.unwrap().run()));
+        let others = studio.attempts.next_job(Compared::Keyboard, 0, 2.0);
+        assert!(others.is_none(), "{others:?}");
+        studio.change(Message::KeepColour);
+        settle(&mut studio);
+        picture(&studio, "compare-colour.png");
+        assert_eq!(in_file(&studio, "attempt", "Ember"), "#0000FF");
+        assert_eq!(in_file(&studio, "default", "Ember"), "#D9773F");
+        studio.change(Message::ClosePanel);
+
+        // The keyset's own change alone as well.
+        click(&mut studio, "default");
+        assert_eq!(studio.colourway, "default");
+        studio.change(Message::OpenColour("Damson".to_owned()));
+        type_into(&mut studio, Field::ColourHex, &["#112233"]);
+        studio.change(Message::ClosePanel);
+        assert_eq!(in_file(&studio, "attempt", "Damson"), "#5B4C5C");
+
+        click(&mut studio, "attempt");
+        settle(&mut studio);
+        picture(&studio, "compare.png");
+        click(&mut studio, "Use This One");
+        assert_eq!(studio.colourway, "default");
+        assert_eq!(in_file(&studio, "default", "Ember"), "#0000FF");
+        assert_eq!(in_file(&studio, "earlier", "Ember"), "#D9773F");
+        assert_eq!(in_file(&studio, "earlier", "Damson"), "#112233");
+        assert_eq!(studio.compiled.errors, []);
+        for _ in 0..4 {
+            studio.change(Message::Undo);
+        }
+        assert!(!studio.is_changed() && studio.attempts.all.len() == 1);
+    }
+
+    #[test]
+    fn an_attempt_is_named_and_deleted_and_shows_kit_sheets() {
+        let mut studio = opened(&LIGHT);
+        for hex in ["#2E323B", "#4A5A48", "#24596B"] {
+            studio.change(Message::TryAnother);
+            studio.change(Message::OpenColour("Damson".to_owned()));
+            type_into(&mut studio, Field::ColourHex, &[hex]);
+            studio.change(Message::ClosePanel);
+        }
+        type_into(&mut studio, Field::ColourwayName, &["l", "lagoon"]);
+        assert_eq!(
+            studio.colourway, "attempt-3",
+            "a name counts when it is finished"
+        );
+        studio.change(Message::Submit);
+        assert_eq!(
+            (&*studio.colourway, studio.refused.take()),
+            ("lagoon", None)
+        );
+        for (name, why) in [
+            ("Default", "called that"),
+            ("Attempt", "already"),
+            ("a/b", "/"),
+        ] {
+            type_into(&mut studio, Field::ColourwayName, &[name]);
+            studio.change(Message::Submit);
+            assert!(
+                studio
+                    .refused
+                    .as_ref()
+                    .is_some_and(|said| said.contains(why))
+            );
+            assert_eq!(studio.colourway, "lagoon");
+        }
+        settle(&mut studio);
+        click(&mut studio, "Kit Sheet");
+        // That is the first of these words, which shows the sheet alone.
+        assert_eq!(studio.shown, Shown::Sheet);
+        studio.change(Message::Show(Shown::Compare));
+        studio.change(Message::Compare(Compared::Sheet));
+        settle(&mut studio);
+        picture(&studio, "compare-sheets.png");
+        for own in &studio.attempts.all {
+            let [width, height] = own.picture.as_ref().unwrap().size_px;
+            assert!(
+                width > height && f64::from(width) < 900.0,
+                "{width} {height}"
+            );
+        }
+        click(&mut studio, "Delete This Attempt");
+        assert_eq!(
+            (&*studio.colourway, studio.attempts.all.len()),
+            ("default", 3)
+        );
+    }
+
+    #[test]
+    fn the_chosen_attempt_comes_into_view() {
+        let mut studio = opened(&DARK);
+        for _ in 0..19 {
+            studio.change(Message::TryAnother);
+        }
+        settle(&mut studio);
+        let sought = |studio: &mut Studio| {
+            let is_sought = std::mem::take(&mut studio.attempts.is_sought);
+            is_sought.then(|| studio.attempts.how_far(&studio.colourway).unwrap())
+        };
+        assert_eq!(sought(&mut studio), Some(1.0), "a new one is the last");
+        studio.change(Message::ShowColourway("attempt-3".to_owned()));
+        assert_eq!(sought(&mut studio), None, "it was clicked");
+        // With an editor beside them, fewer tiles are beside each other.
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        settle(&mut studio);
+        assert_eq!(sought(&mut studio), Some(1.0 / 9.0));
+        studio.change(Message::FindColourway("attempt-10".to_owned()));
+        assert_eq!(sought(&mut studio), Some(5.0 / 9.0));
+        studio.change(Message::ClosePanel);
+        settle(&mut studio);
+        assert_eq!(sought(&mut studio), Some(3.0 / 6.0));
+        type_into(&mut studio, Field::ColourwayName, &["moss"]);
+        studio.change(Message::Submit);
+        assert_eq!(sought(&mut studio), None, "it is where it was");
+        assert_eq!(studio.colourway, "moss");
+        studio.change(Message::Edit(Edit::UseColourway("moss".to_owned())));
+        assert_eq!(sought(&mut studio), Some(0.0));
+    }
+
+    #[test]
+    fn keys_that_nobody_sees_are_safe() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::SelectAll);
+        studio.change(Message::Show(Shown::Compare));
+        for message in [
+            Message::Delete,
+            Message::SelectAll,
+            Message::Duplicate,
+            Message::Delete,
+            Message::Nudge([1.0, 0.0]),
+        ] {
+            studio.change(message);
+        }
+        assert!(!studio.is_changed() && studio.shown == Shown::Compare);
+        // Whoever wants to see keys goes to where they show.
+        let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        assert_eq!((studio.shown, &*studio.selected), (Shown::Split, &[at][..]));
+    }
+
+    #[test]
+    fn a_style_and_the_backdrop_are_those_of_the_attempt() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::TryAnother);
+        studio.change(Message::OpenStyle("mod".to_owned()));
+        settle(&mut studio);
+        let style = studio.seen().unwrap().style("mod").unwrap().clone();
+        let style = fusio_core::schema::Style {
+            cap: "Ember".to_owned(),
+            ..style
+        };
+        let name = "mod".to_owned();
+        studio.change(Message::Edit(Edit::SetStyle { name, style }));
+        let backdrop = "#101010".parse().unwrap();
+        studio.change(Message::Edit(Edit::SetBackdrop(backdrop)));
+        settle(&mut studio);
+        picture(&studio, "compare-style.png");
+        let seen = studio.seen().unwrap();
+        assert_eq!(seen.style("mod").unwrap().cap, "Ember");
+        assert_eq!(studio.keyset.backdrop.hex.to_string(), "#101010");
+        let own = studio.project.now().keyset.as_deref().unwrap();
+        assert_eq!(own.styles.get("mod").unwrap().cap, "Damson");
+        assert_eq!(own.backdrop.to_string(), "Putty");
+        let label = studio.project.history().undo_label();
+        assert_eq!(label, Some("Change the backdrop in attempt"));
+        // Another one is looked at, and changes nothing.
+        studio.change(Message::ShowColourway("default".to_owned()));
+        assert_eq!(studio.keyset.backdrop.hex.to_string(), "#9C9088");
     }
 }

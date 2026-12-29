@@ -5,10 +5,11 @@
 //! cannot be deleted. Whether the result makes sense, such as keys that lie on each other, is not
 //! for an edit to say: people have to get from one good state to the next.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use fusio_core::files;
+use fusio_core::kit::keyset::DEFAULT_COLOURWAY;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{
     Art, ColourRef, Colourway, FontFace, Glyph, KeyEntry, KeyHoming, KeysetFile, KitEntry, KitFile,
@@ -16,6 +17,7 @@ use fusio_core::schema::{
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 
+use crate::colourways;
 use crate::draft::{ProjectDraft, kit_path};
 
 /// A key by its kit's id and its place in the `keys` of the kit's file.
@@ -66,7 +68,25 @@ pub enum Edit {
         name: String,
         colourway: Colourway,
     },
+    /// A new one that looks like another one.
+    AddColourway {
+        name: String,
+        like: String,
+    },
+    RenameColourway {
+        name: String,
+        new: String,
+    },
     DeleteColourway(String),
+    /// Give the keyset the colours of this one. Those that it had become a colourway.
+    UseColourway(String),
+    /// A change to a colour, a style or the backdrop as this colourway has them, `default` too. The
+    /// others look as before, which they do not after the same change without this. Any other change
+    /// is for all of them.
+    InColourway {
+        name: String,
+        edit: Box<Edit>,
+    },
 
     // Kits.
     /// A new kit, and where its corner lies on the sheet.
@@ -231,6 +251,18 @@ impl Edit {
             | Self::DeleteGlyph(_)
             | Self::SetLegend { .. }
             | Self::DeleteLegend(_) => return self.apply_to_legends(draft),
+            Self::InColourway { name, edit } => {
+                return match &**edit {
+                    Self::SetColour { .. } | Self::SetStyle { .. } | Self::SetBackdrop(_) => {
+                        colourways::change(keyset(draft)?, name, edit)
+                    }
+                    Self::Several(edits) => {
+                        let mut edits = edits.iter().cloned();
+                        edits.try_for_each(|edit| edit.in_colourway(name).apply(draft))
+                    }
+                    edit => edit.apply(draft),
+                };
+            }
             Self::DeleteStyle(name) => check_style_is_free(draft, name)?,
             _ => {}
         }
@@ -273,11 +305,12 @@ impl Edit {
                 }
                 let gone = keyset.styles.remove(&name);
                 gone.ok_or_else(|| unknown("style", &name))?;
+                colourways::share_unused(keyset);
             }
-            Self::SetColourway { name, colourway } => {
-                check_file_name("colourway", &name)?;
-                keyset.colourways.insert(name, colourway);
-            }
+            Self::SetColourway { name, colourway } => colourways::set(keyset, &name, colourway)?,
+            Self::AddColourway { name, like } => colourways::add(keyset, &name, &like)?,
+            Self::RenameColourway { name, new } => colourways::rename(keyset, &name, &new)?,
+            Self::UseColourway(name) => colourways::choose(keyset, &name)?,
             Self::DeleteColourway(name) => {
                 let gone = keyset.colourways.remove(&name);
                 gone.ok_or_else(|| unknown("colourway", &name))?;
@@ -406,6 +439,21 @@ impl Edit {
         Ok(())
     }
 
+    /// This change as somebody makes it who looks at a colourway, see [`Edit::InColourway`].
+    #[must_use]
+    pub fn in_colourway(self, name: &str) -> Self {
+        match self {
+            Self::SetColour { .. }
+            | Self::SetStyle { .. }
+            | Self::SetBackdrop(_)
+            | Self::Several(_) => Self::InColourway {
+                name: name.to_owned(),
+                edit: Box::new(self),
+            },
+            edit => edit,
+        }
+    }
+
     /// What it does, for people: what undo takes back.
     #[must_use]
     pub fn label(&self) -> String {
@@ -426,7 +474,12 @@ impl Edit {
             Self::RenameStyle { name, new } => format!("Rename the style {name} to {new}"),
             Self::DeleteStyle(name) => format!("Delete the style {name}"),
             Self::SetColourway { name, .. } => format!("Change the colourway {name}"),
+            Self::AddColourway { name, .. } => format!("Add the colourway {name}"),
+            Self::RenameColourway { name, new } => format!("Rename the colourway {name} to {new}"),
             Self::DeleteColourway(name) => format!("Delete the colourway {name}"),
+            Self::UseColourway(name) => format!("Use the colours of {name}"),
+            Self::InColourway { name, edit } if name == DEFAULT_COLOURWAY => edit.label(),
+            Self::InColourway { name, edit } => format!("{} in {name}", edit.label()),
             Self::AddKit { id, .. } => format!("Add the kit {id}"),
             Self::RenameKit { id, .. } => format!("Rename the kit {id}"),
             Self::MoveKit { id, .. } => format!("Move the kit {id}"),
@@ -505,7 +558,7 @@ fn bad_name(kind: &'static str, name: &str, why: impl Into<String>) -> EditError
     }
 }
 
-fn check_not_empty(kind: &'static str, name: &str) -> Done {
+pub(crate) fn check_not_empty(kind: &'static str, name: &str) -> Done {
     if name.trim().is_empty() {
         return Err(bad_name(kind, name, "it is empty"));
     }
@@ -517,7 +570,7 @@ fn check_file_name(kind: &'static str, name: &str) -> Done {
 }
 
 /// Something that starts with `#` is a colour itself and not the name of one.
-fn check_colour_name(name: &str) -> Done {
+pub(crate) fn check_colour_name(name: &str) -> Done {
     check_not_empty("colour", name)?;
     if name.starts_with('#') {
         return Err(bad_name(
@@ -541,6 +594,20 @@ fn rename<T>(map: &mut NameMap<T>, kind: &'static str, name: &str, new: &str) ->
         });
     }
     Ok(())
+}
+
+/// A name that none of these has: `Colour`, `Colour 2`, `Colour 3`.
+#[must_use]
+pub fn free_name<'a>(
+    name: &str,
+    between: &str,
+    taken: impl IntoIterator<Item = &'a str>,
+) -> String {
+    let taken: BTreeSet<String> = taken.into_iter().map(str::to_lowercase).collect();
+    let more = (2..).map(|n| format!("{name}{between}{n}"));
+    let mut names = std::iter::once(name.to_owned()).chain(more);
+    let free = names.find(|name| !taken.contains(&name.to_lowercase()));
+    free.unwrap_or_default()
 }
 
 fn swap_name(name: &mut String, old: &str, new: &str) {
@@ -567,7 +634,18 @@ fn colours_of(style: &mut Style) -> impl Iterator<Item = &mut String> {
 
 fn rename_colour(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
     check_colour_name(new)?;
-    rename(&mut keyset.palette, "colour", name, new)?;
+    let palettes = || keyset.colourways.iter().map(|(_, of)| &of.palette);
+    let has = |name: &str| palettes().any(|palette| palette.contains(name));
+    if new != name && has(new) {
+        return Err(EditError::Taken {
+            kind: "colour",
+            name: new.to_owned(),
+        });
+    }
+    // One that only colourways have has no other place.
+    if keyset.palette.contains(name) || keyset.palette.contains(new) || !has(name) {
+        rename(&mut keyset.palette, "colour", name, new)?;
+    }
     let in_backdrop = |backdrop: &mut ColourRef| {
         if let ColourRef::Name(own) = backdrop {
             swap_name(own, name, new);
@@ -576,7 +654,6 @@ fn rename_colour(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
     in_backdrop(&mut keyset.backdrop);
     let mut styles: Vec<&mut Style> = keyset.styles.iter_mut().map(|(_, style)| style).collect();
     for (_, colourway) in keyset.colourways.iter_mut() {
-        // One that has both already had them as two colours.
         colourway.palette.rename(name, new);
         if let Some(backdrop) = &mut colourway.backdrop {
             in_backdrop(backdrop);
@@ -606,19 +683,25 @@ fn delete_colour(keyset: &mut KeysetFile, name: &str) -> Done {
     let by = own
         .chain(others)
         .find_map(|(by, style)| uses(style).then_some(by));
-    let is_backdrop = keyset.backdrop == ColourRef::Name(name.to_owned());
-    if let Some(by) = by.or_else(|| is_backdrop.then(|| "the backdrop".to_owned())) {
+    let is_it = |backdrop: &ColourRef| matches!(backdrop, ColourRef::Name(own) if own == name);
+    let backdrop = || is_it(&keyset.backdrop).then(|| "the backdrop".to_owned());
+    let others = || {
+        let mut others = keyset.colourways.iter();
+        let other = others.find(|(_, of)| of.backdrop.as_ref().is_some_and(is_it));
+        other.map(|(colourway, _)| format!("the backdrop of '{colourway}'"))
+    };
+    if let Some(by) = by.or_else(backdrop).or_else(others) {
         return Err(EditError::InUse {
             kind: "colour",
             name: name.to_owned(),
             by,
         });
     }
+    let mut is_gone = keyset.palette.remove(name).is_some();
     for (_, colourway) in keyset.colourways.iter_mut() {
-        colourway.palette.remove(name);
+        is_gone |= colourway.palette.remove(name).is_some();
     }
-    let gone = keyset.palette.remove(name);
-    gone.map(drop).ok_or_else(|| unknown("colour", name))
+    is_gone.then_some(()).ok_or_else(|| unknown("colour", name))
 }
 
 // ------------------------------------------------------------------------------------- styles

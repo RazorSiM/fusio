@@ -5,6 +5,7 @@ use fusio_core::kit::templates::KitPreset;
 use fusio_core::material::{Finish, InkProcess};
 use fusio_core::schema::{PaletteColour, Style};
 use fusio_core::surface::InkChannel;
+use fusio_studio::colourways::Seen;
 use fusio_studio::compiled::Advisory;
 use fusio_studio::edit::Edit;
 use fusio_studio::spatial::KeyAt;
@@ -19,7 +20,7 @@ use crate::app::{Message, Studio};
 use crate::canvas::cap_canvas::CapCanvas;
 use crate::components::color_picker::{colour_field, hue_line};
 use crate::components::{
-    Choice, Tone, badge, badge_mono, danger, field, ghost, hairline, label, list, list_row,
+    Choice, Tone, badge, badge_mono, chip, danger, field, ghost, hairline, label, list, list_row,
     primary, secondary, section_header, segments, thin_scrollbar,
 };
 use crate::hsv::Hsv;
@@ -31,13 +32,25 @@ use crate::theme::{
 };
 use crate::typing::Field;
 
+/// How wide the editors are.
+pub const EDITOR: f32 = 420.0;
+
+/// The editor that is open, if one is, for a column of its own.
+pub fn editor(studio: &Studio) -> Option<Element<'_, Message>> {
+    match studio.panel.as_ref()? {
+        Panel::Colour { name, hsv } => Some(of_colour(studio, name, *hsv)),
+        Panel::Style { name } => Some(of_style(studio, name)),
+        Panel::Problems(_) | Panel::Presets => None,
+    }
+}
+
 /// The panel that is open, where it belongs.
 pub fn view<'a>(studio: &'a Studio, panel: &'a Panel) -> Element<'a, Message> {
     let (content, width) = match panel {
-        Panel::Colour { name, hsv } => (of_colour(studio, name, *hsv), 420.0),
-        Panel::Style { name } => (of_style(studio, name), 420.0),
+        Panel::Colour { name, hsv } => (of_colour(studio, name, *hsv), EDITOR),
+        Panel::Style { name } => (of_style(studio, name), EDITOR),
         Panel::Problems(shelf) => (problems(studio, *shelf), 480.0),
-        Panel::Presets => (presets(studio), 420.0),
+        Panel::Presets => (presets(studio), EDITOR),
     };
     let tokens = studio.tokens;
     let panel = container(content)
@@ -93,21 +106,6 @@ fn frame<'a>(
     .into()
 }
 
-fn chip<'a>(tokens: &'static Tokens, fill: Color, side: f32) -> Element<'a, Message> {
-    let edge = if tokens.is_dark() {
-        Color::WHITE
-    } else {
-        Color::BLACK
-    };
-    container(space().width(side).height(side))
-        .style(move |_| container::Style {
-            background: Some(fill.into()),
-            border: line(edge.scale_alpha(0.18), 4.0),
-            ..container::Style::default()
-        })
-        .into()
-}
-
 fn title<'a>(tokens: &Tokens, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
     label(words, SANS_SEMIBOLD, MD, tokens.ink).into()
 }
@@ -122,8 +120,7 @@ fn centred(row: iced::widget::Row<'_, Message>, spacing: f32) -> Element<'_, Mes
 
 fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Message> {
     let tokens = studio.tokens;
-    let keyset = studio.project.now().keyset.as_deref();
-    let own = keyset.and_then(|keyset| keyset.palette.get(name));
+    let own = studio.seen().and_then(|seen| seen.colour(name));
     let own = own.cloned().unwrap_or(PaletteColour::from(hsv.hex()));
     let swatch = own.swatch.clone().unwrap_or_default();
     let lab = own.hex.to_lab();
@@ -223,8 +220,7 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
 
 /// How much a colour is used, and the caps that are moulded in it.
 fn colour_uses(studio: &Studio, name: &str) -> (String, Vec<KeyAt>) {
-    let keyset = studio.project.now().keyset.iter();
-    let styles = keyset.flat_map(|keyset| keyset.styles.iter());
+    let styles = studio.seen().into_iter().flat_map(Seen::styles);
     let names = |style: &Style| {
         style.cap == name || InkChannel::ALL.iter().any(|ink| style.ink(*ink) == name)
     };
@@ -286,8 +282,8 @@ fn card<'a>(
 
 fn of_style<'a>(studio: &'a Studio, name: &'a str) -> Element<'a, Message> {
     let tokens = studio.tokens;
-    let keyset = studio.project.now().keyset.as_deref();
-    let Some(own) = keyset.and_then(|keyset| keyset.styles.get(name)) else {
+    let seen = studio.seen();
+    let Some(own) = seen.and_then(|seen| seen.style(name)) else {
         return space().into();
     };
     let caps = studio.keys_like(|style| style.name == name);
@@ -301,7 +297,7 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str) -> Element<'a, Message> {
         }
     };
     let colours = move || -> Vec<Choice<Option<String>>> {
-        let names = keyset.into_iter().flat_map(|keyset| keyset.palette.names());
+        let names = seen.into_iter().flat_map(Seen::colours);
         names
             .map(|name| Choice::new(Some(name.to_owned()), name))
             .collect()
@@ -413,10 +409,7 @@ fn ink_row<'a>(
     set: impl Fn(Style) -> Message + Clone + 'a,
 ) -> Element<'a, Message> {
     let tokens = studio.tokens;
-    let hex = |name: &str| {
-        let keyset = studio.project.now().keyset.as_deref()?;
-        Some(colour(keyset.palette.get(name)?.hex))
-    };
+    let hex = |name: &str| Some(colour(studio.seen()?.colour(name)?.hex));
     let chosen = match ink {
         InkChannel::Legend => Some(own.legend.clone()),
         InkChannel::Sub => own.sub.clone(),
