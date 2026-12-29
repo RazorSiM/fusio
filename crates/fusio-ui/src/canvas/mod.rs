@@ -2,10 +2,12 @@
 
 pub mod camera;
 pub mod cap_canvas;
+pub mod dots;
 pub mod kit_canvas;
 pub mod overlay;
 pub mod pan;
 pub mod picture_canvas;
+pub mod seats_canvas;
 
 use iced::widget::canvas::{Path, path::Builder};
 use iced::{Point, Vector};

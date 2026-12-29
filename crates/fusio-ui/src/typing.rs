@@ -31,6 +31,10 @@ pub enum Field {
     SheetWidth,
     SheetHeight,
     CameraName,
+    /// Of a keyboard's placement.
+    BoardName,
+    TypingAngle,
+    CaseColour,
 }
 
 impl Field {
@@ -39,7 +43,11 @@ impl Field {
     pub fn is_live(self) -> bool {
         !matches!(
             self,
-            Self::ColourName | Self::StyleName | Self::ColourwayName | Self::CameraName
+            Self::ColourName
+                | Self::StyleName
+                | Self::ColourwayName
+                | Self::CameraName
+                | Self::BoardName
         )
     }
 }
@@ -184,6 +192,9 @@ impl Studio {
                 name: self.colourway.clone(),
                 new: filled()?,
             }),
+            Field::BoardName | Field::TypingAngle | Field::CaseColour => {
+                self.typed_on_board(field, text)
+            }
         }
     }
 }

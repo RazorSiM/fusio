@@ -2,6 +2,7 @@
 
 pub mod app_top_bar;
 mod badge;
+mod board_card;
 mod button;
 pub mod color_picker;
 mod color_swatch_row;
@@ -10,19 +11,26 @@ mod colour_strip;
 mod dialog;
 mod inputs;
 mod kit_list_row;
+mod link;
 mod list_row;
 mod section_header;
+mod share_bar;
+mod tag;
 
 pub use badge::{Tone, badge, badge_mono};
+pub use board_card::{BoardCard, board_card};
 pub use button::{danger, ghost, primary, secondary, wide_ghost, wide_primary, wide_secondary};
 pub use color_swatch_row::color_swatch_row;
 pub use colour_change::colour_change;
 pub use colour_strip::{chip, colour_strip};
 pub use dialog::dialog;
-pub use inputs::{Choice, field, list, segments, select, toggle_row};
+pub use inputs::{Choice, entry, field, list, list_or, segments, select, toggle_row};
 pub use kit_list_row::kit_list_row;
+pub use link::{link, sign};
 pub use list_row::list_row;
 pub use section_header::{section_header, section_header_with};
+pub use share_bar::{number_card, share_bar};
+pub use tag::{tag, tag_button, tags};
 
 use iced::widget::{Scrollable, Text, container, scrollable, space, text, text_input};
 use iced::{Color, Element, Font, Length};

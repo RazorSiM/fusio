@@ -2,6 +2,7 @@
 
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kit::{Key, Kit};
+use fusio_core::profile::spec::CapSpec;
 use kurbo::{Affine, Point, Rect, Vec2};
 
 use crate::edit::KeyRef;
@@ -94,7 +95,13 @@ fn touch(a: &[Point; 4], b: &[Point; 4]) -> bool {
 /// The corners of what a key covers, going round it: four, or an L's six.
 #[must_use]
 pub fn outline(kit: &Kit, key: &Key) -> Vec<Point> {
-    let cells = key.cap.cells();
+    outline_of(&key.cap, rect(kit, key), key.rotation_deg)
+}
+
+/// The same of any cap, in this box and turned about its middle.
+#[must_use]
+pub fn outline_of(cap: &CapSpec, area: Rect, rotation_deg: f64) -> Vec<Point> {
+    let cells = cap.cells();
     let mut levels: Vec<f64> = cells.iter().flat_map(|cell| [cell.y0, cell.y1]).collect();
     levels.sort_by(f64::total_cmp);
     levels.dedup();
@@ -127,7 +134,8 @@ pub fn outline(kit: &Kit, key: &Key) -> Vec<Point> {
         (of(n) - before).cross(after - of(n)).abs() < 1e-9
     };
     let kept = (0..corners.len()).filter(|&n| !straight(n));
-    let place = turn(kit, key) * Affine::translate(rect(kit, key).origin().to_vec2());
+    let turn = Affine::rotate_about(rotation_deg.to_radians(), area.center());
+    let place = turn * Affine::translate(area.origin().to_vec2());
     kept.map(|n| place * corners[n]).collect()
 }
 

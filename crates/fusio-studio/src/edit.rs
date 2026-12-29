@@ -135,6 +135,10 @@ pub enum Edit {
         name: String,
         placement: Placement,
     },
+    RenamePlacement {
+        name: String,
+        new: String,
+    },
     DeletePlacement(String),
     SetLayout {
         path: String,
@@ -320,6 +324,7 @@ impl Edit {
                 keyset.placements.insert(name, placement);
                 forget_layouts(draft);
             }
+            Self::RenamePlacement { name, new } => rename_placement(keyset, &name, &new)?,
             Self::DeletePlacement(name) => {
                 let gone = keyset.placements.remove(&name);
                 gone.ok_or_else(|| unknown("keyboard", &name))?;
@@ -491,6 +496,7 @@ impl Edit {
             Self::DeleteKeys(deleted) => format!("Delete {}", keys(deleted.len())),
             Self::CloseRow { .. } => "Close a row".to_owned(),
             Self::SetPlacement { name, .. } => format!("Change the keyboard {name}"),
+            Self::RenamePlacement { name, new } => format!("Rename the keyboard {name} to {new}"),
             Self::DeletePlacement(name) => format!("Delete the keyboard {name}"),
             Self::SetLayout { path, .. } => format!("Change {path}"),
             Self::SetFace { name, .. } => format!("Change the face {name}"),
@@ -783,6 +789,19 @@ fn delete_kit(draft: &mut ProjectDraft, id: &str) -> Done {
     }
     draft.kits.remove(id);
     Ok(())
+}
+
+fn rename_placement(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
+    check_file_name("keyboard", new)?;
+    // Its pictures are files, and some systems take names in another case for the same.
+    let is_other = |other: &&str| *other != name && other.to_lowercase() == new.to_lowercase();
+    if let Some(other) = keyset.placements.names().find(is_other) {
+        return Err(EditError::Taken {
+            kind: "keyboard",
+            name: other.to_owned(),
+        });
+    }
+    rename(&mut keyset.placements, "keyboard", name, new)
 }
 
 /// Forget the layouts that no placement names any more. Their files stay.

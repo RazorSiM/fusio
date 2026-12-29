@@ -4,7 +4,7 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::{
-    Bitmap, CapSprite, KitSprites, Subject, draw, draw_rgba, draw_sprites,
+    Bitmap, CapSprite, KitSprites, Subject, draw, draw_rgba, draw_sprites, size_mm,
 };
 use serde_json::{Value, json};
 
@@ -68,8 +68,9 @@ fn a_bitmap_has_the_pixels_of_the_png() {
     let pictures = draw(&keyset, &subjects).unwrap();
     let bitmaps = draw_rgba(&keyset, &subjects, USUAL).unwrap();
     assert_eq!(bitmaps.len(), 2);
-    for (picture, bitmap) in pictures.iter().zip(&bitmaps) {
+    for ((picture, bitmap), subject) in pictures.iter().zip(&bitmaps).zip(subjects) {
         assert_eq!(picture.name, bitmap.name);
+        assert_eq!(size_mm(&keyset, subject).unwrap(), bitmap.size_mm);
         assert_eq!(picture.size_mm, bitmap.size_mm);
         assert_eq!(picture.size_px, bitmap.size_px);
         let (rgba, rest) = bitmap.rgba.as_chunks::<4>();

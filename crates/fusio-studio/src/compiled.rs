@@ -1,11 +1,11 @@
 //! What a project's files come to: its caps, its keyboards, and all that is wrong.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::sync::Arc;
 
-use fusio_core::kit::keyset::Keyset;
+use fusio_core::kit::keyset::{Keyset, Placement};
 use fusio_core::kit::kit::{Key, usual_homing, usual_shape};
 use fusio_core::layout::coverage::{Coverage, SeatStatus, Totals};
 use fusio_core::layout::model::Layout;
@@ -71,6 +71,25 @@ impl Looks {
             boards: hash(format!("{placed:?} {keys:?} {legends:?}")),
             keys,
         }
+    }
+
+    /// What the picture of one of its keyboards looks like: equal ones are the same picture. These
+    /// have to be the looks of this keyset.
+    #[must_use]
+    pub fn of_board(&self, keyset: &Keyset, placement: &Placement) -> u64 {
+        let swaps = placement.swap.iter().map(|(_, kit)| *kit);
+        let kits: BTreeSet<usize> = placement.kits.iter().copied().chain(swaps).collect();
+        let kits = kits.into_iter().filter_map(|kit| {
+            let legends = keyset.kits.get(kit)?.keys.iter().map(|key| &*key.legend);
+            Some((
+                &keyset.kits[kit].options,
+                self.keys.get(kit)?,
+                legends.collect::<Vec<_>>(),
+            ))
+        });
+        let kits: Vec<_> = kits.collect();
+        let round = (&keyset.backdrop, keyset.margin, keyset.bottom_row);
+        hash(format!("{placement:?} {round:?} {kits:?}"))
     }
 }
 

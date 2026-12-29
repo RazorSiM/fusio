@@ -188,6 +188,12 @@ pub struct Bitmap {
     pub rgba: Vec<u8>,
 }
 
+/// How large the picture of something is, in millimetres, for whoever has so much room for it. That is
+/// known long before it is drawn.
+pub fn size_mm(keyset: &Keyset, subject: Subject) -> Result<[f64; 2], FusioError> {
+    Ok(scene_of(keyset, subject)?.size())
+}
+
 /// Draw pictures of a keyset as pixels only, so many to the millimetre. That is fewer in a picture
 /// that would get wider or taller than 8192 pixels.
 pub fn draw_rgba(

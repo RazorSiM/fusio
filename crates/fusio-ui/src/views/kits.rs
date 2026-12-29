@@ -14,11 +14,13 @@ use crate::canvas::overlay::Overlay;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
     Choice, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row, label, list,
-    list_row, section_header_with, segments, select, thin_scrollbar,
+    list_row, primary, section_header_with, segments, select, thin_scrollbar,
 };
 use crate::icons::colour;
 use crate::panel::Panel;
-use crate::theme::{BASE, MEDIUM, MONO, SANS_MEDIUM, SANS_SEMIBOLD, TINY, XS, line};
+use crate::theme::{
+    BASE, MD, MEDIUM, MONO, SANS, SANS_MEDIUM, SANS_SEMIBOLD, TINY, Tokens, XS, line,
+};
 
 /// The part of the studio for kits and colours, below the bar at the top.
 pub fn view(studio: &Studio) -> Element<'_, Message> {
@@ -250,7 +252,9 @@ fn middle(studio: &Studio) -> Element<'_, Message> {
 
 fn sheet(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    let kit = &studio.keyset.kits[studio.kit];
+    let Some(kit) = studio.kit() else {
+        return no_kit(tokens);
+    };
     let count = match studio.overlapping.len() {
         0 => badge_mono(
             tokens,
@@ -280,6 +284,23 @@ fn sheet(studio: &Studio) -> Element<'_, Message> {
     // Without a graphics card, nothing else keeps pictures inside a canvas.
     let canvases = container(canvases).clip(true);
     column![container(title).padding([8, 14]), canvases].into()
+}
+
+/// What is there before the first kit.
+fn no_kit(tokens: &'static Tokens) -> Element<'static, Message> {
+    let content = column![
+        label("No kit yet", SANS_SEMIBOLD, MD, tokens.ink),
+        label(
+            "A kit is the caps that people buy together.",
+            SANS,
+            BASE,
+            tokens.muted
+        ),
+        space().height(2),
+        primary(tokens, "Add a Kit", "", Some(Message::Open(Panel::Presets))),
+    ];
+    let content = content.spacing(8).align_x(alignment::Horizontal::Center);
+    container(content).center(Length::Fill).into()
 }
 
 /// Which of the keyset's keyboards shows, if there are several.

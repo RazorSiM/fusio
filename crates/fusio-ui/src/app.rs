@@ -215,7 +215,7 @@ pub struct Studio {
     pub compiled: Compiled,
     /// The keyset to show: the last one that could be loaded.
     pub keyset: Arc<Keyset>,
-    looks: Arc<Looks>,
+    pub looks: Arc<Looks>,
     /// The names of the novelties in the project's folder.
     pub novelties: Vec<String>,
     /// The colourway that shows. Changes to colours are to this one.
@@ -395,6 +395,7 @@ impl Studio {
         let was_clicked = matches!(message, Message::ShowColourway(_));
         let before = self.place();
         self.make(message);
+        self.follow_boards();
         self.attempts.is_sought |= !was_clicked && self.place() != before;
     }
 
@@ -406,6 +407,9 @@ impl Studio {
 
     /// Bring the colourway that is worked on into view, if it may be out of it.
     fn seek(&mut self) -> Task<Message> {
+        if let Some(y) = self.sought_card() {
+            return operation::snap_to(boards::CARDS, RelativeOffset { x: 0.0, y });
+        }
         if self.shown != Shown::Compare || !std::mem::take(&mut self.attempts.is_sought) {
             return Task::none();
         }
@@ -427,7 +431,7 @@ impl Studio {
                 | Message::Resize(_)
                 | Message::Follow(_)
                 | Message::InQmk(_)
-        );
+        ) || matches!(&message, Message::InBoards(message) if message.is_passive());
         if !is_passive {
             self.refused = None;
             self.news = None;
@@ -481,6 +485,9 @@ impl Studio {
             }
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
             Message::ClosePanel => self.panel = None,
+            // What lies over everything goes first.
+            Message::Leave
+                if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() => {}
             Message::Leave => {
                 if self.panel.take().is_none() {
                     self.selected.clear();
@@ -556,14 +563,17 @@ impl Studio {
                 self.follow_attempts();
             }
             Message::AttemptSized(size, columns) => self.attempts.sized(size, columns),
-            Message::ShowBoard(place) => {
-                self.placement = place;
-                self.board = None;
-                self.attempts.clear();
-                self.follow_attempts();
-            }
+            Message::ShowBoard(place) => self.show_board(place),
             _ => self.in_part(message),
         }
+    }
+
+    /// See another one of the keyset's keyboards.
+    pub fn show_board(&mut self, place: usize) {
+        self.placement = place;
+        self.board = None;
+        self.attempts.clear();
+        self.follow_attempts();
     }
 
     /// What changes the project's files.
@@ -662,7 +672,9 @@ impl Studio {
                 return Some(Job::Sheet(keyset, looks, wanted, self.assets));
             }
         }
-        let has_board = self.placement < self.keyset.placements.len();
+        // One whose layout has problems cannot be drawn.
+        let has_board = self.compiled.boards.get(self.placement);
+        let has_board = has_board.is_some_and(|board| board.layout.is_some());
         if !self.drawing_board && has_board && self.board_size.width > 0.0 {
             let drawn = self.board.as_ref().map(|board| &board.picture);
             // How large the keyboard is shows when it is drawn for the first time.
@@ -733,6 +745,11 @@ impl Studio {
         let boxes = kits.map(|kit| kit.bounds() + kit.at.to_vec2());
         let area = boxes.reduce(|a, b| a.union(b)).unwrap_or_default();
         area.inflate(self.keyset.margin, self.keyset.margin)
+    }
+
+    /// The kit that is worked on. `None` if the keyset has none.
+    pub fn kit(&self) -> Option<&Kit> {
+        self.keyset.kits.get(self.kit)
     }
 
     pub fn key(&self, at: KeyAt) -> (&Kit, &Key) {
@@ -814,6 +831,7 @@ impl Studio {
                     Edit::RenameColourway { name, new } if name == self.colourway => {
                         self.colourway = new;
                     }
+                    Edit::RenamePlacement { name, new } => self.boards.renamed(&name, &new),
                     Edit::UseColourway(_) => DEFAULT_COLOURWAY.clone_into(&mut self.colourway),
                     _ => {}
                 }
@@ -896,7 +914,9 @@ impl Studio {
 
     /// Compare the colourways as they are now, if they show.
     fn follow_attempts(&mut self) {
-        if self.keyset.placements.is_empty() {
+        // A keyboard whose layout has problems cannot be drawn.
+        let board = self.compiled.boards.get(self.placement);
+        if board.is_none_or(|board| board.layout.is_none()) {
             self.compared = Compared::Sheet;
         }
         if self.shown == Shown::Compare {
@@ -1615,6 +1635,52 @@ mod tests {
         assert_eq!(studio.colourway, "moss");
         studio.change(Message::Edit(Edit::UseColourway("moss".to_owned())));
         assert_eq!(sought(&mut studio), Some(0.0));
+    }
+
+    #[test]
+    fn a_keyset_without_anything_is_no_problem() {
+        let folder = copy();
+        let file = folder.path().join("keyset.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut keyset: serde_json::Value = serde_json::from_str(&text).unwrap();
+        for (field, empty) in [("kits", "[]"), ("placements", "{}"), ("cameras", "{}")] {
+            keyset[field] = serde_json::from_str(empty).unwrap();
+        }
+        std::fs::write(&file, keyset.to_string()).unwrap();
+        let mut studio = opened_in(folder.path(), &DARK);
+        for tab in Tab::ALL {
+            studio.change(Message::Go(tab));
+            settle(&mut studio);
+        }
+        studio.change(Message::Go(Tab::Kits));
+        for shown in [Shown::Sheet, Shown::Keyboard, Shown::Compare, Shown::Split] {
+            studio.change(Message::Show(shown));
+            settle(&mut studio);
+        }
+        picture(&studio, "no-kit.png");
+        click(&mut studio, "Add a Kit");
+        studio.change(Message::AddPreset(KitPreset::ALL[0]));
+        settle(&mut studio);
+        assert_eq!((studio.keyset.kits.len(), &studio.failed), (1, &None));
+    }
+
+    #[test]
+    fn a_keyboard_that_cannot_be_drawn_stops_nothing() {
+        let folder = copy();
+        std::fs::create_dir(folder.path().join("layouts")).unwrap();
+        std::fs::write(folder.path().join("layouts/broken.json"), "{").unwrap();
+        let file = folder.path().join("keyset.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(
+            &file,
+            text.replace("example:hhkb-7u", "layouts/broken.json"),
+        )
+        .unwrap();
+        let mut studio = opened_in(folder.path(), &DARK);
+        studio.change(Message::TryAnother);
+        settle(&mut studio);
+        assert_eq!((studio.compared, &studio.failed), (Compared::Sheet, &None));
+        assert!(studio.attempts.all.iter().all(|own| own.picture.is_some()));
     }
 
     #[test]

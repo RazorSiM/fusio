@@ -47,7 +47,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
 pub fn file(studio: &Studio) -> &str {
     match studio.shown {
         Shown::Compare => KEYSET_FILE,
-        _ => &studio.keyset.kits[studio.kit].file,
+        _ => studio.kit().map_or(KEYSET_FILE, |kit| &kit.file),
     }
 }
 
@@ -68,11 +68,9 @@ pub fn footer<'a>(studio: &'a Studio, file: &'a str) -> Element<'a, Message> {
     let news = studio.news.iter();
     let news = news.map(|what| note(what, tokens.brand, tokens.brand_soft));
     let notes = Column::with_children(bad.chain(news)).spacing(6);
-    let footer = row![
-        label(state, MONO, MONO_SMALL, ink),
-        space::horizontal(),
-        label(file, MONO, MONO_SMALL, tokens.subtle),
-    ];
+    let file = container(label(file, MONO, MONO_SMALL, tokens.subtle));
+    let file = file.align_right(Length::Fill).clip(true);
+    let footer = row![label(state, MONO, MONO_SMALL, ink), file].spacing(10);
     let footer = column![notes, hairline(tokens), footer].spacing(10);
     let footer = container(footer).padding(iced::padding::horizontal(16).bottom(14));
     footer.into()
@@ -540,8 +538,11 @@ fn keyset_fields<'a>(studio: &'a Studio, own: &'a KeysetFile) -> Element<'a, Mes
 
 fn kit_fields(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    let kit = &studio.keyset.kits[studio.kit];
-    let Some(own) = studio.project.now().kits.get(&kit.id) else {
+    let files = &studio.project.now().kits;
+    let kit = studio
+        .kit()
+        .and_then(|kit| Some((kit, files.get(&kit.id)?)));
+    let Some((kit, own)) = kit else {
         return space().into();
     };
     let forms = form_choices().map(|(name, form)| {

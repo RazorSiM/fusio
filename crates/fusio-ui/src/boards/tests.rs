@@ -1,0 +1,719 @@
+use std::path::Path;
+
+use fusio_core::kit::templates::KitPreset;
+use fusio_studio::watch::Change;
+use iced::{Point, mouse};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::audit::{Exported, Over};
+use crate::canvas::seats_canvas::OnScreen;
+use crate::panel::Panel;
+use crate::testing::{click, copy, opened, opened_in, picture, settle, type_into, window};
+use crate::theme::{DARK, LIGHT};
+use small_qmk::small_qmk;
+
+#[path = "../../../fusio-studio/tests/small_qmk/mod.rs"]
+mod small_qmk;
+
+fn send(studio: &mut Studio, message: Message) {
+    studio.change(tell(message));
+    settle(studio);
+}
+
+fn audit(studio: &mut Studio, message: audit::Message) {
+    send(studio, Message::InAudit(message));
+}
+
+/// The project in a folder with this part of the studio open, and with a small QMK.
+fn at_boards(folder: &Path) -> Studio {
+    let mut studio = opened_in(folder, &DARK);
+    studio.qmk = Qmk::Here(small_qmk());
+    click(&mut studio, "Boards & Coverage");
+    settle(&mut studio);
+    studio
+}
+
+fn save(studio: &mut Studio) {
+    assert!(studio.finish(), "{:?}", studio.unsaved);
+}
+
+fn json_of(folder: &Path, file: &str) -> Value {
+    let text = std::fs::read_to_string(folder.join(file)).unwrap();
+    serde_json::from_str(&text).unwrap()
+}
+
+fn write(studio: &mut Studio, folder: &Path, file: &str, text: &str) {
+    std::fs::create_dir_all(folder.join(file).parent().unwrap()).unwrap();
+    std::fs::write(folder.join(file), text).unwrap();
+    let change = Change::Files(vec![file.to_owned()]);
+    studio.change(app::Message::Follow(change));
+    settle(studio);
+}
+
+fn names(studio: &Studio) -> Vec<&str> {
+    let keyset = studio.project.now().keyset.as_deref().unwrap();
+    keyset.placements.names().collect()
+}
+
+fn own(studio: &Studio) -> &Placement {
+    studio.own_board().unwrap().1
+}
+
+fn seats(studio: &Studio, status: SeatStatus) -> Vec<usize> {
+    let seats = studio.boards.seats.as_ref().unwrap();
+    let all = seats.0.iter().enumerate();
+    all.filter(|(_, seat)| seat.status() == status)
+        .map(|(n, _)| n)
+        .collect()
+}
+
+fn undo_all(studio: &mut Studio) {
+    while studio.project.history().undo_label().is_some() {
+        studio.change(app::Message::Undo);
+    }
+    settle(studio);
+    assert_eq!(names(studio), ["hhkb"]);
+}
+
+/// Move the pointer over the middle of a seat, and click there if asked to.
+fn point_at(studio: &mut Studio, seat: usize, clicks: bool) {
+    let board = studio.board.as_ref().unwrap();
+    let picture = &board.picture;
+    let part = iced::Size::new(
+        picture.size_px[0] as f32 / studio.scale,
+        picture.size_px[1] as f32 / studio.scale,
+    );
+    let on_screen = OnScreen::of(picture, part, studio.scale);
+    let own = &studio.boards.seats.as_ref().unwrap().0[seat];
+    let at = on_screen.to_screen(own.area.center());
+    let mut ui = window(studio);
+    let below = ui.find("Covered").unwrap().bounds();
+    // The picture is in the middle between the two sides, and this line is below its card.
+    let middle = (288.0 + 1.0 + 1440.0 - 312.0 - 1.0) / 2.0;
+    let under = below.center_y() - 19.0 - 18.0 - 8.0;
+    let at = Point::new(middle - part.width / 2.0 + at.x, under - part.height + at.y);
+    ui.point_at(at);
+    let mut events = vec![iced::Event::Mouse(mouse::Event::CursorMoved {
+        position: at,
+    })];
+    if clicks {
+        let left = mouse::Button::Left;
+        events.push(iced::Event::Mouse(mouse::Event::ButtonPressed(left)));
+        events.push(iced::Event::Mouse(mouse::Event::ButtonReleased(left)));
+    }
+    ui.simulate(events);
+    for message in ui.into_messages().collect::<Vec<_>>() {
+        studio.change(message);
+    }
+    settle(studio);
+}
+
+#[test]
+fn a_keyboard_is_found_added_and_taken_back() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    picture(&studio, "boards-one.png");
+    send(&mut studio, Message::Search("65 ansi".to_owned()));
+    click(&mut studio, "65-ansi");
+    settle(&mut studio);
+    assert_eq!(names(&studio), ["hhkb", "65-ansi"]);
+    assert_eq!(studio.own_board().unwrap().0, "65-ansi");
+    assert_eq!(studio.placement, 1, "all parts of the studio show it");
+    assert_eq!(studio.boards.search, "");
+    picture(&studio, "boards-two.png");
+
+    // One of QMK's with one layout is a click away, and one with several a click more.
+    send(&mut studio, Message::Search("alder".to_owned()));
+    click(&mut studio, "maker/alder");
+    assert_eq!(studio.boards.taking.as_deref(), Some("maker/alder"));
+    settle(&mut studio);
+    assert_eq!(studio.boards.taking, None);
+    send(&mut studio, Message::Search("birch".to_owned()));
+    click(&mut studio, "maker/birch/rev1");
+    settle(&mut studio);
+    picture(&studio, "boards-found.png");
+    click(&mut studio, "a");
+    settle(&mut studio);
+    let expected = ["hhkb", "65-ansi", "alder", "birch-rev1-a"];
+    assert_eq!(names(&studio), expected);
+    save(&mut studio);
+    let file = json_of(folder.path(), "layouts/birch-rev1-a.json");
+    assert_eq!(file["name"], "maker/birch/rev1 LAYOUT_a");
+
+    // One that cannot be shown is not taken.
+    let all = Some("LAYOUT_all".to_owned());
+    send(
+        &mut studio,
+        Message::Take("maker/birch/rev1".to_owned(), all),
+    );
+    assert!(
+        studio
+            .refused
+            .as_ref()
+            .is_some_and(|why| why.contains("another of its layouts"))
+    );
+    assert_eq!(names(&studio).len(), 4);
+
+    undo_all(&mut studio);
+    save(&mut studio);
+    assert_eq!(
+        json_of(folder.path(), "keyset.json")["placements"]
+            .as_object()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn without_qmk_there_are_fusios_own_and_a_way_to_fetch_the_others() {
+    let mut studio = opened(&LIGHT);
+    click(&mut studio, "Boards & Coverage");
+    send(&mut studio, Message::Search("alice".to_owned()));
+    picture(&studio, "boards-no-qmk.png");
+    let mut ui = window(&studio);
+    ui.click("Fetch Them").unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    let fetches =
+        |message: &app::Message| matches!(message, app::Message::InQmk(qmk::Message::Fetch));
+    assert!(
+        messages.iter().any(fetches),
+        "and nothing before that click"
+    );
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    picture(&studio, "audit-no-qmk.png");
+    window(&studio).find("Fetch QMK's Keyboards").unwrap();
+    studio.qmk = Qmk::Failed("there is no curl".to_owned());
+    window(&studio).find("there is no curl").unwrap();
+    studio.qmk = Qmk::Coming(Some("15 MB from somewhere".to_owned()));
+    window(&studio)
+        .find("Fetching 15 MB from somewhere")
+        .unwrap();
+}
+
+#[test]
+fn a_seat_says_what_it_is_and_gets_its_cap() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    let missing = seats(&studio, SeatStatus::Missing);
+    assert!(missing.len() > 1);
+    let covered = seats(&studio, SeatStatus::Covered)[20];
+    point_at(&mut studio, covered, false);
+    assert_eq!(studio.boards.over, Some(covered));
+    window(&studio).find("Needs").unwrap();
+    picture(&studio, "seat-hint.png");
+
+    // The last of them is turned.
+    let seat = *missing.last().unwrap();
+    point_at(&mut studio, seat, true);
+    assert_eq!(studio.boards.open, Some(seat));
+    picture(&studio, "seat-missing.png");
+    let before = studio.keyset.kits[1].keys.len();
+    send(&mut studio, Message::Into("numpad".to_owned()));
+    click(&mut studio, "+ Add to numpad");
+    settle(&mut studio);
+    assert_eq!(studio.refused, None);
+    assert_eq!(studio.keyset.kits[1].keys.len(), before + 1);
+    assert_eq!(studio.boards.open, None, "it has a cap now");
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), missing.len() - 1);
+    assert_eq!(studio.tab, Tab::Boards);
+
+    // The others are made up.
+    let seat = seats(&studio, SeatStatus::Missing)[0];
+    point_at(&mut studio, seat, true);
+    click(&mut studio, "Set Fill Style");
+    settle(&mut studio);
+    picture(&studio, "seat-styles.png");
+    click(&mut studio, "accent");
+    settle(&mut studio);
+    assert_eq!(own(&studio).fill.as_deref(), Some("accent"));
+    assert_eq!(studio.boards.open, None, "that was all there was to choose");
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+    assert_eq!(seats(&studio, SeatStatus::Filled).len(), missing.len() - 1);
+    picture(&studio, "seat-filled.png");
+    undo_all(&mut studio);
+}
+
+#[test]
+fn a_covered_seat_leads_to_its_key() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let seat = seats(&studio, SeatStatus::Covered)[17];
+    let legend = {
+        let seat = &studio.boards.seats.as_ref().unwrap().0[seat];
+        seat.report.has.clone().unwrap().legend
+    };
+    point_at(&mut studio, seat, true);
+    assert_eq!(studio.tab, Tab::Kits);
+    let [only] = studio.selected[..] else {
+        panic!("one key is selected");
+    };
+    assert_eq!(studio.key(only).1.legend, legend);
+    assert!(!studio.is_changed());
+}
+
+#[test]
+fn a_cap_of_another_row_can_be_replaced() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(
+        &mut studio,
+        Message::AddExample(ExampleBoard::SixtyFiveAnsi),
+    );
+    let wrong = seats(&studio, SeatStatus::WrongRow);
+    point_at(&mut studio, wrong[0], true);
+    picture(&studio, "seat-wrong-row.png");
+    window(&studio).find("Show Its Key").unwrap();
+    send(&mut studio, Message::AddCap);
+    assert_eq!(seats(&studio, SeatStatus::WrongRow).len(), wrong.len() - 1);
+    let next = seats(&studio, SeatStatus::WrongRow)[0];
+    point_at(&mut studio, next, true);
+    // Escape closes what is open, and then what is looked for.
+    studio.boards.search = "x".to_owned();
+    studio.change(app::Message::Leave);
+    assert_eq!((studio.boards.open, &*studio.boards.search), (None, "x"));
+    studio.change(app::Message::Leave);
+    assert_eq!(studio.boards.search, "");
+}
+
+#[test]
+fn the_rules_of_a_placement_are_changed_and_saved() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    for camera in ["Front", "Left", "Right"] {
+        click(&mut studio, camera);
+    }
+    send(&mut studio, Message::Later(0));
+    send(&mut studio, Message::Earlier(2));
+    send(&mut studio, Message::Earlier(0));
+    send(&mut studio, Message::Later(2));
+    click(&mut studio, "+ numpad");
+    send(&mut studio, Message::LeaveOut("extras".to_owned()));
+    send(&mut studio, Message::Unswap("Esc".to_owned()));
+    click(&mut studio, "+ Swap");
+    settle(&mut studio);
+    picture(&studio, "rules-swap.png");
+    send(&mut studio, Message::SwapLegend("Q".to_owned()));
+    picture(&studio, "rules-swap-kit.png");
+    send(&mut studio, Message::SwapTo("kana".to_owned()));
+    assert!(studio.boards.swap.is_none());
+    send(&mut studio, Message::Fill(Some("mod".to_owned())));
+    save(&mut studio);
+    let file = &json_of(folder.path(), "keyset.json")["placements"]["hhkb"];
+    let expected = json!({
+        "layout": "example:hhkb-7u",
+        "kits": ["hhkb", "base", "numpad"],
+        "fill": "mod",
+        "swap": {"Q": "kana"},
+        "camera": ["front", "left"],
+    });
+    assert_eq!(*file, expected);
+    assert_eq!(studio.compiled.errors, []);
+
+    // The last camera and the last kit stay.
+    click(&mut studio, "Front");
+    click(&mut studio, "Left");
+    assert_eq!(own(&studio).camera.iter().count(), 1);
+    for kit in ["hhkb", "base", "numpad"] {
+        send(&mut studio, Message::LeaveOut(kit.to_owned()));
+    }
+    assert_eq!(own(&studio).kits, ["numpad"]);
+    assert!(
+        studio
+            .refused
+            .as_ref()
+            .is_some_and(|why| why.contains("one kit"))
+    );
+    undo_all(&mut studio);
+    assert!(own(&studio).swap.contains("Esc"));
+}
+
+#[test]
+fn a_keyboard_is_renamed_and_deleted() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::SixtyAnsi));
+    type_into(&mut studio, Field::BoardName, &["d", "de", "desk"]);
+    assert_eq!(
+        names(&studio)[1],
+        "60-ansi",
+        "a name counts when it is finished"
+    );
+    studio.change(app::Message::Submit);
+    settle(&mut studio);
+    assert_eq!(studio.own_board().unwrap().0, "desk");
+    for (name, why) in [("HHKB", "already"), ("a/b", "/")] {
+        type_into(&mut studio, Field::BoardName, &[name]);
+        studio.change(app::Message::Submit);
+        assert!(
+            studio
+                .refused
+                .as_ref()
+                .is_some_and(|said| said.contains(why))
+        );
+    }
+    // Whoever goes to another keyboard has finished the name of this one.
+    type_into(&mut studio, Field::BoardName, &["table"]);
+    send(&mut studio, Message::Choose("hhkb".to_owned()));
+    assert_eq!(names(&studio), ["hhkb", "table"]);
+    assert_eq!(studio.own_board().unwrap().0, "hhkb");
+    send(&mut studio, Message::Choose("table".to_owned()));
+    click(&mut studio, "Delete");
+    settle(&mut studio);
+    assert_eq!(studio.own_board().unwrap().0, "hhkb");
+    click(&mut studio, "Delete");
+    settle(&mut studio);
+    assert_eq!((studio.own_board(), studio.failed.as_ref()), (None, None));
+    picture(&studio, "boards-none.png");
+    // Everything goes on without one, and there is one again after a click.
+    for tab in [Tab::Kits, Tab::Boards] {
+        studio.change(app::Message::Go(tab));
+        settle(&mut studio);
+    }
+    click(&mut studio, "ortho-4x12");
+    settle(&mut studio);
+    assert_eq!(names(&studio), ["ortho-4x12"]);
+    undo_all(&mut studio);
+}
+
+#[test]
+fn a_built_in_keyboard_is_copied_and_then_its_case_is_changed() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Split3x6));
+    assert!(studio.own_layout().is_none());
+    assert!(studio.typed_on_board(Field::TypingAngle, "5").is_none());
+    click(&mut studio, "Copy to layouts/");
+    settle(&mut studio);
+    type_into(&mut studio, Field::TypingAngle, &["3", "3.", "3.5"]);
+    type_into(&mut studio, Field::CaseColour, &["#30", "#30343A"]);
+    settle(&mut studio);
+    picture(&studio, "case.png");
+    // A keyboard with a case cannot lean like this, so the field is red and the last good one stays.
+    type_into(&mut studio, Field::TypingAngle, &["20"]);
+    assert!(!studio.typing.as_ref().unwrap().is_good);
+    assert_eq!(studio.own_layout().unwrap().1.typing_angle_deg, 3.5);
+    send(&mut studio, Message::Dismiss);
+    send(&mut studio, Message::Split(false));
+    save(&mut studio);
+    let file = |folder: &Path| json_of(folder, "layouts/split-3x6.json");
+    let now = file(folder.path());
+    assert_eq!(now["typing_angle_deg"], 3.5);
+    assert_eq!(now["case"], json!({"colour": "#30343A"}));
+
+    send(&mut studio, Message::Case(false));
+    type_into(&mut studio, Field::TypingAngle, &["20"]);
+    save(&mut studio);
+    assert_eq!(file(folder.path())["case"], json!(false));
+    assert_eq!(file(folder.path())["typing_angle_deg"], 20.0);
+    settle(&mut studio);
+    send(&mut studio, Message::Case(true));
+    assert!(
+        studio
+            .refused
+            .as_ref()
+            .is_some_and(|why| why.contains("15 degrees"))
+    );
+    let mut errors = studio.compiled.errors.iter();
+    assert!(
+        errors.all(|error| error.code == "missing-cap"),
+        "it was told and not done"
+    );
+    undo_all(&mut studio);
+
+    // A board that is no split has no halves.
+    send(&mut studio, Message::Copy);
+    send(&mut studio, Message::Split(true));
+    assert!(
+        studio
+            .refused
+            .as_ref()
+            .is_some_and(|why| why.contains("half"))
+    );
+    assert!(studio.compiled.boards[0].layout.is_some());
+}
+
+#[test]
+fn a_layout_that_is_broken_or_gone_is_told_and_can_be_repaired() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::Copy);
+    send(&mut studio, Message::AddExample(ExampleBoard::SixtyAnsi));
+    save(&mut studio);
+    let good = std::fs::read_to_string(folder.path().join("layouts/hhkb-7u.json")).unwrap();
+
+    // Somebody names a file that is not there, and one whose keys lie on each other.
+    let keyset = std::fs::read_to_string(folder.path().join("keyset.json")).unwrap();
+    let gone = keyset.replace("layouts/hhkb-7u.json", "layouts/gone.json");
+    write(&mut studio, folder.path(), "keyset.json", &gone);
+    assert_eq!(
+        studio.keyset.placements.len(),
+        1,
+        "it is none of the keyset"
+    );
+    assert_eq!(names(&studio), ["hhkb", "60-ansi"]);
+    assert_eq!(
+        studio.own_board().unwrap().0,
+        "60-ansi",
+        "who works on one stays there"
+    );
+    send(&mut studio, Message::Choose("hhkb".to_owned()));
+    window(&studio)
+        .find("This keyboard cannot be shown")
+        .unwrap();
+    picture(&studio, "boards-gone.png");
+    // Its rules can still be changed, and the other one is left alone.
+    send(&mut studio, Message::LeaveOut("extras".to_owned()));
+    assert_eq!(own(&studio).kits, ["base", "hhkb"]);
+    type_into(&mut studio, Field::BoardName, &["mine"]);
+    studio.change(app::Message::Submit);
+    settle(&mut studio);
+    assert_eq!(studio.own_board().unwrap().0, "mine");
+    save(&mut studio);
+
+    let mut layout: Value = serde_json::from_str(&good).unwrap();
+    layout["seats"][1]["x"] = json!(0.25);
+    write(
+        &mut studio,
+        folder.path(),
+        "layouts/gone.json",
+        &layout.to_string(),
+    );
+    window(&studio)
+        .find("This keyboard cannot be shown")
+        .unwrap();
+    assert_eq!(studio.failed, None, "nobody tries to draw it");
+    picture(&studio, "boards-broken.png");
+    write(&mut studio, folder.path(), "layouts/gone.json", &good);
+    assert_eq!(studio.own_board().unwrap().0, "mine");
+    assert!(studio.boards.seats.is_some());
+    assert_eq!(studio.placement, 0);
+    settle(&mut studio);
+    assert!(studio.board.is_some());
+
+    // While the file is broken, what was good stays and nobody writes over it.
+    write(&mut studio, folder.path(), "layouts/gone.json", "{");
+    send(&mut studio, Message::Case(false));
+    assert!(studio.refused.is_some());
+    assert_eq!(
+        std::fs::read_to_string(folder.path().join("layouts/gone.json")).unwrap(),
+        "{"
+    );
+    assert!(studio.boards.seats.is_some());
+}
+
+#[test]
+fn twenty_keyboards_and_long_names() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    for board in ExampleBoard::ALL.iter().cycle().take(19) {
+        studio.change(tell(Message::AddExample(*board)));
+    }
+    let long = "a keyboard with a name that is much longer than there is room for on its card";
+    type_into(&mut studio, Field::BoardName, &[long]);
+    studio.change(app::Message::Submit);
+    settle(&mut studio);
+    assert_eq!(names(&studio).len(), 20);
+    assert_eq!(studio.failed, None);
+    for name in names(&studio) {
+        assert!(studio.boards.picture(name).is_some(), "{name}");
+    }
+    picture(&studio, "boards-many.png");
+    // Only what is different is drawn again.
+    let drawn = |studio: &Studio, name: &str| {
+        std::ptr::from_ref(studio.boards.picture(name).unwrap()).addr()
+    };
+    let before: Vec<_> = names(&studio)
+        .iter()
+        .map(|name| drawn(&studio, name))
+        .collect();
+    send(&mut studio, Message::Fill(Some("accent".to_owned())));
+    let after: Vec<_> = names(&studio)
+        .iter()
+        .map(|name| drawn(&studio, name))
+        .collect();
+    let same = before.iter().zip(&after).filter(|(a, b)| a == b).count();
+    assert_eq!(same, 19);
+}
+
+#[test]
+fn what_an_agent_changes_shows_at_once() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let keyset = std::fs::read_to_string(folder.path().join("keyset.json")).unwrap();
+    let mut theirs: Value = serde_json::from_str(&keyset).unwrap();
+    theirs["placements"]["desk"] = json!({"layout": "example:tkl-ansi", "kits": ["numpad"]});
+    write(
+        &mut studio,
+        folder.path(),
+        "keyset.json",
+        &theirs.to_string(),
+    );
+    assert_eq!(names(&studio), ["desk", "hhkb"], "theirs is the first now");
+    assert!(studio.news.is_some());
+    assert_eq!(studio.own_board().unwrap().0, "hhkb");
+    send(&mut studio, Message::Choose("desk".to_owned()));
+    let seat = seats(&studio, SeatStatus::Missing)[0];
+    send(&mut studio, Message::Press(seat));
+    // The keyboard that somebody looks at is gone.
+    write(&mut studio, folder.path(), "keyset.json", &keyset);
+    assert_eq!(studio.own_board().unwrap().0, "hhkb");
+    assert_eq!(studio.boards.open, None);
+}
+
+#[test]
+fn the_audit_counts_again_when_the_kits_change() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    picture(&studio, "audit.png");
+    let totals = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.totals;
+    assert_eq!((totals(&studio).covered, totals(&studio).keyboards), (2, 4));
+    let steps = studio.boards.counting.audit().unwrap().survey.advice.len();
+    assert_eq!(steps, 2);
+
+    // All caps of a step are one change, and a second click adds nothing.
+    let caps = |studio: &Studio| studio.keyset.kits[0].keys.len();
+    let before = caps(&studio);
+    let mut ui = window(&studio);
+    ui.click("+ Add to base").unwrap();
+    let messages: Vec<_> = ui.into_messages().collect();
+    studio.change(tell(Message::InAudit(audit::Message::Add(1))));
+    assert_eq!(caps(&studio), before + 4);
+    assert!(studio.boards.counting.is_old());
+    for message in messages {
+        studio.change(message);
+    }
+    assert_eq!(caps(&studio), before + 4);
+    assert_eq!(studio.compiled.errors, [], "they lie on nothing");
+    settle(&mut studio);
+    assert!(!studio.boards.counting.is_old());
+    assert_eq!(totals(&studio).covered, 3);
+    audit(&mut studio, audit::Message::Into("numpad".to_owned()));
+    click(&mut studio, "+ Add to numpad");
+    settle(&mut studio);
+    assert_eq!(totals(&studio).covered, 4);
+    window(&studio)
+        .find("There is nothing to add that would win another keyboard.")
+        .unwrap();
+    picture(&studio, "audit-all.png");
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(totals(&studio).covered, 3);
+
+    // Another colour is no reason to count, and neither is another keyboard.
+    let last = Arc::as_ptr(studio.boards.counting.audit().unwrap());
+    send(&mut studio, Message::AddExample(ExampleBoard::TklAnsi));
+    send(&mut studio, Message::See(View::Audit));
+    assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
+    // Elsewhere nobody counts, and here they do again.
+    studio.change(app::Message::Go(Tab::Kits));
+    studio.change(app::Message::AddPreset(KitPreset::Forty));
+    settle(&mut studio);
+    assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
+    studio.change(app::Message::Go(Tab::Boards));
+    settle(&mut studio);
+    assert_ne!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
+}
+
+#[test]
+fn a_near_miss_becomes_a_keyboard_of_the_keyset_once() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    for _ in 0..2 {
+        click(&mut studio, "QMK Audit");
+        settle(&mut studio);
+        click(&mut studio, "maker/tkl_cedar (−1)");
+        settle(&mut studio);
+        assert_eq!(studio.boards.view, View::Placements);
+        assert_eq!(names(&studio), ["hhkb", "tkl-cedar"]);
+        assert_eq!(studio.own_board().unwrap().0, "tkl-cedar");
+        send(&mut studio, Message::Choose("hhkb".to_owned()));
+    }
+    send(&mut studio, Message::Choose("tkl-cedar".to_owned()));
+    let missing = seats(&studio, SeatStatus::Missing);
+    assert_eq!(missing.len(), 1);
+    send(&mut studio, Message::Press(missing[0]));
+    picture(&studio, "near-miss.png");
+}
+
+#[test]
+fn a_report_is_written_and_nothing_is_written_over_without_asking() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    let report = folder.path().join("coverage.json");
+    click(&mut studio, "Export JSON Report");
+    settle(&mut studio);
+    let written = |name: &str| Some(Exported::Written(name.to_owned()));
+    assert_eq!(studio.boards.counting.exported, written("coverage.json"));
+    let text = std::fs::read_to_string(&report).unwrap();
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(json["source"]["date"], "2026-12-21");
+    assert_eq!(json["totals"]["covered"], 2);
+    // The same again is no reason to ask.
+    click(&mut studio, "Export JSON Report");
+    settle(&mut studio);
+    assert_eq!(studio.boards.counting.exported, written("coverage.json"));
+
+    std::fs::write(&report, "mine").unwrap();
+    click(&mut studio, "Export JSON Report");
+    settle(&mut studio);
+    assert_eq!(studio.boards.counting.exported, Some(Exported::Asks));
+    picture(&studio, "audit-asks.png");
+    assert_eq!(std::fs::read_to_string(&report).unwrap(), "mine");
+    click(&mut studio, "Keep Both");
+    settle(&mut studio);
+    assert_eq!(studio.boards.counting.exported, written("coverage-2.json"));
+    assert_eq!(std::fs::read_to_string(&report).unwrap(), "mine");
+    audit(&mut studio, audit::Message::Export(Over::Write));
+    assert_eq!(std::fs::read_to_string(&report).unwrap(), text);
+}
+
+#[test]
+fn the_problems_show_here_too() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    click(&mut studio, "3 issues");
+    settle(&mut studio);
+    assert!(matches!(studio.panel, Some(Panel::Problems(_))));
+    picture(&studio, "boards-problems.png");
+    // It lies over the box beside a seat, so it closes first.
+    let seat = seats(&studio, SeatStatus::Missing)[0];
+    studio.boards.open = Some(seat);
+    studio.change(app::Message::Leave);
+    assert_eq!(
+        (studio.panel.is_none(), studio.boards.open),
+        (true, Some(seat))
+    );
+    studio.change(app::Message::Leave);
+    assert_eq!(studio.boards.open, None);
+}
+
+#[test]
+fn without_kits_nothing_dresses_a_keyboard_and_nothing_breaks() {
+    let folder = copy();
+    let path = folder.path().join("keyset.json");
+    let mut own = json_of(folder.path(), "keyset.json");
+    own["kits"] = json!([]);
+    std::fs::write(&path, own.to_string()).unwrap();
+    let mut studio = Studio::open(folder.path(), &DARK).unwrap();
+    studio.qmk = Qmk::Here(small_qmk());
+    studio.tab = Tab::Boards;
+    settle(&mut studio);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 60);
+    let seat = seats(&studio, SeatStatus::Missing)[0];
+    send(&mut studio, Message::Press(seat));
+    send(&mut studio, Message::AddCap);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 60);
+    send(&mut studio, Message::See(View::Audit));
+    audit(&mut studio, audit::Message::Add(0));
+    let totals = studio.boards.counting.audit().unwrap().survey.totals;
+    assert_eq!((totals.covered, studio.failed.as_ref()), (0, None));
+}

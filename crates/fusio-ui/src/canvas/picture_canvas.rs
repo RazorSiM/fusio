@@ -47,13 +47,9 @@ impl<F: Fn(Size) -> Message> canvas::Program<Message> for PictureCanvas<'_, F> {
         };
         let mut frame = Frame::new(renderer, bounds.size());
         let scale = self.scale;
-        let [width, height] = picture.size_px.map(|side| side as f32 / scale);
-        // It may still be the picture for another size.
-        let stretched = (bounds.width / width).min(bounds.height / height);
-        let is_sharp = (stretched - 1.0).abs() < 0.01;
-        let stretched = if is_sharp { 1.0 } else { stretched };
-        let free = bounds.size() - Size::new(width, height) * stretched;
-        let corner = Point::new(free.width / 2.0, free.height / 2.0);
+        let (corner, stretched) = fit(picture, bounds.size(), scale);
+        let is_sharp = stretched.to_bits() == 1.0_f32.to_bits();
+        let width = picture.size_px[0] as f32 / scale;
         let corner = super::on_pixel(corner, bounds.position(), scale);
         let mut above = 0;
         for (strip, rows) in &picture.strips {
@@ -73,4 +69,15 @@ impl<F: Fn(Size) -> Message> canvas::Program<Message> for PictureCanvas<'_, F> {
         }
         vec![frame.into_geometry()]
     }
+}
+
+/// Where the top left corner of a picture is in a part of the window, and how much larger it is there
+/// than it was drawn: that is usual while it is still the picture for another size.
+pub fn fit(picture: &Picture, part: Size, scale: f32) -> (Point, f32) {
+    let [width, height] = picture.size_px.map(|side| side as f32 / scale);
+    let stretched = (part.width / width).min(part.height / height);
+    let is_sharp = (stretched - 1.0).abs() < 0.01;
+    let stretched = if is_sharp { 1.0 } else { stretched };
+    let free = part - Size::new(width, height) * stretched;
+    (Point::new(free.width / 2.0, free.height / 2.0), stretched)
 }

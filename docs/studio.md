@@ -26,6 +26,28 @@ This One* makes its colours the keyset's own. Those that it had stay as the colo
 
 ## Boards and coverage
 
+The left side has the keyboards of the keyset, the middle one of them with your caps on it, and the
+right side what its [placement](layouts.md#placements) says.
+
+**Another keyboard:** look for it by parts of its name, such as `65 ansi`. Fusio's own
+[example boards](layouts.md#the-example-boards) come first, then all that
+[QMK](layouts.md#importing-from-qmk) knows. A click adds it, with all kits in their order. One of
+QMK's becomes a file in `layouts/`, and the right side says what had to be guessed about it. QMK's
+keyboards are fetched only when you ask for that.
+
+**What a keyboard lacks:** a seat without a cap has a red line, and one with a cap of another row an
+orange one. The pointer over a seat shows what it needs and has. Click one of these to add the cap to
+a kit, or to have all missing ones made up in a style. A click on any other seat leads to its key.
+
+**What it is:** its name, the cameras that take its pictures, the kits that dress it and which one is
+first, and caps that are from another kit first. The angle and the [case](layouts.md#cases) are in
+the layout's file. A built-in keyboard has none: *Copy to layouts/* makes one.
+
+**QMK Audit** says [how many of QMK's keyboards the kits cover](layouts.md#all-keyboards-of-qmk), by
+kind of keyboard, and which few caps would win the most. *Add* puts all caps of a step into a kit, and
+it is counted again. The keyboards at the bottom lack next to nothing: click one to have it among
+yours. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to `coverage.json`.
+
 ## Legends and art
 
 ## Render studio

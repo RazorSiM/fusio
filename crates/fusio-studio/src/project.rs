@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fusio_core::kit::keyset::KEYSET_FILE;
+use fusio_core::schema::LayoutFile;
 use fusio_core::{Diagnostic, FusioError, files};
 
 use crate::compiled::{Compiled, compile};
@@ -116,8 +117,12 @@ impl Project {
     /// Make a change, as one step.
     pub fn edit(&mut self, edit: &Edit) -> Result<(), EditError> {
         self.stop();
-        self.check(edit, self.now())?;
-        self.history.edit(edit)
+        let known = self.check(edit, self.now())?;
+        self.history.edit(edit)?;
+        for path in known {
+            self.disk.take_in(&self.folder, &path);
+        }
+        Ok(())
     }
 
     /// Show a change that is not decided yet, see [`History::edit_live`].
@@ -128,24 +133,51 @@ impl Project {
         self.history.edit_live(edit)
     }
 
-    /// Whether an edit would change files that nothing may write.
-    fn check(&self, edit: &Edit, now: &ProjectDraft) -> Result<(), EditError> {
+    /// Whether an edit would change files that nothing may write. Returns those that nobody knew of
+    /// and that say on disk already what they would.
+    fn check(&self, edit: &Edit, now: &ProjectDraft) -> Result<Vec<String>, EditError> {
         let mut next = now.clone();
         edit.apply(&mut next)?;
         let files = now.files();
+        let mut known = Vec::new();
         for path in next.differs_from(now) {
             if self.disk.broken.contains_key(&path) {
                 return Err(EditError::Locked(path));
             }
             let is_new = !files.contains_key(&path) && !self.disk.hashes.contains_key(&path);
             if is_new && self.folder.join(&path).exists() {
-                return Err(EditError::Taken {
-                    kind: "file",
-                    name: path,
-                });
+                if !self.says(&path, next.files().get(&path)) {
+                    return Err(EditError::Taken {
+                        kind: "file",
+                        name: path,
+                    });
+                }
+                known.push(path);
             }
         }
-        Ok(())
+        Ok(known)
+    }
+
+    /// Whether a file on disk is written like this already.
+    fn says(&self, path: &str, file: Option<&FileRef>) -> bool {
+        let text = file.and_then(|file| file.text().ok());
+        let on_disk = fs::read(self.folder.join(path)).ok();
+        text.is_some_and(|text| on_disk.is_some_and(|bytes| bytes == text.as_bytes()))
+    }
+
+    /// Where a new layout can go: `layouts/<name>.json`, or with a number behind the name if another
+    /// file is there. One that nothing uses and that says the same is taken again.
+    #[must_use]
+    pub fn layout_path(&self, name: &str, layout: &LayoutFile) -> String {
+        let layout = Arc::new(layout.clone());
+        let is_free = |path: &String| {
+            !self.now().layouts.contains_key(path)
+                && (!self.folder.join(path).exists()
+                    || self.says(path, Some(&FileRef::Layout(&layout))))
+        };
+        let more = (2..).map(|n| format!("layouts/{name}-{n}.json"));
+        let mut paths = std::iter::once(format!("layouts/{name}.json")).chain(more);
+        paths.find(is_free).unwrap_or_default()
     }
 
     /// Keep the change that is going on, as one step. Then files count that have changed meanwhile.

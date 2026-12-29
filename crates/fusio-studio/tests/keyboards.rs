@@ -1,0 +1,525 @@
+//! Keyboards that a keyset gets, their seats, and what the kits cover of QMK's. Its archive is made
+//! up.
+
+use std::fs;
+use std::path::Path;
+use std::sync::Arc;
+
+use fusio_core::kit::keyset::Keyset;
+use fusio_core::layout::ExampleBoard;
+use fusio_core::layout::coverage::SeatStatus;
+use fusio_core::layout::survey::Family;
+use fusio_core::profile::ProfileId;
+use fusio_core::qmk::survey::Keyboards;
+use fusio_core::schema::{CaseEntry, CaseOptions, LayoutRef};
+use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands};
+use fusio_studio::compiled::{Compiled, Looks, MissingCap};
+use fusio_studio::edit::{Edit, EditError, KeyChange, KeyRef};
+use fusio_studio::keyboards::{
+    Catalogue, Found, New, adding, copying, examples, harm, origin, search, take,
+};
+use fusio_studio::project::Project;
+use fusio_studio::seats::Seats;
+use fusio_studio::spatial::KeyAt;
+use kurbo::Point;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use small_qmk::small_qmk;
+
+mod small_qmk;
+
+/// A copy of the demo.
+fn demo() -> TempDir {
+    let folder = tempfile::tempdir().unwrap();
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+    fs::create_dir(folder.path().join("kits")).unwrap();
+    fs::copy(demo.join("keyset.json"), folder.path().join("keyset.json")).unwrap();
+    for kit in fs::read_dir(demo.join("kits")).unwrap() {
+        let kit = kit.unwrap();
+        fs::copy(kit.path(), folder.path().join("kits").join(kit.file_name())).unwrap();
+    }
+    folder
+}
+
+fn names(found: &[Found]) -> Vec<String> {
+    let names = found.iter().map(|found| match found {
+        Found::Example(board, _) => format!("example:{board}"),
+        Found::Qmk(board) => board.name.clone(),
+    });
+    names.collect()
+}
+
+fn compiled(project: &Project) -> Compiled {
+    project.compile().unwrap()
+}
+
+fn seats(project: &Project, placement: &str) -> Seats {
+    let keyset = compiled(project).keyset.unwrap();
+    let mut placements = keyset.placements.iter();
+    let placement = placements.find(|own| own.name == placement).unwrap();
+    Seats::of(&keyset, placement).unwrap()
+}
+
+// ------------------------------------------------------------------------------- looking for one
+
+#[test]
+fn keyboards_are_found_by_parts_of_their_names() {
+    let catalogue = Catalogue::of(&small_qmk());
+    let of = |text: &str| names(&search(Some(&catalogue), text));
+    // Fusio's own first, then a standard layout, whatever is between the words.
+    for text in ["65_ansi", "65 ANSI", "ansi/65", " 65-Ansi "] {
+        assert_eq!(of(text)[..2], ["example:65-ansi", "65_ansi"], "{text}");
+    }
+    assert_eq!(of("maker cedar"), ["maker/tkl_cedar"]);
+    assert_eq!(of("tkl_cedar"), ["maker/tkl_cedar"]);
+    assert_eq!(of("birch rev2"), ["maker/birch/rev2"]);
+    assert_eq!(of("broken"), [""; 0], "there is nothing to take from it");
+    for nothing in ["", "  ", "/", "nothing of this name"] {
+        assert_eq!(of(nothing), [""; 0], "{nothing:?}");
+    }
+    // Without QMK there are Fusio's own.
+    assert_eq!(names(&search(None, "alice")).len(), 3);
+    assert_eq!(examples().count(), ExampleBoard::ALL.len());
+    assert!(examples().all(|found| matches!(found, Found::Example(_, 40..))));
+}
+
+#[test]
+fn a_keyboard_of_qmk_is_taken_with_one_of_its_layouts() {
+    let archive = small_qmk();
+    let rows = ProfileId::Cherry.into();
+    let taken = take(&archive, "maker/alder", None, rows).unwrap();
+    assert_eq!((&*taken.name, taken.layout.seats.len()), ("alder", 41));
+    assert_eq!(origin(&taken.layout.name), ("maker/alder", None));
+    let taken = take(&archive, "maker/birch/rev1", Some("LAYOUT_a"), rows).unwrap();
+    assert_eq!(taken.name, "birch-rev1-a");
+    let origin = origin(&taken.layout.name);
+    assert_eq!(origin, ("maker/birch/rev1", Some("LAYOUT_a")));
+
+    let why = |board, layout| take(&archive, board, layout, rows).unwrap_err();
+    assert!(why("maker/birch/rev1", None).contains("several layouts"));
+    assert!(why("maker/birch/rev1", Some("LAYOUT_all")).contains("another of its layouts"));
+    assert!(why("maker/oak", None).contains("no board"));
+    assert_ne!(why("maker/broken", None), "");
+}
+
+// --------------------------------------------------------------------------------- having it
+
+#[test]
+fn a_built_in_keyboard_is_added_copied_and_taken_back() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+    project.edit(&edit).unwrap();
+    let (second, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+    assert_eq!((&*name, &*second), ("65-ansi", "65-ansi-2"));
+    let keyset = project.now().keyset.as_deref().unwrap();
+    let kits = ["base", "numpad", "kana", "hhkb", "forty", "extras"];
+    assert_eq!(keyset.placements.get(&name).unwrap().kits, kits);
+    project.edit(&edit).unwrap();
+    project.save();
+    assert!(!folder.path().join("layouts").exists(), "it needs no file");
+
+    assert_eq!(copying(&project, "nothing"), None);
+    project.edit(&copying(&project, &name).unwrap()).unwrap();
+    assert_eq!(copying(&project, &name), None, "it is a file already");
+    assert_eq!(
+        project.save().written,
+        ["keyset.json", "layouts/65-ansi.json"]
+    );
+    let keyset = project.now().keyset.as_deref().unwrap();
+    let file = LayoutRef::File("layouts/65-ansi.json".to_owned());
+    assert_eq!(keyset.placements.get(&name).unwrap().layout, file);
+    assert!(
+        compiled(&project)
+            .boards
+            .iter()
+            .all(|board| board.layout.is_some())
+    );
+
+    for _ in 0..3 {
+        assert!(project.undo());
+    }
+    assert!(project.save().failed.is_empty());
+    let keyset = project.now().keyset.as_deref().unwrap();
+    assert_eq!(keyset.placements.names().collect::<Vec<_>>(), ["hhkb"]);
+}
+
+#[test]
+fn a_file_that_is_left_over_is_used_again_and_another_one_is_left_alone() {
+    let folder = demo();
+    let archive = small_qmk();
+    let taken = take(&archive, "maker/alder", None, ProfileId::Cherry.into()).unwrap();
+    let new = || New::Taken(Box::new(taken.clone()));
+    let mut project = Project::open(folder.path());
+    let (_, edit) = adding(&project, new()).unwrap();
+    project.edit(&edit).unwrap();
+    project.save();
+    let path = |project: &Project, name: &str| {
+        let keyset = project.now().keyset.as_deref().unwrap();
+        keyset.placements.get(name).unwrap().layout.to_string()
+    };
+    assert_eq!(path(&project, "alder"), "layouts/alder.json");
+
+    // Another one of the same gets a file of its own, or a change to one would be to both.
+    let (second, edit) = adding(&project, new()).unwrap();
+    project.edit(&edit).unwrap();
+    assert_eq!(path(&project, &second), "layouts/alder-2.json");
+    project.save();
+
+    // Somebody else opens it later, without these keyboards but with their files.
+    let forget = |name: &str| Edit::DeletePlacement(name.to_owned());
+    project.edit(&forget("alder")).unwrap();
+    project.edit(&forget("alder-2")).unwrap();
+    project.save();
+    let changed = folder.path().join("layouts/alder.json");
+    fs::write(&changed, "{}").unwrap();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, new()).unwrap();
+    assert_eq!(name, "alder");
+    project.edit(&edit).unwrap();
+    assert_eq!(path(&project, &name), "layouts/alder-2.json");
+    let saved = project.save();
+    assert_eq!(
+        saved.written,
+        ["keyset.json"],
+        "the other file says it already"
+    );
+    assert!(saved.reloaded.is_empty());
+    assert_eq!(fs::read_to_string(changed).unwrap(), "{}");
+
+    // Nothing writes over a file that says something else.
+    let edit = Edit::SetLayout {
+        path: "layouts/alder.json".to_owned(),
+        layout: taken.layout.clone(),
+    };
+    assert!(matches!(project.edit(&edit), Err(EditError::Taken { .. })));
+}
+
+#[test]
+fn a_keyboard_gets_another_name_that_no_other_has() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (_, edit) = adding(&project, New::Example(ExampleBoard::Alice)).unwrap();
+    project.edit(&edit).unwrap();
+    let rename = |name: &str, new: &str| Edit::RenamePlacement {
+        name: name.to_owned(),
+        new: new.to_owned(),
+    };
+    for (name, new, why) in [
+        ("hhkb", "alice", "already"),
+        ("hhkb", "Alice", "already"),
+        ("hhkb", "a/b", "'/'"),
+        ("hhkb", " ", "empty"),
+        ("nothing", "desk", "no keyboard"),
+    ] {
+        let error = project.edit(&rename(name, new)).unwrap_err().to_string();
+        assert!(error.contains(why), "{error}");
+    }
+    let edit = rename("hhkb", "HHKB");
+    assert_eq!(edit.label(), "Rename the keyboard hhkb to HHKB");
+    project.edit(&edit).unwrap();
+    let keyset = project.now().keyset.as_deref().unwrap();
+    let names: Vec<_> = keyset.placements.names().collect();
+    assert_eq!(names, ["HHKB", "alice"], "it stays where it is");
+}
+
+#[test]
+fn a_change_that_would_break_a_layout_is_told_before() {
+    let rows = ProfileId::Cherry.into();
+    let split = |board: ExampleBoard| {
+        let before = board.layout();
+        let mut after = before.clone();
+        after.case = Some(CaseEntry::Made(CaseOptions {
+            split: true,
+            colour: None,
+        }));
+        harm(&before, &after, rows).map(|problem| problem.message)
+    };
+    assert_eq!(split(ExampleBoard::Split3x6), None);
+    assert!(split(ExampleBoard::SixtyAnsi).unwrap().contains("half"));
+    // What was wrong before is no reason to stop.
+    let mut before = ExampleBoard::SixtyAnsi.layout();
+    before.seats[1].x = 0.25;
+    let mut after = before.clone();
+    after.typing_angle_deg = 3.0;
+    assert_eq!(harm(&before, &after, rows), None);
+}
+
+// ------------------------------------------------------------------------------------- its seats
+
+#[test]
+fn a_seat_is_where_it_shows_also_when_it_is_turned() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::AliceArrowsIso)).unwrap();
+    project.edit(&edit).unwrap();
+    let seats = seats(&project, &name);
+    let mut turned = 0;
+    for (n, seat) in seats.0.iter().enumerate() {
+        let outline = seat.outline();
+        let middle = seat.area.center();
+        assert_eq!(seats.at(middle), Some(n), "{}", seat.report.seat);
+        // From a corner of an L, the middle is not always further inside.
+        for corner in outline.iter().filter(|_| outline.len() == 4) {
+            let inside = corner.lerp(middle, 0.05);
+            assert_eq!(seats.at(inside), Some(n), "{} {corner:?}", seat.report.seat);
+        }
+        if seat.rotation_deg != 0.0 {
+            turned += 1;
+            let [corner, unturned] = [outline[0], seat.area.origin()];
+            assert!((corner - unturned).hypot() > 1e-3);
+        }
+    }
+    assert!(turned > 20);
+    assert_eq!(seats.at(Point::new(-1.0, -1.0)), None);
+    let enter = seats.0.iter().find(|seat| seat.outline().len() == 6);
+    assert_eq!(enter.unwrap().report.seat, "Enter");
+}
+
+#[test]
+fn a_seat_says_what_it_needs_and_leads_to_its_key() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let edit = |project: &mut Project, json: Value| {
+        let placement = serde_json::from_value(json).unwrap();
+        let name = "desk".to_owned();
+        project
+            .edit(&Edit::SetPlacement { name, placement })
+            .unwrap();
+    };
+    edit(
+        &mut project,
+        json!({"layout": "example:split-3x6", "kits": ["numpad"]}),
+    );
+    let seats_of = |project: &Project| seats(project, "desk");
+    let all = seats_of(&project);
+    let missing = all
+        .0
+        .iter()
+        .position(|seat| seat.status() == SeatStatus::Missing);
+    let wanted = all.wanted(missing.unwrap()).unwrap();
+    assert_eq!(wanted.count, wanted.seats.len());
+    let keyset = compiled(&project).keyset.unwrap();
+    let with_cap = all.0.iter().find(|seat| seat.key(&keyset).is_some());
+    let without = all.0[missing.unwrap()].key(&keyset);
+    assert_eq!(without, None);
+    let has = with_cap.map(|seat| {
+        let KeyAt { kit, key } = seat.key(&keyset).unwrap();
+        (
+            keyset.kits[kit].keys[key].legend.clone(),
+            seat.report.has.clone().unwrap().legend,
+        )
+    });
+    if let Some((key, seat)) = has {
+        assert_eq!(key, seat);
+    }
+    assert_eq!(all.wanted(1000), None);
+
+    // Made up caps are of no kit.
+    edit(
+        &mut project,
+        json!({"layout": "example:split-3x6", "kits": ["numpad"], "fill": "alpha"}),
+    );
+    let filled = seats_of(&project);
+    let seat = &filled.0[missing.unwrap()];
+    assert_eq!(
+        (seat.status(), seat.key(&keyset)),
+        (SeatStatus::Filled, None)
+    );
+}
+
+#[test]
+fn a_picture_is_out_of_date_only_for_what_shows_in_it() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::Alice)).unwrap();
+    project.edit(&edit).unwrap();
+    let kits = |project: &Project, name: &str, kits: &[&str]| {
+        let mut placement = {
+            let keyset = project.now().keyset.as_deref().unwrap();
+            keyset.placements.get(name).unwrap().clone()
+        };
+        placement.kits = kits.iter().map(|kit| (*kit).to_owned()).collect();
+        Edit::SetPlacement {
+            name: name.to_owned(),
+            placement,
+        }
+    };
+    let edit = kits(&project, &name, &["base", "numpad"]);
+    project.edit(&edit).unwrap();
+    let looks = |project: &Project| -> Vec<u64> {
+        let keyset: Arc<Keyset> = compiled(project).keyset.unwrap();
+        let looks = Looks::of(&keyset);
+        let all = keyset.placements.iter();
+        all.map(|own| looks.of_board(&keyset, own)).collect()
+    };
+    let before = looks(&project);
+    // Only the first one has caps from this kit.
+    let style = Edit::ChangeKeys {
+        keys: vec![KeyRef {
+            kit: "hhkb".to_owned(),
+            key: 0,
+        }],
+        change: KeyChange {
+            style: Some("accent".to_owned()),
+            ..KeyChange::default()
+        },
+    };
+    project.edit(&style).unwrap();
+    let after = looks(&project);
+    assert_ne!(before[0], after[0]);
+    assert_eq!(before[1], after[1]);
+    let edit = kits(&project, &name, &["numpad", "base"]);
+    project.edit(&edit).unwrap();
+    assert_ne!(looks(&project)[1], after[1]);
+}
+
+// ------------------------------------------------------------------------------------- the audit
+
+fn audit(project: &Project) -> Audit {
+    let archive = small_qmk();
+    let keyset = compiled(project).keyset.unwrap();
+    Audit::new(&keyset, &archive, &Keyboards::new(&archive, keyset.rows()))
+}
+
+#[test]
+fn an_audit_counts_what_the_kits_cover() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let before = audit(&project);
+    assert_eq!((before.date(), before.caps), ("2026-12-21", 215));
+    assert_eq!(before.kits.len(), 6);
+    let totals = before.survey.totals;
+    assert_eq!(
+        (totals.keyboards, totals.covered, totals.unchecked),
+        (4, 2, 1)
+    );
+    assert_eq!(before.near(), 1, "one only lacks its spacebar");
+    let nearest = before.nearest(5);
+    let nearest: Vec<_> = nearest
+        .iter()
+        .map(|(report, lacks)| (&*report.layout, *lacks))
+        .collect();
+    assert_eq!(nearest, [("maker/tkl_cedar", 1)]);
+    let json: Value = serde_json::from_str(&before.json().unwrap()).unwrap();
+    assert_eq!(json["source"]["commit"], "0123abc");
+    assert_eq!(json["totals"]["keyboards"], 4);
+
+    // Without its first key, a keyboard that needs it lacks nothing else.
+    let q = {
+        let kits = &project.now().kits;
+        let key = kits["base"].keys.iter().position(|key| key.legend == "Q");
+        KeyRef {
+            kit: "base".to_owned(),
+            key: key.unwrap(),
+        }
+    };
+    let others = ["kana", "forty"].map(|kit| {
+        let keys = &project.now().kits[kit].keys;
+        let key = keys.iter().position(|key| key.legend == "Q")?;
+        Some(KeyRef {
+            kit: kit.to_owned(),
+            key,
+        })
+    });
+    let keys = others.into_iter().flatten().chain([q]).collect();
+    project.edit(&Edit::DeleteKeys(keys)).unwrap();
+    let after = audit(&project);
+    assert_eq!((after.survey.totals.covered, after.near()), (0, 3));
+    let nearest = after.nearest(5);
+    let lacks: Vec<usize> = nearest.iter().map(|(_, lacks)| *lacks).collect();
+    assert_eq!(lacks, [1, 2], "one for each of what they lack");
+    let lacks = &nearest[0].0.lacks[0];
+    assert_eq!(lacks.legend, "Q");
+    assert_eq!(after.lack_only(&lacks.cap, "Q"), 2);
+    assert_eq!(after.lack_only(&lacks.cap, "W"), 0);
+    assert_eq!(after.nearest(0).len(), 0);
+
+    // The first step is worth what it says.
+    let step = &after.survey.advice[0];
+    let caps: Vec<MissingCap> = step.add.iter().map(Into::into).collect();
+    assert_eq!((caps.len(), step.wins.len()), (2, 3));
+    assert!(caps.iter().all(|cap| cap.count == 1));
+}
+
+#[test]
+fn a_survey_is_made_again_for_other_caps_and_not_for_other_colours() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let now = |project: &Project| {
+        let own = project.now().keyset.clone().unwrap();
+        mark(&compiled(project).keyset.unwrap(), &own)
+    };
+    let before = now(&project);
+    let first = || {
+        vec![KeyRef {
+            kit: "base".to_owned(),
+            key: 3,
+        }]
+    };
+    let change = |change: KeyChange| Edit::ChangeKeys {
+        keys: first(),
+        change,
+    };
+    let same = [
+        Edit::MoveKeys {
+            keys: first(),
+            by: [0.0, -3.0],
+        },
+        change(KeyChange {
+            style: Some("accent".to_owned()),
+            ..KeyChange::default()
+        }),
+        Edit::SetColour {
+            name: "Ink".to_owned(),
+            colour: "#101010"
+                .parse::<fusio_core::colour::HexColour>()
+                .unwrap()
+                .into(),
+        },
+    ];
+    for edit in same {
+        project.edit(&edit).unwrap();
+        assert_eq!(now(&project), before, "{}", edit.label());
+    }
+    let mut marks = vec![before];
+    let others = [
+        change(KeyChange {
+            legend: Some("F13".to_owned()),
+            ..KeyChange::default()
+        }),
+        change(KeyChange {
+            w: Some(1.5),
+            ..KeyChange::default()
+        }),
+        Edit::DeleteKit("kana".to_owned()),
+    ];
+    for edit in others {
+        project.edit(&edit).unwrap();
+        let mark = now(&project);
+        assert!(!marks.contains(&mark), "{}", edit.label());
+        marks.push(mark);
+    }
+}
+
+#[test]
+fn shares_and_numbers_as_people_read_them() {
+    for (part, all, text) in [
+        (0, 0, "0%"),
+        (0, 9, "0%"),
+        (1, 3014, "under 0.1%"),
+        (1, 4, "25.0%"),
+        (2351, 3014, "78.0%"),
+        (3013, 3014, "99.9%"),
+        (7, 7, "100%"),
+    ] {
+        assert_eq!(share(part, all), text);
+    }
+    assert!((percent(1, 8) - 12.5).abs() < 1e-9);
+    let numbers = [0, 7, 384, 3014, 12_345, 1_234_567].map(thousands);
+    assert_eq!(numbers, ["0", "7", "384", "3,014", "12,345", "1,234,567"]);
+    let mut kinds: Vec<_> = Family::ALL.iter().map(|kind| family_name(*kind)).collect();
+    kinds.dedup();
+    assert_eq!(kinds.len(), Family::ALL.len());
+}

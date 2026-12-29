@@ -1,0 +1,244 @@
+//! What the kits cover of QMK's keyboards, counted beside the window and again after every change of
+//! the kits.
+
+use std::path::Path;
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use fusio_core::files;
+use fusio_core::profile::bottom_row::Rows;
+use fusio_core::qmk::survey::Keyboards;
+use fusio_studio::audit::Audit;
+use fusio_studio::compiled::MissingCap;
+use fusio_studio::keyboards::origin;
+
+use crate::app::Studio;
+use crate::boards;
+
+/// How long nothing has to change before it is counted again.
+const PAUSE: Duration = Duration::from_millis(400);
+
+/// Where a report goes, in the project's folder.
+const REPORT: &str = "coverage.json";
+
+/// What a count is of: the mark of the kits, and the archive.
+type State = (u64, usize);
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    /// Count, if nothing else is to be counted by now.
+    Count(State),
+    Counted(State, Arc<Audit>, Arc<Keyboards>),
+    /// The kit that the caps of all steps go to.
+    Into(String),
+    /// Add the caps of a step to it.
+    Add(usize),
+    /// See all steps, or only the first ones.
+    ShowAll(bool),
+    /// See one of QMK's keyboards among those of the keyset, by the name of its layout.
+    Open(String),
+    Export(Over),
+    Exported(Exported),
+    /// Leave the file as it is.
+    KeepOld,
+}
+
+/// What to do about a report that is there already.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    Ask,
+    Write,
+    /// Give the new one another name.
+    Beside,
+}
+
+/// What came of writing a report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Exported {
+    /// There is another one, and nobody has said what to do about it.
+    Asks,
+    Written(String),
+    Failed(String),
+}
+
+impl Message {
+    pub fn is_passive(&self) -> bool {
+        matches!(self, Self::Count(_) | Self::Counted(..) | Self::Exported(_))
+    }
+}
+
+/// What is known, and what is being found out.
+#[derive(Debug, Default)]
+pub struct Counting {
+    /// The last count. It shows until there is a new one.
+    audit: Option<(State, Arc<Audit>)>,
+    /// What was asked for last.
+    asked: Option<State>,
+    is_running: bool,
+    /// The keyboards of an archive for some rows. They take the longest.
+    keyboards: Option<(usize, Rows, Arc<Keyboards>)>,
+    pub exported: Option<Exported>,
+    /// Whether all steps show, and not only the first ones.
+    pub shows_all: bool,
+}
+
+impl Counting {
+    pub fn audit(&self) -> Option<&Arc<Audit>> {
+        self.audit.as_ref().map(|(_, audit)| audit)
+    }
+
+    /// Whether the kits have changed since the last count.
+    pub fn is_old(&self) -> bool {
+        self.audit.as_ref().map(|(state, _)| *state) != self.asked
+    }
+}
+
+fn tell(message: Message) -> crate::app::Message {
+    boards::tell(boards::Message::InAudit(message))
+}
+
+impl Studio {
+    pub fn in_audit(&mut self, message: Message) {
+        match message {
+            Message::Count(state) if self.boards.counting.asked == Some(state) => self.count(),
+            Message::Count(_) => {}
+            Message::Counted(state, audit, keyboards) => {
+                let rows = self.boards.counting.keyboards.take();
+                let rows = rows.map_or_else(|| self.keyset.rows(), |(_, rows, _)| rows);
+                let counting = &mut self.boards.counting;
+                counting.is_running = false;
+                counting.keyboards = Some((state.1, rows, keyboards));
+                counting.audit = Some((state, audit));
+                if counting.asked != Some(state) {
+                    self.count();
+                }
+            }
+            Message::Into(kit) => self.boards.kit = Some(kit),
+            Message::Add(step) => self.add_step(step),
+            Message::ShowAll(shows_all) => self.boards.counting.shows_all = shows_all,
+            Message::Open(layout) => self.open_near(&layout),
+            Message::Export(over) => self.export_audit(over),
+            Message::Exported(exported) => self.boards.counting.exported = Some(exported),
+            Message::KeepOld => self.boards.counting.exported = None,
+        }
+    }
+
+    /// Ask for a count if what it would be of has changed. While something is dragged it waits.
+    pub fn count_again(&mut self) {
+        if self.project.history().is_live() {
+            return;
+        }
+        let Some((archive, mark)) = self.boards.to_count() else {
+            return;
+        };
+        let state = (mark, Arc::as_ptr(archive).addr());
+        let counting = &mut self.boards.counting;
+        if counting.asked == Some(state) {
+            return;
+        }
+        // The first one has nothing to wait for.
+        let is_first = counting.asked.replace(state).is_none();
+        self.later(move |tell_all| {
+            if !is_first {
+                thread::sleep(PAUSE);
+            }
+            tell_all(tell(Message::Count(state)));
+        });
+    }
+
+    fn count(&mut self) {
+        let Some((archive, _)) = self.boards.to_count() else {
+            return;
+        };
+        let (archive, keyset) = (Arc::clone(archive), Arc::clone(&self.keyset));
+        let counting = &mut self.boards.counting;
+        let Some(state) = counting.asked.filter(|_| !counting.is_running) else {
+            return;
+        };
+        counting.is_running = true;
+        let rows = keyset.rows();
+        let known = counting.keyboards.take();
+        let known = known.filter(|(of, own, _)| *of == state.1 && *own == rows);
+        let known = known.map(|(_, _, keyboards)| keyboards);
+        self.later(move |tell_all| {
+            let keyboards = known.unwrap_or_else(|| Arc::new(Keyboards::new(&archive, rows)));
+            let audit = Arc::new(Audit::new(&keyset, &archive, &keyboards));
+            tell_all(tell(Message::Counted(state, audit, keyboards)));
+        });
+    }
+
+    /// The kit that caps go to for QMK's keyboards.
+    pub fn kit_for_audit(&self) -> Option<&str> {
+        let kits = &self.keyset.kits;
+        let chosen = self.boards.kit.as_ref();
+        let chosen = chosen.and_then(|id| kits.iter().find(|kit| kit.id == *id));
+        let kit = chosen.or_else(|| kits.get(self.kit)).or(kits.first());
+        kit.map(|kit| &*kit.id)
+    }
+
+    fn add_step(&mut self, step: usize) {
+        // A second click would add the same again.
+        if self.boards.counting.is_old() {
+            return;
+        }
+        let audit = self.boards.counting.audit();
+        let caps = audit.and_then(|audit| audit.survey.advice.get(step));
+        let caps: Vec<MissingCap> = caps
+            .iter()
+            .flat_map(|step| &step.add)
+            .map(Into::into)
+            .collect();
+        if let Some(kit) = self.kit_for_audit().map(str::to_owned) {
+            self.add_caps(&kit, &caps);
+        }
+    }
+
+    fn open_near(&mut self, layout: &str) {
+        let mut boards = self.compiled.boards.iter();
+        let known = boards.find(|board| board.layout.as_deref() == Some(layout));
+        if let Some(known) = known {
+            let name = known.name.clone();
+            self.in_boards(boards::Message::Choose(name));
+            self.boards.view = boards::View::Placements;
+            self.boards.seek();
+            return;
+        }
+        let (board, layout) = origin(layout);
+        let take = boards::Message::Take(board.to_owned(), layout.map(str::to_owned));
+        self.in_boards(take);
+    }
+
+    fn export_audit(&mut self, over: Over) {
+        let Some(audit) = self.boards.counting.audit().cloned() else {
+            return;
+        };
+        let folder = self.project.folder().to_owned();
+        self.later(move |tell_all| {
+            tell_all(tell(Message::Exported(write(&audit, &folder, over))));
+        });
+    }
+}
+
+/// Write a report into a folder. One that says the same is no reason to ask.
+fn write(audit: &Audit, folder: &Path, over: Over) -> Exported {
+    let text = match audit.json() {
+        Ok(text) => text,
+        Err(error) => return Exported::Failed(error.to_string()),
+    };
+    let on_disk = std::fs::read(folder.join(REPORT)).ok();
+    let is_other = on_disk.is_some_and(|bytes| bytes != text.as_bytes());
+    let name = match over {
+        Over::Ask if is_other => return Exported::Asks,
+        Over::Ask | Over::Write => REPORT.to_owned(),
+        Over::Beside => {
+            let mut names = (2..).map(|n| format!("coverage-{n}.json"));
+            let free = names.find(|name| !folder.join(name).exists());
+            free.unwrap_or_default()
+        }
+    };
+    match files::save(&folder.join(&name), text.as_bytes()) {
+        Ok(()) => Exported::Written(name),
+        Err(error) => Exported::Failed(error.to_string()),
+    }
+}

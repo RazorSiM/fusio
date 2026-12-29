@@ -57,7 +57,7 @@ pub fn field<'a>(
 }
 
 /// What is typed into.
-fn entry<'a>(
+pub fn entry<'a>(
     studio: &'a Studio,
     of: Field,
     value: impl Into<String>,
@@ -102,6 +102,17 @@ pub fn list<'a, T: Clone + PartialEq + 'a>(
     chosen: Option<&T>,
     choose: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
+    list_or(tokens, "Several", choices, chosen, choose)
+}
+
+/// The same with other words for when nothing is chosen.
+pub fn list_or<'a, T: Clone + PartialEq + 'a>(
+    tokens: &'static Tokens,
+    none: &'a str,
+    choices: Vec<Choice<T>>,
+    chosen: Option<&T>,
+    choose: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message> {
     let chosen = chosen.map(|chosen| {
         let known = choices.iter().find(|choice| choice.value == *chosen);
         known
@@ -116,7 +127,7 @@ pub fn list<'a, T: Clone + PartialEq + 'a>(
         shaping: text::Shaping::Basic,
     };
     pick_list(choices, chosen, move |choice| choose(choice.value))
-        .placeholder("Several")
+        .placeholder(none)
         .handle(pick_list::Handle::Static(arrow))
         .font(SANS)
         .text_size(BASE)

@@ -18,6 +18,7 @@
 
 mod app;
 mod attempts;
+mod audit;
 mod boards;
 mod canvas;
 mod components;

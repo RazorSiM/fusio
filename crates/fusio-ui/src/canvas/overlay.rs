@@ -308,7 +308,7 @@ impl Overlay<'_> {
     /// The sculpt row of each row of the kit that is worked on, at the left of the sheet.
     fn rows(&self, frame: &mut Frame, camera: Camera) {
         let studio = self.0;
-        let kit = &studio.keyset.kits[studio.kit];
+        let Some(kit) = studio.kit() else { return };
         let left = camera
             .to_screen(studio.sheet_area().origin(), frame.size())
             .x;

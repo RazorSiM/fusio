@@ -1,3 +1,5 @@
+pub mod audit;
+pub mod board_rules;
 pub mod boards;
 pub mod compare;
 pub mod export;
@@ -9,4 +11,5 @@ pub mod legends;
 pub mod panels;
 pub mod project;
 pub mod render;
+pub mod seat_box;
 pub mod settings;

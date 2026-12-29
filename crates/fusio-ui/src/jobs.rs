@@ -11,7 +11,7 @@ use fusio_core::kit::keyset::{Keyset, Placement};
 use fusio_core::layout::coverage::{Coverage, Totals};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
-use fusio_core::preview::render2d::{CapLayers, Subject, draw_rgba, draw_sprites};
+use fusio_core::preview::render2d::{CapLayers, Subject, draw_rgba, draw_sprites, size_mm};
 use fusio_studio::compiled::Looks;
 use fusio_studio::edit::KeyRef;
 use fusio_studio::image::Image;
@@ -45,6 +45,8 @@ pub struct Picture {
     /// What it looked like when it was drawn, and which icons and fonts it is for.
     pub look: (u64, u64),
     pub size_mm: [f64; 2],
+    /// Where its top left corner is, in millimetres from the origin of the kit sheet or the layout.
+    pub origin_mm: [f64; 2],
     /// The picture from the top down, each strip with its height in pixels. The graphics card gets a
     /// large picture a moment later than a small one, which would show as a flicker.
     pub strips: Vec<(Handle, u32)>,
@@ -162,6 +164,7 @@ impl Picture {
         Self {
             px_per_mm: 1.0,
             look: (0, 0),
+            origin_mm: [0.0; 2],
             size_mm: image.size_px.map(f64::from),
             size_px: image.size_px,
             strips: strips(image.size_px, &image.rgba),
@@ -179,6 +182,7 @@ impl Picture {
             px_per_mm,
             look,
             size_mm: bitmap.size_mm,
+            origin_mm: bitmap.origin_mm,
             size_px: bitmap.size_px,
             strips: strips(bitmap.size_px, &bitmap.rgba),
         })
@@ -198,6 +202,21 @@ impl Picture {
 }
 
 impl Board {
+    /// The picture alone, as large as it can be in a part of the window.
+    pub fn fitting(
+        keyset: &Keyset,
+        placement: &Placement,
+        part: Size,
+        scale: f32,
+        look: (u64, u64),
+    ) -> Result<Picture, FusioError> {
+        let layout = Layout::of(&placement.layout, keyset.rows())?;
+        let placed = place(keyset, &layout, Some(placement));
+        let subject = Subject::Keyboard(&placed);
+        let scale = Picture::scale_for(size_mm(keyset, subject)?, part, scale);
+        Picture::draw(keyset, subject, scale, look)
+    }
+
     fn draw(
         keyset: &Keyset,
         placement: &Placement,

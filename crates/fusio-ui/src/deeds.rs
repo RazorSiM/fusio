@@ -197,6 +197,11 @@ impl Studio {
 
     /// Add a cap that a keyboard needs, as often as it needs it, and show it.
     pub fn add_missing(&mut self, kit: &str, missing: &MissingCap) {
+        self.add_caps(kit, std::slice::from_ref(missing));
+    }
+
+    /// Add several such caps side by side, as one step, and show the last.
+    pub fn add_caps(&mut self, kit: &str, missing: &[MissingCap]) {
         let Some(own) = self.project.now().kits.get(kit) else {
             self.refused = Some(format!(
                 "kits/{kit}.json cannot be read, so nothing can be added"
@@ -205,39 +210,40 @@ impl Studio {
         };
         // The style that most caps with such a legend have here.
         let is_letter = |legend: &str| legend.chars().count() == 1;
-        let mut styles: Vec<(&str, usize)> = Vec::new();
-        for key in own
-            .keys
-            .iter()
-            .filter(|key| is_letter(&key.legend) == is_letter(&missing.legend))
-        {
-            match styles.iter_mut().find(|(style, _)| *style == key.style) {
-                Some((_, keys)) => *keys += 1,
-                None => styles.push((&key.style, 1)),
+        let style = |missing: &MissingCap| {
+            let mut styles: Vec<(&str, usize)> = Vec::new();
+            for key in own
+                .keys
+                .iter()
+                .filter(|key| is_letter(&key.legend) == is_letter(&missing.legend))
+            {
+                match styles.iter_mut().find(|(style, _)| *style == key.style) {
+                    Some((_, keys)) => *keys += 1,
+                    None => styles.push((&key.style, 1)),
+                }
             }
-        }
-        let most = styles
-            .iter()
-            .max_by_key(|(_, keys)| *keys)
-            .map(|(style, _)| *style);
-        let any = || self.keyset.styles.first().map(|style| &*style.name);
-        let Some(style) = most.or_else(any) else {
-            return;
+            let most = styles.iter().max_by_key(|(_, keys)| *keys);
+            let any = || self.keyset.styles.first().map(|style| &*style.name);
+            most.map(|(style, _)| *style).or_else(any)
         };
-        let (width, height) = (missing.cap.width(), missing.cap.height());
-        let at = free_place(&self.keyset, kit, [width * missing.count as f64, height]);
-        let keys = (0..missing.count).map(|n| {
-            let x = at.x + n as f64 * width;
-            key_for(
-                &missing.cap,
-                &missing.legend,
-                style,
-                &own.legends,
-                [x, at.y],
-            )
+        let single = missing
+            .iter()
+            .flat_map(|cap| std::iter::repeat_n(cap, cap.count));
+        let width = single.clone().map(|missing| missing.cap.width()).sum();
+        let height = single.clone().map(|missing| missing.cap.height());
+        let at = free_place(&self.keyset, kit, [width, height.fold(1.0, f64::max)]);
+        let mut x = at.x;
+        let keys = single.filter_map(|missing| {
+            let place = [x, at.y];
+            x += missing.cap.width();
+            let (cap, legend) = (&missing.cap, &missing.legend);
+            Some(key_for(cap, legend, style(missing)?, &own.legends, place))
         });
         let keys: Vec<_> = keys.collect();
         let count = keys.len();
+        if count == 0 {
+            return;
+        }
         self.edit(false, |_| Edit::AddKeys {
             kit: kit.to_owned(),
             keys,

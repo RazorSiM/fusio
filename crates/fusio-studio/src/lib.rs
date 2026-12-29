@@ -13,9 +13,13 @@
 //! - [`disk`]: the files as they are on disk.
 //! - [`watch`]: being told when they change there.
 //! - [`spatial`]: which cap is where, and where a dragged one stops.
+//! - [`keyboards`]: the keyboards that a keyset can get, and adding one.
+//! - [`seats`]: which seat of a keyboard is where, what it needs and what it has.
+//! - [`audit`]: how many of QMK's keyboards the kits cover.
 //!
 //! None of it needs a screen, so all of it can be tested without one.
 
+pub mod audit;
 pub mod colourways;
 pub mod compiled;
 pub mod config;
@@ -25,9 +29,11 @@ pub mod edit;
 pub mod export;
 pub mod history;
 pub mod image;
+pub mod keyboards;
 pub mod overview;
 pub mod project;
 pub mod render;
 pub mod scaffold;
+pub mod seats;
 pub mod spatial;
 pub mod watch;
