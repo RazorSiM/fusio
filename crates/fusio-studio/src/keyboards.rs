@@ -1,5 +1,5 @@
-//! Keyboards that a keyset can get: Fusio's own examples and all that QMK knows, how to find one of
-//! them, and what adding it changes.
+//! Keyboards that a keyset can get: Fusio's own examples and all of QMK's [`Catalogue`], how to find
+//! one of them, and what adding it changes.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -14,123 +14,56 @@ use fusio_core::qmk::import;
 use fusio_core::schema::{KeyboardCameras, LayoutFile, LayoutRef, NameMap, Placement};
 use fusio_core::{Diagnostic, FusioError, ValidationError};
 
+use crate::catalogue::{Catalogue, Found, words};
 use crate::edit::{Edit, free_name};
 use crate::project::Project;
 
 /// How far a keyboard of QMK's leans, which QMK does not say, in degrees.
 const USUAL_ANGLE: f64 = 6.0;
 
-/// A keyboard of QMK's, or one of its standard layouts.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Listed {
-    pub name: String,
-    pub is_standard: bool,
-    /// At least one.
-    pub layouts: Vec<ListedLayout>,
-    /// Its name as it is looked for.
-    plain: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ListedLayout {
-    /// `LAYOUT_60_ansi`
-    pub name: String,
-    pub keys: usize,
-}
-
-/// All that can be chosen in QMK's repository. Reading it takes a moment, so do it once.
+/// What there is with some words in its name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Catalogue {
-    pub boards: Vec<Listed>,
+pub struct Matches<'a> {
+    /// Fusio's own, each with how many keys it has.
+    pub examples: Vec<(ExampleBoard, usize)>,
+    pub qmk: Found<'a>,
 }
 
-impl Catalogue {
-    /// Those whose files can be read.
-    #[must_use]
-    pub fn of(archive: &Archive) -> Self {
-        let all = Boards::new(archive).all().into_iter();
-        let boards = all.filter_map(|(name, board)| {
-            let board = board.ok()?;
-            let layouts = board.layouts.iter().map(|layout| ListedLayout {
-                name: layout.name.clone(),
-                keys: layout.keys.len(),
-            });
-            Some(Listed {
-                name: name.to_owned(),
-                is_standard: board.standard,
-                layouts: layouts.collect(),
-                plain: plain(name),
-            })
-        });
-        Self {
-            boards: boards.collect(),
-        }
-    }
-}
-
-/// A keyboard that was looked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Found<'a> {
-    /// One of Fusio's own, with how many keys it has.
-    Example(ExampleBoard, usize),
-    Qmk(&'a Listed),
-}
-
-/// Fusio's own, each with its plain name and its keys.
+/// Fusio's own, each with its names in small letters, without anything between their words, and its
+/// keys.
 static EXAMPLES: LazyLock<Vec<(ExampleBoard, String, usize)>> = LazyLock::new(|| {
     let boards = ExampleBoard::ALL.iter();
     let boards = boards.map(|&board| {
         let layout = board.layout();
-        let name = plain(&format!("{board} {}", layout.name));
-        (board, name, layout.seats.len())
+        let names = format!("{board} {}", layout.name).to_lowercase();
+        (board, words(&names).concat(), layout.seats.len())
     });
     boards.collect()
 });
 
-/// Fusio's own keyboards, in their order.
-pub fn examples() -> impl Iterator<Item = Found<'static>> {
-    let examples = EXAMPLES.iter();
-    examples.map(|(board, _, keys)| Found::Example(*board, *keys))
+/// Fusio's own keyboards, in their order, each with how many keys it has.
+pub fn examples() -> impl Iterator<Item = (ExampleBoard, usize)> {
+    EXAMPLES.iter().map(|(board, _, keys)| (*board, *keys))
 }
 
-/// Every keyboard with all of these words in its name, the likeliest first: Fusio's own, then the
-/// standard layouts, then the others. Whether words are parted by a space, `_`, `-` or `/` makes no
-/// difference. Without words there is nothing to look for.
+/// Fusio's own keyboards with all of these words in their names, and at most so many of QMK's, as
+/// [`Catalogue::search`] finds them. Those that are only alike are for when there is nothing else.
+/// Without words there is nothing to look for.
 #[must_use]
-pub fn search<'a>(catalogue: Option<&'a Catalogue>, text: &str) -> Vec<Found<'a>> {
-    let text = plain(text);
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.is_empty() {
-        return Vec::new();
+pub fn search<'a>(catalogue: Option<&'a Catalogue>, text: &str, most: usize) -> Matches<'a> {
+    let asked = words(&text.to_lowercase());
+    if asked.is_empty() {
+        return Matches::default();
     }
-    let has_all = |name: &str| words.iter().all(|word| name.contains(word));
+    let has_all = |name: &str| asked.iter().all(|word| name.contains(word));
     let examples = EXAMPLES.iter().filter(|(_, name, _)| has_all(name));
-    let examples = examples.map(|(board, _, keys)| Found::Example(*board, *keys));
-    let listed = catalogue.into_iter().flat_map(|all| &all.boards);
-    let mut listed: Vec<&Listed> = listed.filter(|board| has_all(&board.plain)).collect();
-    // A word that begins a part of the name is likelier what was meant than one inside it.
-    let begins = |name: &str| {
-        let mut parts = name.split(' ');
-        parts.any(|part| part.starts_with(words[0]))
-    };
-    listed.sort_by_cached_key(|board| {
-        let name = &board.plain;
-        (
-            *name != text,
-            !board.is_standard,
-            !begins(name),
-            name.len(),
-            name.clone(),
-        )
-    });
-    examples.chain(listed.into_iter().map(Found::Qmk)).collect()
-}
-
-/// A name in small letters, with nothing but spaces between its parts.
-fn plain(name: &str) -> String {
-    let parts = name.split(|letter: char| !letter.is_alphanumeric());
-    let parts: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
-    parts.join(" ").to_lowercase()
+    let examples: Vec<_> = examples.map(|(board, _, keys)| (*board, *keys)).collect();
+    let qmk = catalogue.map(|catalogue| catalogue.search(text, most));
+    let qmk = qmk.filter(|found| !found.is_guess || examples.is_empty());
+    Matches {
+        qmk: qmk.unwrap_or_default(),
+        examples,
+    }
 }
 
 // ------------------------------------------------------------------------------------ taking one
@@ -169,7 +102,7 @@ pub fn take(
         name = format!("{name} {own}");
     }
     Ok(Taken {
-        name: plain(&name).replace(' ', "-"),
+        name: words(&name.to_lowercase()).join("-"),
         layout: import.layout,
         notes: import.notes,
     })

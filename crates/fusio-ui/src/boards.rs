@@ -17,14 +17,13 @@ use fusio_core::schema::{
 };
 use fusio_studio::audit::mark;
 use fusio_studio::edit::Edit;
-use fusio_studio::keyboards::{self, Catalogue, New, Taken};
+use fusio_studio::keyboards::{self, New, Taken};
 use fusio_studio::seats::Seats;
 use iced::Size;
 
 use crate::app::{self, Studio, Tab};
 use crate::audit::{self, Counting};
 use crate::jobs::{self, Picture};
-use crate::qmk::{self, Qmk};
 use crate::typing::{Field, number};
 use crate::views::inspector::capital;
 
@@ -53,7 +52,6 @@ pub enum Message {
     Took(Result<Box<Taken>, String>),
     /// What there was to know about it is known.
     HideNotes,
-    Listed(Arc<Archive>, Arc<Catalogue>),
 
     /// The pointer is over this seat now.
     Over(Option<usize>),
@@ -100,7 +98,7 @@ impl Message {
     /// Whether it only tells what has come of something, and nobody has done anything.
     pub fn is_passive(&self) -> bool {
         match self {
-            Self::Over(_) | Self::Listed(..) | Self::CardSized(_) | Self::Drawn(..) => true,
+            Self::Over(_) | Self::CardSized(_) | Self::Drawn(..) => true,
             Self::InAudit(message) => message.is_passive(),
             _ => false,
         }
@@ -130,9 +128,6 @@ pub struct Boards {
     pub search: String,
     /// The keyboard of QMK's whose layouts show.
     pub unfolded: Option<String>,
-    /// What is in QMK's archive, for the one that was read last.
-    archive: Option<Arc<Archive>>,
-    pub catalogue: Option<Arc<Catalogue>>,
     /// The keyboard that is being taken in.
     pub taking: Option<String>,
     /// What there is to know about the keyboard that was taken in last, with its name.
@@ -206,11 +201,6 @@ impl Boards {
             self.cards.insert(new.to_owned(), card);
         }
     }
-
-    /// The archive that was read last, and the mark of what is to be counted.
-    pub fn to_count(&self) -> Option<(&Arc<Archive>, u64)> {
-        Some((self.archive.as_ref()?, self.mark?))
-    }
 }
 
 /// Send something to this part.
@@ -219,6 +209,11 @@ pub fn tell(message: Message) -> app::Message {
 }
 
 impl Studio {
+    /// The archive that was read last, and the mark of what is to be counted.
+    pub fn to_count(&self) -> Option<(&Arc<Archive>, u64)> {
+        Some((self.catalogue.as_ref()?.archive(), self.boards.mark?))
+    }
+
     /// Something happened in this part.
     pub fn in_boards(&mut self, message: Message) {
         match message {
@@ -241,12 +236,6 @@ impl Studio {
             Message::Take(board, layout) => self.take_board(board, layout),
             Message::Took(taken) => self.took(taken),
             Message::HideNotes => self.boards.notes = None,
-            Message::Listed(archive, catalogue) => {
-                let own = self.boards.archive.as_ref();
-                if own.is_some_and(|own| Arc::ptr_eq(own, &archive)) {
-                    self.boards.catalogue = Some(catalogue);
-                }
-            }
 
             Message::CardSized(size) => self.boards.card_size = size,
             Message::Drawn(name, look, picture) => self.boards.drawn(&name, look, picture),
@@ -399,14 +388,21 @@ impl Studio {
         }
     }
 
+    /// Show one that has come from elsewhere.
+    pub fn show_new_board(&mut self, name: String) {
+        self.boards.chosen = Some(name);
+        self.boards.is_sought = true;
+        self.boards.view = View::Placements;
+    }
+
     fn take_board(&mut self, board: String, layout: Option<String>) {
-        let Some(archive) = self.qmk.archive().cloned() else {
+        let Some(catalogue) = self.catalogue.clone() else {
             return;
         };
         let rows = self.keyset.rows();
         self.boards.taking = Some(board.clone());
         self.later(move |tell_all| {
-            let taken = keyboards::take(&archive, &board, layout.as_deref(), rows);
+            let taken = keyboards::take(catalogue.archive(), &board, layout.as_deref(), rows);
             tell_all(tell(Message::Took(taken.map(Box::new))));
         });
     }
@@ -555,29 +551,10 @@ impl Studio {
             self.boards.open = None;
             self.boards.over = None;
         }
-        if matches!(self.qmk, Qmk::Unasked) {
-            self.in_qmk(qmk::Message::Read);
-        }
-        self.follow_archive();
+        self.list_qmk();
         self.follow_keyset();
         self.draw_cards();
         self.count_again();
-    }
-
-    fn follow_archive(&mut self) {
-        let Some(archive) = self.qmk.archive() else {
-            return;
-        };
-        let own = self.boards.archive.as_ref();
-        if own.is_some_and(|own| Arc::ptr_eq(own, archive)) {
-            return;
-        }
-        let archive = Arc::clone(archive);
-        self.boards.archive = Some(Arc::clone(&archive));
-        self.later(move |tell_all| {
-            let catalogue = Arc::new(Catalogue::of(&archive));
-            tell_all(tell(Message::Listed(archive, catalogue)));
-        });
     }
 
     fn follow_keyset(&mut self) {

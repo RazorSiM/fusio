@@ -131,7 +131,7 @@ pub fn seconds(time: SystemTime) -> u64 {
     since.map(|since| since.as_secs()).unwrap_or_default()
 }
 
-fn home() -> Option<PathBuf> {
+pub(crate) fn home() -> Option<PathBuf> {
     let name = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     env::var_os(name)
         .filter(|home| !home.is_empty())

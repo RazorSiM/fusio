@@ -20,7 +20,7 @@ use crate::{Diagnostic, FusioError};
 
 /// Where GitHub makes an archive of the newest state.
 const ADDRESS: &str = "https://codeload.github.com/qmk/qmk_firmware/tar.gz/refs/heads/master";
-/// About how large it is. GitHub does not say so before it sends it.
+/// About how large it is, in megabytes. GitHub does not say so before it sends it.
 pub const MEGABYTES: u32 = 15;
 /// Its name in the cache folder.
 const FILE: &str = "qmk_firmware.tar.gz";

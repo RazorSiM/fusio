@@ -7,7 +7,7 @@ use iced::{Element, Length, alignment};
 use super::render::bytes_for_people;
 use crate::app::{Message as AppMessage, Studio};
 use crate::components::{
-    Tone, badge_mono, card, dialog, hairline, label, note, secondary, section_header,
+    Tone, badge_mono, card, dialog, dialog_head, hairline, label, note, secondary, section_header,
     thin_scrollbar,
 };
 use crate::render::{Export, Message, Target};
@@ -26,12 +26,22 @@ pub fn view(studio: &Studio) -> Option<Element<'_, AppMessage>> {
         container(targets(studio, export)).width(Length::FillPortion(10)),
     ];
     let close = AppMessage::InRender(Message::CloseExport);
-    Some(dialog(
+    let head = dialog_head(
         tokens,
         "Export",
         "What there is to make, and files for other programs.",
+        badge_mono(tokens, Tone::Brand, "fusio export"),
+    );
+    let footer = row![
+        space::horizontal(),
+        secondary(tokens, "Close", close.clone())
+    ];
+    Some(dialog(
+        tokens,
         1000.0,
-        content.spacing(22).into(),
+        head,
+        container(content.spacing(22)).padding(20).into(),
+        footer.into(),
         close,
     ))
 }

@@ -5,7 +5,6 @@ use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Image};
 use iced::widget::image::FilterMethod;
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
 
-use crate::app::Message;
 use crate::jobs::Picture;
 
 pub struct PictureCanvas<'a, F> {
@@ -16,7 +15,7 @@ pub struct PictureCanvas<'a, F> {
     pub sized: F,
 }
 
-impl<F: Fn(Size) -> Message> canvas::Program<Message> for PictureCanvas<'_, F> {
+impl<M, F: Fn(Size) -> M> canvas::Program<M> for PictureCanvas<'_, F> {
     /// The size that was last told.
     type State = Size;
 
@@ -26,7 +25,7 @@ impl<F: Fn(Size) -> Message> canvas::Program<Message> for PictureCanvas<'_, F> {
         _: &Event,
         bounds: Rectangle,
         _: mouse::Cursor,
-    ) -> Option<Action<Message>> {
+    ) -> Option<Action<M>> {
         let size = bounds.size();
         (*told != size).then(|| {
             *told = size;

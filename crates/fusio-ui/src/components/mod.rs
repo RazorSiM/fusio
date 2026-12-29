@@ -28,13 +28,15 @@ pub use color_swatch_row::color_swatch_row;
 pub use colour_change::colour_change;
 pub use colour_strip::{chip, colour_strip};
 pub use cross::cross;
-pub use dialog::dialog;
+pub use dialog::{dialog, dialog_head, room};
 pub use drop_zone::drop_zone;
-pub use inputs::{Choice, entry, field, list, list_or, plain_entry, segments, select, toggle_row};
+pub use inputs::{
+    Choice, entry, field, list, list_or, named, plain_entry, segments, select, toggle_row,
+};
 pub use kit_list_row::kit_list_row;
 pub use link::{link, sign};
 pub use list_row::list_row;
-pub use section_header::{section_header, section_header_with};
+pub use section_header::{section_header, section_header_with, section_header_with_two};
 pub use share_bar::{number_card, share_bar};
 pub use tag::{tag, tag_button, tags};
 

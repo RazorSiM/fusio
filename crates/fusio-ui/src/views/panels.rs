@@ -679,9 +679,9 @@ fn item<'a>(
 
 // ------------------------------------------------------------------------------- kits to add
 
-fn presets(studio: &Studio) -> Element<'_, Message> {
-    let tokens = studio.tokens;
-    let about = |preset: KitPreset| match preset {
+/// What a ready-made kit is, for people.
+pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
+    match preset {
         KitPreset::TklBase => ("TKL base", "ANSI, 87 keys"),
         KitPreset::SixtyFive => ("65%", "ANSI with a gap before the arrows, 71 keys"),
         KitPreset::Hhkb => ("HHKB 60%", "With a 7u spacebar, 60 keys"),
@@ -692,9 +692,13 @@ fn presets(studio: &Studio) -> Element<'_, Message> {
         KitPreset::Tsangan => ("Tsangan bottom row", "With a 7u spacebar, 7 keys"),
         KitPreset::Alice => ("Alice extras", "What an Alice needs besides a base kit"),
         KitPreset::Split => ("Split extras", "What a split board needs besides a 40% kit"),
-    };
+    }
+}
+
+fn presets(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
     let rows = KitPreset::ALL.iter().map(|&preset| {
-        let (name, hint) = about(preset);
+        let (name, hint) = about_preset(preset);
         let content = column![
             label(name, SANS_MEDIUM, BASE, tokens.ink),
             label(hint, SANS, XS, tokens.subtle),

@@ -13,10 +13,11 @@ use fusio_core::profile::ProfileId;
 use fusio_core::qmk::survey::Keyboards;
 use fusio_core::schema::{CaseEntry, CaseOptions, LayoutRef};
 use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands};
+use fusio_studio::catalogue::Catalogue;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, EditError, KeyChange, KeyRef};
 use fusio_studio::keyboards::{
-    Catalogue, Found, New, adding, copying, examples, harm, origin, search, take,
+    Matches, New, adding, copying, examples, harm, origin, search, take,
 };
 use fusio_studio::project::Project;
 use fusio_studio::seats::Seats;
@@ -42,12 +43,11 @@ fn demo() -> TempDir {
     folder
 }
 
-fn names(found: &[Found]) -> Vec<String> {
-    let names = found.iter().map(|found| match found {
-        Found::Example(board, _) => format!("example:{board}"),
-        Found::Qmk(board) => board.name.clone(),
-    });
-    names.collect()
+fn names(found: &Matches) -> Vec<String> {
+    let examples = found.examples.iter();
+    let examples = examples.map(|(board, _)| format!("example:{board}"));
+    let qmk = found.qmk.boards.iter().map(|board| board.name.clone());
+    examples.chain(qmk).collect()
 }
 
 fn compiled(project: &Project) -> Compiled {
@@ -65,10 +65,10 @@ fn seats(project: &Project, placement: &str) -> Seats {
 
 #[test]
 fn keyboards_are_found_by_parts_of_their_names() {
-    let catalogue = Catalogue::of(&small_qmk());
-    let of = |text: &str| names(&search(Some(&catalogue), text));
+    let catalogue = Catalogue::new(small_qmk());
+    let of = |text: &str| names(&search(Some(&catalogue), text, 10));
     // Fusio's own first, then a standard layout, whatever is between the words.
-    for text in ["65_ansi", "65 ANSI", "ansi/65", " 65-Ansi "] {
+    for text in ["65_ansi", "65 ANSI", "65ansi", "ansi/65", " 65-Ansi "] {
         assert_eq!(of(text)[..2], ["example:65-ansi", "65_ansi"], "{text}");
     }
     assert_eq!(of("maker cedar"), ["maker/tkl_cedar"]);
@@ -79,9 +79,12 @@ fn keyboards_are_found_by_parts_of_their_names() {
         assert_eq!(of(nothing), [""; 0], "{nothing:?}");
     }
     // Without QMK there are Fusio's own.
-    assert_eq!(names(&search(None, "alice")).len(), 3);
+    assert_eq!(names(&search(None, "alice", 10)).len(), 3);
     assert_eq!(examples().count(), ExampleBoard::ALL.len());
-    assert!(examples().all(|found| matches!(found, Found::Example(_, 40..))));
+    assert!(examples().all(|(_, keys)| keys >= 40));
+    // What is only alike is for when there is nothing else.
+    let guessed = search(Some(&catalogue), "tkl ceder", 10);
+    assert!(guessed.qmk.is_guess && names(&guessed) == ["maker/tkl_cedar"]);
 }
 
 #[test]

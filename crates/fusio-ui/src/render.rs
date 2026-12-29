@@ -170,7 +170,7 @@ pub struct Render {
     /// What there is on disk.
     pub overview: Option<Arc<Overview>>,
     /// Why that cannot be said.
-    pub blind: Option<String>,
+    blind: Option<String>,
     looking: Looking,
 
     pub run: Option<Run>,
@@ -553,6 +553,14 @@ impl Studio {
         });
     }
 
+    /// Why it is not known what there is, unless that is solved: then Studio looks as soon as it is
+    /// saved.
+    pub fn blind(&self) -> Option<&str> {
+        let looks = self.render.looking != Looking::Not || self.is_changed();
+        let is_solved = looks && self.compiled.errors.is_empty();
+        self.render.blind.as_deref().filter(|_| !is_solved)
+    }
+
     fn looked(&mut self, looked: Result<Arc<Overview>, String>) {
         if std::mem::take(&mut self.render.looking) == Looking::Again {
             self.look_for_pictures();
@@ -733,7 +741,7 @@ mod tests {
 
     use super::*;
     use crate::app::Message as App;
-    use crate::testing::{click, copy, opened_in, picture, settle, type_into};
+    use crate::testing::{click, copy, opened_in, picture, settle, type_into, window};
     use crate::theme::{DARK, LIGHT};
     use crate::typing::Field;
 
@@ -771,6 +779,23 @@ mod tests {
 
     fn camera(name: &str) -> Subject {
         Subject::Camera(name.to_owned())
+    }
+
+    /// Whoever wants to export at once would start Blender otherwise.
+    #[test]
+    fn nothing_comes_up_under_the_pointer() {
+        let project = copy();
+        let mut studio = opened_in(project.path(), &DARK);
+        studio.change(App::Go(Tab::Render));
+        assert!(studio.render.overview.is_none());
+        let export = window(&studio).find("Export").unwrap().bounds();
+        settle(&mut studio);
+        assert!(studio.render.overview.is_some());
+        let render = window(&studio)
+            .find("Render Outdated (6)")
+            .unwrap()
+            .bounds();
+        assert!(render.x > export.x + export.width, "{render:?} {export:?}");
     }
 
     #[test]
@@ -902,6 +927,35 @@ mod tests {
         let overview = studio.render.overview.as_ref().unwrap();
         assert!(overview.trouble.is_some());
         picture(&studio, "render-no-blender.png");
+    }
+
+    #[test]
+    fn a_keyset_with_a_problem_says_so_and_leads_to_it() {
+        let project = copy();
+        let mut studio = opened_in(project.path(), &DARK);
+        let keyset = studio.project.now().keyset.as_deref().unwrap();
+        let mut placement = keyset.placements.get("hhkb").unwrap().clone();
+        // It has hardly a cap for a keyboard.
+        placement.kits = vec!["numpad".to_owned()];
+        studio.change(App::Edit(Edit::SetPlacement {
+            name: "bare".to_owned(),
+            placement,
+        }));
+        studio.save_now();
+        studio.change(App::Go(Tab::Render));
+        settle(&mut studio);
+        assert!(studio.render.overview.is_none() && studio.render.blind.is_some());
+        picture(&studio, "render-problem.png");
+        click(&mut studio, "Show the Problems");
+        assert!(matches!(studio.panel, Some(Panel::Problems(_))));
+        studio.change(App::ClosePanel);
+        assert!(studio.blind().is_some());
+        studio.change(App::Undo);
+        assert_eq!(studio.blind(), None, "it is solved, and not saved yet");
+        studio.save_now();
+        assert_eq!(studio.blind(), None, "it is saved, and Studio looks");
+        settle(&mut studio);
+        assert!(studio.render.overview.is_some() && studio.render.blind.is_none());
     }
 
     #[test]

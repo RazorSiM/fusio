@@ -82,8 +82,8 @@ table but for the scale from metres.
 - **`f64` inside**, `f32` only in mesh files.
 - **No system fonts.**
 - **No network**, but for one file: `fusio import qmk` and `fusio coverage --qmk` have curl fetch
-  QMK's repository, the first time and with `--refresh`. Everything else, also a second import,
-  works without one.
+  QMK's repository, the first time and with `--refresh`, and Fusio Studio does when somebody asks for
+  it. Everything else, also a second import, works without one.
 
 ## Adding things
 

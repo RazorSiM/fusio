@@ -11,8 +11,10 @@ use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
 use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, Keyset};
 use fusio_core::kit::kit::{Key, Kit};
 use fusio_core::kit::templates::KitPreset;
+use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
+use fusio_studio::catalogue::Catalogue;
 use fusio_studio::colourways::Seen;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, KeyRef, free_name};
@@ -24,7 +26,7 @@ use iced::futures::{FutureExt, Stream, StreamExt, future};
 use iced::keyboard::{self, key::Named};
 use iced::widget::scrollable::RelativeOffset;
 use iced::widget::{canvas, operation, pane_grid};
-use iced::{Size, Subscription, Task};
+use iced::{Event, Size, Subscription, Task, event};
 use kurbo::{Rect, Vec2};
 
 use crate::attempts::{Attempts, Compared};
@@ -203,6 +205,10 @@ pub struct Studio {
     pub render: Render,
     pub import: Import,
     pub qmk: Qmk,
+    /// QMK's keyboards as they were read last. They stay if newer ones cannot be fetched.
+    pub catalogue: Option<Arc<Catalogue>>,
+    /// What the last list of them is made from, also while it is.
+    pub listing: Option<Arc<Archive>>,
     /// What is to be done beside the window's own work, until somebody begins with it.
     work: Vec<Work>,
     /// Counts what is asked to be saved.
@@ -280,6 +286,8 @@ impl Studio {
             render: Render::default(),
             import: Import::default(),
             qmk: Qmk::default(),
+            catalogue: None,
+            listing: None,
             work: Vec::new(),
             changes: 0,
             unsaved: None,
@@ -341,7 +349,8 @@ impl Studio {
         let waits = [save, rest].into_iter().flatten();
         let work = std::mem::take(&mut self.work).into_iter();
         let work = work.map(beside_with_news);
-        Task::batch(waits.chain(work).chain([seek, self.jobs()]))
+        let begin = self.import.begin();
+        Task::batch(waits.chain(work).chain([seek, begin, self.jobs()]))
     }
 
     /// Do something beside the window's own work, and let it tell what comes of it.
@@ -431,6 +440,7 @@ impl Studio {
                 | Message::Resize(_)
                 | Message::Follow(_)
                 | Message::InQmk(_)
+                | Message::InImport(import::Message::Came(_) | import::Message::Sized(_))
         ) || matches!(&message, Message::InBoards(message) if message.is_passive())
             || matches!(&message, Message::InLegends(message) if message.is_passive());
         if !is_passive {
@@ -486,6 +496,7 @@ impl Studio {
             }
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
             Message::ClosePanel => self.panel = None,
+            Message::Leave if self.import.is_open => self.import.is_open = false,
             // What lies over everything goes first.
             Message::Leave
                 if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() => {}
@@ -532,10 +543,6 @@ impl Studio {
             _ => {}
         }
     }
-
-    /// QMK's keyboards can be looked at now.
-    #[allow(clippy::unused_self)] // TEMPORARY
-    pub fn qmk_came(&mut self) {}
 
     /// What shows another kit, key, keyboard or colourway.
     fn look_elsewhere(&mut self, message: Message) {
@@ -816,6 +823,7 @@ impl Studio {
         };
         self.recompile();
         self.look_for_pictures();
+        self.look_at_import_again();
     }
 
     pub fn selected_keys(&self) -> Vec<KeyRef> {
@@ -999,8 +1007,14 @@ impl Studio {
 
 pub fn subscription(studio: &Studio) -> Subscription<Message> {
     let folder = studio.project.folder().to_owned();
+    // What is below a window that has to be done with first is not to be changed by keys.
+    let keys = if studio.import.is_open {
+        event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
+    } else {
+        keyboard::listen().filter_map(shortcut)
+    };
     Subscription::batch([
-        keyboard::listen().filter_map(shortcut),
+        keys,
         Subscription::run_with(folder, changes_on_disk).map(Message::Follow),
     ])
 }
@@ -1050,6 +1064,13 @@ fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
     })
 }
 
+/// Whether somebody wants to get out of something. A field that is typed into takes that key for
+/// itself, so whoever listens to keys alone hears it only the second time.
+pub fn is_escape(event: &Event) -> bool {
+    let escape = keyboard::Key::Named(Named::Escape);
+    matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if *key == escape)
+}
+
 fn shortcut(event: keyboard::Event) -> Option<Message> {
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
@@ -1077,6 +1098,7 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
                 ("3", _) => Some(Message::Go(Tab::Legends)),
                 ("4", _) => Some(Message::Go(Tab::Render)),
                 ("r", false) => Some(Message::Render),
+                ("i", false) => Some(Message::InImport(import::Message::Open)),
                 ("a", false) => Some(Message::SelectAll),
                 ("d", false) => Some(Message::Duplicate),
                 _ => None,

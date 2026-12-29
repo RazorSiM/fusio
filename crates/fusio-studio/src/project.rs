@@ -8,6 +8,7 @@
 //! - while something is dragged, neither side touches the other;
 //! - of a file that cannot be read any more, the last good version stays on screen. Nothing writes
 //!   that file until it is right again, as that would lose the part that cannot be read;
+//! - a file that was made here goes when its making is taken back, unless somebody has changed it;
 //! - if a file has changed on both sides, that on disk counts, and the change here is a step back.
 
 use std::collections::BTreeSet;
@@ -34,6 +35,10 @@ pub struct Project {
     disk: OnDisk,
     /// Files that have changed on disk while something was dragged.
     waiting: BTreeSet<String>,
+    /// Files that were not there before they were written here.
+    created: BTreeSet<String>,
+    /// Those of them whose making was taken back.
+    unmade: BTreeSet<String>,
 }
 
 /// What has changed on disk.
@@ -83,6 +88,8 @@ impl Project {
             folder,
             disk,
             waiting: BTreeSet::new(),
+            created: BTreeSet::new(),
+            unmade: BTreeSet::new(),
         }
     }
 
@@ -197,8 +204,16 @@ impl Project {
         self.reload(waiting)
     }
 
+    /// Take back the last step. A file that it made goes as well, when this is saved.
     pub fn undo(&mut self) -> bool {
-        self.history.undo()
+        let before = self.now().files().into_keys();
+        let before: Vec<String> = before.filter(|path| self.created.contains(path)).collect();
+        let is_done = self.history.undo();
+        let now = self.now().files();
+        let gone = before.into_iter().filter(|path| !now.contains_key(path));
+        let gone: Vec<String> = gone.collect();
+        self.unmade.extend(gone);
+        is_done
     }
 
     pub fn redo(&mut self) -> bool {
@@ -246,6 +261,9 @@ impl Project {
             });
             match written {
                 Ok(own) => {
+                    if on_disk.is_none() {
+                        self.created.insert(path.clone());
+                    }
                     self.disk.hashes.insert(path.clone(), own);
                     self.disk.put(&path, file);
                     saved.written.push(path);
@@ -254,7 +272,23 @@ impl Project {
             }
         }
         saved.reloaded = self.reload(changed);
+        self.remove_unmade();
         saved
+    }
+
+    /// Delete the files whose making was taken back. One that somebody else has changed since, or that
+    /// is wanted again, stays.
+    fn remove_unmade(&mut self) {
+        for path in std::mem::take(&mut self.unmade) {
+            let is_wanted = self.now().files().contains_key(&path);
+            if is_wanted || self.is_changed(&path) || !self.created.remove(&path) {
+                continue;
+            }
+            // If it cannot be deleted, it is a file that nothing names.
+            if fs::remove_file(self.folder.join(&path)).is_ok() {
+                self.disk.forget(&path);
+            }
+        }
     }
 
     // ------------------------------------------------------------------------------- following
@@ -411,6 +445,15 @@ impl Project {
 }
 
 impl OnDisk {
+    /// Note that a file is gone.
+    fn forget(&mut self, path: &str) {
+        self.hashes.remove(path);
+        match kit_id(path) {
+            Some(id) => drop(self.draft.kits.remove(id)),
+            None => drop(self.draft.layouts.remove(path)),
+        }
+    }
+
     /// Note that a file says this now.
     fn put(&mut self, path: &str, file: FileRef) {
         match file {

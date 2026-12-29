@@ -9,7 +9,8 @@ use fusio_core::qmk::archive::MEGABYTES;
 use fusio_core::schema::{LayoutRef, Placement};
 use fusio_core::{JsonPath, kit::kit::usual_shape};
 use fusio_studio::audit::share;
-use fusio_studio::keyboards::{Found, Listed, examples, search};
+use fusio_studio::catalogue::Listed;
+use fusio_studio::keyboards::{examples, search};
 use iced::widget::{
     Column, button, canvas, column, container, pin, responsive, row, scrollable, space, stack,
     text, text_input,
@@ -25,7 +26,7 @@ use crate::canvas::picture_canvas::PictureCanvas;
 use crate::canvas::seats_canvas::{OnScreen, SeatsCanvas};
 use crate::components::{
     BoardCard, Tone, badge, badge_mono, board_card, card, hairline, input_style, label, link,
-    list_row, primary, secondary, section_header, segments, tag, tag_button, tags, thin_scrollbar,
+    list_row, primary, secondary, section_header, segments, tag_button, tags, thin_scrollbar,
 };
 use crate::icons::colour;
 use crate::import;
@@ -104,7 +105,7 @@ fn state_of(totals: Totals) -> (Tone, String) {
 fn left(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let boards = &studio.boards;
-    let listed = boards.catalogue.as_ref().map(|all| all.boards.len());
+    let listed = studio.catalogue.as_ref().map(|all| all.boards().len());
     let listed = listed.map(|all| format!(" / {} QMK", fusio_studio::audit::thousands(all)));
     let about = format!("Search Keyboards (Built-in{})", listed.unwrap_or_default());
     let field = text_input("tkl, 65_ansi, alice…", &boards.search)
@@ -149,7 +150,7 @@ fn qmk_note(studio: &Studio, looks: bool) -> Option<Element<'_, app::Message>> {
         ),
         Qmk::Coming(Some(news)) => (format!("Fetching {news}"), None),
         Qmk::Coming(None) if looks => ("Reading QMK's keyboards…".to_owned(), None),
-        Qmk::Here(_) if looks && studio.boards.catalogue.is_none() => {
+        Qmk::Here(_) if looks && studio.catalogue.is_none() => {
             ("Reading QMK's keyboards…".to_owned(), None)
         }
         Qmk::Failed(why) => (why.clone(), Some(("Fetch Them Again", fetch))),
@@ -162,18 +163,35 @@ fn qmk_note(studio: &Studio, looks: bool) -> Option<Element<'_, app::Message>> {
 
 fn found(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
-    let found = search(studio.boards.catalogue.as_deref(), &studio.boards.search);
-    let all = found.len();
-    let rows = found.into_iter().take(MOST_FOUND);
-    let rows = Column::with_children(rows.map(|found| found_row(studio, found)));
-    let more = all.checked_sub(MOST_FOUND + 1);
-    let more = more.map(|more| format!("and {} more: type more of the name", more + 1));
-    let none = (all == 0).then(|| "No keyboard has all of that in its name.".to_owned());
+    let found = search(
+        studio.catalogue.as_deref(),
+        &studio.boards.search,
+        MOST_FOUND,
+    );
+    let (examples, qmk) = (found.examples, found.qmk);
+    let (all, more) = (examples.len() + qmk.count, qmk.count - qmk.boards.len());
+    let title = if qmk.is_guess {
+        "Nearly Like It"
+    } else {
+        "Found"
+    };
+    let examples = examples.into_iter().map(|(board, keys)| {
+        let press = tell(Message::AddExample(board));
+        let keys = count(keys, "key");
+        row_of(tokens, board.as_str(), Some("Built-in"), keys, press)
+    });
+    let rows = examples.chain(qmk.boards.into_iter().map(|board| found_row(studio, board)));
+    let rows = Column::with_children(rows);
+    let more = (more > 0).then(|| {
+        let more = fusio_studio::audit::thousands(more);
+        format!("and {more} more: type more of the name")
+    });
+    let none = (all == 0).then(|| "No keyboard has a name like that.".to_owned());
     let taking = studio.boards.taking.as_ref();
     let taking = taking.map(|board| format!("Taking {board}…"));
     let says = |words| text(words).font(SANS).size(SM).color(tokens.muted);
     column![
-        section_header(tokens, "Found", Some(all)),
+        section_header(tokens, title, Some(all)),
         taking.map(says),
         none.map(says),
         rows.spacing(1),
@@ -183,32 +201,19 @@ fn found(studio: &Studio) -> Element<'_, app::Message> {
     .into()
 }
 
-fn found_row<'a>(studio: &'a Studio, found: Found<'a>) -> Element<'a, app::Message> {
+/// A keyboard of QMK's. One with several layouts shows them first.
+fn found_row<'a>(studio: &'a Studio, board: &'a Listed) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
-    match found {
-        Found::Example(board, keys) => {
-            let press = tell(Message::AddExample(board));
-            row_of(
-                tokens,
-                board.as_str(),
-                Some("Built-in"),
-                count(keys, "key"),
-                press,
-            )
-        }
-        Found::Qmk(board) => {
-            let kind = board.is_standard.then_some("Standard");
-            if let [only] = &board.layouts[..] {
-                let press = tell(Message::Take(board.name.clone(), None));
-                return row_of(tokens, &board.name, kind, count(only.keys, "key"), press);
-            }
-            let layouts = format!("{} layouts", board.layouts.len());
-            let press = tell(Message::Unfold(board.name.clone()));
-            let own = row_of(tokens, &board.name, kind, layouts, press);
-            let is_open = studio.boards.unfolded.as_ref() == Some(&board.name);
-            column![own, is_open.then(|| layouts_of(tokens, board))].into()
-        }
+    let kind = board.is_standard.then_some("Standard");
+    if let [only] = &board.layouts[..] {
+        let press = tell(Message::Take(board.name.clone(), None));
+        return row_of(tokens, &board.name, kind, count(only.keys, "key"), press);
     }
+    let layouts = format!("{} layouts", board.layouts.len());
+    let press = tell(Message::Unfold(board.name.clone()));
+    let own = row_of(tokens, &board.name, kind, layouts, press);
+    let is_open = studio.boards.unfolded.as_ref() == Some(&board.name);
+    column![own, is_open.then(|| layouts_of(tokens, board))].into()
 }
 
 fn row_of<'a>(
@@ -537,12 +542,9 @@ fn nothing_yet<'a>(tokens: &'static Tokens) -> Element<'a, app::Message> {
          look for any other on the left.",
     );
     let about = about.font(SANS).size(BASE).color(tokens.muted).center();
-    let boards = examples().filter_map(|found| match found {
-        Found::Example(board, _) => {
-            let press = tell(Message::AddExample(board));
-            Some(tag_button(tokens, board.as_str(), Some(press)))
-        }
-        Found::Qmk(_) => None,
+    let boards = examples().map(|(board, _)| {
+        let press = tell(Message::AddExample(board));
+        tag_button(tokens, board.as_str(), Some(press))
     });
     let content = column![
         label("No keyboard yet", SANS_SEMIBOLD, MD, tokens.ink),
@@ -635,9 +637,4 @@ pub fn fixed<'a>(
         .spacing(4)
         .width(Length::Fill)
         .into()
-}
-
-/// The file that something is in.
-pub fn file_tag<'a>(tokens: &'static Tokens, path: &str) -> Element<'a, app::Message> {
-    tag(tokens, path)
 }

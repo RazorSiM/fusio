@@ -25,6 +25,7 @@ use crate::components::{
     toggle_row, wide_primary, wide_secondary,
 };
 use crate::icons::colour;
+use crate::panel::{Panel, Shelf};
 use crate::render::{Message, Subject, Trouble};
 use crate::theme::{
     BASE, FULL, MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens, XS, line,
@@ -71,7 +72,10 @@ pub fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
         .overview
         .as_ref()
         .is_some_and(|it| !it.shots.is_empty());
-    if outdated > 0 {
+    if render.overview.is_none() {
+        // It is there from the start, so that it does not come up under the pointer.
+        actions.push(primary(tokens, "Render Outdated", "Ctrl R", None));
+    } else if outdated > 0 {
         let words = format!("Render Outdated ({outdated})");
         let has_blender = render
             .overview
@@ -108,9 +112,8 @@ fn queue(studio: &Studio) -> Element<'_, AppMessage> {
     };
     let no_board = (placements.is_empty() && render.overview.is_some())
         .then(|| empty("The keyset has no keyboard yet. Add one in Boards & Coverage."));
-    let blind = render
-        .blind
-        .as_ref()
+    let blind = studio
+        .blind()
         .map(|why| note(why, tokens.error, tokens.error_soft));
     let trouble = render.overview.as_ref();
     let trouble = trouble.and_then(|overview| overview.trouble.as_ref());
@@ -382,6 +385,9 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         container(words).max_width(420)
     };
     let Some(chosen) = &render.chosen else {
+        if render.overview.is_none() && studio.blind().is_some() {
+            return cannot_look(studio);
+        }
         let about = if render.overview.is_some() {
             "There is nothing to render yet: the keyset needs a kit or a keyboard."
         } else {
@@ -419,6 +425,35 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
         words(unseen.unwrap_or(usual)),
         space().height(2),
         primary(tokens, "Render This", "", can.then_some(take)),
+    ]
+    .spacing(8)
+    .align_x(alignment::Horizontal::Center)
+    .into()
+}
+
+/// Why nothing can be rendered, and what there is to do about it.
+fn cannot_look(studio: &Studio) -> Element<'_, AppMessage> {
+    let tokens = studio.tokens;
+    // The left side has the words of the first problem.
+    let (about, name, press) = if studio.compiled.errors.is_empty() {
+        let again = tell(Message::Look);
+        (
+            "Studio could not find out what there is.",
+            "Look Again",
+            again,
+        )
+    } else {
+        let problems = AppMessage::Open(Panel::Problems(Shelf::Errors));
+        let about = "Something in the keyset has to be solved first. Caps that a keyboard lacks can \
+                     be added or made up in Boards & Coverage.";
+        (about, "Show the Problems", problems)
+    };
+    let about = text(about).font(SANS).size(BASE).color(tokens.muted);
+    column![
+        label("Nothing can be rendered yet", SANS_SEMIBOLD, MD, tokens.ink),
+        container(about.center()).max_width(420),
+        space().height(2),
+        primary(tokens, name, "", Some(press)),
     ]
     .spacing(8)
     .align_x(alignment::Horizontal::Center)
@@ -608,7 +643,8 @@ fn chosen(studio: &Studio) -> Option<Element<'_, AppMessage>> {
                 .spacing(8)
             });
             let usual = shown.is_none().then(|| {
-                let words = "The keyset names no cameras, so one shows all of its kits.";
+                let words =
+                    "The keyset names no cameras, so each kit has one. If there are several, Overview shows them all.";
                 text(words).font(SANS).size(XS).color(tokens.subtle)
             });
             column![section_header(tokens, "This Camera", None), usual, own]

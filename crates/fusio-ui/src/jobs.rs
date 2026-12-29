@@ -184,6 +184,19 @@ impl Picture {
         Self::draw(keyset, Subject::Sheet, px_per_mm, look)
     }
 
+    /// Something as large as it fits in a part of the window. `scale` is that of the screen.
+    pub fn fitted(
+        keyset: &Keyset,
+        subject: Subject,
+        part: Size,
+        scale: f32,
+    ) -> Result<Self, FusioError> {
+        // How large it is shows only when it is drawn, which is quick at a small scale.
+        let small = draw_rgba(keyset, &[subject], 0.5)?.remove(0);
+        let px_per_mm = Self::scale_for(small.size_mm, part, scale);
+        Self::draw(keyset, subject, px_per_mm, (0, 0))
+    }
+
     fn draw(
         keyset: &Keyset,
         subject: Subject,

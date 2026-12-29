@@ -38,11 +38,11 @@ impl<T> fmt::Display for Choice<T> {
 }
 
 /// A field with its name over it.
-fn named<'a>(
+pub fn named<'a, M: 'a>(
     tokens: &'static Tokens,
     name: &'a str,
-    field: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
+    field: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
     column![label(name, SANS_MEDIUM, XS, tokens.muted), field.into()]
         .spacing(4)
         .into()
@@ -105,34 +105,34 @@ pub fn plain_entry<'a>(
 }
 
 /// A value that is one of a few. Without a chosen one, the keys do not have the same.
-pub fn select<'a, T: Clone + PartialEq + 'a>(
+pub fn select<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     name: &'a str,
     choices: Vec<Choice<T>>,
     chosen: Option<&T>,
-    choose: impl Fn(T) -> Message + 'a,
-) -> Element<'a, Message> {
+    choose: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
     named(tokens, name, list(tokens, choices, chosen, choose))
 }
 
 /// The same without a name.
-pub fn list<'a, T: Clone + PartialEq + 'a>(
+pub fn list<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     choices: Vec<Choice<T>>,
     chosen: Option<&T>,
-    choose: impl Fn(T) -> Message + 'a,
-) -> Element<'a, Message> {
+    choose: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
     list_or(tokens, "Several", choices, chosen, choose)
 }
 
 /// The same with other words as long as nothing is chosen.
-pub fn list_or<'a, T: Clone + PartialEq + 'a>(
+pub fn list_or<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     otherwise: &'a str,
     choices: Vec<Choice<T>>,
     chosen: Option<&T>,
-    choose: impl Fn(T) -> Message + 'a,
-) -> Element<'a, Message> {
+    choose: impl Fn(T) -> M + 'a,
+) -> Element<'a, M> {
     let chosen = chosen.map(|chosen| {
         let known = choices.iter().find(|choice| choice.value == *chosen);
         known
@@ -186,13 +186,19 @@ pub fn list_or<'a, T: Clone + PartialEq + 'a>(
 }
 
 /// Something that is on or off.
-pub fn toggle_row<'a>(
+pub fn toggle_row<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     name: &'a str,
-    hint: &'a str,
+    hint: impl text::IntoFragment<'a>,
     is_on: bool,
-    turn: Message,
-) -> Element<'a, Message> {
+    turn: impl Into<Option<M>>,
+) -> Element<'a, M> {
+    let turn = turn.into();
+    let ink = if turn.is_some() {
+        tokens.ink
+    } else {
+        tokens.subtle
+    };
     let (track, thumb) = if is_on {
         (tokens.brand_fill, tokens.on_fill)
     } else {
@@ -213,7 +219,7 @@ pub fn toggle_row<'a>(
     };
     let switch = container(thumb).width(32).height(18).padding(2);
     let copy = column![
-        label(name, SANS_MEDIUM, BASE, tokens.ink),
+        label(name, SANS_MEDIUM, BASE, ink),
         label(hint, SANS, XS, tokens.subtle),
     ];
     let content = row![
@@ -223,7 +229,7 @@ pub fn toggle_row<'a>(
     ];
     button(content.align_y(alignment::Vertical::Center))
         .padding([4, 0])
-        .on_press(turn)
+        .on_press_maybe(turn)
         .style(|_, _| button::Style::default())
         .into()
 }

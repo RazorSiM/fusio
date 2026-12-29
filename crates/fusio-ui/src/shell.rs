@@ -5,15 +5,18 @@ use std::process::{Command, Stdio};
 
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_studio::config::{Config, Renderer, ThemeMode};
-use fusio_studio::scaffold::Scaffold;
+use fusio_studio::scaffold::{Made, Scaffold, full};
 use iced::keyboard;
+use iced::widget::operation;
 use iced::{Element, Size, Subscription, Task, window};
 
 use crate::app::{self, Studio, beside};
-use crate::hub::{Hub, New, Seen};
+use crate::hub::{Hub, Seen};
+use crate::import::{self, Source};
 use crate::render;
 use crate::theme::{DARK, FONTS, LIGHT, SANS, Tokens};
 use crate::views;
+use crate::wizard::{self, Wizard};
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -26,23 +29,22 @@ pub enum Message {
     Dropped(PathBuf),
     /// Ask for a folder to open.
     Browse,
-    /// Ask for the folder that new projects go into.
-    BrowseParent,
-    Parent(PathBuf),
     /// Nobody chose a folder.
     Nothing,
     Forget(PathBuf),
     Filter(String),
     Saw(Seen),
 
-    /// Say what a new project is to be.
+    /// Put a new project together, beginning with these choices.
     New(Scaffold),
-    NewName(String),
-    NewParent(String),
-    Create,
+    InNew(wizard::Message),
     CloseNew,
 
+    /// Open the project that was open last, and take something into it.
+    ImportInto(Source),
     Settings(bool),
+    /// Close what is open over everything else.
+    Leave,
     Theme(ThemeMode),
     UiScale(f32),
     Snap(Option<f64>),
@@ -151,6 +153,21 @@ impl Shell {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        let done = self.act(message);
+        let jobs = self.jobs().into_iter();
+        let jobs = jobs.map(|job| beside(move || Message::InNew(job.run())));
+        Task::batch([done].into_iter().chain(jobs))
+    }
+
+    /// What a new project needs to be done beside the window.
+    fn jobs(&mut self) -> Vec<wizard::Job> {
+        let scale = self.scale();
+        let new = self.hub.new.as_mut();
+        new.map(|new| new.jobs(scale, &mut self.hub.designs))
+            .unwrap_or_default()
+    }
+
+    fn act(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Studio(message) => {
                 let studio = self.studio.as_mut();
@@ -172,12 +189,17 @@ impl Shell {
                 };
             }
             Message::Browse => return pick("Open a keyset project", None, Message::Open),
-            Message::BrowseParent => {
-                let from = self.hub.new.as_ref().map(|new| PathBuf::from(&new.parent));
-                return pick("Where the new project goes", from, Message::Parent);
-            }
             Message::Saw(seen) => self.hub.saw(seen),
-            Message::Create => return self.create(),
+            Message::InNew(message) => return self.in_new(message),
+            Message::ImportInto(source) => return self.import_into(source),
+            Message::New(scaffold) => {
+                self.hub.refused = None;
+                let parent = self.config.projects_folder();
+                self.hub.new = Some(Wizard::new(scaffold.start(), &parent));
+                // Whoever makes a keyset names it first.
+                return operation::focus(views::wizard::NAME)
+                    .chain(operation::select_all(views::wizard::NAME));
+            }
             Message::Blender(path) => {
                 self.blender = path;
                 let path = self.blender.trim();
@@ -225,43 +247,14 @@ impl Shell {
     /// What needs nothing to be done beside it.
     fn change(&mut self, message: Message) {
         match message {
-            Message::Parent(folder) => {
-                if let Some(new) = &mut self.hub.new {
-                    new.parent = folder.display().to_string();
-                }
-            }
             Message::Forget(folder) => {
                 self.config.forget(&folder);
                 self.remember();
             }
             Message::Filter(filter) => self.hub.filter = filter,
-            Message::New(scaffold) => {
-                let (name, parent) = match self.hub.new.take() {
-                    Some(new) => (new.name, new.parent),
-                    None => (
-                        "My keyset".to_owned(),
-                        self.config.projects_folder().display().to_string(),
-                    ),
-                };
-                self.hub.refused = None;
-                self.hub.new = Some(New {
-                    name,
-                    parent,
-                    scaffold,
-                });
-            }
-            Message::NewName(name) => {
-                if let Some(new) = &mut self.hub.new {
-                    new.name = name;
-                }
-            }
-            Message::NewParent(parent) => {
-                if let Some(new) = &mut self.hub.new {
-                    new.parent = parent;
-                }
-            }
-            Message::CloseNew => self.hub.new = None,
             Message::Settings(open) => self.settings = open,
+            Message::Leave if self.settings => self.settings = false,
+            Message::Leave | Message::CloseNew => self.hub.new = None,
             Message::Theme(theme) => {
                 self.config.theme = theme;
                 self.tokens = tokens(theme);
@@ -304,8 +297,13 @@ impl Shell {
         renderer.map(Message::Studio)
     }
 
+    /// So many pixels of the screen are one of the window.
+    pub fn scale(&self) -> f32 {
+        self.screen_scale * self.config.ui_scale
+    }
+
     fn scaled(&mut self) -> Task<Message> {
-        let scale = self.screen_scale * self.config.ui_scale;
+        let scale = self.scale();
         let studio = self.studio.as_mut();
         studio.map_or_else(Task::none, |studio| {
             studio
@@ -319,6 +317,7 @@ impl Shell {
             Ok(mut studio) => {
                 studio.snap = self.config.snap;
                 self.config.opened(studio.project.folder());
+                self.hub.designs = None;
                 self.studio = Some(Box::new(studio));
                 self.remember();
                 Task::batch([self.scaled(), self.tell_of_renderer()])
@@ -342,32 +341,67 @@ impl Shell {
         self.look()
     }
 
-    fn create(&mut self) -> Task<Message> {
-        let Some(new) = self.hub.new.clone() else {
+    /// The project that was open last and is still there, and its name.
+    pub fn latest(&self) -> Option<(&Path, &str)> {
+        let mut projects = self.config.recent.iter();
+        projects.find_map(|recent| {
+            let card = self.hub.cards.get(&recent.folder)?.as_ref()?;
+            Some((&*recent.folder, &*card.name))
+        })
+    }
+
+    fn import_into(&mut self, source: Source) -> Task<Message> {
+        let Some(folder) = self.latest().map(|(folder, _)| folder.to_owned()) else {
             return Task::none();
         };
-        let parent = PathBuf::from(new.parent.trim());
-        if !parent.is_absolute() {
-            self.hub.refused =
-                Some("a new project needs a folder to go into, from the root on".to_owned());
+        let opened = self.open(&folder);
+        let studio = self.studio.as_mut();
+        let asked = studio.map_or_else(Task::none, |studio| {
+            let open = app::Message::InImport(import::Message::OpenOn(source));
+            studio.update(open).map(Message::Studio)
+        });
+        Task::batch([opened, asked])
+    }
+
+    /// Something happened to the new project that is put together.
+    fn in_new(&mut self, message: wizard::Message) -> Task<Message> {
+        if let wizard::Message::Counted(_, Some((designs, _))) = &message
+            && self.studio.is_none()
+        {
+            // The next one needs them as well, also if this one is closed by now.
+            self.hub.designs = Some(designs.clone());
+        }
+        let Some(new) = &mut self.hub.new else {
             return Task::none();
+        };
+        if matches!(message, wizard::Message::Browse) {
+            let from = full(&new.parent);
+            let chosen = |folder| Message::InNew(wizard::Message::Chosen(folder));
+            return pick("Where the new project goes", Some(&from), chosen);
         }
-        match new.scaffold.create(&new.name, &parent) {
-            Ok(folder) => {
-                self.config.projects = Some(parent);
-                self.hub.new = None;
-                self.hub.refused = None;
-                self.open(&folder)
-            }
-            Err(error) => {
-                self.hub.refused = Some(error.to_string());
-                Task::none()
-            }
+        if let wizard::Message::Made(Ok(made)) = &message {
+            return self.made(made);
         }
+        new.change(message);
+        Task::none()
+    }
+
+    /// Open the project that was made.
+    fn made(&mut self, made: &Made) -> Task<Message> {
+        self.config.projects = made.folder.parent().map(Path::to_owned);
+        self.hub.new = None;
+        let task = self.open(&made.folder);
+        if let (Some(why), Some(studio)) = (&made.without_git, &mut self.studio) {
+            studio.refused = Some(format!(
+                "Everything is there but a Git repository, which could not be made: {why}"
+            ));
+        }
+        task
     }
 
     fn subscription(&self) -> Subscription<Message> {
         let events = iced::event::listen_with(|event, _, _| match event {
+            event if app::is_escape(&event) => Some(Message::Leave),
             iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
             // Somebody may have edited a file elsewhere.
             iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
@@ -391,15 +425,20 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
     match key.as_ref() {
         keyboard::Key::Character(",") if modifiers.command() => Some(Message::Settings(true)),
         keyboard::Key::Character("o") if modifiers.command() => Some(Message::Browse),
-        keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Settings(false)),
         _ => None,
     }
 }
 
 /// Let somebody choose a folder, with the system's own dialog.
-fn pick(title: &str, from: Option<PathBuf>, chosen: fn(PathBuf) -> Message) -> Task<Message> {
+fn pick(
+    title: &str,
+    from: Option<&Path>,
+    chosen: impl Fn(PathBuf) -> Message + Send + 'static,
+) -> Task<Message> {
     let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
-    if let Some(from) = from.filter(|folder| folder.is_dir()) {
+    // It may still have to be made.
+    let there = from.iter().flat_map(|folder| folder.ancestors());
+    if let Some(from) = there.into_iter().find(|folder| folder.is_dir()) {
         dialog = dialog.set_directory(from);
     }
     Task::perform(dialog.pick_folder(), move |folder| {
@@ -430,6 +469,15 @@ fn show(page: &str) {
 
 #[cfg(test)]
 mod tests {
+    use fusio_core::kit::templates::KitPreset;
+    use fusio_core::layout::ExampleBoard;
+    use fusio_core::profile::ProfileId;
+    use fusio_core::qmk::archive::Archive;
+    use fusio_core::surface::legends::{ModifierForm, Script};
+    use fusio_studio::reach::Designs;
+    use fusio_studio::scaffold::Order;
+    use std::sync::Arc;
+
     use iced::Settings;
     use iced_test::Simulator;
     use tempfile::TempDir;
@@ -457,12 +505,54 @@ mod tests {
         }
     }
 
+    /// Go on until there is nothing left to do beside the window.
+    fn settle(shell: &mut Shell) {
+        loop {
+            let mut ui = window(shell);
+            // Every event tells the canvases how large they are.
+            ui.simulate([iced::Event::Window(window::Event::Focused)]);
+            for message in ui.into_messages().collect::<Vec<_>>() {
+                drop(shell.act(message));
+            }
+            let jobs = shell.jobs();
+            if jobs.is_empty() {
+                return;
+            }
+            for job in jobs {
+                let news = match job {
+                    // Which keyboards are on this computer has nothing to do with a test.
+                    wizard::Job::Count(keyset, _) => wizard::Message::Counted(keyset, None),
+                    job => job.run(),
+                };
+                drop(shell.act(Message::InNew(news)));
+            }
+        }
+    }
+
+    fn send(shell: &mut Shell, message: Message) {
+        drop(shell.act(message));
+        settle(shell);
+    }
+
+    /// Something in the new project.
+    fn put(shell: &mut Shell, message: wizard::Message) {
+        send(shell, Message::InNew(message));
+    }
+
+    fn new(shell: &Shell) -> &Wizard {
+        shell
+            .hub
+            .new
+            .as_ref()
+            .expect("a new project is put together")
+    }
+
     /// Click something by its words.
     fn click(shell: &mut Shell, words: &str) {
         let mut ui = window(shell);
         ui.click(words).unwrap();
         for message in ui.into_messages().collect::<Vec<_>>() {
-            drop(shell.update(message));
+            send(shell, message);
         }
     }
 
@@ -491,50 +581,206 @@ mod tests {
         let mut shell = started(&folder);
         picture(&shell, "hub-empty.png");
         click(&mut shell, "New Keyset Project");
-        drop(shell.update(Message::NewName("Harbour".to_owned())));
-        // The words are on the first screen as well.
-        drop(shell.update(Message::New(Scaffold::Forty)));
-        assert_eq!(
-            shell.hub.new.as_ref().unwrap().name,
-            "Harbour",
-            "it stays with another start"
-        );
-        picture(&shell, "hub-new.png");
-        click(&mut shell, "Create");
+        put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
+        assert!(new(&shell).site().unwrap().folder.is_ok());
+        click(&mut shell, "Create & Open Studio");
         let studio = shell.studio.as_ref().expect("it is open");
         assert_eq!(studio.keyset.name, "Harbour");
-        assert_eq!(studio.compiled.errors, []);
-        drop(shell.update(Message::Projects));
-        assert!(shell.studio.is_none());
-
-        // There is one of that name now.
-        click(&mut shell, "New Keyset Project");
-        drop(shell.update(Message::NewName("Harbour".to_owned())));
-        click(&mut shell, "Create");
-        assert!(shell.studio.is_none() && shell.hub.new.is_some());
-        assert!(
-            shell
-                .hub
-                .refused
-                .as_ref()
-                .is_some_and(|why| why.contains("already"))
+        assert_eq!(
+            (&studio.compiled.errors[..], &studio.refused),
+            (&[][..], &None)
         );
-        click(&mut shell, "Cancel");
+        assert!(folder.path().join("keysets/harbour/keyset.json").is_file());
+        send(&mut shell, Message::Projects);
+        assert!(shell.studio.is_none() && shell.hub.new.is_none());
 
-        for scaffold in [Scaffold::Tkl, Scaffold::Sa, Scaffold::Alice] {
-            drop(shell.update(Message::New(scaffold)));
-            drop(shell.update(Message::NewName(format!("My {scaffold:?}"))));
-            drop(shell.update(Message::Create));
-            drop(shell.update(Message::Projects));
+        // There is one of that name now, and the window says so before anybody tries.
+        click(&mut shell, "New Keyset Project");
+        put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
+        let folder_of = new(&shell).site().unwrap().folder.clone();
+        assert!(folder_of.unwrap_err().contains("already"));
+        assert!(!new(&shell).can_make());
+        put(&mut shell, wizard::Message::Create);
+        assert!(shell.studio.is_none() && shell.hub.new.is_some());
+        click(&mut shell, "Cancel");
+        assert!(shell.hub.new.is_none());
+
+        for (words, name) in [
+            ("SA Spherical Classic", "Mine in SA"),
+            ("TKL + Alice + Tsangan", "Mine with an Alice"),
+            ("Ortho + Split 40%", "Mine is small"),
+        ] {
+            click(&mut shell, words);
+            put(&mut shell, wizard::Message::Name(name.to_owned()));
+            put(&mut shell, wizard::Message::Create);
+            assert_eq!(shell.studio.as_ref().unwrap().compiled.errors, []);
+            send(&mut shell, Message::Projects);
         }
         let mut again = started(&folder);
         assert_eq!(again.config.recent.len(), 4);
         look(&mut again);
         picture(&again, "hub.png");
-        drop(again.update(Message::Filter("harb".to_owned())));
+        send(&mut again, Message::Filter("harb".to_owned()));
         assert_eq!(again.hub.shown(&again.config).count(), 1);
         click(&mut again, "Harbour");
         assert_eq!(again.studio.as_ref().unwrap().keyset.name, "Harbour");
+    }
+
+    #[test]
+    fn an_import_from_the_first_screen_goes_into_the_latest_project() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        picture(&shell, "hub-without-projects.png");
+        click(&mut shell, "Import QMK Keyboard");
+        assert!(shell.studio.is_none(), "there is none");
+        click(&mut shell, "New Keyset Project");
+        put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
+        put(&mut shell, wizard::Message::Create);
+        send(&mut shell, Message::Projects);
+        look(&mut shell);
+        click(&mut shell, "Into Harbour");
+        let studio = shell.studio.as_ref().expect("it is open");
+        assert_eq!(studio.keyset.name, "Harbour");
+        assert!(studio.import.is_open);
+        assert_eq!(studio.import.source, Source::Kle);
+    }
+
+    #[test]
+    fn a_new_project_is_what_was_chosen_and_shows_it_before() {
+        for (theme, name) in [(ThemeMode::Dark, "dark"), (ThemeMode::Light, "light")] {
+            let folder = tempfile::tempdir().unwrap();
+            let mut shell = started(&folder);
+            shell.wear(theme);
+            click(&mut shell, "New Keyset Project");
+            picture(&shell, &format!("wizard-{name}.png"));
+            assert_eq!(new(&shell).name, "My keyset");
+            // That is where the window begins to type.
+            let field = iced_test::selector::id(views::wizard::NAME);
+            assert!(window(&shell).find(field).is_ok());
+            let caps = |shell: &Shell| new(shell).start.caps();
+            assert_eq!(caps(&shell), 87 + 17);
+            click(&mut shell, "Numpad");
+            click(&mut shell, "Alice extras");
+            for words in ["SA", "Peat & Bone"] {
+                click(&mut shell, words);
+            }
+            assert_eq!(caps(&shell), 87 + 16, "an Alice has one key more in SA");
+            let drawn = new(&shell).drawn().unwrap();
+            assert_eq!(drawn.outlook.keyset.profile, ProfileId::Sa);
+            assert_eq!(drawn.outlook.keyset.keys().count(), caps(&shell));
+            put(&mut shell, wizard::Message::Script(Some(Script::Katakana)));
+            put(&mut shell, wizard::Message::Modifiers(ModifierForm::Icon));
+            put(
+                &mut shell,
+                wizard::Message::Keyboard(Some(ExampleBoard::Alice)),
+            );
+            assert!(new(&shell).drawn().unwrap().board.is_some());
+            picture(&shell, &format!("wizard-chosen-{name}.png"));
+
+            // Without the Alice's caps, there is no such keyboard.
+            click(&mut shell, "Alice extras");
+            let keyboard = new(&shell).drawn().unwrap().outlook.keyboard;
+            assert_eq!(keyboard, Some(ExampleBoard::TklAnsi));
+            click(&mut shell, "Alice extras");
+            click(&mut shell, "Create & Open Studio");
+            let keyset = &shell.studio.as_ref().unwrap().keyset;
+            assert_eq!((keyset.profile, keyset.kits.len()), (ProfileId::Sa, 2));
+            assert_eq!(keyset.kits[0].options.script, Some(Script::Katakana));
+            assert_eq!(keyset.kits[0].options.mods, ModifierForm::Icon);
+            assert!(keyset.palette.contains("Peat"));
+            assert_eq!(keyset.placements.len(), 1);
+        }
+    }
+
+    #[test]
+    fn the_keyboards_that_the_kits_fit_are_counted_after_each_change() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        drop(shell.act(Message::New(Scaffold::Tkl)));
+        let keys = "{\"x\": 0, \"y\": 0}, ".repeat(39);
+        let board = format!(
+            "{{\"layouts\": {{\"LAYOUT\": {{\"layout\": [{keys}{{\"x\": 1, \"y\": 0}}]}}}}}}"
+        );
+        let file = (
+            "keyboards/maker/board/keyboard.json".to_owned(),
+            board.into_bytes(),
+        );
+        let archive = Arc::new(Archive::from_files("0123abc", "2026-12-21", [file]));
+        shell.hub.designs = Designs::new(archive, ProfileId::Cherry.into());
+        let mut ui = window(&shell);
+        ui.simulate([iced::Event::Window(window::Event::Focused)]);
+        for message in ui.into_messages().collect::<Vec<_>>() {
+            drop(shell.act(message));
+        }
+        let mut counted = Vec::new();
+        for preset in [None, Some(KitPreset::Alice)] {
+            if let Some(preset) = preset {
+                drop(shell.act(Message::InNew(wizard::Message::Kit(preset))));
+            }
+            loop {
+                let jobs = shell.jobs();
+                if jobs.is_empty() {
+                    break;
+                }
+                for job in jobs {
+                    if let wizard::Job::Count(keyset, designs) = &job {
+                        assert!(designs.is_some(), "they are read only once");
+                        counted.push(keyset.kits.len());
+                    }
+                    drop(shell.act(Message::InNew(job.run())));
+                }
+            }
+            assert!(
+                new(&shell)
+                    .reach()
+                    .is_some_and(|(_, is_current)| is_current)
+            );
+        }
+        assert_eq!(counted, [2, 3], "once for each choice of kits");
+        drop(shell.act(Message::CloseNew));
+        assert!(shell.hub.designs.is_some());
+        let order = Order {
+            name: "Mine".to_owned(),
+            parent: folder.path().to_owned(),
+            start: Scaffold::Tkl.start(),
+            has_git: false,
+            has_schemas: false,
+        };
+        drop(shell.open(&order.make().unwrap().folder));
+        assert!(shell.hub.designs.is_none());
+    }
+
+    #[test]
+    fn nothing_is_made_of_no_kits_or_no_name() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        click(&mut shell, "TKL base");
+        click(&mut shell, "Numpad");
+        assert!(!new(&shell).can_make());
+        picture(&shell, "wizard-without-kits.png");
+        click(&mut shell, "Numpad");
+        assert!(new(&shell).can_make());
+        put(&mut shell, wizard::Message::Name("   ".to_owned()));
+        assert!(!new(&shell).can_make());
+        let long = "A name that goes on and on until nobody can say it ".repeat(6);
+        put(&mut shell, wizard::Message::Name(long));
+        picture(&shell, "wizard-long-name.png");
+        put(&mut shell, wizard::Message::Create);
+        assert!(shell.studio.is_some());
+    }
+
+    #[test]
+    fn escape_closes_what_is_uppermost() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        send(&mut shell, Message::Settings(true));
+        send(&mut shell, Message::Leave);
+        assert!(!shell.settings && shell.hub.new.is_some());
+        send(&mut shell, Message::Leave);
+        assert!(shell.hub.new.is_none());
+        assert!(!folder.path().join("keysets").exists(), "nothing is made");
     }
 
     #[test]
@@ -544,7 +790,7 @@ mod tests {
         let gone = folder.path().join("gone");
         shell.config.opened(&gone);
         look(&mut shell);
-        drop(shell.update(Message::Open(gone)));
+        send(&mut shell, Message::Open(gone));
         assert!(shell.studio.is_none() && shell.hub.refused.is_some());
         click(&mut shell, "Forget it");
         assert_eq!(shell.config.recent, []);
@@ -555,14 +801,21 @@ mod tests {
     fn settings_count_at_once_and_stay() {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
-        let project = Scaffold::Tkl.create("Mine", folder.path()).unwrap();
+        let order = Order {
+            name: "Mine".to_owned(),
+            parent: folder.path().to_owned(),
+            start: Scaffold::Tkl.start(),
+            has_git: false,
+            has_schemas: false,
+        };
+        let project = order.make().unwrap().folder;
         drop(shell.open(&project));
-        drop(shell.update(Message::Settings(true)));
+        send(&mut shell, Message::Settings(true));
         picture(&shell, "settings.png");
         for words in ["Light", "115%", "0.125u"] {
             click(&mut shell, words);
         }
-        drop(shell.update(Message::Blender("/no/such/blender".to_owned())));
+        send(&mut shell, Message::Blender("/no/such/blender".to_owned()));
         let studio = shell.studio.as_ref().unwrap();
         assert_eq!((studio.snap, studio.tokens), (Some(0.125), &LIGHT));
         assert!((studio.scale - 1.15).abs() < 1e-6);

@@ -1,4 +1,4 @@
-use iced::widget::{button, column, row, space};
+use iced::widget::{Row, button, column, row, space};
 use iced::{Element, alignment};
 
 use super::{hairline, label};
@@ -21,10 +21,28 @@ pub fn section_header_with<'a, M: Clone + 'a>(
     action: &'a str,
     press: M,
 ) -> Element<'a, M> {
-    let action = button(label(action, SANS_MEDIUM, XS, tokens.brand));
-    let action = action.padding(0).on_press(press);
-    let action = action.style(|_, _| button::Style::default());
-    header(tokens, title, Some(count), Some(action.into()))
+    let action = link(tokens, action, press);
+    header(tokens, title, Some(count), Some(action))
+}
+
+/// The same with two things to do.
+pub fn section_header_with_two<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    title: &str,
+    count: usize,
+    first: (&'a str, M),
+    second: (&'a str, M),
+) -> Element<'a, M> {
+    let actions = [first, second].map(|(action, press)| link(tokens, action, press));
+    let actions = Row::with_children(actions).spacing(12);
+    header(tokens, title, Some(count), Some(actions.into()))
+}
+
+/// Words that do something.
+fn link<'a, M: Clone + 'a>(tokens: &'static Tokens, words: &'a str, press: M) -> Element<'a, M> {
+    let words = button(label(words, SANS_MEDIUM, XS, tokens.brand));
+    let words = words.padding(0).on_press(press);
+    words.style(|_, _| button::Style::default()).into()
 }
 
 fn header<'a, M: Clone + 'a>(

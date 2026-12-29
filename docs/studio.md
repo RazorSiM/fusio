@@ -29,11 +29,13 @@ This One* makes its colours the keyset's own. Those that it had stay as the colo
 The left side has the keyboards of the keyset, the middle one of them with your caps on it, and the
 right side what its [placement](layouts.md#placements) says.
 
-**Another keyboard:** look for it by parts of its name, such as `65 ansi`. Fusio's own
+**Another keyboard:** look for it by parts of its name, such as `65 ansi`. If nothing is called that,
+you see what is nearly like it. Fusio's own
 [example boards](layouts.md#the-example-boards) come first, then all that
 [QMK](layouts.md#importing-from-qmk) knows. A click adds it, with all kits in their order. One of
 QMK's becomes a file in `layouts/`, and the right side says what had to be guessed about it. QMK's
-keyboards are fetched only when you ask for that.
+keyboards are fetched only when you ask for that. *+ QMK / KLE* opens the
+[import](#new-keysets-and-imports), which shows a keyboard before you take it.
 
 **What a keyboard lacks:** a seat without a cap has a red line, and one with a cap of another row an
 orange one. The pointer over a seat shows what it needs and has. Click one of these to add the cap to
@@ -96,3 +98,33 @@ files, and they show when you come back.
 renderer](export.md) needs into `export/`, and flat [previews](pictures.md#previews) into `previews/`.
 
 ## New keysets and imports
+
+*New Keyset Project* on the first screen puts a keyset together: a [profile](profiles.md), any of the
+[ready-made kits](cli.md#fusio-kit-scaffold), a palette, and how the caps are printed. The right side
+shows the kit sheet and the first keyboard as they will be. The keyboard is one of the [example
+boards](layouts.md#the-example-boards) that the kits cover. Whatever you choose, `fusio validate` finds
+nothing wrong with the new project.
+
+If QMK's keyboards are on your computer, a line says how many of them the kits fit, by the rules of
+[`fusio coverage --qmk`](layouts.md#all-keyboards-of-qmk).
+
+The project gets a folder of its own, called after the keyset. With *Git repository*, it is one, and
+Git leaves `build/` and `renders/` alone. The first commit is yours. With *JSON Schema links*, the
+project has the [schemas](format.md#rules-for-all-files), so that editors complete its files.
+
+**+ Import** beside the kits, or `Ctrl I`, takes a keyboard or a kit into the project that is open:
+
+- **from QMK**, any of its keyboards and standard layouts. Type a part of the name. The first time,
+  Studio offers to fetch them, about 15 MB, and does so only if you say it. See [Importing from
+  QMK](layouts.md#importing-from-qmk) for what QMK says and what is guessed.
+- **from Keyboard Layout Editor**, a downloaded file or the text of its Raw data tab. It becomes a
+  keyboard or a kit. You can also drop the file on the window, but not on Wayland. See [Importing from
+  KLE](layouts.md#importing-from-kle).
+
+Before anything changes, you see the keyboard with your caps on it, or the kit in its colours, and
+[notes](problems.md#qmk-import) say what was guessed or left out. A kit brings its colours and styles.
+Those that the keyset has already are used, and one that only has the same name gets another, so
+nothing that is there changes. The kit goes below the others on the sheet.
+
+One step back takes all of an import away again, also the new file, unless somebody has changed that
+since.

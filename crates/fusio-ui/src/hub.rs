@@ -11,8 +11,10 @@ use fusio_core::profile::ProfileId;
 use fusio_core::qmk::archive::Cache;
 use fusio_studio::config::Config;
 use fusio_studio::overview::{Overview, look_at};
-use fusio_studio::scaffold::Scaffold;
+use fusio_studio::reach::Designs;
 use iced::widget::image::Handle;
+
+use crate::wizard::Wizard;
 
 /// How wide the picture of a project is, in pixels.
 const PICTURE: u32 = 900;
@@ -58,15 +60,6 @@ pub struct Toolchain {
     pub qmk: Option<bool>,
 }
 
-/// A project that is about to be made.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct New {
-    pub name: String,
-    /// The folder that its own goes into.
-    pub parent: String,
-    pub scaffold: Scaffold,
-}
-
 /// What has to be found out for the first screen.
 #[derive(Debug, Clone)]
 pub enum Look {
@@ -88,7 +81,10 @@ pub struct Hub {
     pub tools: Toolchain,
     /// Only projects with this in their name, folder or profile show.
     pub filter: String,
-    pub new: Option<New>,
+    /// A new project that is put together.
+    pub new: Option<Wizard>,
+    /// QMK's keyboards, once they were read for one. They are large, so only this screen keeps them.
+    pub designs: Option<Designs>,
     /// What was not possible.
     pub refused: Option<String>,
 }

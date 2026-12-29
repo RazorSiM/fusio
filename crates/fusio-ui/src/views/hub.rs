@@ -8,22 +8,24 @@ use fusio_core::profile::ProfileId;
 use fusio_studio::config::ThemeMode;
 use fusio_studio::scaffold::Scaffold;
 use iced::widget::{
-    Column, Row, button, column, container, image, opaque, responsive, row, scrollable, space,
-    stack, text, text_input,
+    Column, Row, button, column, container, image, responsive, row, scrollable, space, stack, text,
+    text_input,
 };
-use iced::{Color, ContentFit, Element, Length, Shadow, Vector, alignment};
+use iced::{Color, ContentFit, Element, Length, alignment};
 
 use super::project::count;
+use super::wizard;
 use crate::components::{
-    Tone, badge, badge_mono, card, ghost, hairline, input_style, label, list_row, note, primary,
-    secondary, section_header, thin_scrollbar, wide_primary, wide_secondary,
+    Tone, badge, badge_mono, card, dialog, ghost, input_style, label, list_row, note,
+    section_header, thin_scrollbar, wide_primary, wide_secondary,
 };
-use crate::hub::{Card, New, ago};
+use crate::hub::{Card, ago};
 use crate::icons::{self, colour};
+use crate::import::Source;
 use crate::shell::{Message, Shell};
 use crate::theme::{
-    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens,
-    XL, XS, line,
+    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL, XS,
+    line,
 };
 
 pub fn view(shell: &Shell) -> Element<'_, Message> {
@@ -31,7 +33,8 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
     let edge = container(space().width(1).height(Length::Fill)).style(|_| tokens.divider.into());
     let page = row![side(shell), edge, projects(shell)];
     let page = container(page).style(|_| tokens.chrome.into());
-    let new = shell.hub.new.as_ref().map(|new| new_project(shell, new));
+    let new = shell.hub.new.as_ref();
+    let new = new.map(|wizard| wizard::view(shell.tokens, wizard, shell.scale()));
     stack![page, new].into()
 }
 
@@ -74,8 +77,8 @@ fn side(shell: &Shell) -> Element<'_, Message> {
         .spacing(8),
         column![
             section_header(tokens, "Import & Extend", None),
-            planned("Import KLE / KLE-NG", "Convert kit or layout JSON"),
-            planned("Import QMK Keyboard", "Search all of QMK's boards"),
+            import_into(shell, "Import KLE / KLE-NG", Source::Kle),
+            import_into(shell, "Import QMK Keyboard", Source::Qmk),
             planned(
                 "Load Open Board Manifest",
                 "External case .glb + board.json"
@@ -109,6 +112,30 @@ fn side(shell: &Shell) -> Element<'_, Message> {
         .height(Length::Fill)
         .style(|_| tokens.surface.into())
         .into()
+}
+
+/// Take something into the project that was open last.
+fn import_into<'a>(shell: &'a Shell, name: &'a str, source: Source) -> Element<'a, Message> {
+    let tokens = shell.tokens;
+    let latest = shell.latest();
+    let hint = latest.map_or_else(
+        || "Needs a project first".to_owned(),
+        |(_, name)| format!("Into {name}"),
+    );
+    let ink = if latest.is_some() {
+        tokens.ink
+    } else {
+        tokens.muted
+    };
+    let copy = column![
+        label(name, SANS_MEDIUM, BASE, ink),
+        container(label(hint, SANS, XS, tokens.subtle)).clip(true),
+    ];
+    let copy = copy.spacing(2);
+    match latest {
+        Some(_) => list_row(tokens, copy, [8, 12], false, Message::ImportInto(source)),
+        None => container(copy).padding([8, 12]).into(),
+    }
 }
 
 fn toolchain(shell: &Shell) -> Element<'_, Message> {
@@ -395,7 +422,7 @@ fn about(scaffold: Scaffold) -> (&'static str, &'static str) {
 
 fn scaffold_card<'a>(tokens: &'static Tokens, scaffold: Scaffold) -> Element<'a, Message> {
     let (name, hint) = about(scaffold);
-    let hint = format!("{hint} · {} caps", scaffold.caps());
+    let hint = format!("{hint} · {} caps", scaffold.start().caps());
     let copy = column![
         label(name, SANS_MEDIUM, BASE, tokens.ink),
         label(hint, MONO, XS, tokens.subtle),
@@ -424,96 +451,6 @@ fn scaffold_card<'a>(tokens: &'static Tokens, scaffold: Scaffold) -> Element<'a,
         .into()
 }
 
-// ------------------------------------------------------------------------------- a new project
-
-fn new_project<'a>(shell: &'a Shell, new: &'a New) -> Element<'a, Message> {
-    let tokens = shell.tokens;
-    let named = |name: &'static str, field: Element<'a, Message>| {
-        column![label(name, SANS_MEDIUM, XS, tokens.muted), field].spacing(4)
-    };
-    let input = |value: &str, message: fn(String) -> Message| {
-        text_input("", value)
-            .on_input(message)
-            .on_submit(Message::Create)
-            .font(SANS)
-            .size(BASE)
-            .padding([6, 9])
-            .style(move |_, status| input_style(tokens, status, true))
-    };
-    let choices = Scaffold::ALL.map(|scaffold| {
-        let (name, hint) = about(scaffold);
-        let copy = column![
-            label(name, SANS_MEDIUM, SM, tokens.ink),
-            label(
-                format!("{hint} · {} caps", scaffold.caps()),
-                MONO,
-                MONO_SMALL,
-                tokens.subtle
-            ),
-        ];
-        let is_chosen = scaffold == new.scaffold;
-        button(copy.spacing(3))
-            .padding([8, 10])
-            .width(Length::Fill)
-            .on_press(Message::New(scaffold))
-            .style(move |_, _| button::Style {
-                background: Some(
-                    if is_chosen {
-                        tokens.hover
-                    } else {
-                        tokens.elevated
-                    }
-                    .into(),
-                ),
-                border: line(
-                    if is_chosen {
-                        tokens.brand
-                    } else {
-                        tokens.divider
-                    },
-                    SMALL,
-                ),
-                ..button::Style::default()
-            })
-            .into()
-    });
-    let [a, b, c, d]: [Element<_>; 4] = choices;
-    let refused = shell.hub.refused.as_ref();
-    let refused = refused.map(|why| note(why, tokens.error, tokens.error_soft));
-    let content = column![
-        named("Name", input(&new.name, Message::NewName).into()),
-        named(
-            "Folder that it goes into",
-            row![
-                input(&new.parent, Message::NewParent),
-                secondary(tokens, "Browse…", Message::BrowseParent),
-            ]
-            .spacing(8)
-            .align_y(alignment::Vertical::Center)
-            .into(),
-        ),
-        named(
-            "Start with",
-            column![row![a, b].spacing(8), row![c, d].spacing(8)]
-                .spacing(8)
-                .into()
-        ),
-        refused,
-    ];
-    let footer = row![
-        space::horizontal(),
-        ghost(tokens, "Cancel", Some(Message::CloseNew)),
-        primary(tokens, "Create", "", Some(Message::Create)),
-    ];
-    modal(
-        tokens,
-        "New Keyset Project",
-        content.spacing(14).into(),
-        footer.spacing(8).into(),
-        Message::CloseNew,
-    )
-}
-
 /// Something that has to be done or closed before anything else.
 pub fn modal<'a>(
     tokens: &'static Tokens,
@@ -522,29 +459,7 @@ pub fn modal<'a>(
     footer: Element<'a, Message>,
     close: Message,
 ) -> Element<'a, Message> {
-    let title = container(label(title, SANS_SEMIBOLD, MD, tokens.ink)).padding([14, 18]);
-    let panel = column![
-        title,
-        hairline(tokens),
-        container(content).padding(18),
-        hairline(tokens),
-        container(footer).padding([12, 18]),
-    ];
-    let panel = container(panel).width(560).style(|_| container::Style {
-        shadow: Shadow {
-            color: Color::BLACK.scale_alpha(0.5),
-            offset: Vector::new(0.0, 14.0),
-            blur_radius: 40.0,
-        },
-        ..card(tokens.surface, tokens.border)
-    });
-    let shade = button(space().width(Length::Fill).height(Length::Fill))
-        .padding(0)
-        .on_press(close)
-        .style(|_, _| button::Style {
-            background: Some(Color::BLACK.scale_alpha(0.45).into()),
-            ..button::Style::default()
-        });
-    let panel = container(opaque(panel)).center(Length::Fill);
-    opaque(stack![shade, panel])
+    let title = container(label(title, SANS_SEMIBOLD, MD, tokens.ink)).padding([14, 24]);
+    let content = container(content).padding([18, 24]);
+    dialog(tokens, 572.0, title.into(), content.into(), footer, close)
 }

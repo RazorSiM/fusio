@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use fusio_core::qmk::archive::{Archive, Cache, Event};
+use fusio_studio::catalogue::Catalogue;
 
 use crate::app::Studio;
 
@@ -28,6 +29,8 @@ pub enum Message {
     /// Fetch what QMK has today.
     Fetch,
     Came(Qmk),
+    /// They can be searched.
+    Listed(Arc<Catalogue>),
 }
 
 impl Qmk {
@@ -40,8 +43,28 @@ impl Qmk {
 }
 
 impl Studio {
-    /// Whoever needs QMK's keyboards sends [`Message::Read`] when it opens, and looks at
-    /// `studio.qmk`. The part that shows is told by [`Studio::qmk_came`].
+    /// Have QMK's keyboards listed, for whoever shows them, if they are on this computer. It happens
+    /// once for all, beside the window. `studio.qmk` says how far that is, and `studio.catalogue` has
+    /// them.
+    pub fn list_qmk(&mut self) {
+        if matches!(self.qmk, Qmk::Unasked) {
+            self.in_qmk(Message::Read);
+        }
+        let Some(archive) = self.qmk.archive() else {
+            return;
+        };
+        let last = self.listing.as_ref();
+        if last.is_some_and(|last| Arc::ptr_eq(last, archive)) {
+            return;
+        }
+        let archive = Arc::clone(archive);
+        self.listing = Some(Arc::clone(&archive));
+        self.later(move |tell| {
+            let catalogue = Arc::new(Catalogue::new(archive));
+            tell(crate::app::Message::InQmk(Message::Listed(catalogue)));
+        });
+    }
+
     pub fn in_qmk(&mut self, message: Message) {
         let is_coming = matches!(self.qmk, Qmk::Coming(_));
         match message {
@@ -65,8 +88,17 @@ impl Studio {
             }
             Message::Came(qmk) => {
                 self.qmk = qmk;
-                if self.qmk.archive().is_some() {
-                    self.qmk_came();
+                // Otherwise they are listed when somebody wants to see them.
+                if self.import.is_open {
+                    self.list_qmk();
+                }
+            }
+            Message::Listed(catalogue) => {
+                let last = self.listing.as_ref();
+                // Newer ones may have come meanwhile.
+                if last.is_some_and(|last| Arc::ptr_eq(last, catalogue.archive())) {
+                    let is_first = self.catalogue.replace(catalogue).is_none();
+                    self.import_listed(is_first);
                 }
             }
             Message::Read | Message::Fetch => {}

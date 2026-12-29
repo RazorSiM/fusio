@@ -9,6 +9,7 @@ use super::*;
 use crate::audit::{Exported, Over};
 use crate::canvas::seats_canvas::OnScreen;
 use crate::panel::Panel;
+use crate::qmk::{self, Qmk};
 use crate::testing::{click, copy, opened, opened_in, picture, settle, type_into, window};
 use crate::theme::{DARK, LIGHT};
 use small_qmk::small_qmk;

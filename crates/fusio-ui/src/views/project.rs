@@ -92,3 +92,11 @@ pub fn vertical<'a>(tokens: &'static Tokens) -> Element<'a, Message> {
 pub fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
+
+/// `3,872`
+pub fn thousands(n: usize) -> String {
+    if n < 1000 {
+        return n.to_string();
+    }
+    format!("{},{:03}", n / 1000, n % 1000)
+}

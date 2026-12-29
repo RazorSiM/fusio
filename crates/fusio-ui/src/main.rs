@@ -10,11 +10,9 @@
 //!   besides the project. Each has its screen in [`views`].
 //! - [`qmk`]: QMK's keyboards, which two of them need.
 //! - [`jobs`]: drawing those pictures beside the window's own work.
+//! - [`wizard`]: a new keyset that somebody puts together on the first screen.
 //!
 //! What a project is and every change to it is in `fusio-studio`, which knows no window.
-
-// TEMPORARY, until every part of the studio is there.
-#![allow(dead_code)]
 
 mod app;
 mod attempts;
@@ -38,6 +36,7 @@ mod testing;
 mod theme;
 mod typing;
 mod views;
+mod wizard;
 
 use std::path::PathBuf;
 use std::process::ExitCode;

@@ -14,9 +14,11 @@ use crate::canvas::overlay::Overlay;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
     Choice, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row, label, list,
-    list_row, primary, section_header_with, segments, select, thin_scrollbar,
+    list_row, primary, section_header_with, section_header_with_two, segments, select,
+    thin_scrollbar,
 };
 use crate::icons::colour;
+use crate::import;
 use crate::panel::Panel;
 use crate::theme::{
     BASE, MD, MEDIUM, MONO, SANS, SANS_MEDIUM, SANS_SEMIBOLD, TINY, Tokens, XS, line,
@@ -166,12 +168,12 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
     let upper = thin_scrollbar(tokens, scrollable(upper).height(Length::Fill));
     // However many kits there are, some of the palette shows.
     let kits = container(thin_scrollbar(tokens, scrollable(kits))).max_height(300);
-    let kits_title = section_header_with(
+    let kits_title = section_header_with_two(
         tokens,
         "Kits",
         keyset.kits.len(),
-        "+ Scaffold",
-        Message::Open(Panel::Presets),
+        ("+ Import", Message::InImport(import::Message::Open)),
+        ("+ Scaffold", Message::Open(Panel::Presets)),
     );
     let lower = container(column![kits_title, kits]);
     let lower = lower.padding(iced::padding::horizontal(14).bottom(12));

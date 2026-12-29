@@ -129,7 +129,7 @@ impl Studio {
         if self.project.history().is_live() {
             return;
         }
-        let Some((archive, mark)) = self.boards.to_count() else {
+        let Some((archive, mark)) = self.to_count() else {
             return;
         };
         let state = (mark, Arc::as_ptr(archive).addr());
@@ -148,7 +148,7 @@ impl Studio {
     }
 
     fn count(&mut self) {
-        let Some((archive, _)) = self.boards.to_count() else {
+        let Some((archive, _)) = self.to_count() else {
             return;
         };
         let (archive, keyset) = (Arc::clone(archive), Arc::clone(&self.keyset));

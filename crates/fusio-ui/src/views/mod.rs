@@ -13,3 +13,4 @@ pub mod project;
 pub mod render;
 pub mod seat_box;
 pub mod settings;
+pub mod wizard;
