@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // A film with sound, which plays when somebody asks for it. The films are not in the repository: each
-// new cut would stay in its history.
+// new cut would stay in its history. `site.yml` gets them from the release `films`.
 import { computed } from 'vue'
 
-const FILMS = 'https://fusio-media.raz.wtf'
+const FILMS = 'https://fusio.raz.wtf/films'
 
 const posters = import.meta.glob<string>('../../images/film-*.webp', { eager: true, query: '?url', import: 'default' })
 

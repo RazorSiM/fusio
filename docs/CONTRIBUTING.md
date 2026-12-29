@@ -95,6 +95,16 @@ devenv shell -- pnpm dev
 `pnpm build` writes the site to `docs/.vitepress/dist` and stops at a dead link. For a site in a
 folder of its host, set `DOCS_BASE` to that folder, such as `/fusio/`.
 
+The films of [Fusio Studio](studio.md) are in the release `films`, and the site gets them from there
+when it is published. For a new cut, in the folder of the four files:
+
+```sh
+gh release upload films *.mp4 *.webm --clobber
+sha256sum *.mp4 *.webm
+```
+
+The checksums go into `docs/films.sha256`. The site is not published while they differ.
+
 Fusio makes the pictures in `docs/images/` itself, from the snippets of the documents, from
 `examples/demo` and from the small keysets in `docs/images/source/`. After a change that shows, make
 those again that show it:
