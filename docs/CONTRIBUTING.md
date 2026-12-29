@@ -48,6 +48,7 @@ devenv shell -- cargo run -- schema --write schema
 | `crates/fusio-core/tests/` | the library, with real projects and files |
 | `crates/fusio-cli/tests/` | the program: arguments, answers, exit codes |
 | `crates/fusio-cli/tests/docs.rs` | these documents |
+| `crates/fusio-studio/tests/` | the Studio's engine, without a window |
 | `crates/fusio-core/tests/golden/` | numbers that must not change by accident |
 
 Golden files hold the measures of every standard cap, legend and icon, and of one example board's
@@ -55,6 +56,16 @@ body. If a test says that one has changed, find out why first. Change the file o
 is what you wanted, and say so in the change. A test never does that by itself.
 
 No test needs Blender: those of `fusio blender` put a small stand-in on the `PATH`.
+
+Fusio Studio has checks of its own, because its window takes a while to build:
+
+```sh
+devenv shell -- cargo test -p fusio-studio -p fusio-ui
+devenv shell -- cargo clippy -p fusio-studio -p fusio-ui --all-targets -- -D warnings
+```
+
+Those of the window click and type in it, and need neither a screen nor a graphics card. They cannot
+say how it feels: use what you have changed by hand as well.
 
 ## Documents
 
