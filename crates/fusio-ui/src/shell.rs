@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_studio::config::{Config, Renderer, ThemeMode};
 use fusio_studio::scaffold::Scaffold;
 use iced::keyboard;
@@ -10,6 +11,7 @@ use iced::{Element, Size, Subscription, Task, window};
 
 use crate::app::{self, Studio, beside};
 use crate::hub::{Hub, New, Seen};
+use crate::render;
 use crate::theme::{DARK, FONTS, LIGHT, SANS, Tokens};
 use crate::views;
 
@@ -20,6 +22,8 @@ pub enum Message {
     /// Back to the first screen.
     Projects,
     Open(PathBuf),
+    /// Something was dropped on the window.
+    Dropped(PathBuf),
     /// Ask for a folder to open.
     Browse,
     /// Ask for the folder that new projects go into.
@@ -49,6 +53,8 @@ pub enum Message {
 
     /// So many pixels of the screen are one of the window at its usual size.
     Scaled(f32),
+    /// Somebody comes back to the window.
+    Focused,
     Close(window::Id),
 }
 
@@ -131,8 +137,11 @@ impl Shell {
 
     pub fn view(&self) -> Element<'_, Message> {
         let page = match &self.studio {
-            Some(studio) => views::kits::view(studio).map(|message| match message {
+            Some(studio) => views::project::view(studio).map(|message| match message {
                 app::Message::Projects => Message::Projects,
+                app::Message::InRender(render::Message::Renderer(renderer)) => {
+                    Message::Renderer(renderer)
+                }
                 message => Message::Studio(message),
             }),
             None => views::hub::view(self),
@@ -151,6 +160,17 @@ impl Shell {
             }
             Message::Projects => return self.close_project(),
             Message::Open(folder) => return self.open(&folder),
+            Message::Dropped(path) => {
+                // A folder or its keyset.json is a project. Other files are for the one that is open.
+                let is_project = path.is_dir() || path.file_name() == Some(KEYSET_FILE.as_ref());
+                return match &mut self.studio {
+                    Some(studio) if !is_project => {
+                        let dropped = app::Message::Dropped(path);
+                        studio.update(dropped).map(Message::Studio)
+                    }
+                    _ => self.open(&path),
+                };
+            }
             Message::Browse => return pick("Open a keyset project", None, Message::Open),
             Message::BrowseParent => {
                 let from = self.hub.new.as_ref().map(|new| PathBuf::from(&new.parent));
@@ -164,7 +184,8 @@ impl Shell {
                 self.config.blender = (!path.is_empty()).then(|| path.into());
                 self.remember();
                 let look = crate::hub::Look::ForTools(self.config.blender.clone());
-                return beside(move || Message::Saw(look.run()));
+                let look = beside(move || Message::Saw(look.run()));
+                return Task::batch([look, self.tell_of_renderer()]);
             }
             Message::Scaled(scale) => {
                 self.screen_scale = scale;
@@ -182,6 +203,18 @@ impl Shell {
                 } else {
                     Task::none()
                 };
+            }
+            Message::Renderer(renderer) => {
+                self.config.renderer = renderer;
+                self.remember();
+                return self.tell_of_renderer();
+            }
+            Message::Focused => {
+                let look = app::Message::InRender(render::Message::Look);
+                let studio = self.studio.as_mut();
+                return studio.map_or_else(Task::none, |studio| {
+                    studio.update(look).map(Message::Studio)
+                });
             }
             Message::Documentation => show("https://fusio.raz.wtf"),
             message => self.change(message),
@@ -244,10 +277,6 @@ impl Shell {
                 }
                 self.remember();
             }
-            Message::Renderer(renderer) => {
-                self.config.renderer = renderer;
-                self.remember();
-            }
             _ => {}
         }
     }
@@ -262,6 +291,17 @@ impl Shell {
     fn look(&mut self) -> Task<Message> {
         let looks = self.hub.looks(&self.config).into_iter();
         Task::batch(looks.map(|look| beside(move || Message::Saw(look.run()))))
+    }
+
+    /// Let the project know what renders its pictures.
+    fn tell_of_renderer(&mut self) -> Task<Message> {
+        let Some(studio) = &mut self.studio else {
+            return Task::none();
+        };
+        studio.render.blender.clone_from(&self.config.blender);
+        let renderer = render::Message::Renderer(self.config.renderer);
+        let renderer = studio.update(app::Message::InRender(renderer));
+        renderer.map(Message::Studio)
     }
 
     fn scaled(&mut self) -> Task<Message> {
@@ -281,7 +321,7 @@ impl Shell {
                 self.config.opened(studio.project.folder());
                 self.studio = Some(Box::new(studio));
                 self.remember();
-                self.scaled()
+                Task::batch([self.scaled(), self.tell_of_renderer()])
             }
             Err(problems) => {
                 let why = problems
@@ -329,8 +369,9 @@ impl Shell {
     fn subscription(&self) -> Subscription<Message> {
         let events = iced::event::listen_with(|event, _, _| match event {
             iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
-            // A folder, or the keyset.json in it, dropped on the window.
-            iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::Open(path)),
+            // Somebody may have edited a file elsewhere.
+            iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
+            iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::Dropped(path)),
             _ => None,
         });
         let shortcuts = keyboard::listen().filter_map(shortcut);

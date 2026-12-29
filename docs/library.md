@@ -174,7 +174,8 @@ counts as outdated, and not as one of the new version. [The export](export.md) d
 
 A `Backend` runs Blender for a project, as `fusio blender` does, and says what happens as it goes.
 `Cancel` stops it from another thread: Blender ends at once, `render` returns the error `cancelled`,
-and the pictures that were done stay.
+and the pictures that were done stay. `look` says which pictures are up to date without starting
+Blender.
 
 ```rust,no_run
 use std::path::Path;

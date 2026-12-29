@@ -87,7 +87,7 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
         .spacing(6),
         setting(
             "Renderer",
-            "For the Render Studio, which is still to come.",
+            "What takes the pictures in the Render Studio.",
             segments(tokens, renderers, Length::Shrink)
         ),
     ];

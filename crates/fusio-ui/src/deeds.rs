@@ -16,6 +16,7 @@ use crate::app::Studio;
 use crate::canvas::camera::Camera;
 use crate::hsv::Hsv;
 use crate::panel::Panel;
+use crate::render::Subject;
 use crate::typing::{Field, Typing};
 
 impl Studio {
@@ -55,14 +56,17 @@ impl Studio {
         // The panel goes by the name.
         let new = typing.text.trim().to_owned();
         let before = self.panel.clone();
-        if typing.field != Field::ColourwayName
+        if matches!(typing.field, Field::ColourName | Field::StyleName)
             && let Some(Panel::Colour { name, .. } | Panel::Style { name }) = &mut self.panel
         {
             *name = new;
         }
+        let camera = typing.text.trim().to_owned();
         self.edit(false, |_| edit);
         if self.refused.is_some() {
             self.panel = before;
+        } else if typing.field == Field::CameraName {
+            self.render.chosen = Some(Subject::Camera(camera));
         }
     }
 

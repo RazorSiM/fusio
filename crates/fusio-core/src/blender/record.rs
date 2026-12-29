@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::program::{ColourCheck, Program};
+use super::program::ColourCheck;
 use super::{Pictures, Renderer};
 use crate::kit::load::names::unknown;
 use crate::manifest::{ATLAS_FILE, CAPS_FILE, Export};
@@ -202,12 +202,15 @@ struct PlacementContents {
 
 /// Pictures that are taken together.
 pub struct Shot {
+    /// The camera or the placement.
+    pub name: String,
+    pub is_placement: bool,
     /// How the script is asked for them.
     pub option: String,
     /// Their files in `renders/`.
     pub files: Vec<String>,
-    /// Another one if they would come out differently.
-    pub key: String,
+    /// What they show: another one if they would come out differently from the same Blender.
+    pub shows: String,
 }
 
 impl Contents {
@@ -263,7 +266,6 @@ impl Contents {
         &self,
         pictures: &Pictures,
         quality: Quality,
-        program: &Program,
     ) -> Result<Vec<Shot>, ValidationError> {
         let cameras: Vec<&str> = self.cameras.iter().map(String::as_str).collect();
         let placements = self.placements.iter().map(|of| of.name.as_str());
@@ -276,12 +278,14 @@ impl Contents {
         let cameras = self.cameras.iter();
         let cameras = cameras.filter(|name| all || pictures.cameras.contains(name));
         let cameras = cameras.map(|name| Shot {
+            name: name.clone(),
+            is_placement: false,
             option: format!("--camera={name}"),
             files: vec![
                 format!("{}_{name}_{quality}.png", self.slug),
                 format!("{}_{name}_shadow_{quality}.png", self.slug),
             ],
-            key: program.key(&self.kit_sheet),
+            shows: self.kit_sheet.clone(),
         });
         let placements = self.placements.iter();
         let placements = placements.filter(|of| all || pictures.placements.contains(&of.name));
@@ -290,9 +294,11 @@ impl Contents {
             let files =
                 files.map(|picture| format!("{}_layout_{picture}_{quality}.png", self.slug));
             Shot {
+                name: of.name.clone(),
+                is_placement: true,
                 option: format!("--placement={}", of.name),
                 files: files.collect(),
-                key: program.key(&of.shows),
+                shows: of.shows.clone(),
             }
         });
         Ok(cameras.chain(placements).collect())

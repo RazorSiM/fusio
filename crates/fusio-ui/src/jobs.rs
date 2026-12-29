@@ -11,9 +11,10 @@ use fusio_core::kit::keyset::{Keyset, Placement};
 use fusio_core::layout::coverage::{Coverage, Totals};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
-use fusio_core::preview::render2d::{Bitmap, CapLayers, Subject, draw_rgba, draw_sprites};
+use fusio_core::preview::render2d::{CapLayers, Subject, draw_rgba, draw_sprites};
 use fusio_studio::compiled::Looks;
 use fusio_studio::edit::KeyRef;
+use fusio_studio::image::Image;
 use iced::Size;
 use iced::widget::image::Handle;
 
@@ -156,6 +157,17 @@ impl Sheet {
 }
 
 impl Picture {
+    /// Something that was read from a file, a pixel for a pixel of the screen.
+    pub fn of(image: &Image) -> Self {
+        Self {
+            px_per_mm: 1.0,
+            look: (0, 0),
+            size_mm: image.size_px.map(f64::from),
+            size_px: image.size_px,
+            strips: strips(image.size_px, &image.rgba),
+        }
+    }
+
     fn draw(
         keyset: &Keyset,
         subject: Subject,
@@ -168,7 +180,7 @@ impl Picture {
             look,
             size_mm: bitmap.size_mm,
             size_px: bitmap.size_px,
-            strips: strips(&bitmap),
+            strips: strips(bitmap.size_px, &bitmap.rgba),
         })
     }
 
@@ -202,12 +214,11 @@ impl Board {
     }
 }
 
-fn strips(bitmap: &Bitmap) -> Vec<(Handle, u32)> {
+fn strips([width, _]: [u32; 2], rgba: &[u8]) -> Vec<(Handle, u32)> {
     /// iced uploads less than 2 MiB at once.
     const BYTES: usize = 1 << 20;
-    let width = bitmap.size_px[0];
     let row = width as usize * 4;
-    let strips = bitmap.rgba.chunks(row * (BYTES / row).max(1));
+    let strips = rgba.chunks(row * (BYTES / row).max(1));
     let strips = strips.map(|strip| {
         let height = (strip.len() / row) as u32;
         (Handle::from_rgba(width, height, strip.to_vec()), height)

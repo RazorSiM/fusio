@@ -40,16 +40,20 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     };
     let deeds =
         deeds.map(|deeds| container(deeds).padding(iced::padding::horizontal(16).bottom(10)));
-    column![content, deeds, footer(studio)].into()
+    column![content, deeds, footer(studio, file(studio))].into()
+}
+
+/// The file that is worked on among kits and colours.
+pub fn file(studio: &Studio) -> &str {
+    match studio.shown {
+        Shown::Compare => KEYSET_FILE,
+        _ => &studio.keyset.kits[studio.kit].file,
+    }
 }
 
 /// Whether everything is saved, and what else there is to know.
-pub fn footer(studio: &Studio) -> Element<'_, Message> {
+pub fn footer<'a>(studio: &'a Studio, file: &'a str) -> Element<'a, Message> {
     let tokens = studio.tokens;
-    let file = match studio.shown {
-        Shown::Compare => KEYSET_FILE,
-        _ => &*studio.keyset.kits[studio.kit].file,
-    };
     let (state, ink) = if studio.unsaved.is_some() {
         ("● Not saved", tokens.error)
     } else if studio.project.locked().any(|locked| locked == file) {

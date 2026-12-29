@@ -4,6 +4,7 @@ pub mod camera;
 pub mod cap_canvas;
 pub mod kit_canvas;
 pub mod overlay;
+pub mod pan;
 pub mod picture_canvas;
 
 use iced::widget::canvas::{Path, path::Builder};

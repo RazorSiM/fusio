@@ -7,7 +7,7 @@ use crate::theme::{BASE, MONO, SANS_MEDIUM, SM, SMALL, TINY, Tokens, line};
 /// The one thing to do next. Without a message it is there, but does nothing yet.
 pub fn primary<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
-    text: &'a str,
+    text: impl text::IntoFragment<'a>,
     shortcut: &'a str,
     press: Option<M>,
 ) -> Element<'a, M> {

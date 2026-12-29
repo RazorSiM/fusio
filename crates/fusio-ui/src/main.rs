@@ -6,21 +6,34 @@
 //! - [`canvas`]: the kit sheet and the keyboard. Their caps are pictures that `fusio-core` draws, so
 //!   that the window and `fusio preview` cannot differ.
 //! - [`panel`] and [`typing`]: what is open over the kit sheet, and what is typed into fields.
+//! - [`attempts`], [`boards`], [`legends`], [`render`], [`import`]: what the parts of the studio know
+//!   besides the project. Each has its screen in [`views`].
+//! - [`qmk`]: QMK's keyboards, which two of them need.
 //! - [`jobs`]: drawing those pictures beside the window's own work.
 //!
 //! What a project is and every change to it is in `fusio-studio`, which knows no window.
 
+// TEMPORARY, until every part of the studio is there.
+#![allow(dead_code)]
+
 mod app;
 mod attempts;
+mod boards;
 mod canvas;
 mod components;
 mod deeds;
 mod hsv;
 mod hub;
 mod icons;
+mod import;
 mod jobs;
+mod legends;
 mod panel;
+mod qmk;
+mod render;
 mod shell;
+#[cfg(test)]
+mod testing;
 mod theme;
 mod typing;
 mod views;

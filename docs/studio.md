@@ -1,0 +1,52 @@
+# Fusio Studio
+
+Fusio Studio is a window on a keyset project, for people who would rather see and drag than write
+JSON. It works on the same files as the command line: whatever you do is saved by itself, and what
+another program or an agent changes in the files shows at once.
+
+It is new, and there is no download yet. With the tools of [Install](install.md#build-it), run
+it from this repository:
+
+```sh
+cargo run --release -p fusio-ui -- my-keyset
+```
+
+Without a project it begins with those that you had open. `Ctrl Z` takes back the last step,
+`Ctrl 1` to `Ctrl 4` show the four parts, and the badge at the top lists all
+[problems](problems.md) and leads to them.
+
+## Kits and colours
+
+Drag keys on the kit sheet, and see the keyboard below it wear them. The left side has the colours,
+the styles and the kits, and the right side has all that a selected key, a kit or the keyset can be.
+
+**Compare** shows [colourways](format.md#colourways) beside each other. *Try Another* begins one that
+looks like the one that shows, and from then on a colour that you change is changed there alone. *Use
+This One* makes its colours the keyset's own. Those that it had stay as the colourway `earlier`.
+
+## Boards and coverage
+
+## Legends and art
+
+## Render studio
+
+[Blender](install.md#optional-programs) takes the pictures. The left side lists what there is to
+render, the kit sheet's [cameras](format.md#cameras) and the keyboards, and says of each whether its
+picture is up to date. *Render Outdated* takes those that are not, *Render This* only one. You can go
+on working meanwhile, and *Stop* ends it at any time: pictures that are done stay.
+
+A kit sheet is seen with its labels, as Blender made it, or as its shadow alone. The wheel leads from
+all of a picture to every pixel of it, and back. *Edit Labels* opens the labels in your program for SVG
+files, and they show when you come back.
+
+- **Preview** has half the size and is quick. **Final** has the size of the sheet and 16 bits, and takes
+  minutes.
+- **Colour Check** says how far each plastic is from the colour that you wrote down, as a CIEDE2000
+  difference. Below 1 nobody sees it.
+- **For the Web** writes the final kit sheets as WebP and AVIF, see
+  [pictures](pictures.md#for-the-web).
+
+**Export** counts the caps of each kind and kit, and writes files for other programs: what [another
+renderer](export.md) needs into `export/`, and flat [previews](pictures.md#previews) into `previews/`.
+
+## New keysets and imports

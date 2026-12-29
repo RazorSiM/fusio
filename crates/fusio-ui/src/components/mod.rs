@@ -7,6 +7,7 @@ pub mod color_picker;
 mod color_swatch_row;
 mod colour_change;
 mod colour_strip;
+mod dialog;
 mod inputs;
 mod kit_list_row;
 mod list_row;
@@ -17,6 +18,7 @@ pub use button::{danger, ghost, primary, secondary, wide_ghost, wide_primary, wi
 pub use color_swatch_row::color_swatch_row;
 pub use colour_change::colour_change;
 pub use colour_strip::{chip, colour_strip};
+pub use dialog::dialog;
 pub use inputs::{Choice, field, list, segments, select, toggle_row};
 pub use kit_list_row::kit_list_row;
 pub use list_row::list_row;

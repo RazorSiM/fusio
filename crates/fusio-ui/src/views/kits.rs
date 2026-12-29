@@ -2,42 +2,32 @@
 //! the inspector.
 
 use iced::widget::pane_grid::{self, PaneGrid};
-use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, stack};
+use iced::widget::{Column, canvas, column, container, row, scrollable, space, stack};
 use iced::{Color, Element, Length, alignment};
 
+use super::project::{side, vertical};
 use super::{compare, inspector, panels};
-use crate::app::{DIVIDER, Message, Part, Shown, Studio, UNIT_MM};
+use crate::app::{DIVIDER, Message, Part, Shown, Studio, Tab, UNIT_MM};
 use crate::attempts::Compared;
 use crate::canvas::kit_canvas::KitCanvas;
 use crate::canvas::overlay::Overlay;
 use crate::canvas::picture_canvas::PictureCanvas;
-use crate::components::app_top_bar::app_top_bar;
 use crate::components::{
     Choice, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row, label, list,
-    list_row, primary, section_header_with, segments, select, thin_scrollbar,
+    list_row, section_header_with, segments, select, thin_scrollbar,
 };
 use crate::icons::colour;
-use crate::panel::{Entry, Panel, Shelf};
-use crate::theme::{BASE, MEDIUM, MONO, SANS_MEDIUM, SANS_SEMIBOLD, TINY, Tokens, XS, line};
+use crate::panel::Panel;
+use crate::theme::{BASE, MEDIUM, MONO, SANS_MEDIUM, SANS_SEMIBOLD, TINY, XS, line};
 
-const TABS: [(&str, bool); 4] = [
-    ("Kits & Colours", true),
-    ("Boards & Coverage", false),
-    ("Legends & Art", false),
-    ("Render Studio", false),
-];
-
+/// The part of the studio for kits and colours, below the bar at the top.
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    // Over the colourways, an editor would hide some of what it is there to compare.
-    let editor = (studio.shown == Shown::Compare)
-        .then(|| panels::editor(studio))
-        .flatten();
-    let has_editor = editor.is_some();
-    let right = match editor {
+    let right = match compared_editor(studio) {
         Some(editor) => {
             let editor = thin_scrollbar(tokens, scrollable(editor).height(Length::Fill));
-            let content = column![editor, space().height(10), inspector::footer(studio)];
+            let footer = inspector::footer(studio, inspector::file(studio));
+            let content = column![editor, space().height(10), footer];
             side(tokens, content.into(), panels::EDITOR)
         }
         None => side(tokens, inspector::view(studio), 304.0),
@@ -49,69 +39,14 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
         vertical(tokens),
         right,
     ];
-    let page = column![top_bar(studio), hairline(tokens), body.height(Length::Fill)];
-    let page = container(page).style(|_| tokens.chrome.into());
-    let panel = studio
-        .panel
-        .as_ref()
-        .filter(|_| !has_editor)
-        .map(|panel| panels::view(studio, panel));
-    stack![page, panel].into()
+    body.into()
 }
 
-fn top_bar(studio: &Studio) -> Element<'_, Message> {
-    let tokens = studio.tokens;
-    let keyset = &studio.keyset;
-    let profile = inspector::capital(keyset.profile.as_str());
-    let profile = format!("{profile} · {} bottom", keyset.bottom_row);
-    let entries = Entry::all(&studio.compiled);
-    let of = |shelf| {
-        let entries = entries.iter().filter(|entry| entry.shelf() == shelf);
-        entries.count()
-    };
-    let state = match (of(Shelf::Errors), of(Shelf::Hints)) {
-        _ if studio.failed.is_some() => badge(tokens, Tone::Error, "Cannot draw"),
-        (0, 0) => badge(tokens, Tone::Ok, "No issues"),
-        (0, hints) => badge(tokens, Tone::Warn, count(hints, "hint")),
-        (errors, _) => badge(tokens, Tone::Error, count(errors, "issue")),
-    };
-    let state = button(state)
-        .padding(0)
-        .on_press(match studio.panel {
-            Some(Panel::Problems(_)) => Message::ClosePanel,
-            _ => Message::Open(Panel::Problems(Shelf::All)),
-        })
-        .style(|_, _| button::Style::default());
-    let actions = vec![
-        ghost(
-            tokens,
-            "Undo",
-            studio.project.history().undo_label().map(|_| Message::Undo),
-        ),
-        ghost(
-            tokens,
-            "Redo",
-            studio.project.history().redo_label().map(|_| Message::Redo),
-        ),
-        state.into(),
-        ghost(tokens, "Projects", Some(Message::Projects)),
-        primary(tokens, "Render", "Ctrl R", None),
-    ];
-    app_top_bar(tokens, &keyset.name, profile, TABS, actions)
-}
-
-fn side<'a>(
-    tokens: &'static Tokens,
-    content: Element<'a, Message>,
-    width: f32,
-) -> Element<'a, Message> {
-    let panel = container(content).width(width).height(Length::Fill);
-    panel.style(|_| tokens.surface.into()).into()
-}
-
-fn vertical<'a>(tokens: &'static Tokens) -> Element<'a, Message> {
-    let line = container(space().width(1).height(Length::Fill));
-    line.style(|_| tokens.divider.into()).into()
+/// An editor that is beside the colourways: over them, it would hide some of what it is there to
+/// compare.
+pub fn compared_editor(studio: &Studio) -> Option<Element<'_, Message>> {
+    let compares = studio.tab == Tab::Kits && studio.shown == Shown::Compare;
+    compares.then(|| panels::editor(studio)).flatten()
 }
 
 // -------------------------------------------------------------------------------- the lists
@@ -405,9 +340,4 @@ fn keyboard(studio: &Studio) -> Element<'_, Message> {
     container(content)
         .padding(iced::padding::all(14).top(12))
         .into()
-}
-
-/// `1 issue`, `2 issues`.
-pub fn count(n: usize, one: &str) -> String {
-    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }

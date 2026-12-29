@@ -1067,6 +1067,8 @@ dependencies = [
  "fusio-core",
  "kurbo 0.13.2",
  "notify-debouncer-mini",
+ "png",
+ "rayon",
  "serde",
  "serde_json",
  "sha2 0.11.3",

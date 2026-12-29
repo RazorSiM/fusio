@@ -447,7 +447,7 @@ mod tests {
     use kurbo::Vec2;
 
     use super::*;
-    use crate::app::tests::demo;
+    use crate::testing::demo;
 
     #[test]
     fn a_key_between_two_rows_is_no_row() {

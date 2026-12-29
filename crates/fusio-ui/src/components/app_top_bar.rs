@@ -1,5 +1,5 @@
-use iced::widget::{Row, container, row, space};
-use iced::{Element, Length, alignment};
+use iced::widget::{Row, button, container, row, space};
+use iced::{Color, Element, Length, alignment};
 
 use super::{Tone, badge_mono, label};
 use crate::icons;
@@ -10,25 +10,27 @@ pub fn app_top_bar<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     project: &'a str,
     profile: String,
-    tabs: impl IntoIterator<Item = (&'a str, bool)>,
+    tabs: impl IntoIterator<Item = (&'a str, bool, M)>,
     actions: Vec<Element<'a, M>>,
 ) -> Element<'a, M> {
     let edge = container(space().width(1).height(16)).style(|_| tokens.divider.into());
     let left = row![
         icons::fusio(),
         edge,
-        label(project, SANS_SEMIBOLD, BASE, tokens.ink),
+        // However long it is, the tabs stay in reach.
+        container(label(project, SANS_SEMIBOLD, BASE, tokens.ink))
+            .max_width(150)
+            .clip(true),
         badge_mono(tokens, Tone::Neutral, profile),
     ];
     let tabs = tabs.into_iter().enumerate();
-    let tabs = tabs.map(|(n, (name, is_on))| nav_tab(tokens, n + 1, name, is_on));
+    let tabs = tabs.map(|(n, (name, is_on, press))| nav_tab(tokens, n + 1, name, is_on, press));
     let right = Row::with_children(actions).spacing(8);
     let bar = row![
-        container(left.spacing(10).align_y(alignment::Vertical::Center)).width(Length::Fill),
-        Row::with_children(tabs).spacing(4),
-        container(right.align_y(alignment::Vertical::Center))
-            .width(Length::Fill)
-            .align_x(alignment::Horizontal::Right),
+        left.spacing(10).align_y(alignment::Vertical::Center),
+        // In the middle of what the sides leave: some parts have much to do on the right.
+        container(Row::with_children(tabs).spacing(4)).center_x(Length::Fill),
+        right.align_y(alignment::Vertical::Center),
     ];
     container(bar.spacing(16).align_y(alignment::Vertical::Center))
         .center_y(48)
@@ -37,34 +39,36 @@ pub fn app_top_bar<'a, M: Clone + 'a>(
         .into()
 }
 
-/// A part of the studio. The other ones are still to come.
+/// A part of the studio.
 fn nav_tab<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     number: usize,
     name: &'a str,
     is_on: bool,
+    press: M,
 ) -> Element<'a, M> {
     let (font, ink) = if is_on {
         (SANS_SEMIBOLD, tokens.brand)
     } else {
-        (SANS_MEDIUM, tokens.subtle)
+        (SANS_MEDIUM, tokens.muted)
     };
     let number = label(number.to_string(), MONO, TINY, ink.scale_alpha(0.65));
     let content = row![number, label(name, font, BASE, ink)].spacing(6);
-    container(content.align_y(alignment::Vertical::Center))
-        .center_y(30)
+    let content = container(content.align_y(alignment::Vertical::Center)).center_y(30);
+    button(content)
         .padding([0, 12])
-        .style(move |_| container::Style {
-            background: is_on.then(|| tokens.brand_soft.into()),
-            border: line(
-                if is_on {
-                    tokens.brand_line
-                } else {
-                    iced::Color::TRANSPARENT
-                },
-                SMALL,
-            ),
-            ..container::Style::default()
+        .on_press(press)
+        .style(move |_, status| {
+            let (ground, edge) = match status {
+                _ if is_on => (Some(tokens.brand_soft), tokens.brand_line),
+                button::Status::Hovered => (Some(tokens.hover), Color::TRANSPARENT),
+                _ => (None, Color::TRANSPARENT),
+            };
+            button::Style {
+                background: ground.map(Into::into),
+                border: line(edge, SMALL),
+                ..button::Style::default()
+            }
         })
         .into()
 }

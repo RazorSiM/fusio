@@ -108,6 +108,44 @@ pub struct Pictures {
     pub placements: Vec<String>,
 }
 
+/// What there is of a project's pictures, see [`Backend::look`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Overview {
+    /// The cameras of the kit sheet, and then the placements.
+    pub shots: Vec<ShotState>,
+    /// The `.blend` file, if there is one. It may be out of date.
+    pub blend: Option<PathBuf>,
+    /// How true its colours were, if that was checked.
+    pub colour: Option<ColourCheck>,
+    /// What its build had to say.
+    pub warnings: Vec<Diagnostic>,
+    /// Why there is no Blender to render with.
+    pub trouble: Option<Diagnostic>,
+}
+
+/// The pictures of a camera or a placement, which are taken together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShotState {
+    pub name: String,
+    /// Whether that is a placement, and not a camera of the kit sheet.
+    pub is_placement: bool,
+    /// The render and its shadow for a camera, and a picture from each of its cameras for a
+    /// placement. They may not be there.
+    pub files: Vec<PathBuf>,
+    pub is: Taken,
+}
+
+/// Whether pictures have to be taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// They show what there is now.
+    Current,
+    /// They are there, but would come out differently now.
+    Outdated,
+    /// One of them at least is not there.
+    Missing,
+}
+
 /// What a run did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Done {
@@ -181,6 +219,65 @@ impl Backend<'_> {
         Ok(run.done)
     }
 
+    /// Look which pictures there are and which would be taken, without Blender and without writing
+    /// anything. That takes milliseconds, or as long as an export if the project has changed.
+    ///
+    /// Without a Blender nothing can be known to be up to date.
+    pub fn look(&self, quality: Quality) -> Result<Overview, FusioError> {
+        let project = folder_of(self.project);
+        let (build, renders) = (project.join("build"), project.join("renders"));
+        let last: BuildRecord = record::read(&build);
+        let taken: RenderRecord = record::read(&renders);
+        let fingerprint = manifest::fingerprint(project, Target::All, self.underside);
+        let made;
+        let contents = if let Some(known) = known(&last, &build, &fingerprint) {
+            known
+        } else {
+            let keyset = Keyset::load(project)?;
+            made = Contents::of(&Export::new(
+                &keyset,
+                Target::All,
+                self.underside,
+                fingerprint?,
+            )?)?;
+            &made
+        };
+        let (program, trouble) = match Program::find(self.renderer, self.script, self.blender) {
+            Ok(program) => (Some(program), None),
+            Err(FusioError::External(problem)) => (None, Some(problem)),
+            Err(error) => return Err(error),
+        };
+        let shots = contents.shots(&Pictures::default(), quality)?;
+        let shots = shots.into_iter().map(|shot| {
+            let key = program.as_ref().map(|program| program.key(&shot.shows));
+            let all = |has: &dyn Fn(&String) -> bool| shot.files.iter().all(has);
+            let is_current = key.is_some_and(|key| all(&|file| taken.has(file, &key, &renders)));
+            let is = if is_current {
+                Taken::Current
+            } else if all(&|file| renders.join(file).is_file()) {
+                Taken::Outdated
+            } else {
+                Taken::Missing
+            };
+            let files = shot.files.iter().map(|file| renders.join(file));
+            ShotState {
+                files: files.collect(),
+                name: shot.name,
+                is_placement: shot.is_placement,
+                is,
+            }
+        });
+        let blend = build.join(self.renderer.blend(&contents.slug));
+        let last = last.of(self.renderer);
+        Ok(Overview {
+            shots: shots.collect(),
+            blend: blend.is_file().then_some(blend),
+            colour: last.and_then(|last| last.colour.clone()),
+            warnings: last.map(|last| last.warnings.clone()).unwrap_or_default(),
+            trouble,
+        })
+    }
+
     /// Take pictures. The project is exported and built first if that is out of date.
     ///
     /// The listener hears what goes on in the meantime.
@@ -193,7 +290,7 @@ impl Backend<'_> {
         let mut run = Run::new(self, listener)?;
         let fingerprint = manifest::fingerprint(&run.project, Target::All, self.underside);
         if let Some(contents) = run.unchanged(&fingerprint) {
-            let shots = contents.shots(pictures, quality, &run.program)?;
+            let shots = contents.shots(pictures, quality)?;
             if run.missing(shots).is_empty() {
                 run.recall_blend();
                 return Ok(run.done);
@@ -201,7 +298,7 @@ impl Backend<'_> {
         }
         let export = run.export(fingerprint)?;
         let contents = Contents::of(&export)?;
-        let shots = contents.shots(pictures, quality, &run.program)?;
+        let shots = contents.shots(pictures, quality)?;
         let _lock = run.begin(&export, &contents)?;
         let missing = run.missing(shots);
         if self.force {
@@ -217,6 +314,17 @@ impl Backend<'_> {
         }
         Ok(run.done)
     }
+}
+
+/// What was exported last, if neither the project, nor Fusio, nor a file of it has changed since.
+fn known<'a>(
+    last: &'a BuildRecord,
+    build: &Path,
+    fingerprint: &Result<String, FusioError>,
+) -> Option<&'a Contents> {
+    let export = last.export.as_ref()?;
+    let same = export.is_of(fingerprint.as_ref().ok()?) && export.files.are_in(build);
+    same.then_some(&export.contents)
 }
 
 /// One call, with what is there and what it did.
@@ -258,10 +366,8 @@ impl<'a> Run<'a> {
     /// What there is to render, if that is known without an export: neither the project, nor
     /// Fusio, nor a file of the last export has changed.
     fn unchanged(&self, fingerprint: &Result<String, FusioError>) -> Option<Contents> {
-        let fingerprint = fingerprint.as_ref().ok().filter(|_| !self.force)?;
-        let export = self.built.export.as_ref()?;
-        let same = export.is_of(fingerprint) && export.files.are_in(&self.build);
-        same.then(|| export.contents.clone())
+        let known = known(&self.built, &self.build, fingerprint);
+        known.filter(|_| !self.force).cloned()
     }
 
     fn export(&self, fingerprint: Result<String, FusioError>) -> Result<Export, FusioError> {
@@ -405,7 +511,8 @@ impl<'a> Run<'a> {
     /// The shots that have to be taken. The others are up to date.
     fn missing(&mut self, shots: Vec<Shot>) -> Vec<Shot> {
         let is_there = |shot: &Shot| {
-            let has = |file: &String| self.taken.has(file, &shot.key, &self.renders);
+            let key = self.program.key(&shot.shows);
+            let has = |file: &String| self.taken.has(file, &key, &self.renders);
             !self.force && shot.files.iter().all(has)
         };
         let (current, missing): (Vec<_>, Vec<_>) = shots.into_iter().partition(is_there);
@@ -430,10 +537,12 @@ impl<'a> Run<'a> {
         shots: &[Shot],
         quality: Quality,
     ) -> Result<(), FusioError> {
-        let files = shots
-            .iter()
-            .flat_map(|shot| shot.files.iter().map(|file| (file.as_str(), &shot.key)));
-        let mut left: BTreeMap<&str, &String> = files.collect();
+        let files = shots.iter().flat_map(|shot| {
+            let key = self.program.key(&shot.shows);
+            let files = shot.files.iter();
+            files.map(move |file| (file.as_str(), key.clone()))
+        });
+        let mut left: BTreeMap<&str, String> = files.collect();
         let blend = self.build.join(self.renderer.blend(&contents.slug));
         let unfinished = self.renders.join(UNFINISHED);
         remove(&unfinished)?; // of a run that was stopped
@@ -461,7 +570,7 @@ impl<'a> Run<'a> {
             let file = renders.join(name);
             let moved = fs::rename(unfinished.join(name), &file);
             moved.map_err(|error| FusioError::io(&file, error))?;
-            taken.add(name, Picture::now(key, &file)?);
+            taken.add(name, Picture::now(&key, &file)?);
             record::write(renders, taken)?;
             done.written.push(file.clone());
             listener(&Event::Rendered { file, seconds });

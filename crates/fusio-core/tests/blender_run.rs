@@ -269,3 +269,88 @@ fn a_blender_that_is_not_there() {
     assert_eq!(code(&error), "missing-blender");
     assert!(error.to_string().contains("my-blender"), "{error}");
 }
+
+#[test]
+fn what_there_is_can_be_looked_at_without_blender() {
+    use fusio_core::blender::Taken::{Current, Missing, Outdated};
+    let studio = Studio::new();
+    let look = || {
+        let (project, blender) = (studio.path("demo"), studio.path("my-blender"));
+        let backend = Backend {
+            project: &project,
+            renderer: Renderer::Cycles { cpu: true },
+            script: None,
+            force: false,
+            underside: Underside::Closed,
+            blender: Some(&blender),
+            cancel: None,
+        };
+        let overview = backend.look(Quality::Preview).unwrap();
+        let shots = overview.shots.iter();
+        let shots = shots.map(|shot| (shot.name.clone(), shot.is_placement, shot.is));
+        (shots.collect::<Vec<_>>(), overview)
+    };
+    let is = |sheet, desk| {
+        vec![
+            ("HHKB".to_owned(), false, sheet),
+            ("desk".to_owned(), true, desk),
+        ]
+    };
+    let (shots, overview) = look();
+    assert_eq!(shots, is(Missing, Missing));
+    assert_eq!((overview.blend, overview.colour), (None, None));
+    assert!(!studio.path("demo/build").exists(), "it writes nothing");
+    assert!(!studio.path("pid").exists(), "and runs nothing");
+
+    studio.render(None, &mut |_| {}).unwrap();
+    let (shots, overview) = look();
+    assert_eq!(shots, is(Missing, Current));
+    assert!(overview.blend.unwrap().ends_with("build/demo.blend"));
+    assert_eq!(overview.colour.unwrap().probes.len(), 2);
+    let files = &overview.shots[1].files;
+    assert!(files.len() == 2 && files.iter().all(|file| file.is_file()));
+
+    let keyset = studio.path("demo/keyset.json");
+    let text = fs::read_to_string(&keyset).unwrap();
+    fs::write(
+        &keyset,
+        text.replacen('#', "#0", 1).replacen("\",", "\" ,", 1),
+    )
+    .unwrap();
+    let broken = look_error(&studio);
+    assert!(broken.contains("keyset.json"), "{broken}");
+    // Another colour, and then other pictures.
+    let at = text.find('#').unwrap() + 1;
+    let digit = if text.as_bytes()[at] == b'1' {
+        "2"
+    } else {
+        "1"
+    };
+    let other = format!("{}{digit}{}", &text[..at], &text[at + 1..]);
+    fs::write(&keyset, other).unwrap();
+    assert_eq!(look().0, is(Missing, Outdated));
+    fs::write(&keyset, text.replace("\"front\", ", "")).unwrap();
+    assert_eq!(look().0, is(Missing, Missing));
+    fs::write(&keyset, text).unwrap();
+    assert_eq!(look().0, is(Missing, Current));
+    fs::remove_file(studio.path("demo/renders/demo_layout_desk_left_preview.png")).unwrap();
+    assert_eq!(look().0, is(Missing, Missing));
+
+    fs::remove_file(studio.path("my-blender")).unwrap();
+    let (_, overview) = look();
+    assert_eq!(overview.trouble.unwrap().code, "missing-blender");
+    assert_eq!(overview.shots.len(), 2);
+}
+
+fn look_error(studio: &Studio) -> String {
+    let backend = Backend {
+        project: &studio.path("demo"),
+        renderer: Renderer::Octane,
+        script: None,
+        force: false,
+        underside: Underside::Closed,
+        blender: None,
+        cancel: None,
+    };
+    backend.look(Quality::Final).unwrap_err().to_string()
+}

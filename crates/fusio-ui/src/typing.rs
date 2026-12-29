@@ -6,6 +6,7 @@ use fusio_studio::edit::{Edit, KeyChange};
 
 use crate::app::Studio;
 use crate::panel::Panel;
+use crate::render::Subject;
 
 /// A field that something can be typed into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,6 +28,9 @@ pub enum Field {
     ColourSwatch,
     StyleName,
     ColourwayName,
+    SheetWidth,
+    SheetHeight,
+    CameraName,
 }
 
 impl Field {
@@ -35,7 +39,7 @@ impl Field {
     pub fn is_live(self) -> bool {
         !matches!(
             self,
-            Self::ColourName | Self::StyleName | Self::ColourwayName
+            Self::ColourName | Self::StyleName | Self::ColourwayName | Self::CameraName
         )
     }
 }
@@ -56,6 +60,21 @@ pub fn number(text: &str) -> Option<f64> {
 }
 
 impl Studio {
+    /// Another width or height for the pictures of the kit sheet.
+    fn sheet_edit(&self, side: usize, text: &str) -> Option<Edit> {
+        let keyset = self.project.now().keyset.as_ref()?;
+        let mut pixels = keyset.size;
+        pixels[side] = text
+            .trim()
+            .parse()
+            .ok()
+            .filter(|px| (16..=16384).contains(px))?;
+        Some(Edit::SetSheet {
+            size: pixels,
+            margin: keyset.margin,
+        })
+    }
+
     /// Another value for the colour whose editor is open.
     fn colour_edit(&self, change: impl FnOnce(PaletteColour) -> PaletteColour) -> Option<Edit> {
         let Some(Panel::Colour { name, .. }) = &self.panel else {
@@ -149,6 +168,18 @@ impl Studio {
                 }),
                 _ => None,
             },
+            Field::SheetWidth => self.sheet_edit(0, text),
+            Field::SheetHeight => self.sheet_edit(1, text),
+            Field::CameraName => {
+                let Some(Subject::Camera(name)) = &self.render.chosen else {
+                    return None;
+                };
+                let mut cameras = keyset.cameras.clone();
+                // One that is taken stays as it was.
+                cameras
+                    .rename(name, filled()?)
+                    .then_some(Edit::SetCameras(cameras))
+            }
             Field::ColourwayName => Some(Edit::RenameColourway {
                 name: self.colourway.clone(),
                 new: filled()?,

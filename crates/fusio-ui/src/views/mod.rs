@@ -1,6 +1,12 @@
+pub mod boards;
 pub mod compare;
+pub mod export;
 pub mod hub;
+pub mod import;
 pub mod inspector;
 pub mod kits;
+pub mod legends;
 pub mod panels;
+pub mod project;
+pub mod render;
 pub mod settings;

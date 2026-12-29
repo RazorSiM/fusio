@@ -51,6 +51,7 @@ Start here:
 - [Your first keyset](docs/getting-started.md): from an empty folder to two kits and a keyboard.
 - [Pictures](docs/pictures.md): previews, renders with Blender, kit sheets, files for the web.
 - [Problems](docs/problems.md): every message code, and what to do about it.
+- [Fusio Studio](docs/studio.md): the same in a window, to see and drag instead of writing JSON.
 
 Designing a keyset:
 

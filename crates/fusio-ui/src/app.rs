@@ -19,7 +19,7 @@ use fusio_studio::edit::{Edit, KeyRef, free_name};
 use fusio_studio::project::{Project, Reloaded};
 use fusio_studio::spatial::{self, KeyAt};
 use fusio_studio::watch::{Change, watch};
-use iced::futures::channel::oneshot;
+use iced::futures::channel::{mpsc, oneshot};
 use iced::futures::{FutureExt, Stream, StreamExt, future};
 use iced::keyboard::{self, key::Named};
 use iced::widget::scrollable::RelativeOffset;
@@ -28,10 +28,15 @@ use iced::{Size, Subscription, Task};
 use kurbo::{Rect, Vec2};
 
 use crate::attempts::{Attempts, Compared};
+use crate::boards::{self, Boards};
 use crate::canvas::camera::Camera;
 use crate::hsv::Hsv;
+use crate::import::{self, Import};
 use crate::jobs::{Board, Done, Job, Picture, Sheet};
+use crate::legends::{self, Legends};
 use crate::panel::Panel;
+use crate::qmk::{self, Qmk};
+use crate::render::{self, Render};
 use crate::theme::Tokens;
 use crate::typing::{Field, Typing};
 use crate::views::compare;
@@ -129,10 +134,48 @@ pub enum Message {
     Follow(Change),
     /// See the first screen again.
     Projects,
+    /// See another part of the studio.
+    Go(Tab),
+    /// Render what is out of date, wherever this is asked for.
+    Render,
+    InBoards(boards::Message),
+    InLegends(legends::Message),
+    InRender(render::Message),
+    InImport(import::Message),
+    InQmk(qmk::Message),
+    /// A file was dropped on the window that is no project.
+    Dropped(PathBuf),
     Drawn(Done),
     /// So many pixels of the screen are one of the window.
     Scaled(f32),
 }
+
+/// A part of the studio.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Kits,
+    Boards,
+    Legends,
+    Render,
+}
+
+impl Tab {
+    pub const ALL: [Self; 4] = [Self::Kits, Self::Boards, Self::Legends, Self::Render];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Kits => "Kits & Colours",
+            Self::Boards => "Boards & Coverage",
+            Self::Legends => "Legends & Art",
+            Self::Render => "Render Studio",
+        }
+    }
+}
+
+/// Something that takes time, to be done beside the window's own work. It tells what it finds as often
+/// as it wants.
+pub type Work = Box<dyn FnOnce(&mut dyn FnMut(Message)) + Send>;
 
 /// What the middle of the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,12 +197,20 @@ pub enum Part {
 pub struct Studio {
     pub tokens: &'static Tokens,
     pub project: Project,
+    pub tab: Tab,
+    pub boards: Boards,
+    pub legends: Legends,
+    pub render: Render,
+    pub import: Import,
+    pub qmk: Qmk,
+    /// What is to be done beside the window's own work, until somebody begins with it.
+    work: Vec<Work>,
     /// Counts what is asked to be saved.
     changes: u64,
     /// Why something could not be saved.
     pub unsaved: Option<String>,
     /// Counts how often fonts, icons and novelties may have changed.
-    assets: u64,
+    pub assets: u64,
     /// What the files come to.
     pub compiled: Compiled,
     /// The keyset to show: the last one that could be loaded.
@@ -223,6 +274,13 @@ impl Studio {
         let mut studio = Self {
             tokens,
             project,
+            tab: Tab::default(),
+            boards: Boards::default(),
+            legends: Legends::default(),
+            render: Render::default(),
+            import: Import::default(),
+            qmk: Qmk::default(),
+            work: Vec::new(),
             changes: 0,
             unsaved: None,
             assets: 0,
@@ -281,12 +339,36 @@ impl Studio {
         let save = (self.changes != before.0).then(|| after(PAUSE, Message::Save(self.changes)));
         let rest = (self.typed != before.1).then(|| after(REST, Message::Rest(self.typed)));
         let waits = [save, rest].into_iter().flatten();
-        Task::batch(waits.chain([seek, self.jobs()]))
+        let work = std::mem::take(&mut self.work).into_iter();
+        let work = work.map(beside_with_news);
+        Task::batch(waits.chain(work).chain([seek, self.jobs()]))
+    }
+
+    /// Do something beside the window's own work, and let it tell what comes of it.
+    pub fn later(&mut self, work: impl FnOnce(&mut dyn FnMut(Message)) + Send + 'static) {
+        self.work.push(Box::new(work));
+    }
+
+    /// Save without a pause, for tests.
+    #[cfg(test)]
+    pub fn save_now(&mut self) {
+        self.save();
+    }
+
+    /// What nobody has begun with, for tests.
+    #[cfg(test)]
+    pub fn take_work(&mut self) -> Vec<Work> {
+        std::mem::take(&mut self.work)
     }
 
     /// Leave the project, with everything saved. Whether that is possible: if something could not be
     /// saved it is not, and whoever tries it again knows.
     pub fn finish(&mut self) -> bool {
+        if self.render.asks_before_it_ends() {
+            let why = "a render is going on: leave again to stop it";
+            self.refused = Some(why.to_owned());
+            return false;
+        }
         let was_told = self.unsaved.is_some();
         self.finish_typing();
         self.keep_going_on();
@@ -308,7 +390,7 @@ impl Studio {
         Task::batch(tasks)
     }
 
-    fn change(&mut self, message: Message) {
+    pub fn change(&mut self, message: Message) {
         // Whoever clicks a picture sees it, and does not want it to move.
         let was_clicked = matches!(message, Message::ShowColourway(_));
         let before = self.place();
@@ -344,6 +426,7 @@ impl Studio {
                 | Message::Look(_)
                 | Message::Resize(_)
                 | Message::Follow(_)
+                | Message::InQmk(_)
         );
         if !is_passive {
             self.refused = None;
@@ -416,17 +499,35 @@ impl Studio {
                     self.fit();
                 }
             }
-            Message::ShowKit(_)
-            | Message::ShowKey(_)
-            | Message::SelectKit(_)
-            | Message::ShowBoard(_)
-            | Message::ShowColourway(_)
-            | Message::FindColourway(_)
-            | Message::Compare(_)
-            | Message::AttemptSized(..) => self.look_elsewhere(message),
             _ => self.change_files(message),
         }
     }
+
+    /// What is for one part of the studio, or leads to another one.
+    fn in_part(&mut self, message: Message) {
+        match message {
+            Message::Go(tab) => self.go(tab),
+            Message::Render => self.render_outdated(),
+            Message::InBoards(message) => self.in_boards(message),
+            Message::InLegends(message) => self.in_legends(message),
+            Message::InRender(message) => self.in_render(message),
+            Message::InImport(message) => self.in_import(message),
+            Message::InQmk(message) => self.in_qmk(message),
+            Message::Dropped(file) => match file.extension().and_then(|kind| kind.to_str()) {
+                Some("svg" | "ttf" | "otf") => {
+                    self.go(Tab::Legends);
+                    self.in_legends(legends::Message::Dropped(file));
+                }
+                Some("json") => self.in_import(import::Message::Dropped(file)),
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    /// QMK's keyboards can be looked at now.
+    #[allow(clippy::unused_self)] // TEMPORARY
+    pub fn qmk_came(&mut self) {}
 
     /// What shows another kit, key, keyboard or colourway.
     fn look_elsewhere(&mut self, message: Message) {
@@ -461,7 +562,7 @@ impl Studio {
                 self.attempts.clear();
                 self.follow_attempts();
             }
-            _ => {}
+            _ => self.in_part(message),
         }
     }
 
@@ -481,6 +582,9 @@ impl Studio {
             }),
             Message::Drop | Message::KeepColour => self.keep_going_on(),
             Message::Edit(edit) => self.edit(false, |_| edit),
+            // Nobody sees the keys anywhere else.
+            Message::SelectAll | Message::Duplicate | Message::Delete | Message::Nudge(_)
+                if self.tab != Tab::Kits => {}
             Message::SelectAll if self.shown != Shown::Compare => {
                 self.selected = spatial::keys(&self.keyset).map(|(at, _, _)| at).collect();
                 self.caps.clear();
@@ -501,7 +605,7 @@ impl Studio {
                 self.changes += 1;
                 self.recompile();
             }
-            _ => {}
+            _ => self.look_elsewhere(message),
         }
     }
 
@@ -531,7 +635,7 @@ impl Studio {
     }
 
     /// Something that shows and is not drawn as it should be, if nobody draws it yet.
-    fn next_job(&mut self) -> Option<Job> {
+    pub fn next_job(&mut self) -> Option<Job> {
         if self.failed.is_some() {
             return None;
         }
@@ -657,6 +761,7 @@ impl Studio {
         let failed = saved.failed.first();
         self.unsaved = failed.map(|(file, error)| format!("{file} cannot be saved: {error}"));
         self.told_of(&saved.reloaded);
+        self.look_for_pictures();
     }
 
     /// Go on with what others have changed.
@@ -679,6 +784,7 @@ impl Studio {
             (_, files) => Some(format!("{} files have changed on disk", files.len())),
         };
         self.recompile();
+        self.look_for_pictures();
     }
 
     pub fn selected_keys(&self) -> Vec<KeyRef> {
@@ -770,8 +876,19 @@ impl Studio {
         }
     }
 
+    /// See a part of the studio.
+    pub fn go(&mut self, tab: Tab) {
+        self.tab = tab;
+        // The editors are about what only the first part shows.
+        if tab != Tab::Kits && !matches!(self.panel, Some(Panel::Problems(_))) {
+            self.panel = None;
+        }
+        self.look_for_pictures();
+    }
+
     /// Go where keys show.
     fn see_keys(&mut self) {
+        self.go(Tab::Kits);
         if self.shown == Shown::Compare {
             self.shown = Shown::Split;
         }
@@ -865,6 +982,17 @@ pub fn beside<M: Send + 'static>(work: impl FnOnce() -> M + Send + 'static) -> T
     Task::stream(done.filter_map(|done| future::ready(done.ok())))
 }
 
+/// The same for something that has news while it goes on.
+fn beside_with_news(work: Work) -> Task<Message> {
+    let (sender, news) = mpsc::unbounded();
+    thread::spawn(move || {
+        work(&mut |message| {
+            let _ = sender.unbounded_send(message);
+        });
+    });
+    Task::stream(news)
+}
+
 /// What others change in a folder, as long as somebody listens.
 #[expect(clippy::ptr_arg, reason = "a subscription passes what it is told by")]
 fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
@@ -904,6 +1032,11 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
                 ("z", false) => Some(Message::Undo),
                 ("z", true) | ("y", false) => Some(Message::Redo),
                 ("0", _) => Some(Message::Fit),
+                ("1", _) => Some(Message::Go(Tab::Kits)),
+                ("2", _) => Some(Message::Go(Tab::Boards)),
+                ("3", _) => Some(Message::Go(Tab::Legends)),
+                ("4", _) => Some(Message::Go(Tab::Render)),
+                ("r", false) => Some(Message::Render),
                 ("a", false) => Some(Message::SelectAll),
                 ("d", false) => Some(Message::Duplicate),
                 _ => None,
@@ -914,94 +1047,16 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
 }
 
 #[cfg(test)]
-pub mod tests {
-    use iced::{Settings, Vector, mouse, window as windows};
-    use iced_test::Simulator;
+mod tests {
+    use iced::{Vector, mouse, window as windows};
     use kurbo::Point;
-    use tempfile::TempDir;
 
     use super::*;
     use crate::panel::{Entry, Shelf};
-    use crate::theme::{DARK, FONTS, LIGHT, SANS};
-
-    const WINDOW: Size = Size::new(1440.0, 900.0);
-
-    fn folder() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo")
-    }
-
-    pub fn demo() -> Keyset {
-        Keyset::load(&folder()).unwrap()
-    }
-
-    fn window(studio: &Studio) -> Simulator<'_, Message> {
-        let settings = Settings {
-            fonts: FONTS.map(Into::into).to_vec(),
-            default_font: SANS,
-            ..Settings::default()
-        };
-        Simulator::with_size(settings, WINDOW, crate::views::kits::view(studio))
-    }
-
-    /// Let the window go on until there is nothing left to draw.
-    fn settle(studio: &mut Studio) {
-        loop {
-            let mut ui = window(studio);
-            // Every event tells the canvases how large they are.
-            ui.simulate([iced::Event::Window(windows::Event::Focused)]);
-            for message in ui.into_messages().collect::<Vec<_>>() {
-                studio.change(message);
-            }
-            let Some(job) = studio.next_job() else {
-                return;
-            };
-            studio.change(Message::Drawn(job.run()));
-        }
-    }
-
-    /// A copy of the demo, as the window writes to what it has open.
-    fn copy() -> TempDir {
-        let copy = tempfile::tempdir().unwrap();
-        std::fs::create_dir(copy.path().join("kits")).unwrap();
-        for file in demo()
-            .kits
-            .iter()
-            .map(|kit| &*kit.file)
-            .chain(["keyset.json"])
-        {
-            std::fs::copy(folder().join(file), copy.path().join(file)).unwrap();
-        }
-        copy
-    }
-
-    fn opened(tokens: &'static Tokens) -> Studio {
-        opened_in(&folder(), tokens)
-    }
-
-    fn opened_in(folder: &Path, tokens: &'static Tokens) -> Studio {
-        let mut studio = Studio::open(folder, tokens).unwrap();
-        // Pictures of tests have two pixels for one of the window.
-        studio.change(Message::Scaled(2.0));
-        settle(&mut studio);
-        studio
-    }
-
-    /// A picture of the window, for whoever wants to look at it: `FUSIO_STUDIO_PICTURES` names a
-    /// folder without older ones.
-    fn picture(studio: &Studio, name: &str) {
-        let Some(folder) = std::env::var_os("FUSIO_STUDIO_PICTURES") else {
-            return;
-        };
-        let snapshot = window(studio).snapshot(&studio.tokens.theme()).unwrap();
-        let file = PathBuf::from(folder).join(name);
-        assert!(snapshot.matches_image(file).unwrap());
-    }
-
-    fn named(studio: &Studio, legend: &str) -> KeyAt {
-        let mut keys = spatial::keys(&studio.keyset);
-        let found = keys.find(|(_, _, key)| key.legend == legend);
-        found.map(|(at, _, _)| at).unwrap()
-    }
+    use crate::testing::{
+        click, copy, demo, named, opened, opened_in, picture, settle, type_into, window,
+    };
+    use crate::theme::{DARK, LIGHT};
 
     #[test]
     fn the_window_draws_the_sheet_and_the_keyboard_at_the_size_they_show() {
@@ -1251,12 +1306,6 @@ pub mod tests {
         assert_eq!(read("kits/base.json"), "{");
     }
 
-    fn type_into(studio: &mut Studio, field: Field, texts: &[&str]) {
-        for text in texts {
-            studio.change(Message::Type(field, (*text).to_owned()));
-        }
-    }
-
     #[test]
     fn what_is_typed_shows_at_once_and_is_one_step() {
         let mut studio = opened(&DARK);
@@ -1409,15 +1458,6 @@ pub mod tests {
         studio.change(Message::Open(Panel::Presets));
         settle(&mut studio);
         picture(&studio, "presets.png");
-    }
-
-    /// Click something by its words.
-    fn click(studio: &mut Studio, words: &str) {
-        let mut ui = window(studio);
-        ui.click(words).unwrap();
-        for message in ui.into_messages().collect::<Vec<_>>() {
-            studio.change(message);
-        }
     }
 
     /// A colour as the files have it: of the keyset itself, or of a colourway.
@@ -1575,6 +1615,37 @@ pub mod tests {
         assert_eq!(studio.colourway, "moss");
         studio.change(Message::Edit(Edit::UseColourway("moss".to_owned())));
         assert_eq!(sought(&mut studio), Some(0.0));
+    }
+
+    #[test]
+    fn the_parts_of_the_studio_are_a_click_apart() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        for tab in [
+            Tab::Boards,
+            Tab::Legends,
+            Tab::Render,
+            Tab::Kits,
+            Tab::Boards,
+        ] {
+            click(&mut studio, tab.name());
+            assert_eq!(studio.tab, tab);
+            settle(&mut studio);
+        }
+        // Keys that nobody sees are safe, and whoever wants to see one goes there.
+        studio.change(Message::Delete);
+        assert!(!studio.is_changed());
+        studio.change(Message::ShowKey(at));
+        assert_eq!((studio.tab, &*studio.selected), (Tab::Kits, &[at][..]));
+        // What takes time tells its news one by one.
+        studio.later(|tell| {
+            for tab in [Tab::Render, Tab::Legends] {
+                tell(Message::Go(tab));
+            }
+        });
+        settle(&mut studio);
+        assert_eq!(studio.tab, Tab::Legends);
     }
 
     #[test]

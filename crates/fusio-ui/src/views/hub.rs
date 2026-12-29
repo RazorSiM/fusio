@@ -13,7 +13,7 @@ use iced::widget::{
 };
 use iced::{Color, ContentFit, Element, Length, Shadow, Vector, alignment};
 
-use super::kits::count;
+use super::project::count;
 use crate::components::{
     Tone, badge, badge_mono, card, ghost, hairline, input_style, label, list_row, note, primary,
     secondary, section_header, thin_scrollbar, wide_primary, wide_secondary,

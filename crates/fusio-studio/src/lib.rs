@@ -8,6 +8,8 @@
 //! - [`compiled`]: what they come to: caps, keyboards and problems.
 //! - [`scaffold`] and [`overview`]: new projects, and those that there are, at a glance.
 //! - [`config`]: what is remembered between two starts.
+//! - [`render`] and [`image`]: pictures with Blender, and looking at them.
+//! - [`export`]: files for other programs, and how many caps there are to make.
 //! - [`disk`]: the files as they are on disk.
 //! - [`watch`]: being told when they change there.
 //! - [`spatial`]: which cap is where, and where a dragged one stops.
@@ -20,9 +22,12 @@ pub mod config;
 pub mod disk;
 pub mod draft;
 pub mod edit;
+pub mod export;
 pub mod history;
+pub mod image;
 pub mod overview;
 pub mod project;
+pub mod render;
 pub mod scaffold;
 pub mod spatial;
 pub mod watch;

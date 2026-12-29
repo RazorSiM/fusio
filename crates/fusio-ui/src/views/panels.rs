@@ -15,7 +15,7 @@ use iced::widget::{
 use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
 use super::inspector::{capital, process_name};
-use super::kits::count;
+use super::project::count;
 use crate::app::{Message, Studio};
 use crate::canvas::cap_canvas::CapCanvas;
 use crate::components::color_picker::{colour_field, hue_line};
