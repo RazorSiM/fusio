@@ -15,7 +15,7 @@ use fusio_core::{FusioError, files};
 use fusio_studio::config::Renderer;
 use fusio_studio::render::Place::{Now, Queued};
 use fusio_studio::render::{
-    Order, Pass, Place, Progress, Stage, find, open, pack_for_web, web_files,
+    Order, Pass, Place, Progress, Stage, colour_report, find, open, pack_for_web, web_files,
 };
 use tempfile::TempDir;
 
@@ -177,6 +177,12 @@ fn a_kit_sheet_has_its_labels_and_gets_them_again_when_they_change() {
 }
 
 #[test]
+fn each_renderer_has_its_report_on_the_colours() {
+    assert_eq!(colour_report(Renderer::Cycles), "colour-report.txt");
+    assert_eq!(colour_report(Renderer::Octane), "colour-report-octane.txt");
+}
+
+#[test]
 fn the_web_gets_final_kit_sheets_only() {
     let project = Project::new();
     let order = project.order(Quality::Preview);
@@ -194,9 +200,8 @@ fn the_web_gets_final_kit_sheets_only() {
         .unwrap();
     match pack_for_web(folder) {
         Ok(files) => assert_eq!(files, web_files(folder)),
-        // The WebP file is there all the same.
-        Err(FusioError::External(problem)) => assert!(problem.code.contains("avifenc")),
-        Err(error) => panic!("{error}"),
+        // Without that program, the WebP file is there all the same.
+        Err(error) => assert!(error.to_string().contains("avifenc"), "{error}"),
     }
     let files = web_files(folder);
     assert!(!files.is_empty() && files.iter().all(|file| file.bytes > 0));

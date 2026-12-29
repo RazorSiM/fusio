@@ -30,16 +30,27 @@ pub struct Order {
     pub is_hollow: bool,
 }
 
+/// The renderer of the library that somebody has chosen.
+fn core(renderer: Renderer) -> fusio_core::blender::Renderer {
+    use fusio_core::blender::Renderer as Core;
+    match renderer {
+        Renderer::Cycles => Core::Cycles { cpu: false },
+        Renderer::CyclesCpu => Core::Cycles { cpu: true },
+        Renderer::Octane => Core::Octane,
+    }
+}
+
+/// The report on the colours that a renderer's script writes into `build/`.
+#[must_use]
+pub fn colour_report(renderer: Renderer) -> &'static str {
+    core(renderer).colour_report()
+}
+
 impl Order {
     fn backend<'a>(&'a self, force: bool, cancel: Option<&'a Cancel>) -> Backend<'a> {
-        use fusio_core::blender::Renderer as Core;
         Backend {
             project: &self.project,
-            renderer: match self.renderer {
-                Renderer::Cycles => Core::Cycles { cpu: false },
-                Renderer::CyclesCpu => Core::Cycles { cpu: true },
-                Renderer::Octane => Core::Octane,
-            },
+            renderer: core(self.renderer),
             script: None,
             force,
             underside: if self.is_hollow {

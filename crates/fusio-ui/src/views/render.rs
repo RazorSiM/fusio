@@ -7,7 +7,7 @@ use fusio_core::colour::HexColour;
 use fusio_core::preview::kitsheet::Quality;
 use fusio_core::preview::web::WebFormat;
 use fusio_studio::config::Renderer;
-use fusio_studio::render::{Pass, Place, Stage};
+use fusio_studio::render::{Pass, Place, Stage, colour_report};
 use iced::widget::{
     Column, Row, button, canvas, column, container, progress_bar, row, scrollable, space, stack,
     text,
@@ -478,7 +478,10 @@ fn colours(studio: &Studio) -> Option<Element<'_, AppMessage>> {
         ),
         space::horizontal(),
         label(
-            "CIEDE2000 · build/colour-report.txt",
+            format!(
+                "CIEDE2000 · build/{}",
+                colour_report(studio.render.renderer)
+            ),
             MONO,
             MONO_SMALL,
             tokens.subtle

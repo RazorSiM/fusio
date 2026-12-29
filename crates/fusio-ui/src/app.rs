@@ -358,8 +358,8 @@ impl Studio {
         self.work.push(Box::new(work));
     }
 
-    /// Save without a pause, for tests.
-    #[cfg(test)]
+    /// Save without a pause, for tests with a stand-in for Blender, which is a shell script.
+    #[cfg(all(test, unix))]
     pub fn save_now(&mut self) {
         self.save();
     }

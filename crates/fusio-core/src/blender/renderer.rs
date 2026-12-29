@@ -84,7 +84,8 @@ impl Renderer {
     }
 
     /// What its script calls the report on the colours, next to the `.blend` file.
-    pub(super) fn colour_report(self) -> &'static str {
+    #[must_use]
+    pub fn colour_report(self) -> &'static str {
         match self {
             Self::Cycles { .. } => "colour-report.txt",
             Self::Octane => "colour-report-octane.txt",
