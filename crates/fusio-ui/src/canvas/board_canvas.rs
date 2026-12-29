@@ -44,12 +44,16 @@ impl canvas::Program<Message> for BoardCanvas<'_> {
         let stretched = (bounds.width / width).min(bounds.height / height);
         let is_sharp = (stretched - 1.0).abs() < 0.01;
         let stretched = if is_sharp { 1.0 } else { stretched };
-        let on_pixel = |at: f32| (at * scale).round() / scale;
-        let left = on_pixel((bounds.width - width * stretched) / 2.0);
-        let mut top = on_pixel((bounds.height - height * stretched) / 2.0);
+        let free = bounds.size() - Size::new(width, height) * stretched;
+        let corner = Point::new(free.width / 2.0, free.height / 2.0);
+        let corner = super::on_pixel(corner, bounds.position(), scale);
+        let mut above = 0;
         for (strip, rows) in &board.strips {
-            let height = *rows as f32 / scale * stretched;
-            let area = Rectangle::new(Point::new(left, top), Size::new(width * stretched, height));
+            let long = |rows: u32| rows as f32 / scale * stretched;
+            let area = Rectangle::new(
+                Point::new(corner.x, corner.y + long(above)),
+                Size::new(width * stretched, long(*rows)),
+            );
             let filter = if is_sharp {
                 FilterMethod::Nearest
             } else {
@@ -57,7 +61,7 @@ impl canvas::Program<Message> for BoardCanvas<'_> {
             };
             let image = Image::new(strip.clone()).filter_method(filter);
             frame.draw_image(area, image.snap(is_sharp));
-            top += height;
+            above += rows;
         }
         vec![frame.into_geometry()]
     }

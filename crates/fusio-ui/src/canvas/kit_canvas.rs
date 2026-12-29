@@ -32,7 +32,7 @@ impl canvas::Program<Message> for KitCanvas<'_> {
             self.grid(frame, camera);
             self.backdrop(frame, camera);
             if let Some(sheet) = &studio.sheet {
-                self.caps(frame, camera, sheet);
+                self.caps(frame, bounds.position(), camera, sheet);
             }
         });
         vec![drawn]
@@ -69,7 +69,8 @@ impl KitCanvas<'_> {
         frame.fill(&sheet, colour(self.0.keyset.backdrop.hex));
     }
 
-    fn caps(&self, frame: &mut Frame, camera: Camera, sheet: &Sheet) {
+    /// The caps, on a canvas that is at `origin` in the window.
+    fn caps(&self, frame: &mut Frame, origin: Point, camera: Camera, sheet: &Sheet) {
         let size = frame.size();
         let scale = self.0.scale;
         // Sprites have one size, and while others are drawn for a new zoom they are stretched.
@@ -90,10 +91,9 @@ impl KitCanvas<'_> {
             let image = Image::new(sprite.handle.clone()).filter_method(filter);
             frame.draw_image(area, image.snap(is_sharp));
         };
-        let on_pixel = |at: f32| (at * scale).round() / scale;
         let keys = spatial::keys(&self.0.keyset).map(|(at, kit, key)| {
             let middle = camera.to_screen(spatial::rect(kit, key).center(), size);
-            let middle = Point::new(on_pixel(middle.x), on_pixel(middle.y));
+            let middle = super::on_pixel(middle, origin, scale);
             let look = self.0.look(at);
             (at, middle, sheet.layers(look, &at.in_file(&self.0.keyset)))
         });
