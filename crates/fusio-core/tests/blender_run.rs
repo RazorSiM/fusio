@@ -4,7 +4,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
 use std::thread;
@@ -124,8 +124,9 @@ impl Studio {
     /// Whether the Blender that ran last has ended.
     fn has_ended(&self) -> bool {
         let id = fs::read_to_string(self.path("pid")).unwrap();
-        let process = Path::new("/proc").join(id.trim());
-        !process.exists() || !Path::new("/proc").exists()
+        // macOS has no `/proc`.
+        let signal = Command::new("kill").args(["-0", id.trim()]).output();
+        !signal.unwrap().status.success()
     }
 }
 
@@ -184,8 +185,10 @@ fn a_run_is_stopped_from_another_thread() {
             })
         });
         stuck.recv_timeout(Duration::from_secs(20)).unwrap();
-        assert!(!studio.has_ended());
+        let ended = studio.has_ended();
         cancel.clone().cancel();
+        // Not before: a test that fails here would wait for the run without end.
+        assert!(!ended);
         run.join().unwrap()
     });
     assert_eq!(code(&result.unwrap_err()), "cancelled");
