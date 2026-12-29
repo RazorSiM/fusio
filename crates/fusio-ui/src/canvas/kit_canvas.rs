@@ -1,5 +1,6 @@
 //! The kit sheet: every cap as `fusio-core` draws it, where its key is.
 
+use fusio_studio::spatial;
 use iced::widget::canvas::{self, Frame, Geometry, Image, Path};
 use iced::widget::image::FilterMethod;
 use iced::{Point, Rectangle, Renderer, Size, Theme, mouse};
@@ -8,7 +9,6 @@ use super::camera::Camera;
 use crate::app::{Message, Studio};
 use crate::icons::colour;
 use crate::jobs::{Sheet, Sprite};
-use crate::spatial;
 use crate::theme::MEDIUM;
 
 pub struct KitCanvas<'a>(pub &'a Studio);
@@ -94,19 +94,24 @@ impl KitCanvas<'_> {
         let keys = spatial::keys(&self.0.keyset).map(|(at, kit, key)| {
             let middle = camera.to_screen(spatial::rect(kit, key).center(), size);
             let middle = Point::new(on_pixel(middle.x), on_pixel(middle.y));
-            (at, middle, sheet.keys[at.kit][at.key])
+            let look = self.0.compiled.looks.keys[at.kit][at.key];
+            (at, middle, sheet.layers(look, &at.in_file(&self.0.keyset)))
         });
         // Keys that are worked on lie on the others, with their shadows.
         let (upper, lower): (Vec<_>, Vec<_>) =
             keys.partition(|(at, _, _)| self.0.selected.binary_search(at).is_ok());
         for keys in [lower, upper] {
-            for (_, middle, layers) in &keys {
-                put(&sheet.sprites[layers.shadow], *middle);
+            let keys = keys.iter();
+            let keys: Vec<_> = keys
+                .filter_map(|(_, at, layers)| Some((at, (*layers)?)))
+                .collect();
+            for (middle, layers) in &keys {
+                put(&sheet.sprites[layers.shadow], **middle);
             }
-            for (_, middle, layers) in &keys {
+            for (middle, layers) in &keys {
                 let layers = [Some(layers.cap), layers.legend, layers.clear];
                 for layer in layers.into_iter().flatten() {
-                    put(&sheet.sprites[layer], *middle);
+                    put(&sheet.sprites[layer], **middle);
                 }
             }
         }

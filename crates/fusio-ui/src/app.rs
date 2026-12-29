@@ -1,13 +1,19 @@
 //! What the window knows, and what happens in it.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use fusio_core::ValidationError;
 use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
-use fusio_core::kit::keyset::Keyset;
+use fusio_core::kit::keyset::{KEYSET_FILE, Keyset};
 use fusio_core::kit::kit::{Key, Kit};
-use fusio_core::schema::{self, KeyEntry, KitFile};
+use fusio_core::schema::KeyEntry;
+use fusio_core::{Diagnostic, FusioError};
+use fusio_studio::compiled::{Compiled, Looks, compile};
+use fusio_studio::disk::{self, OnDisk};
+use fusio_studio::edit::{Edit, KeyRef};
+use fusio_studio::history::History;
+use fusio_studio::spatial::{self, KeyAt};
 use iced::keyboard::{self, key::Named};
 use iced::widget::canvas;
 use iced::{Element, Size, Subscription, Task, window};
@@ -15,7 +21,6 @@ use kurbo::{Rect, Vec2};
 
 use crate::canvas::camera::Camera;
 use crate::jobs::{Board, Done, Job, Sheet};
-use crate::spatial::{self, KeyAt};
 use crate::theme::{FONTS, SANS, Tokens};
 use crate::views;
 
@@ -43,6 +48,14 @@ pub enum Message {
     Drag(Vec2),
     /// Leave them there.
     Drop,
+    /// Change something, as one step.
+    Edit(Edit),
+    SelectAll,
+    /// Copies of the selected keys, beside them.
+    Duplicate,
+    Delete,
+    /// Move the selected keys by a step of the grid.
+    Nudge([f64; 2]),
     Undo,
     Redo,
     Drawn(Done),
@@ -58,18 +71,18 @@ pub enum Shown {
     Keyboard,
 }
 
-/// Keys that were moved together.
-#[derive(Debug, Clone, PartialEq)]
-struct Moved {
-    keys: Vec<KeyAt>,
-    by: Vec2,
-}
-
 pub struct Studio {
     pub tokens: &'static Tokens,
+    folder: PathBuf,
+    /// The project's files, and the way back.
+    pub history: History,
+    /// The files as they are on disk.
+    disk: OnDisk,
+    /// What the files come to.
+    pub compiled: Compiled,
+    /// The keyset to show: the last one that could be loaded.
     pub keyset: Arc<Keyset>,
-    /// The kits as their files have them, for what a loaded key does not say.
-    files: Vec<Option<KitFile>>,
+    looks: Arc<Looks>,
     pub shown: Shown,
     /// In their order on the sheet, each once.
     pub selected: Vec<KeyAt>,
@@ -77,9 +90,8 @@ pub struct Studio {
     pub kit: usize,
     /// The keys that lie on another one.
     pub overlapping: BTreeSet<KeyAt>,
-    drag: Option<Vec2>,
-    undo: Vec<Moved>,
-    redo: Vec<Moved>,
+    /// What was not possible, until something else is done.
+    pub refused: Option<String>,
 
     /// How the sheet is looked at. `None` until it is known how large it is on the screen.
     pub camera: Option<Camera>,
@@ -119,22 +131,32 @@ pub fn run(studio: Studio) -> iced::Result {
 }
 
 impl Studio {
-    pub fn new(keyset: Keyset, tokens: &'static Tokens) -> Self {
-        let files = keyset.kits.iter().map(|kit| {
-            let text = std::fs::read_to_string(keyset.folder.join(&kit.file)).ok()?;
-            schema::read(&text, &kit.file, &mut ValidationError::new())
-        });
+    /// Open a project. If there is nothing to show of it, what is wrong with it.
+    pub fn open(project: &Path, tokens: &'static Tokens) -> Result<Self, Vec<Diagnostic>> {
+        let folder = match project.parent() {
+            Some(folder) if project.ends_with(KEYSET_FILE) => folder,
+            _ => project,
+        };
+        let disk = disk::read(folder);
+        let compiled = compile(folder, &disk.draft, []);
+        let failed = |error: FusioError| vec![Diagnostic::new("", "", "failed", error.to_string())];
+        let compiled = compiled.map_err(failed)?;
+        let Some(keyset) = compiled.keyset.clone() else {
+            return Err(compiled.errors);
+        };
         let mut studio = Self {
             tokens,
-            files: files.collect(),
-            keyset: Arc::new(keyset),
+            folder: folder.to_owned(),
+            history: History::new(disk.draft.clone()),
+            disk,
+            looks: Arc::new(compiled.looks.clone()),
+            compiled,
+            keyset,
             shown: Shown::Split,
             selected: Vec::new(),
             kit: 0,
             overlapping: BTreeSet::new(),
-            drag: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
+            refused: None,
             camera: None,
             fitted: true,
             scale: 1.0,
@@ -148,7 +170,7 @@ impl Studio {
             caps: canvas::Cache::new(),
         };
         studio.find_overlaps();
-        studio
+        Ok(studio)
     }
 
     pub fn view(&self) -> Element<'_, Message> {
@@ -157,6 +179,10 @@ impl Studio {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         self.change(message);
+        self.jobs()
+    }
+
+    fn jobs(&mut self) -> Task<Message> {
         let jobs = std::iter::from_fn(|| self.next_job());
         let tasks: Vec<_> = jobs
             .map(|job| Task::perform(async move { job.run() }, Message::Drawn))
@@ -165,6 +191,12 @@ impl Studio {
     }
 
     fn change(&mut self, message: Message) {
+        if !matches!(
+            message,
+            Message::Drawn(_) | Message::SheetSized(_) | Message::BoardSized(_)
+        ) {
+            self.refused = None;
+        }
         match message {
             Message::Show(shown) => self.shown = shown,
             Message::SheetSized(size) => {
@@ -198,34 +230,43 @@ impl Studio {
                     self.kit = first.kit;
                 }
                 self.selected = keys;
+                self.caps.clear();
             }
-            Message::Drag(by) => {
-                let before = self.drag.replace(by).unwrap_or_default();
-                let keys = self.selected.clone();
-                self.shift(&keys, by - before);
-            }
+            Message::Drag(by) => self.edit(true, |keys| Edit::MoveKeys {
+                keys,
+                by: [by.x, by.y],
+            }),
             Message::Drop => {
-                if let Some(by) = self.drag.take().filter(|by| *by != Vec2::ZERO) {
-                    let keys = self.selected.clone();
-                    self.undo.push(Moved { keys, by });
-                    self.redo.clear();
+                let label = Edit::MoveKeys {
+                    keys: self.selected_keys(),
+                    by: [0.0; 2],
+                };
+                self.history.keep(label.label());
+            }
+            Message::Edit(edit) => self.edit(false, |_| edit),
+            Message::SelectAll => {
+                self.selected = spatial::keys(&self.keyset).map(|(at, _, _)| at).collect();
+                self.caps.clear();
+            }
+            Message::Duplicate if !self.selected.is_empty() => self.duplicate(),
+            Message::Delete if !self.selected.is_empty() => {
+                self.edit(false, Edit::DeleteKeys);
+                self.selected.clear();
+            }
+            Message::Nudge(by) if !self.selected.is_empty() => {
+                self.edit(false, |keys| Edit::MoveKeys { keys, by });
+            }
+            Message::Duplicate | Message::Delete | Message::Nudge(_) => {}
+            Message::Undo => {
+                if self.history.undo() {
+                    self.recompile();
                 }
             }
-            Message::Undo if self.drag.is_none() => {
-                if let Some(moved) = self.undo.pop() {
-                    self.shift(&moved.keys, -moved.by);
-                    self.selected.clone_from(&moved.keys);
-                    self.redo.push(moved);
+            Message::Redo => {
+                if self.history.redo() {
+                    self.recompile();
                 }
             }
-            Message::Redo if self.drag.is_none() => {
-                if let Some(moved) = self.redo.pop() {
-                    self.shift(&moved.keys, moved.by);
-                    self.selected.clone_from(&moved.keys);
-                    self.undo.push(moved);
-                }
-            }
-            Message::Undo | Message::Redo => {}
             Message::Drawn(done) => self.drawn(done),
             Message::Scaled(scale) => {
                 self.scale = scale;
@@ -265,9 +306,12 @@ impl Studio {
             && let Some(camera) = &self.camera
         {
             let wanted = camera.px_per_mm(self.scale);
-            if !is(self.sheet.as_ref().map(|sheet| sheet.px_per_mm), wanted) {
+            let sheet = self.sheet.as_ref();
+            let has_all = sheet.is_some_and(|sheet| sheet.has(&self.looks));
+            if !has_all || !is(sheet.map(|sheet| sheet.px_per_mm), wanted) {
                 self.drawing_sheet = true;
-                return Some(Job::Sheet(Arc::clone(&self.keyset), wanted));
+                let (keyset, looks) = (Arc::clone(&self.keyset), Arc::clone(&self.looks));
+                return Some(Job::Sheet(keyset, looks, wanted));
             }
         }
         if !self.drawing_board && !self.keyset.placements.is_empty() && self.board_size.width > 0.0
@@ -275,9 +319,11 @@ impl Studio {
             let drawn = self.board.as_ref();
             // How large the keyboard is shows when it is drawn for the first time.
             let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
-            if !is(drawn.map(|board| board.px_per_mm), wanted) {
+            let is_new = drawn.is_none_or(|board| board.look != self.looks.boards);
+            if is_new || !is(drawn.map(|board| board.px_per_mm), wanted) {
                 self.drawing_board = true;
-                return Some(Job::Board(Arc::clone(&self.keyset), 0, wanted));
+                let keyset = Arc::clone(&self.keyset);
+                return Some(Job::Board(keyset, 0, wanted, self.looks.boards));
             }
         }
         None
@@ -320,35 +366,85 @@ impl Studio {
         (kit, &kit.keys[at.key])
     }
 
-    /// The key as its file has it, but for its place.
+    /// The key as its file has it.
     pub fn entry(&self, at: KeyAt) -> Option<&KeyEntry> {
-        let (_, key) = self.key(at);
-        self.files[at.kit].as_ref()?.keys.get(key.index)
+        let KeyRef { kit, key } = at.in_file(&self.keyset);
+        self.history.now().kits.get(&kit)?.keys.get(key)
     }
 
+    /// Whether the files on disk say something else.
     pub fn is_changed(&self) -> bool {
-        !self.undo.is_empty()
+        !self.history.now().differs_from(&self.disk.draft).is_empty()
     }
 
-    pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty()
+    fn selected_keys(&self) -> Vec<KeyRef> {
+        let keys = self.selected.iter();
+        keys.map(|at| at.in_file(&self.keyset)).collect()
     }
 
-    pub fn can_redo(&self) -> bool {
-        !self.redo.is_empty()
-    }
-
-    fn shift(&mut self, keys: &[KeyAt], by: Vec2) {
-        if by == Vec2::ZERO {
-            return;
+    /// Make a change to the selected keys or anything else, for now or as a step.
+    fn edit(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) {
+        let edit = edit(self.selected_keys());
+        let done = if is_live {
+            self.history.edit_live(&edit)
+        } else {
+            self.history.edit(&edit)
+        };
+        match done {
+            Ok(()) => self.recompile(),
+            Err(error) => self.refused = Some(error.to_string()),
         }
-        let keyset = Arc::make_mut(&mut self.keyset);
-        for at in keys {
-            let key = &mut keyset.kits[at.kit].keys[at.key];
-            key.rect = key.rect + by;
+    }
+
+    /// Load the project again after a change of its files.
+    fn recompile(&mut self) {
+        match compile(&self.folder, self.history.now(), []) {
+            Ok(compiled) => self.compiled = compiled,
+            Err(error) => {
+                self.failed = Some(error.to_string());
+                return;
+            }
         }
+        if let Some(keyset) = &self.compiled.keyset {
+            self.keyset = Arc::clone(keyset);
+            self.looks = Arc::new(self.compiled.looks.clone());
+        }
+        let kits = &self.keyset.kits;
+        let is_there = |at: &KeyAt| kits.get(at.kit).is_some_and(|kit| at.key < kit.keys.len());
+        self.selected.retain(is_there);
+        self.kit = self.kit.min(kits.len().saturating_sub(1));
         self.caps.clear();
         self.find_overlaps();
+    }
+
+    /// Put copies of the selected keys beside them, as far as they reach themselves, and select those.
+    fn duplicate(&mut self) {
+        let mut copies: BTreeMap<String, Vec<KeyEntry>> = BTreeMap::new();
+        let boxes = self.selected.iter().map(|&at| {
+            let (kit, key) = self.key(at);
+            spatial::rect(kit, key)
+        });
+        let width = boxes.reduce(|a, b| a.union(b)).unwrap_or_default().width();
+        for &at in &self.selected {
+            if let Some(entry) = self.entry(at) {
+                let mut copy = entry.clone();
+                copy.x += width;
+                copies
+                    .entry(self.key(at).0.id.clone())
+                    .or_default()
+                    .push(copy);
+            }
+        }
+        let before: Vec<usize> = self.keyset.kits.iter().map(|kit| kit.keys.len()).collect();
+        let edits = copies
+            .into_iter()
+            .map(|(kit, keys)| Edit::AddKeys { kit, keys });
+        let edits = edits.collect();
+        self.edit(false, |_| Edit::Several(edits));
+        let new = spatial::keys(&self.keyset).map(|(at, _, _)| at);
+        self.selected = new
+            .filter(|at| before.get(at.kit).is_none_or(|n| at.key >= *n))
+            .collect();
     }
 
     fn find_overlaps(&mut self) {
@@ -375,12 +471,25 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
         return None;
     };
     match key.as_ref() {
-        keyboard::Key::Named(Named::Escape) => Some(Message::Select(Vec::new())),
+        keyboard::Key::Named(named) => {
+            let step = if modifiers.shift() { 1.0 } else { GRID };
+            match named {
+                Named::Escape => Some(Message::Select(Vec::new())),
+                Named::Delete | Named::Backspace => Some(Message::Delete),
+                Named::ArrowLeft => Some(Message::Nudge([-step, 0.0])),
+                Named::ArrowRight => Some(Message::Nudge([step, 0.0])),
+                Named::ArrowUp => Some(Message::Nudge([0.0, -step])),
+                Named::ArrowDown => Some(Message::Nudge([0.0, step])),
+                _ => None,
+            }
+        }
         keyboard::Key::Character(letter) if modifiers.command() => {
             match (&*letter.to_lowercase(), modifiers.shift()) {
                 ("z", false) => Some(Message::Undo),
                 ("z", true) | ("y", false) => Some(Message::Redo),
                 ("0", _) => Some(Message::Fit),
+                ("a", false) => Some(Message::SelectAll),
+                ("d", false) => Some(Message::Duplicate),
                 _ => None,
             }
         }
@@ -390,8 +499,6 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
 
 #[cfg(test)]
 pub mod tests {
-    use std::path::{Path, PathBuf};
-
     use iced::{Settings, Vector, mouse};
     use iced_test::Simulator;
     use kurbo::Point;
@@ -401,9 +508,12 @@ pub mod tests {
 
     const WINDOW: Size = Size::new(1440.0, 900.0);
 
+    fn folder() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo")
+    }
+
     pub fn demo() -> Keyset {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
-        Keyset::load(&folder).unwrap()
+        Keyset::load(&folder()).unwrap()
     }
 
     fn window(studio: &Studio) -> Simulator<'_, Message> {
@@ -432,7 +542,7 @@ pub mod tests {
     }
 
     fn opened(tokens: &'static Tokens) -> Studio {
-        let mut studio = Studio::new(demo(), tokens);
+        let mut studio = Studio::open(&folder(), tokens).unwrap();
         // Pictures of tests have two pixels for one of the window.
         studio.change(Message::Scaled(2.0));
         settle(&mut studio);
@@ -464,8 +574,7 @@ pub mod tests {
             let camera = studio.camera.unwrap();
             let sheet = studio.sheet.as_ref().unwrap();
             assert!((sheet.px_per_mm - camera.px_per_mm(2.0)).abs() < 1e-6);
-            let keys = sheet.keys.iter().map(Vec::len);
-            assert!(keys.eq(studio.keyset.kits.iter().map(|kit| kit.keys.len())));
+            assert!(sheet.has(&studio.compiled.looks));
             let board = studio.board.as_ref().unwrap();
             assert!((board.px_per_mm - studio.board_scale(board)).abs() < 1e-6);
             assert_eq!(board.totals.missing, 0);
@@ -496,7 +605,7 @@ pub mod tests {
 
         studio.change(Message::Undo);
         assert_eq!(studio.key(at).1.rect, start);
-        assert!(studio.overlapping.is_empty() && !studio.can_undo());
+        assert!(studio.overlapping.is_empty() && !studio.is_changed());
         studio.change(Message::Redo);
         assert_eq!(studio.key(at).1.rect, start + Vec2::new(1.0, 0.0));
         assert_eq!(demo().kits[at.kit].keys[at.key].rect, start);
@@ -571,5 +680,49 @@ pub mod tests {
         );
         let moved = before.middle - studio.camera.unwrap().middle;
         assert!((moved - Vec2::new(2.0, 1.0)).hypot() < 0.01, "{moved:?}");
+    }
+
+    #[test]
+    fn keys_are_deleted_copied_and_nudged() {
+        let mut studio = opened(&DARK);
+        let count = |studio: &Studio| studio.keyset.kits[0].keys.len();
+        let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Nudge([0.0, -2.0]));
+        studio.change(Message::Duplicate);
+        assert_eq!((count(&studio), studio.selected.len()), (88, 1));
+        let (_, copy) = studio.key(studio.selected[0]);
+        assert_eq!(
+            (&*copy.legend, copy.rect.x0, copy.rect.y0),
+            ("F1", 3.0, -2.0)
+        );
+        studio.change(Message::Delete);
+        assert_eq!((count(&studio), studio.selected.len()), (87, 0));
+        assert_eq!(studio.history.undo_label(), Some("Delete a key"));
+
+        // Everything is drawn again for keys that look different, and nothing for the same ones.
+        settle(&mut studio);
+        studio.change(Message::SelectAll);
+        assert_eq!(studio.selected.len(), 215);
+        studio.change(Message::Nudge([0.25, 0.0]));
+        assert!(studio.next_job().is_none());
+        for _ in 0..4 {
+            studio.change(Message::Undo);
+        }
+        assert!(!studio.is_changed() && !studio.history.undo());
+
+        // Not every kit can go.
+        for kit in ["numpad", "kana", "base"] {
+            studio.change(Message::Edit(Edit::DeleteKit(kit.to_owned())));
+        }
+        assert!(studio.refused.is_none(), "{:?}", studio.refused);
+        studio.change(Message::Edit(Edit::DeleteStyle("mod".to_owned())));
+        assert!(
+            studio
+                .refused
+                .as_ref()
+                .is_some_and(|why| why.contains("in use"))
+        );
+        settle(&mut studio);
     }
 }

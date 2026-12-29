@@ -9,6 +9,7 @@ use std::cmp::Reverse;
 
 use fusio_core::kit::kit::Kit;
 use fusio_core::profile::SculptRow;
+use fusio_studio::spatial::{self, KeyAt, key_at, keys_in, snapped};
 use iced::keyboard::{self, Modifiers};
 use iced::mouse::{self, Button, Interaction, ScrollDelta};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke, Text};
@@ -18,7 +19,6 @@ use kurbo::{Rect, Vec2};
 use super::camera::{Camera, from_middle};
 use super::{distance, rounded};
 use crate::app::{GRID, Message, Studio};
-use crate::spatial::{self, KeyAt, key_at, keys_in, snapped};
 use crate::theme::{MONO, MONO_MEDIUM, SMALL};
 
 pub struct Overlay<'a>(pub &'a Studio);

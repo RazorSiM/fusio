@@ -3,6 +3,8 @@
 
 use fusio_core::profile::CapShape;
 use fusio_core::surface::legends::ModifierForm;
+use fusio_studio::edit::{Edit, KeyChange};
+use fusio_studio::spatial::{self, KeyAt};
 use iced::widget::{Column, canvas, column, container, row, scrollable, space, stack};
 use iced::{Color, Element, Length, alignment};
 
@@ -16,10 +18,9 @@ use crate::components::{
     list_row, primary, section_header, segments, select, toggle_row,
 };
 use crate::icons::colour;
-use crate::spatial::{self, KeyAt};
 use crate::theme::{
-    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, TINY, Tokens, XS,
-    line,
+    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, TINY,
+    Tokens, XS, line,
 };
 
 const TABS: [(&str, bool); 4] = [
@@ -49,12 +50,26 @@ fn top_bar(studio: &Studio) -> Element<'_, Message> {
     let profile = format!("{profile} · {} bottom", keyset.bottom_row);
     let state = match &studio.failed {
         Some(_) => badge(tokens, Tone::Error, "Cannot draw"),
-        None if studio.overlapping.is_empty() => badge(tokens, Tone::Ok, "No issues"),
-        None => badge(tokens, Tone::Error, "Overlapping keys"),
+        None => match (
+            studio.compiled.errors.len(),
+            studio.compiled.advisories.len(),
+        ) {
+            (0, 0) => badge(tokens, Tone::Ok, "No issues"),
+            (0, n) => badge(tokens, Tone::Warn, count(n, "hint")),
+            (n, _) => badge(tokens, Tone::Error, count(n, "issue")),
+        },
     };
     let actions = vec![
-        ghost(tokens, "Undo", studio.can_undo().then_some(Message::Undo)),
-        ghost(tokens, "Redo", studio.can_redo().then_some(Message::Redo)),
+        ghost(
+            tokens,
+            "Undo",
+            studio.history.undo_label().map(|_| Message::Undo),
+        ),
+        ghost(
+            tokens,
+            "Redo",
+            studio.history.redo_label().map(|_| Message::Redo),
+        ),
         state,
         ghost(tokens, "Projects", None),
         primary(tokens, "Render", "Ctrl R", None),
@@ -304,6 +319,20 @@ fn inspector(studio: &Studio) -> Element<'_, Message> {
         tokens.ok
     };
     let file = &studio.keyset.kits[studio.kit].file;
+    let refused = studio.refused.as_ref().map(|why| {
+        let why = iced::widget::text(why)
+            .font(SANS)
+            .size(XS)
+            .color(tokens.error);
+        container(why)
+            .padding([8, 10])
+            .width(Length::Fill)
+            .style(|_| container::Style {
+                background: Some(tokens.error_soft.into()),
+                border: line(tokens.error.scale_alpha(0.35), SMALL),
+                ..container::Style::default()
+            })
+    });
     let footer = row![
         label(state, MONO, MONO_SMALL, ink),
         space::horizontal(),
@@ -312,6 +341,7 @@ fn inspector(studio: &Studio) -> Element<'_, Message> {
     let content = column![
         content,
         space::vertical(),
+        refused,
         column![hairline(tokens), footer].spacing(10),
     ];
     container(content).padding([14, 16]).into()
@@ -366,7 +396,15 @@ fn of_key(studio: &Studio, at: KeyAt) -> Element<'_, Message> {
         ("Icon", ModifierForm::Icon),
         ("Both", ModifierForm::Both),
     ]
-    .map(|(name, of)| (name, form == of, None));
+    .map(|(name, of)| {
+        let change = KeyChange {
+            form: Some(Some(of)),
+            ..KeyChange::default()
+        };
+        let keys = vec![at.in_file(&studio.keyset)];
+        let edit = Edit::ChangeKeys { keys, change };
+        (name, form == of, Some(Message::Edit(edit)))
+    });
     let art = entry.and_then(|entry| entry.art.as_ref());
     let art = art.map_or_else(|| "None".to_owned(), |art| art.name.clone());
 
@@ -472,6 +510,8 @@ fn of_keyset(studio: &Studio) -> Element<'_, Message> {
         "Click or draw a box to select keys",
         "Shift adds, Alt lets keys go anywhere",
         "Wheel zooms, middle button moves",
+        "Arrows move by the grid, with Shift by 1u",
+        "Ctrl D copies, Delete deletes",
         "Ctrl Z undoes, Ctrl 0 fits",
     ];
     let hints = hints.map(|hint| label(hint, SANS, XS, tokens.subtle).into());
@@ -484,6 +524,11 @@ fn of_keyset(studio: &Studio) -> Element<'_, Message> {
     ]
     .spacing(10)
     .into()
+}
+
+/// `1 issue`, `2 issues`.
+fn count(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
 fn capital(name: &str) -> String {

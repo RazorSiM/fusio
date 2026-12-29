@@ -5,21 +5,19 @@
 //! - [`canvas`]: the kit sheet and the keyboard. Their caps are pictures that `fusio-core` draws, so
 //!   that the window and `fusio preview` cannot differ.
 //! - [`jobs`]: drawing those pictures beside the window's own work.
-//! - [`spatial`]: which cap is where the pointer is.
+//!
+//! What a project is and every change to it is in `fusio-studio`, which knows no window.
 
 mod app;
 mod canvas;
 mod components;
 mod icons;
 mod jobs;
-mod spatial;
 mod theme;
 mod views;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
-
-use fusio_core::kit::keyset::Keyset;
 
 use app::Studio;
 use theme::{DARK, LIGHT};
@@ -42,14 +40,16 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let keyset = match Keyset::load(&project) {
-        Ok(keyset) => keyset,
+    let studio = match Studio::open(&project, tokens) {
+        Ok(studio) => studio,
         Err(problems) => {
-            eprintln!("{problems}");
+            for problem in problems {
+                eprintln!("{problem}");
+            }
             return ExitCode::from(2);
         }
     };
-    match app::run(Studio::new(keyset, tokens)) {
+    match app::run(studio) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("the window cannot open: {error}");

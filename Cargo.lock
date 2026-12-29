@@ -1050,10 +1050,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "fusio-studio"
+version = "0.8.0"
+dependencies = [
+ "fusio-core",
+ "kurbo 0.13.2",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.23",
+]
+
+[[package]]
 name = "fusio-ui"
 version = "0.8.0"
 dependencies = [
  "fusio-core",
+ "fusio-studio",
  "iced",
  "iced_test",
  "kurbo 0.13.2",

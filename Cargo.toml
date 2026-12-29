@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/fusio-core",
     "crates/fusio-cli",
+    "crates/fusio-studio",
     "crates/fusio-ui",
 ]
 # Fusio Studio needs the libraries of a desktop, and the command line does not: name it to build it.
@@ -22,6 +23,7 @@ keywords = ["keycap", "keyboard", "mechanical-keyboard", "3d", "design"]
 
 [workspace.dependencies]
 fusio-core = { path = "crates/fusio-core" }
+fusio-studio = { path = "crates/fusio-studio" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip: every number in a file parses to exactly the f64 that was written.

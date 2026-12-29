@@ -18,10 +18,16 @@ pub fn kit_list_row<'a>(
         border: line(tokens.brand, 2.0),
         ..container::Style::default()
     });
+    // One whose file cannot be read has none.
+    let name = if kit.name.is_empty() {
+        &kit.id
+    } else {
+        &kit.name
+    };
     let count = format!("{} keys", kit.keys.len());
     let content = row![
         dot,
-        label(&kit.name, SANS_MEDIUM, BASE, tokens.ink),
+        label(name, SANS_MEDIUM, BASE, tokens.ink),
         space::horizontal(),
         label(count, MONO, MONO_SMALL, tokens.subtle),
     ];

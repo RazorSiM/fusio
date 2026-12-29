@@ -1,0 +1,727 @@
+//! Every change that can be made to a project.
+//!
+//! An [`Edit`] says what to do, and [`Edit::apply`] does it to a draft or tells why it cannot. What
+//! refers to a thing by its name follows when the name changes, and a thing that is still in use
+//! cannot be deleted. Whether the result makes sense, such as keys that lie on each other, is not
+//! for an edit to say: people have to get from one good state to the next.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use fusio_core::files;
+use fusio_core::profile::{CapShape, ProfileId, SculptRow};
+use fusio_core::schema::{
+    Art, ColourRef, Colourway, FontFace, Glyph, KeyEntry, KeyHoming, KeysetFile, KitEntry, KitFile,
+    LayoutFile, LayoutRef, LegendEntry, LegendOptions, NameMap, PaletteColour, Placement, Style,
+};
+use fusio_core::surface::legends::{ModifierForm, Script};
+
+use crate::draft::{ProjectDraft, kit_path};
+
+/// A key by its kit's id and its place in the `keys` of the kit's file.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct KeyRef {
+    pub kit: String,
+    pub key: usize,
+}
+
+/// A change to a project.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Edit {
+    // The keyset.
+    SetName(String),
+    /// `bottom_row`: `None` for the profile's usual one.
+    SetProfile {
+        profile: ProfileId,
+        bottom_row: Option<SculptRow>,
+    },
+    SetBackdrop(ColourRef),
+    /// The kit sheet's pictures.
+    SetSheet {
+        size: [u32; 2],
+        margin: f64,
+    },
+    SetCameras(NameMap<Vec<String>>),
+
+    // Colours and styles. Setting one that is not there adds it.
+    SetColour {
+        name: String,
+        colour: PaletteColour,
+    },
+    RenameColour {
+        name: String,
+        new: String,
+    },
+    DeleteColour(String),
+    SetStyle {
+        name: String,
+        style: Style,
+    },
+    RenameStyle {
+        name: String,
+        new: String,
+    },
+    DeleteStyle(String),
+    SetColourway {
+        name: String,
+        colourway: Colourway,
+    },
+    DeleteColourway(String),
+
+    // Kits.
+    /// A new kit, and where its corner lies on the sheet.
+    AddKit {
+        id: String,
+        kit: KitFile,
+        at: [f64; 2],
+    },
+    RenameKit {
+        id: String,
+        name: String,
+    },
+    MoveKit {
+        id: String,
+        at: [f64; 2],
+    },
+    /// Take a kit out of the keyset. Its file stays where it is.
+    DeleteKit(String),
+    SetKitLegends {
+        id: String,
+        options: LegendOptions,
+    },
+
+    // Keys.
+    AddKeys {
+        kit: String,
+        keys: Vec<KeyEntry>,
+    },
+    ChangeKeys {
+        keys: Vec<KeyRef>,
+        change: KeyChange,
+    },
+    MoveKeys {
+        keys: Vec<KeyRef>,
+        by: [f64; 2],
+    },
+    DeleteKeys(Vec<KeyRef>),
+    /// Put the keys of a kit that start at this height beside each other, from the leftmost on.
+    CloseRow {
+        kit: String,
+        y: f64,
+    },
+
+    // Keyboards.
+    SetPlacement {
+        name: String,
+        placement: Placement,
+    },
+    DeletePlacement(String),
+    SetLayout {
+        path: String,
+        layout: LayoutFile,
+    },
+
+    // Legends.
+    SetFace {
+        name: String,
+        face: FontFace,
+    },
+    DeleteFace(String),
+    SetFonts {
+        default: Option<String>,
+        scripts: BTreeMap<Script, String>,
+    },
+    SetGlyph {
+        name: String,
+        glyph: Glyph,
+    },
+    DeleteGlyph(String),
+    SetLegend {
+        id: String,
+        legend: LegendEntry,
+    },
+    DeleteLegend(String),
+
+    /// Several changes as one, or none of them if one is not possible.
+    Several(Vec<Edit>),
+}
+
+/// What to change on keys: the fields that are there. Where a field may be left out in the file,
+/// `Some(None)` leaves it out.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct KeyChange {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub w: Option<f64>,
+    pub h: Option<f64>,
+    pub rotation_deg: Option<f64>,
+    pub row: Option<SculptRow>,
+    pub style: Option<String>,
+    pub legend: Option<String>,
+    pub shape: Option<Option<CapShape>>,
+    pub homing: Option<Option<KeyHoming>>,
+    pub window: Option<bool>,
+    pub form: Option<Option<ModifierForm>>,
+    pub art: Option<Option<Art>>,
+}
+
+/// Why an edit is not possible.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum EditError {
+    #[error("keyset.json cannot be read, so it cannot be changed")]
+    NoKeyset,
+    #[error("{0} is not there or cannot be read, so it cannot be changed")]
+    NoFile(String),
+    #[error("there is no {kind} '{name}'")]
+    Unknown { kind: &'static str, name: String },
+    #[error("there is a {kind} '{name}' already")]
+    Taken { kind: &'static str, name: String },
+    #[error("'{name}' cannot be the name of a {kind}: {why}")]
+    BadName {
+        kind: &'static str,
+        name: String,
+        why: String,
+    },
+    #[error("the {kind} '{name}' is in use by {by}")]
+    InUse {
+        kind: &'static str,
+        name: String,
+        by: String,
+    },
+    #[error("there is no key {} in {}", .0.key, kit_path(&.0.kit))]
+    NoKey(KeyRef),
+}
+
+type Done = Result<(), EditError>;
+
+fn unknown(kind: &'static str, name: &str) -> EditError {
+    EditError::Unknown {
+        kind,
+        name: name.to_owned(),
+    }
+}
+
+/// A length in units without what adding up decimals leaves.
+fn tidy(units: f64) -> f64 {
+    // Adding 0 takes the sign off a zero.
+    (units * 1e6).round() / 1e6 + 0.0
+}
+
+impl Edit {
+    /// Make the change. If it is not possible, a part of it may have been made: apply it to a copy.
+    pub fn apply(&self, draft: &mut ProjectDraft) -> Done {
+        match self {
+            Self::Several(edits) => return edits.iter().try_for_each(|edit| edit.apply(draft)),
+            Self::AddKit { .. }
+            | Self::RenameKit { .. }
+            | Self::MoveKit { .. }
+            | Self::DeleteKit(_)
+            | Self::SetKitLegends { .. } => return self.apply_to_kits(draft),
+            Self::AddKeys { .. }
+            | Self::ChangeKeys { .. }
+            | Self::MoveKeys { .. }
+            | Self::DeleteKeys(_)
+            | Self::CloseRow { .. } => return self.apply_to_keys(draft),
+            Self::SetFace { .. }
+            | Self::DeleteFace(_)
+            | Self::SetFonts { .. }
+            | Self::SetGlyph { .. }
+            | Self::DeleteGlyph(_)
+            | Self::SetLegend { .. }
+            | Self::DeleteLegend(_) => return self.apply_to_legends(draft),
+            Self::DeleteStyle(name) => check_style_is_free(draft, name)?,
+            _ => {}
+        }
+        let keyset = keyset(draft)?;
+        match self.clone() {
+            Self::SetName(name) => keyset.name = name,
+            Self::SetProfile {
+                profile,
+                bottom_row,
+            } => {
+                keyset.profile = profile;
+                keyset.bottom_row = bottom_row;
+                // A kit may say it too, and then has to say the same.
+                for kit in draft.kits.values_mut() {
+                    if kit.profile.is_some_and(|own| own != profile) {
+                        Arc::make_mut(kit).profile = None;
+                    }
+                }
+            }
+            Self::SetBackdrop(colour) => keyset.backdrop = colour,
+            Self::SetSheet { size, margin } => {
+                keyset.size = size;
+                keyset.margin = margin;
+            }
+            Self::SetCameras(cameras) => keyset.cameras = cameras,
+            Self::SetColour { name, colour } => {
+                check_colour_name(&name)?;
+                keyset.palette.insert(name, colour);
+            }
+            Self::RenameColour { name, new } => rename_colour(keyset, &name, &new)?,
+            Self::DeleteColour(name) => delete_colour(keyset, &name)?,
+            Self::SetStyle { name, style } => {
+                check_not_empty("style", &name)?;
+                keyset.styles.insert(name, style);
+            }
+            Self::RenameStyle { name, new } => rename_style(draft, &name, &new)?,
+            Self::DeleteStyle(name) => {
+                for (_, colourway) in keyset.colourways.iter_mut() {
+                    colourway.styles.remove(&name);
+                }
+                let gone = keyset.styles.remove(&name);
+                gone.ok_or_else(|| unknown("style", &name))?;
+            }
+            Self::SetColourway { name, colourway } => {
+                check_file_name("colourway", &name)?;
+                keyset.colourways.insert(name, colourway);
+            }
+            Self::DeleteColourway(name) => {
+                let gone = keyset.colourways.remove(&name);
+                gone.ok_or_else(|| unknown("colourway", &name))?;
+            }
+            Self::SetPlacement { name, placement } => {
+                check_file_name("keyboard", &name)?;
+                keyset.placements.insert(name, placement);
+                forget_layouts(draft);
+            }
+            Self::DeletePlacement(name) => {
+                let gone = keyset.placements.remove(&name);
+                gone.ok_or_else(|| unknown("keyboard", &name))?;
+                forget_layouts(draft);
+            }
+            Self::SetLayout { path, layout } => {
+                draft.layouts.insert(path, Arc::new(layout));
+            }
+            _ => unreachable!("done above"),
+        }
+        Ok(())
+    }
+
+    fn apply_to_legends(&self, draft: &mut ProjectDraft) -> Done {
+        let keyset = keyset(draft)?;
+        match self.clone() {
+            Self::SetFace { name, face } => {
+                check_not_empty("face", &name)?;
+                keyset.fonts.faces.insert(name, face);
+            }
+            Self::DeleteFace(name) => delete_face(keyset, &name)?,
+            Self::SetFonts { default, scripts } => {
+                keyset.fonts.default = default;
+                keyset.fonts.scripts = scripts;
+            }
+            Self::SetGlyph { name, glyph } => {
+                check_not_empty("glyph", &name)?;
+                keyset.glyphs.insert(name, glyph);
+            }
+            Self::DeleteGlyph(name) => {
+                let gone = keyset.glyphs.remove(&name);
+                gone.ok_or_else(|| unknown("glyph", &name))?;
+            }
+            Self::SetLegend { id, legend } => {
+                check_not_empty("legend", &id)?;
+                keyset.legends.insert(id, legend);
+            }
+            Self::DeleteLegend(id) => {
+                let gone = keyset.legends.remove(&id);
+                gone.ok_or_else(|| unknown("legend", &id))?;
+            }
+            _ => unreachable!("not about legends"),
+        }
+        Ok(())
+    }
+
+    fn apply_to_kits(&self, draft: &mut ProjectDraft) -> Done {
+        match self {
+            Self::AddKit { id, kit, at } => {
+                check_file_name("kit", id)?;
+                let keyset = keyset(draft)?;
+                let same = |other: &KitEntry| other.kit.to_lowercase() == id.to_lowercase();
+                if keyset.kits.iter().any(same) {
+                    return Err(EditError::Taken {
+                        kind: "kit",
+                        name: id.clone(),
+                    });
+                }
+                keyset.kits.push(KitEntry {
+                    kit: id.clone(),
+                    at: at.map(tidy),
+                });
+                draft.kits.insert(id.clone(), Arc::new(kit.clone()));
+            }
+            Self::RenameKit { id, name } => kit(draft, id)?.name.clone_from(name),
+            Self::MoveKit { id, at } => {
+                let mut kits = keyset(draft)?.kits.iter_mut();
+                let found = kits.find(|kit| kit.kit == *id);
+                found.ok_or_else(|| unknown("kit", id))?.at = at.map(tidy);
+            }
+            Self::DeleteKit(id) => delete_kit(draft, id)?,
+            Self::SetKitLegends { id, options } => kit(draft, id)?.legends = options.clone(),
+            _ => unreachable!("not about kits"),
+        }
+        Ok(())
+    }
+
+    fn apply_to_keys(&self, draft: &mut ProjectDraft) -> Done {
+        match self {
+            Self::AddKeys { kit: id, keys } => kit(draft, id)?.keys.extend(keys.iter().cloned()),
+            Self::ChangeKeys { keys, change } => {
+                for at in keys {
+                    change.apply(key(draft, at)?);
+                }
+            }
+            Self::MoveKeys { keys, by } => {
+                for at in keys {
+                    let key = key(draft, at)?;
+                    key.x = tidy(key.x + by[0]);
+                    key.y = tidy(key.y + by[1]);
+                }
+            }
+            Self::DeleteKeys(keys) => {
+                let mut keys: Vec<&KeyRef> = keys.iter().collect();
+                keys.sort_unstable();
+                keys.dedup();
+                // From the last on, so that the places of the others stay.
+                for at in keys.into_iter().rev() {
+                    key(draft, at)?;
+                    kit(draft, &at.kit)?.keys.remove(at.key);
+                }
+            }
+            Self::CloseRow { kit: id, y } => {
+                let kit = kit(draft, id)?;
+                let in_row =
+                    |key: &&mut KeyEntry| (key.y - y).abs() < 0.01 && key.rotation_deg == 0.0;
+                let mut row: Vec<&mut KeyEntry> = kit.keys.iter_mut().filter(in_row).collect();
+                row.sort_by(|a, b| a.x.total_cmp(&b.x));
+                let mut end = row.first().map_or(0.0, |key| key.x);
+                for key in row {
+                    key.x = tidy(end);
+                    end = key.x + key.w;
+                }
+            }
+            _ => unreachable!("not about keys"),
+        }
+        Ok(())
+    }
+
+    /// What it does, for people: what undo takes back.
+    #[must_use]
+    pub fn label(&self) -> String {
+        let keys = |keys: usize| match keys {
+            1 => "a key".to_owned(),
+            keys => format!("{keys} keys"),
+        };
+        match self {
+            Self::SetName(_) => "Name the keyset".to_owned(),
+            Self::SetProfile { .. } => "Change the profile".to_owned(),
+            Self::SetBackdrop(_) => "Change the backdrop".to_owned(),
+            Self::SetSheet { .. } => "Change the kit sheet".to_owned(),
+            Self::SetCameras(_) => "Change the cameras".to_owned(),
+            Self::SetColour { name, .. } => format!("Change the colour {name}"),
+            Self::RenameColour { name, new } => format!("Rename the colour {name} to {new}"),
+            Self::DeleteColour(name) => format!("Delete the colour {name}"),
+            Self::SetStyle { name, .. } => format!("Change the style {name}"),
+            Self::RenameStyle { name, new } => format!("Rename the style {name} to {new}"),
+            Self::DeleteStyle(name) => format!("Delete the style {name}"),
+            Self::SetColourway { name, .. } => format!("Change the colourway {name}"),
+            Self::DeleteColourway(name) => format!("Delete the colourway {name}"),
+            Self::AddKit { id, .. } => format!("Add the kit {id}"),
+            Self::RenameKit { id, .. } => format!("Rename the kit {id}"),
+            Self::MoveKit { id, .. } => format!("Move the kit {id}"),
+            Self::DeleteKit(id) => format!("Delete the kit {id}"),
+            Self::SetKitLegends { id, .. } => format!("Change the legends of {id}"),
+            Self::AddKeys { keys: added, .. } => format!("Add {}", keys(added.len())),
+            Self::ChangeKeys { keys: changed, .. } => format!("Change {}", keys(changed.len())),
+            Self::MoveKeys { keys: moved, .. } => format!("Move {}", keys(moved.len())),
+            Self::DeleteKeys(deleted) => format!("Delete {}", keys(deleted.len())),
+            Self::CloseRow { .. } => "Close a row".to_owned(),
+            Self::SetPlacement { name, .. } => format!("Change the keyboard {name}"),
+            Self::DeletePlacement(name) => format!("Delete the keyboard {name}"),
+            Self::SetLayout { path, .. } => format!("Change {path}"),
+            Self::SetFace { name, .. } => format!("Change the face {name}"),
+            Self::DeleteFace(name) => format!("Delete the face {name}"),
+            Self::SetFonts { .. } => "Change the faces of legends".to_owned(),
+            Self::SetGlyph { name, .. } => format!("Change the glyph {name}"),
+            Self::DeleteGlyph(name) => format!("Delete the glyph {name}"),
+            Self::SetLegend { id, .. } => format!("Change the legend {id}"),
+            Self::DeleteLegend(id) => format!("Delete the legend {id}"),
+            Self::Several(edits) => edits.first().map_or_else(String::new, Self::label),
+        }
+    }
+}
+
+impl KeyChange {
+    fn apply(&self, key: &mut KeyEntry) {
+        fn set<T: Clone>(to: &mut T, from: Option<&T>) {
+            if let Some(from) = from {
+                to.clone_from(from);
+            }
+        }
+        set(&mut key.x, self.x.map(tidy).as_ref());
+        set(&mut key.y, self.y.map(tidy).as_ref());
+        set(&mut key.w, self.w.map(tidy).as_ref());
+        set(&mut key.h, self.h.map(tidy).as_ref());
+        set(&mut key.rotation_deg, self.rotation_deg.map(tidy).as_ref());
+        set(&mut key.row, self.row.as_ref());
+        set(&mut key.style, self.style.as_ref());
+        set(&mut key.legend, self.legend.as_ref());
+        set(&mut key.shape, self.shape.as_ref());
+        set(&mut key.homing, self.homing.as_ref());
+        set(&mut key.window, self.window.as_ref());
+        set(&mut key.form, self.form.as_ref());
+        set(&mut key.art, self.art.as_ref());
+    }
+}
+
+// ------------------------------------------------------------------------------ finding things
+
+fn keyset(draft: &mut ProjectDraft) -> Result<&mut KeysetFile, EditError> {
+    let keyset = draft.keyset.as_mut().ok_or(EditError::NoKeyset)?;
+    Ok(Arc::make_mut(keyset))
+}
+
+fn kit<'a>(draft: &'a mut ProjectDraft, id: &str) -> Result<&'a mut KitFile, EditError> {
+    let kit = draft.kits.get_mut(id);
+    kit.map(Arc::make_mut)
+        .ok_or_else(|| EditError::NoFile(kit_path(id)))
+}
+
+fn key<'a>(draft: &'a mut ProjectDraft, at: &KeyRef) -> Result<&'a mut KeyEntry, EditError> {
+    let kit = kit(draft, &at.kit)?;
+    kit.keys
+        .get_mut(at.key)
+        .ok_or_else(|| EditError::NoKey(at.clone()))
+}
+
+// -------------------------------------------------------------------------------------- names
+
+fn bad_name(kind: &'static str, name: &str, why: impl Into<String>) -> EditError {
+    EditError::BadName {
+        kind,
+        name: name.to_owned(),
+        why: why.into(),
+    }
+}
+
+fn check_not_empty(kind: &'static str, name: &str) -> Done {
+    if name.trim().is_empty() {
+        return Err(bad_name(kind, name, "it is empty"));
+    }
+    Ok(())
+}
+
+fn check_file_name(kind: &'static str, name: &str) -> Done {
+    files::unfit(name).map_or(Ok(()), |why| Err(bad_name(kind, name, why)))
+}
+
+/// Something that starts with `#` is a colour itself and not the name of one.
+fn check_colour_name(name: &str) -> Done {
+    check_not_empty("colour", name)?;
+    if name.starts_with('#') {
+        return Err(bad_name(
+            "colour",
+            name,
+            "only colours themselves start with '#'",
+        ));
+    }
+    Ok(())
+}
+
+/// Give an entry another name, where it is.
+fn rename<T>(map: &mut NameMap<T>, kind: &'static str, name: &str, new: &str) -> Done {
+    if !map.contains(name) {
+        return Err(unknown(kind, name));
+    }
+    if !map.rename(name, new) {
+        return Err(EditError::Taken {
+            kind,
+            name: new.to_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn swap_name(name: &mut String, old: &str, new: &str) {
+    if name == old {
+        new.clone_into(name);
+    }
+}
+
+// ------------------------------------------------------------------------------------ colours
+
+/// The colours that a style names.
+fn colours_of(style: &mut Style) -> impl Iterator<Item = &mut String> {
+    let Style {
+        cap,
+        legend,
+        sub,
+        sub2,
+        ..
+    } = style;
+    [Some(cap), Some(legend), sub.as_mut(), sub2.as_mut()]
+        .into_iter()
+        .flatten()
+}
+
+fn rename_colour(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
+    check_colour_name(new)?;
+    rename(&mut keyset.palette, "colour", name, new)?;
+    let in_backdrop = |backdrop: &mut ColourRef| {
+        if let ColourRef::Name(own) = backdrop {
+            swap_name(own, name, new);
+        }
+    };
+    in_backdrop(&mut keyset.backdrop);
+    let mut styles: Vec<&mut Style> = keyset.styles.iter_mut().map(|(_, style)| style).collect();
+    for (_, colourway) in keyset.colourways.iter_mut() {
+        // One that has both already had them as two colours.
+        colourway.palette.rename(name, new);
+        if let Some(backdrop) = &mut colourway.backdrop {
+            in_backdrop(backdrop);
+        }
+        styles.extend(colourway.styles.iter_mut().map(|(_, style)| style));
+    }
+    for colour in styles.into_iter().flat_map(colours_of) {
+        swap_name(colour, name, new);
+    }
+    Ok(())
+}
+
+fn delete_colour(keyset: &mut KeysetFile, name: &str) -> Done {
+    let uses = |style: &Style| {
+        let subs = [&style.sub, &style.sub2].into_iter().flatten();
+        [&style.cap, &style.legend]
+            .into_iter()
+            .chain(subs)
+            .any(|colour| colour == name)
+    };
+    let own = keyset.styles.iter();
+    let own = own.map(|(style, of)| (format!("the style '{style}'"), of));
+    let others = keyset.colourways.iter().flat_map(|(colourway, of)| {
+        let styles = of.styles.iter();
+        styles.map(move |(style, of)| (format!("the style '{style}' of '{colourway}'"), of))
+    });
+    let by = own
+        .chain(others)
+        .find_map(|(by, style)| uses(style).then_some(by));
+    let is_backdrop = keyset.backdrop == ColourRef::Name(name.to_owned());
+    if let Some(by) = by.or_else(|| is_backdrop.then(|| "the backdrop".to_owned())) {
+        return Err(EditError::InUse {
+            kind: "colour",
+            name: name.to_owned(),
+            by,
+        });
+    }
+    for (_, colourway) in keyset.colourways.iter_mut() {
+        colourway.palette.remove(name);
+    }
+    let gone = keyset.palette.remove(name);
+    gone.map(drop).ok_or_else(|| unknown("colour", name))
+}
+
+// ------------------------------------------------------------------------------------- styles
+
+fn rename_style(draft: &mut ProjectDraft, name: &str, new: &str) -> Done {
+    check_not_empty("style", new)?;
+    let keyset = keyset(draft)?;
+    rename(&mut keyset.styles, "style", name, new)?;
+    for (_, colourway) in keyset.colourways.iter_mut() {
+        colourway.styles.rename(name, new);
+    }
+    for (_, placement) in keyset.placements.iter_mut() {
+        if let Some(fill) = &mut placement.fill {
+            swap_name(fill, name, new);
+        }
+    }
+    for kit in draft.kits.values_mut() {
+        if kit.keys.iter().any(|key| key.style == name) {
+            for key in &mut Arc::make_mut(kit).keys {
+                swap_name(&mut key.style, name, new);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_style_is_free(draft: &ProjectDraft, name: &str) -> Done {
+    let mut kits = draft.kits.iter();
+    let kit = kits.find(|(_, kit)| kit.keys.iter().any(|key| key.style == name));
+    let mut placements = draft
+        .keyset
+        .iter()
+        .flat_map(|keyset| keyset.placements.iter());
+    let placement = placements.find(|(_, placement)| placement.fill.as_deref() == Some(name));
+    let by = kit.map(|(id, _)| format!("keys of the kit '{id}'"));
+    let by = by.or_else(|| placement.map(|(name, _)| format!("the keyboard '{name}'")));
+    by.map_or(Ok(()), |by| {
+        Err(EditError::InUse {
+            kind: "style",
+            name: name.to_owned(),
+            by,
+        })
+    })
+}
+
+// ------------------------------------------------------------------------- kits and the others
+
+fn delete_kit(draft: &mut ProjectDraft, id: &str) -> Done {
+    let keyset = keyset(draft)?;
+    let Some(place) = keyset.kits.iter().position(|kit| kit.kit == id) else {
+        return Err(unknown("kit", id));
+    };
+    if let [_] = keyset.kits[..] {
+        return Err(EditError::InUse {
+            kind: "kit",
+            name: id.to_owned(),
+            by: "the keyset, which has no other".to_owned(),
+        });
+    }
+    let only = keyset.placements.iter().find(|(_, of)| of.kits == [id]);
+    if let Some((name, _)) = only {
+        return Err(EditError::InUse {
+            kind: "kit",
+            name: id.to_owned(),
+            by: format!("the keyboard '{name}', which has no other"),
+        });
+    }
+    keyset.kits.remove(place);
+    let cameras = std::mem::take(&mut keyset.cameras).into_iter();
+    let cameras = cameras.map(|(name, mut kits)| {
+        kits.retain(|kit| kit != id);
+        (name, kits)
+    });
+    keyset.cameras = cameras.filter(|(_, kits)| !kits.is_empty()).collect();
+    for (_, placement) in keyset.placements.iter_mut() {
+        placement.kits.retain(|kit| kit != id);
+        let swap = std::mem::take(&mut placement.swap).into_iter();
+        placement.swap = swap.filter(|(_, kit)| kit != id).collect();
+    }
+    draft.kits.remove(id);
+    Ok(())
+}
+
+/// Forget the layouts that no placement names any more. Their files stay.
+fn forget_layouts(draft: &mut ProjectDraft) {
+    let Some(keyset) = &draft.keyset else { return };
+    let named = |path: &str| {
+        let mut placements = keyset.placements.iter();
+        placements.any(|(_, of)| matches!(&of.layout, LayoutRef::File(file) if file == path))
+    };
+    draft.layouts.retain(|path, _| named(path));
+}
+
+fn delete_face(keyset: &mut KeysetFile, name: &str) -> Done {
+    let fonts = &mut keyset.fonts;
+    let script = fonts.scripts.iter().find(|(_, face)| *face == name);
+    let by = script.map(|(script, _)| format!("the script {script}"));
+    let is_default = fonts.default.as_deref() == Some(name);
+    if let Some(by) = by.or_else(|| is_default.then(|| "all legends".to_owned())) {
+        return Err(EditError::InUse {
+            kind: "face",
+            name: name.to_owned(),
+            by,
+        });
+    }
+    let gone = fonts.faces.remove(name);
+    gone.map(drop).ok_or_else(|| unknown("face", name))
+}

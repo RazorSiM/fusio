@@ -2,6 +2,7 @@
 //!
 //! There is one job of a kind at a time. What has changed meanwhile is drawn after it, once.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use fusio_core::FusioError;
@@ -10,6 +11,8 @@ use fusio_core::layout::coverage::{Coverage, Totals};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::{Bitmap, CapLayers, Subject, draw_rgba, draw_sprites};
+use fusio_studio::compiled::Looks;
+use fusio_studio::edit::KeyRef;
 use iced::widget::image::Handle;
 
 /// The caps of the kit sheet, to be put where their keys are.
@@ -17,8 +20,10 @@ use iced::widget::image::Handle;
 pub struct Sheet {
     pub px_per_mm: f64,
     pub sprites: Vec<Sprite>,
-    /// Of every key, kit by kit.
-    pub keys: Vec<Vec<CapLayers>>,
+    /// By what a key looks like, see [`Looks`].
+    looks: HashMap<u64, CapLayers>,
+    /// By its kit and its place in the kit's file.
+    keys: HashMap<KeyRef, CapLayers>,
 }
 
 #[derive(Debug)]
@@ -33,6 +38,8 @@ pub struct Sprite {
 #[derive(Debug)]
 pub struct Board {
     pub px_per_mm: f64,
+    /// What it looked like when it was drawn, see [`Looks`].
+    pub look: u64,
     /// What its placement calls its layout.
     pub layout: String,
     pub totals: Totals,
@@ -46,9 +53,9 @@ pub struct Board {
 /// Something to draw, for a screen with so many pixels to a millimetre of cap.
 #[derive(Debug, Clone)]
 pub enum Job {
-    Sheet(Arc<Keyset>, f64),
+    Sheet(Arc<Keyset>, Arc<Looks>, f64),
     /// The keyset's placement at this place.
-    Board(Arc<Keyset>, usize, f64),
+    Board(Arc<Keyset>, usize, f64, u64),
 }
 
 #[derive(Debug, Clone)]
@@ -60,12 +67,12 @@ pub enum Done {
 impl Job {
     pub fn run(self) -> Done {
         match self {
-            Self::Sheet(keyset, scale) => {
-                let sheet = Sheet::draw(&keyset, scale).map(Arc::new);
+            Self::Sheet(keyset, looks, scale) => {
+                let sheet = Sheet::draw(&keyset, &looks, scale).map(Arc::new);
                 Done::Sheet(sheet.map_err(|error| error.to_string()))
             }
-            Self::Board(keyset, placement, scale) => {
-                let board = Board::draw(&keyset, &keyset.placements[placement], scale);
+            Self::Board(keyset, placement, scale, look) => {
+                let board = Board::draw(&keyset, &keyset.placements[placement], scale, look);
                 Done::Board(board.map(Arc::new).map_err(|error| error.to_string()))
             }
         }
@@ -73,7 +80,19 @@ impl Job {
 }
 
 impl Sheet {
-    fn draw(keyset: &Keyset, px_per_mm: f64) -> Result<Self, FusioError> {
+    /// What a key is put together from. While others are drawn after a change, that is as it was
+    /// before. `None` for a new key.
+    pub fn layers(&self, look: u64, key: &KeyRef) -> Option<&CapLayers> {
+        self.looks.get(&look).or_else(|| self.keys.get(key))
+    }
+
+    /// Whether it has all that is needed for keys that look like this.
+    pub fn has(&self, looks: &Looks) -> bool {
+        let mut looks = looks.keys.iter().flatten();
+        looks.all(|look| self.looks.contains_key(look))
+    }
+
+    fn draw(keyset: &Keyset, looks: &Looks, px_per_mm: f64) -> Result<Self, FusioError> {
         let drawn = draw_sprites(keyset, px_per_mm)?;
         let sprites = drawn.sprites.into_iter().map(|sprite| {
             let [width, height] = sprite.size_px;
@@ -83,11 +102,21 @@ impl Sheet {
                 size_px: sprite.size_px,
             }
         });
-        let mut layers = drawn.keys.into_iter().map(|key| key.layers);
-        let kits = keyset.kits.iter();
-        let keys = kits.map(|kit| layers.by_ref().take(kit.keys.len()).collect());
+        let looks = looks.keys.iter().flatten().copied();
+        let looks = looks.zip(drawn.keys.iter().map(|key| key.layers));
+        let keys = drawn.keys.iter().map(|drawn| {
+            let kit = drawn.kit.clone();
+            (
+                KeyRef {
+                    kit,
+                    key: drawn.key,
+                },
+                drawn.layers,
+            )
+        });
         Ok(Self {
             px_per_mm,
+            looks: looks.collect(),
             keys: keys.collect(),
             sprites: sprites.collect(),
         })
@@ -95,12 +124,18 @@ impl Sheet {
 }
 
 impl Board {
-    fn draw(keyset: &Keyset, placement: &Placement, px_per_mm: f64) -> Result<Self, FusioError> {
+    fn draw(
+        keyset: &Keyset,
+        placement: &Placement,
+        px_per_mm: f64,
+        look: u64,
+    ) -> Result<Self, FusioError> {
         let layout = Layout::of(&placement.layout, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
         let bitmap = draw_rgba(keyset, &[Subject::Keyboard(&placed)], px_per_mm)?.remove(0);
         Ok(Self {
             px_per_mm,
+            look,
             layout: layout.name.clone(),
             totals: Coverage::new(&placed).totals,
             size_mm: bitmap.size_mm,

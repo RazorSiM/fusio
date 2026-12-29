@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 fusio-core.workspace = true
+fusio-studio.workspace = true
 iced.workspace = true
 kurbo.workspace = true
 resvg.workspace = true
