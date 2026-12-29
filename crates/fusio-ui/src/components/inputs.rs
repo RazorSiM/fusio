@@ -1,50 +1,163 @@
-//! What the inspector shows values in. Nothing can be typed or chosen in these yet.
+//! What values are shown and changed in.
 
-use iced::widget::{Row, button, column, container, row, space};
-use iced::{Color, Element, Length, alignment};
+use std::fmt;
+
+use iced::widget::{
+    Row, button, column, container, overlay::menu, pick_list, row, space, stack, text, text_input,
+};
+use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
 use super::label;
-use crate::app::Message;
-use crate::icons;
+use crate::app::{Message, Studio};
 use crate::theme::{BASE, FULL, MONO, SANS, SANS_MEDIUM, SMALL, Tokens, XS, line};
+use crate::typing::Field;
 
-/// A value with its name, and what it is counted in.
-pub fn field<'a>(
+/// Something to choose from a list, with what it is called there.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice<T> {
+    pub value: T,
+    pub name: String,
+}
+
+impl<T> Choice<T> {
+    pub fn new(value: T, name: impl Into<String>) -> Self {
+        Self {
+            value,
+            name: name.into(),
+        }
+    }
+}
+
+impl<T> fmt::Display for Choice<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.name)
+    }
+}
+
+/// A field with its name over it.
+fn named<'a>(
     tokens: &'static Tokens,
     name: &'a str,
+    field: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    column![label(name, SANS_MEDIUM, XS, tokens.muted), field.into()]
+        .spacing(4)
+        .into()
+}
+
+/// A field to type into, and what its value is counted in.
+pub fn field<'a>(
+    studio: &'a Studio,
+    name: &'a str,
+    of: Field,
     value: impl Into<String>,
     unit: &'a str,
 ) -> Element<'a, Message> {
-    let unit = (!unit.is_empty()).then(|| label(unit, MONO, XS, tokens.subtle).into());
-    boxed(tokens, name, value.into(), unit)
+    named(studio.tokens, name, entry(studio, of, value, unit))
 }
 
-/// A value that is one of a few.
-pub fn select<'a>(
-    tokens: &'static Tokens,
-    name: &'a str,
+/// What is typed into.
+fn entry<'a>(
+    studio: &'a Studio,
+    of: Field,
     value: impl Into<String>,
+    unit: &'a str,
 ) -> Element<'a, Message> {
-    boxed(tokens, name, value.into(), Some(icons::chevron().into()))
+    let tokens = studio.tokens;
+    let typing = studio.typing.as_ref().filter(|typing| typing.field == of);
+    let is_good = typing.is_none_or(|typing| typing.is_good);
+    let value = typing.map_or_else(|| value.into(), |typing| typing.text.clone());
+    let input = text_input("", &value)
+        .on_input(move |text| Message::Type(of, text))
+        .on_submit(Message::Submit)
+        .font(SANS)
+        .size(BASE)
+        .padding(iced::padding::horizontal(9).vertical(6))
+        .style(move |_, status| {
+            let edge = match status {
+                _ if !is_good => tokens.error,
+                text_input::Status::Focused { .. } => tokens.brand,
+                _ => tokens.border,
+            };
+            text_input::Style {
+                background: tokens.elevated.into(),
+                border: line(edge, SMALL),
+                icon: tokens.subtle,
+                placeholder: tokens.subtle,
+                value: tokens.ink,
+                selection: tokens.brand_fill.scale_alpha(0.6),
+            }
+        });
+    if unit.is_empty() {
+        return input.into();
+    }
+    let unit = container(label(unit, MONO, XS, tokens.subtle))
+        .align_right(Length::Fill)
+        .center_y(30)
+        .padding([0, 9]);
+    stack![input, unit].into()
 }
 
-fn boxed<'a>(
+/// A value that is one of a few. Without a chosen one, the keys do not have the same.
+pub fn select<'a, T: Clone + PartialEq + 'a>(
     tokens: &'static Tokens,
     name: &'a str,
-    value: String,
-    end: Option<Element<'a, Message>>,
+    choices: Vec<Choice<T>>,
+    chosen: Option<&T>,
+    choose: impl Fn(T) -> Message + 'a,
 ) -> Element<'a, Message> {
-    let value = container(label(value, SANS, BASE, tokens.ink)).clip(true);
-    let content = row![value.width(Length::Fill), end].spacing(6);
-    let content = container(content.align_y(alignment::Vertical::Center));
-    let content = content.width(Length::Fill).center_y(30).padding([0, 9]);
-    let content = content.style(|_| container::Style {
-        background: Some(tokens.elevated.into()),
-        border: line(tokens.border, SMALL),
-        ..container::Style::default()
+    named(tokens, name, list(tokens, choices, chosen, choose))
+}
+
+/// The same without a name.
+pub fn list<'a, T: Clone + PartialEq + 'a>(
+    tokens: &'static Tokens,
+    choices: Vec<Choice<T>>,
+    chosen: Option<&T>,
+    choose: impl Fn(T) -> Message + 'a,
+) -> Element<'a, Message> {
+    let chosen = chosen.map(|chosen| {
+        let known = choices.iter().find(|choice| choice.value == *chosen);
+        known
+            .cloned()
+            .unwrap_or_else(|| Choice::new(chosen.clone(), "?"))
     });
-    column![label(name, SANS_MEDIUM, XS, tokens.muted), content]
-        .spacing(4)
+    let arrow = pick_list::Icon {
+        font: MONO,
+        code_point: '⌄',
+        size: Some(XS.into()),
+        line_height: text::LineHeight::default(),
+        shaping: text::Shaping::Basic,
+    };
+    pick_list(choices, chosen, move |choice| choose(choice.value))
+        .placeholder("Several")
+        .handle(pick_list::Handle::Static(arrow))
+        .font(SANS)
+        .text_size(BASE)
+        .width(Length::Fill)
+        .padding(iced::padding::horizontal(9).vertical(6))
+        .style(move |_, status| pick_list::Style {
+            text_color: tokens.ink,
+            placeholder_color: tokens.subtle,
+            handle_color: tokens.subtle,
+            background: tokens.elevated.into(),
+            border: match status {
+                pick_list::Status::Active => line(tokens.border, SMALL),
+                _ => line(tokens.brand, SMALL),
+            },
+        })
+        .menu_style(move |_| menu::Style {
+            background: tokens.elevated.into(),
+            border: line(tokens.border, SMALL),
+            text_color: tokens.ink,
+            selected_text_color: tokens.brand,
+            selected_background: tokens.hover.into(),
+            shadow: Shadow {
+                color: Color::BLACK.scale_alpha(0.4),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 18.0,
+            },
+        })
         .into()
 }
 
@@ -54,6 +167,7 @@ pub fn toggle_row<'a>(
     name: &'a str,
     hint: &'a str,
     is_on: bool,
+    turn: Message,
 ) -> Element<'a, Message> {
     let (track, thumb) = if is_on {
         (tokens.brand_fill, tokens.on_fill)
@@ -83,9 +197,10 @@ pub fn toggle_row<'a>(
         space::horizontal(),
         switch.align_x(side).style(filled(track)),
     ];
-    content
+    button(content.align_y(alignment::Vertical::Center))
         .padding([4, 0])
-        .align_y(alignment::Vertical::Center)
+        .on_press(turn)
+        .style(|_, _| button::Style::default())
         .into()
 }
 

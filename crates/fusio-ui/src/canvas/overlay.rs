@@ -18,7 +18,7 @@ use kurbo::{Rect, Vec2};
 
 use super::camera::{Camera, from_middle};
 use super::{distance, rounded};
-use crate::app::{GRID, Message, Studio};
+use crate::app::{DIVIDER, Message, Shown, Studio};
 use crate::theme::{MONO, MONO_MEDIUM, SMALL};
 
 pub struct Overlay<'a>(pub &'a Studio);
@@ -80,7 +80,10 @@ impl canvas::Program<Message> for Overlay<'_> {
         let at = cursor.position_from(bounds.position())?;
         let is_over = cursor.is_over(bounds);
         match event {
-            mouse::Event::ButtonPressed(button) if is_over => {
+            // At the lower edge it is the divider that is pressed.
+            mouse::Event::ButtonPressed(button)
+                if is_over && !(self.0.shown == Shown::Split && at.y > size.height - DIVIDER) =>
+            {
                 self.press(pointer, *button, at, camera, size)
             }
             mouse::Event::CursorMoved { .. } => self.drag(pointer, at, camera, size, is_over),
@@ -221,7 +224,7 @@ impl Overlay<'_> {
             Does::Hold(..) => None,
             Does::Drag { from, start, .. } => {
                 let by = Vec2::new((at.x - from.x).into(), (at.y - from.y).into()) / camera.zoom;
-                let step = (!pointer.modifiers.alt()).then_some(GRID);
+                let step = self.0.snap.filter(|_| !pointer.modifiers.alt());
                 let by = snapped(start, by, step);
                 Some(Action::publish(Message::Drag(by)).and_capture())
             }

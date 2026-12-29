@@ -1,5 +1,6 @@
 //! What the window knows, and what happens in it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,31 +8,42 @@ use std::thread;
 use std::time::Duration;
 
 use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
-use fusio_core::kit::keyset::Keyset;
+use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, Keyset};
 use fusio_core::kit::kit::{Key, Kit};
+use fusio_core::kit::templates::KitPreset;
 use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
-use fusio_studio::compiled::{Compiled, Looks};
+use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, KeyRef};
 use fusio_studio::project::{Project, Reloaded};
 use fusio_studio::spatial::{self, KeyAt};
 use fusio_studio::watch::{Change, watch};
-use iced::futures::Stream;
+use iced::futures::channel::oneshot;
+use iced::futures::{FutureExt, Stream, StreamExt, future};
 use iced::keyboard::{self, key::Named};
-use iced::widget::canvas;
+use iced::widget::{canvas, pane_grid};
 use iced::{Element, Size, Subscription, Task, window};
 use kurbo::{Rect, Vec2};
 
 use crate::canvas::camera::Camera;
+use crate::hsv::Hsv;
 use crate::jobs::{Board, Done, Job, Sheet};
+use crate::panel::Panel;
 use crate::theme::{FONTS, SANS, Tokens};
+use crate::typing::{Field, Typing};
 use crate::views;
 
 /// How far apart the lines of the grid are that keys stop on, in units.
 pub const GRID: f64 = 0.25;
 
+/// How near the pointer has to be to the divider of the split view to drag it, in pixels.
+pub const DIVIDER: f32 = 8.0;
+
 /// How long nothing has to change before it is saved.
 const PAUSE: Duration = Duration::from_millis(250);
+
+/// How long nobody has to type before what is typed is a step of its own.
+const REST: Duration = Duration::from_millis(1200);
 
 /// A millimetre of a cap in units.
 pub const UNIT_MM: f64 = 19.05;
@@ -62,6 +74,41 @@ pub enum Message {
     Delete,
     /// Move the selected keys by a step of the grid.
     Nudge([f64; 2]),
+    SelectKit(usize),
+    /// See a key, and select it.
+    ShowKey(KeyAt),
+
+    /// This is in a field now.
+    Type(Field, String),
+    /// Nothing was typed for a while since this was counted.
+    Rest(u64),
+    /// What is typed is what was meant.
+    Submit,
+
+    Open(Panel),
+    OpenColour(String),
+    OpenStyle(String),
+    ClosePanel,
+    /// Close what is open, or else select nothing.
+    Leave,
+    /// The colour whose editor is open is this one now, while the pointer is down.
+    PickColour(Hsv),
+    KeepColour,
+    AddColour,
+    AddStyle,
+    AddPreset(KitPreset),
+    /// Add a cap that a keyboard needs to a kit.
+    AddMissing {
+        kit: String,
+        cap: MissingCap,
+    },
+
+    /// The next one of the grids that keys stop on.
+    Snap,
+    ShowColourway(String),
+    /// The keyset's keyboard at this place.
+    ShowBoard(usize),
+    Resize(pane_grid::ResizeEvent),
     Undo,
     Redo,
     /// Write what has changed, if nothing has changed since this was asked for.
@@ -83,6 +130,13 @@ pub enum Shown {
     Keyboard,
 }
 
+/// A part of the split view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Sheet,
+    Keyboard,
+}
+
 pub struct Studio {
     pub tokens: &'static Tokens,
     pub project: Project,
@@ -97,6 +151,21 @@ pub struct Studio {
     /// The keyset to show: the last one that could be loaded.
     pub keyset: Arc<Keyset>,
     looks: Arc<Looks>,
+    /// The names of the novelties in the project's folder.
+    pub novelties: Vec<String>,
+    /// The colourway that shows.
+    pub colourway: String,
+    /// The keyboard that shows, by its place among the keyset's.
+    pub placement: usize,
+    pub panes: pane_grid::State<Part>,
+    /// The grid that keys stop on, in units.
+    pub snap: Option<f64>,
+    pub panel: Option<Panel>,
+    pub typing: Option<Typing>,
+    /// Counts what is typed.
+    typed: u64,
+    /// What a change that is going on is called when it is kept.
+    going_on: String,
     pub shown: Shown,
     /// In their order on the sheet, each once.
     pub selected: Vec<KeyAt>,
@@ -164,6 +233,20 @@ impl Studio {
             unsaved: None,
             assets: 0,
             looks: Arc::new(compiled.looks.clone()),
+            novelties: Vec::new(),
+            colourway: DEFAULT_COLOURWAY.to_owned(),
+            placement: 0,
+            panes: pane_grid::State::with_configuration(pane_grid::Configuration::Split {
+                axis: pane_grid::Axis::Horizontal,
+                ratio: 0.56,
+                a: Box::new(pane_grid::Configuration::Pane(Part::Sheet)),
+                b: Box::new(pane_grid::Configuration::Pane(Part::Keyboard)),
+            }),
+            snap: Some(GRID),
+            panel: None,
+            typing: None,
+            typed: 0,
+            going_on: String::new(),
             compiled,
             keyset,
             shown: Shown::Split,
@@ -184,6 +267,7 @@ impl Studio {
             failed: None,
             caps: canvas::Cache::new(),
         };
+        studio.find_novelties();
         studio.find_overlaps();
         Ok(studio)
     }
@@ -196,17 +280,18 @@ impl Studio {
         if let Message::Close(window) = message {
             return self.close(window);
         }
-        let before = self.changes;
+        let before = (self.changes, self.typed);
         self.change(message);
-        let save = if self.changes == before {
-            Task::none()
-        } else {
-            let change = self.changes;
-            Task::perform(async { thread::sleep(PAUSE) }, move |()| {
-                Message::Save(change)
+        let after = |pause: Duration, message| {
+            beside(move || {
+                thread::sleep(pause);
+                message
             })
         };
-        Task::batch([save, self.jobs()])
+        let save = (self.changes != before.0).then(|| after(PAUSE, Message::Save(self.changes)));
+        let rest = (self.typed != before.1).then(|| after(REST, Message::Rest(self.typed)));
+        let waits = [save, rest].into_iter().flatten();
+        Task::batch(waits.chain([self.jobs()]))
     }
 
     /// Close the window, unless something could not be saved: whoever then closes it again knows.
@@ -223,28 +308,31 @@ impl Studio {
     fn jobs(&mut self) -> Task<Message> {
         let jobs = std::iter::from_fn(|| self.next_job());
         let tasks: Vec<_> = jobs
-            .map(|job| Task::perform(async move { job.run() }, Message::Drawn))
+            .map(|job| beside(move || Message::Drawn(job.run())))
             .collect();
         Task::batch(tasks)
     }
 
     fn change(&mut self, message: Message) {
-        if !matches!(
-            message,
-            Message::Drawn(_) | Message::SheetSized(_) | Message::BoardSized(_)
-        ) {
-            self.refused = None;
-        }
-        if !matches!(
+        let is_passive = matches!(
             message,
             Message::Drawn(_)
                 | Message::SheetSized(_)
                 | Message::BoardSized(_)
+                | Message::Scaled(_)
                 | Message::Save(_)
+                | Message::Rest(_)
                 | Message::Look(_)
+                | Message::Resize(_)
                 | Message::Follow(_)
-        ) {
+        );
+        if !is_passive {
+            self.refused = None;
             self.news = None;
+            let goes_on = |typing: &Typing| matches!(&message, Message::Type(field, _) if *field == typing.field);
+            if !self.typing.as_ref().is_some_and(goes_on) {
+                self.finish_typing();
+            }
         }
         match message {
             Message::Show(shown) => self.shown = shown,
@@ -257,21 +345,10 @@ impl Studio {
             Message::BoardSized(size) => self.board_size = size,
             Message::Look(camera) => {
                 self.fitted = false;
-                self.look(camera);
+                self.look_through(camera);
             }
             Message::Fit => self.fit(),
-            Message::ShowKit(kit) => {
-                self.kit = kit;
-                self.selected.clear();
-                let kit = &self.keyset.kits[kit];
-                let area = kit.bounds() + kit.at.to_vec2();
-                self.fitted = false;
-                self.look(Camera::on(
-                    area.inflate(1.75, 0.75),
-                    self.sheet_size,
-                    self.scale,
-                ));
-            }
+            Message::ShowKit(kit) => self.show_kit(kit),
             Message::Select(mut keys) => {
                 keys.sort_unstable();
                 keys.dedup();
@@ -282,6 +359,46 @@ impl Studio {
                 self.caps.clear();
             }
             Message::Save(change) if change == self.changes => self.save(),
+            Message::Rest(typed) if typed == self.typed => self.keep_going_on(),
+            Message::Snap => {
+                self.snap = match self.snap {
+                    Some(snap) if snap > 0.2 => Some(GRID / 2.0),
+                    Some(_) => None,
+                    None => Some(GRID),
+                }
+            }
+            Message::ShowColourway(name) => {
+                self.colourway = name;
+                self.recompile();
+            }
+            Message::ShowBoard(place) => {
+                self.placement = place;
+                self.board = None;
+            }
+            Message::Resize(split) => self.panes.resize(split.split, split.ratio),
+            Message::ShowKey(at) => self.show_key(at),
+            Message::SelectKit(kit) => {
+                let keys = 0..self.keyset.kits[kit].keys.len();
+                self.selected = keys.map(|key| KeyAt { kit, key }).collect();
+                self.caps.clear();
+            }
+            Message::Open(panel) => self.panel = Some(panel),
+            Message::OpenColour(name) => {
+                let colour = self
+                    .keyset
+                    .palette
+                    .get(&name)
+                    .map(|colour| colour.hex.into());
+                self.panel = colour.map(|hsv| Panel::Colour { name, hsv });
+            }
+            Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
+            Message::ClosePanel => self.panel = None,
+            Message::Leave => {
+                if self.panel.take().is_none() {
+                    self.selected.clear();
+                    self.caps.clear();
+                }
+            }
             Message::Follow(change) => {
                 let reloaded = self.project.follow(change);
                 self.told_of(&reloaded);
@@ -301,19 +418,17 @@ impl Studio {
     /// What changes the project's files.
     fn change_files(&mut self, message: Message) {
         match message {
+            Message::Type(field, text) => self.type_in(field, text),
+            Message::PickColour(hsv) => self.pick(hsv),
+            Message::AddColour => self.add_colour(),
+            Message::AddStyle => self.add_style(),
+            Message::AddPreset(preset) => self.add_preset(preset),
+            Message::AddMissing { kit, cap } => self.add_missing(&kit, &cap),
             Message::Drag(by) => self.edit(true, |keys| Edit::MoveKeys {
                 keys,
                 by: [by.x, by.y],
             }),
-            Message::Drop => {
-                let label = Edit::MoveKeys {
-                    keys: self.selected_keys(),
-                    by: [0.0; 2],
-                };
-                let reloaded = self.project.keep(label.label());
-                self.changes += 1;
-                self.told_of(&reloaded);
-            }
+            Message::Drop | Message::KeepColour => self.keep_going_on(),
             Message::Edit(edit) => self.edit(false, |_| edit),
             Message::SelectAll => {
                 self.selected = spatial::keys(&self.keyset).map(|(at, _, _)| at).collect();
@@ -376,8 +491,8 @@ impl Studio {
                 return Some(Job::Sheet(keyset, looks, wanted, self.assets));
             }
         }
-        if !self.drawing_board && !self.keyset.placements.is_empty() && self.board_size.width > 0.0
-        {
+        let has_board = self.placement < self.keyset.placements.len();
+        if !self.drawing_board && has_board && self.board_size.width > 0.0 {
             let drawn = self.board.as_ref();
             // How large the keyboard is shows when it is drawn for the first time.
             let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
@@ -385,7 +500,12 @@ impl Studio {
             if is_new || !is(drawn.map(|board| board.px_per_mm), wanted) {
                 self.drawing_board = true;
                 let keyset = Arc::clone(&self.keyset);
-                return Some(Job::Board(keyset, 0, wanted, self.board_look()));
+                return Some(Job::Board(
+                    keyset,
+                    self.placement,
+                    wanted,
+                    self.board_look(),
+                ));
             }
         }
         None
@@ -403,15 +523,35 @@ impl Studio {
         across.min(down).max(0.1)
     }
 
-    fn look(&mut self, camera: Camera) {
+    fn look_through(&mut self, camera: Camera) {
         self.camera = Some(camera);
         self.caps.clear();
+    }
+
+    /// Look at the sheet in a way that somebody has chosen.
+    pub fn look_at(&mut self, camera: Camera) {
+        self.fitted = false;
+        self.look_through(camera);
+    }
+
+    /// See a kit, and work on it.
+    pub fn show_kit(&mut self, kit: usize) {
+        self.kit = kit;
+        self.selected.clear();
+        let kit = &self.keyset.kits[kit];
+        let area = (kit.bounds() + kit.at.to_vec2()).inflate(1.75, 0.75);
+        self.look_at(Camera::on(area, self.sheet_size, self.scale));
+    }
+
+    /// Count something that was typed.
+    pub fn typed(&mut self) {
+        self.typed += 1;
     }
 
     fn fit(&mut self) {
         self.fitted = true;
         if self.sheet_size.width > 0.0 {
-            self.look(Camera::on(
+            self.look_through(Camera::on(
                 self.sheet_area().inflate(0.75, 0.4),
                 self.sheet_size,
                 self.scale,
@@ -438,6 +578,11 @@ impl Studio {
         self.project.now().kits.get(&kit)?.keys.get(key)
     }
 
+    /// What a key looks like, see [`Looks`].
+    pub fn look(&self, at: KeyAt) -> u64 {
+        self.looks.keys[at.kit][at.key]
+    }
+
     /// Whether something still has to be saved.
     pub fn is_changed(&self) -> bool {
         !self.project.unsaved().is_empty()
@@ -456,6 +601,9 @@ impl Studio {
             return;
         }
         self.assets += u64::from(reloaded.assets);
+        if reloaded.assets {
+            self.find_novelties();
+        }
         self.news = match (&reloaded.broken[..], &reloaded.files[..]) {
             ([], []) => self.news.take(),
             ([broken, ..], []) => Some(format!("{broken} has a mistake in it now")),
@@ -469,13 +617,13 @@ impl Studio {
         self.recompile();
     }
 
-    fn selected_keys(&self) -> Vec<KeyRef> {
+    pub fn selected_keys(&self) -> Vec<KeyRef> {
         let keys = self.selected.iter();
         keys.map(|at| at.in_file(&self.keyset)).collect()
     }
 
     /// Make a change to the selected keys or anything else, for now or as a step.
-    fn edit(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) {
+    pub fn edit(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) {
         let edit = edit(self.selected_keys());
         let done = if is_live {
             self.project.edit_live(&edit)
@@ -486,10 +634,22 @@ impl Studio {
         };
         match done {
             Ok(()) => {
+                if is_live {
+                    self.going_on = edit.label();
+                }
                 self.changes += u64::from(!is_live);
                 self.recompile();
             }
             Err(error) => self.refused = Some(error.to_string()),
+        }
+    }
+
+    /// Make a step of a change that is going on.
+    pub fn keep_going_on(&mut self) {
+        if self.project.history().is_live() {
+            let reloaded = self.project.keep(self.going_on.clone());
+            self.changes += 1;
+            self.told_of(&reloaded);
         }
     }
 
@@ -503,9 +663,20 @@ impl Studio {
             }
         }
         if let Some(keyset) = &self.compiled.keyset {
-            self.keyset = Arc::clone(keyset);
-            self.looks = Arc::new(self.compiled.looks.clone());
+            if let Ok(Cow::Owned(shown)) = keyset.with_colourway(&self.colourway) {
+                self.looks = Arc::new(Looks::of(&shown));
+                self.keyset = Arc::new(shown);
+            } else {
+                // It is in it already, or it is gone.
+                DEFAULT_COLOURWAY.clone_into(&mut self.colourway);
+                self.looks = Arc::new(self.compiled.looks.clone());
+                self.keyset = Arc::clone(keyset);
+            }
         }
+        self.follow_panel();
+        self.placement = self
+            .placement
+            .min(self.keyset.placements.len().saturating_sub(1));
         let kits = &self.keyset.kits;
         let is_there = |at: &KeyAt| kits.get(at.kit).is_some_and(|kit| at.key < kit.keys.len());
         self.selected.retain(is_there);
@@ -570,6 +741,18 @@ fn subscription(studio: &Studio) -> Subscription<Message> {
 }
 
 /// What others change in a folder, as long as somebody listens.
+/// Do something that takes time beside the window's own work. iced tries every task on the window's
+/// own thread first, so one that never waits for anything would hold it up.
+fn beside(work: impl FnOnce() -> Message + Send + 'static) -> Task<Message> {
+    let (sender, done) = oneshot::channel();
+    thread::spawn(move || {
+        // If nobody waits for it any more, the window is closed.
+        let _ = sender.send(work());
+    });
+    let done = done.into_stream();
+    Task::stream(done.filter_map(|done| future::ready(done.ok())))
+}
+
 #[expect(clippy::ptr_arg, reason = "a subscription passes what it is told by")]
 fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
     let folder = folder.clone();
@@ -594,7 +777,7 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
         keyboard::Key::Named(named) => {
             let step = if modifiers.shift() { 1.0 } else { GRID };
             match named {
-                Named::Escape => Some(Message::Select(Vec::new())),
+                Named::Escape => Some(Message::Leave),
                 Named::Delete | Named::Backspace => Some(Message::Delete),
                 Named::ArrowLeft => Some(Message::Nudge([-step, 0.0])),
                 Named::ArrowRight => Some(Message::Nudge([step, 0.0])),
@@ -625,6 +808,7 @@ pub mod tests {
     use tempfile::TempDir;
 
     use super::*;
+    use crate::panel::{Entry, Shelf};
     use crate::theme::{DARK, LIGHT};
 
     const WINDOW: Size = Size::new(1440.0, 900.0);
@@ -714,7 +898,7 @@ pub mod tests {
             let camera = studio.camera.unwrap();
             let sheet = studio.sheet.as_ref().unwrap();
             assert!((sheet.px_per_mm - camera.px_per_mm(2.0)).abs() < 1e-6);
-            assert!(sheet.has(&studio.compiled.looks));
+            assert!(sheet.has(&studio.looks));
             let board = studio.board.as_ref().unwrap();
             assert!((board.px_per_mm - studio.board_scale(board)).abs() < 1e-6);
             assert_eq!(board.totals.missing, 0);
@@ -775,6 +959,29 @@ pub mod tests {
         for message in ui.into_messages().collect::<Vec<_>>() {
             studio.change(message);
         }
+    }
+
+    #[test]
+    fn who_drags_the_divider_drags_no_key() {
+        let mut studio = opened(&DARK);
+        let key = named(&studio, "F");
+        for (above, expected) in [(3.0, vec![]), (12.0, vec![key])] {
+            // Bring a key to the lower edge, and press so many pixels above that.
+            let (kit, found) = studio.key(key);
+            let middle = spatial::rect(kit, found).center();
+            let zoom = studio.camera.unwrap().zoom;
+            let half = f64::from(studio.sheet_size.height) / 2.0;
+            let look = Camera {
+                middle: middle - Vec2::new(0.0, (half - 8.0) / zoom),
+                zoom,
+            };
+            studio.change(Message::Look(look));
+            let from = middle + Vec2::new(0.0, (8.0 - above) / zoom);
+            point(&mut studio, mouse::Button::Left, &[from]);
+            assert_eq!(studio.selected, expected, "{above}");
+            settle(&mut studio);
+        }
+        assert!(!studio.is_changed());
     }
 
     #[test]
@@ -929,5 +1136,187 @@ pub mod tests {
                 .is_some_and(|why| why.contains("mistake"))
         );
         assert_eq!(read("kits/base.json"), "{");
+    }
+
+    fn type_into(studio: &mut Studio, field: Field, texts: &[&str]) {
+        for text in texts {
+            studio.change(Message::Type(field, (*text).to_owned()));
+        }
+    }
+
+    #[test]
+    fn what_is_typed_shows_at_once_and_is_one_step() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "Caps Lock");
+        studio.change(Message::Select(vec![at]));
+        type_into(&mut studio, Field::Width, &["1", "1.", "1.5"]);
+        assert_eq!(studio.key(at).1.cap.width(), 1.5);
+        type_into(&mut studio, Field::Width, &["1.5x"]);
+        let typing = studio.typing.as_ref().unwrap();
+        assert!(!typing.is_good && typing.text == "1.5x");
+        assert_eq!(studio.key(at).1.cap.width(), 1.5, "what was good stays");
+        // Somebody goes to another field, and then somewhere else.
+        type_into(&mut studio, Field::Legend, &["t", "text:", "text:Hi"]);
+        assert_eq!(studio.key(at).1.legend, "text:Hi");
+        studio.change(Message::Select(Vec::new()));
+        assert!(studio.typing.is_none());
+        for _ in 0..2 {
+            studio.change(Message::Undo);
+        }
+        assert!(
+            studio.project.history().undo_label().is_none(),
+            "two fields were two steps"
+        );
+        assert_eq!(studio.key(at).1.cap.width(), 1.75);
+
+        // A pause makes a step, and the field stays as it is.
+        studio.change(Message::Select(vec![at]));
+        type_into(&mut studio, Field::KeyX, &["1."]);
+        studio.change(Message::Rest(studio.typed));
+        assert!(studio.is_changed() && !studio.project.history().is_live());
+        assert_eq!(studio.typing.as_ref().unwrap().text, "1.");
+    }
+
+    #[test]
+    fn a_colour_is_picked_named_and_deleted() {
+        let mut studio = opened(&DARK);
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        let hex =
+            |studio: &Studio, name: &str| studio.keyset.palette.get(name).unwrap().hex.to_string();
+        for hue in [100.0, 200.0, 240.0] {
+            studio.change(Message::PickColour(Hsv {
+                hue,
+                saturation: 1.0,
+                value: 1.0,
+            }));
+        }
+        assert_eq!(hex(&studio, "Ember"), "#0000FF");
+        studio.change(Message::KeepColour);
+        type_into(&mut studio, Field::ColourHex, &["#00f", "00ff00"]);
+        assert_eq!(hex(&studio, "Ember"), "#00FF00");
+        let Some(Panel::Colour { hsv, .. }) = &studio.panel else {
+            panic!("it is open");
+        };
+        assert!((hsv.hue - 120.0).abs() < 1e-9, "the field follows");
+        type_into(&mut studio, Field::ColourName, &["L", "Le", "Leaf"]);
+        assert!(!studio.keyset.palette.contains("Le"));
+        studio.change(Message::Submit);
+        assert_eq!(hex(&studio, "Leaf"), "#00FF00");
+        assert!(matches!(&studio.panel, Some(Panel::Colour { name, .. }) if name == "Leaf"));
+        // One that is taken is not taken.
+        type_into(&mut studio, Field::ColourName, &["Ink"]);
+        studio.change(Message::Submit);
+        assert!(
+            studio
+                .refused
+                .as_ref()
+                .is_some_and(|why| why.contains("already"))
+        );
+        assert!(matches!(&studio.panel, Some(Panel::Colour { name, .. }) if name == "Leaf"));
+
+        studio.change(Message::AddColour);
+        studio.change(Message::AddColour);
+        assert!(studio.keyset.palette.contains("New colour 2"));
+        studio.change(Message::Edit(Edit::DeleteColour("New colour 2".to_owned())));
+        assert!(studio.panel.is_none(), "there is nothing to edit any more");
+        for _ in 0..6 {
+            studio.change(Message::Undo);
+        }
+        assert!(!studio.is_changed() && hex(&studio, "Ember") == "#D9773F");
+    }
+
+    #[test]
+    fn kits_and_what_a_keyboard_lacks_are_added() {
+        let mut studio = opened(&DARK);
+        for &preset in KitPreset::ALL {
+            studio.change(Message::AddPreset(preset));
+            assert_eq!(studio.refused, None);
+        }
+        assert_eq!(studio.keyset.kits.len(), 16);
+        assert_eq!(
+            studio.compiled.errors,
+            [],
+            "they lie on nothing and have names of their own"
+        );
+        assert_eq!(studio.kit, 15);
+
+        // A keyboard that has only the numpad to wear.
+        let placement =
+            serde_json::from_str(r#"{"layout": "example:hhkb-7u", "kits": ["numpad"]}"#);
+        let edit = Edit::SetPlacement {
+            name: "bare".to_owned(),
+            placement: placement.unwrap(),
+        };
+        studio.change(Message::Edit(edit));
+        studio.change(Message::ShowBoard(1));
+        for _ in 0..100 {
+            let next = Entry::all(&studio.compiled)
+                .into_iter()
+                .find_map(|entry| match entry {
+                    Entry::Missing(board, cap) => Some((board.to_owned(), cap.clone())),
+                    _ => None,
+                });
+            let Some((board, cap)) = next else { break };
+            let kit = studio.kit_for(&board).unwrap();
+            assert_eq!(kit, "numpad");
+            studio.change(Message::AddMissing { kit, cap });
+        }
+        assert_eq!(studio.compiled.errors, []);
+        assert_eq!(studio.compiled.boards[1].totals.missing, 0);
+        settle(&mut studio);
+        assert_eq!(studio.failed, None);
+    }
+
+    #[test]
+    fn a_problem_leads_to_its_key() {
+        let mut studio = opened(&DARK);
+        let at = named(&studio, "F2");
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Nudge([-0.5, 0.0]));
+        studio.change(Message::Select(Vec::new()));
+        let shown = studio.key_of(&studio.compiled.errors[0]).unwrap();
+        studio.change(Message::ShowKey(shown));
+        assert_eq!(studio.key(studio.selected[0]).1.legend, "F2");
+        for shelf in [Shelf::All, Shelf::Errors, Shelf::Hints, Shelf::Passed] {
+            studio.change(Message::Open(Panel::Problems(shelf)));
+            settle(&mut studio);
+        }
+        picture(&studio, "problems.png");
+        studio.change(Message::OpenStyle("kana".to_owned()));
+        settle(&mut studio);
+        picture(&studio, "style.png");
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        settle(&mut studio);
+        picture(&studio, "colour.png");
+        studio.change(Message::Open(Panel::Presets));
+        settle(&mut studio);
+        picture(&studio, "presets.png");
+    }
+
+    #[test]
+    fn another_colourway_is_only_looked_at() {
+        let mut studio = opened(&DARK);
+        let night = serde_json::from_str(r##"{"palette": {"Plaster": "#101018"}}"##).unwrap();
+        let name = "night".to_owned();
+        studio.change(Message::Edit(Edit::SetColourway {
+            name: name.clone(),
+            colourway: night,
+        }));
+        let before = Arc::clone(&studio.looks);
+        studio.change(Message::ShowColourway(name.clone()));
+        assert_ne!(studio.looks, before);
+        settle(&mut studio);
+        assert_eq!(
+            studio
+                .keyset
+                .palette
+                .get("Plaster")
+                .unwrap()
+                .hex
+                .to_string(),
+            "#101018"
+        );
+        studio.change(Message::Edit(Edit::DeleteColourway(name)));
+        assert_eq!((&*studio.colourway, &studio.looks), ("default", &before));
     }
 }

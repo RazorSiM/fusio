@@ -2,6 +2,7 @@
 
 pub mod board_canvas;
 pub mod camera;
+pub mod cap_canvas;
 pub mod kit_canvas;
 pub mod overlay;
 

@@ -4,6 +4,7 @@
 //! - [`views`]: the screens, put together from [`components`] in the colours of [`theme`].
 //! - [`canvas`]: the kit sheet and the keyboard. Their caps are pictures that `fusio-core` draws, so
 //!   that the window and `fusio preview` cannot differ.
+//! - [`panel`] and [`typing`]: what is open over the kit sheet, and what is typed into fields.
 //! - [`jobs`]: drawing those pictures beside the window's own work.
 //!
 //! What a project is and every change to it is in `fusio-studio`, which knows no window.
@@ -11,9 +12,13 @@
 mod app;
 mod canvas;
 mod components;
+mod deeds;
+mod hsv;
 mod icons;
 mod jobs;
+mod panel;
 mod theme;
+mod typing;
 mod views;
 
 use std::path::PathBuf;

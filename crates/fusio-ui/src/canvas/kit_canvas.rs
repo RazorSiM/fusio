@@ -94,7 +94,7 @@ impl KitCanvas<'_> {
         let keys = spatial::keys(&self.0.keyset).map(|(at, kit, key)| {
             let middle = camera.to_screen(spatial::rect(kit, key).center(), size);
             let middle = Point::new(on_pixel(middle.x), on_pixel(middle.y));
-            let look = self.0.compiled.looks.keys[at.kit][at.key];
+            let look = self.0.look(at);
             (at, middle, sheet.layers(look, &at.in_file(&self.0.keyset)))
         });
         // Keys that are worked on lie on the others, with their shadows.

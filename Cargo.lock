@@ -1074,6 +1074,7 @@ dependencies = [
  "kurbo 0.13.2",
  "png",
  "resvg",
+ "serde_json",
  "tempfile",
 ]
 

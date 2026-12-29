@@ -14,18 +14,8 @@ const FINER: f32 = 3.0;
 pub static FUSIO: LazyLock<Handle> =
     LazyLock::new(|| drawn(include_str!("../assets/icons/fusio.svg"), 22.0));
 
-static CHEVRON: LazyLock<Handle> = LazyLock::new(|| {
-    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="#8d8496" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>"##;
-    drawn(svg, 12.0)
-});
-
 pub fn fusio() -> Image<Handle> {
     Image::new(FUSIO.clone()).width(22).height(22)
-}
-
-/// What opens a list.
-pub fn chevron() -> Image<Handle> {
-    Image::new(CHEVRON.clone()).width(12).height(12)
 }
 
 fn drawn(svg: &str, side: f32) -> Handle {

@@ -1,4 +1,4 @@
-use iced::widget::{Button, button, container, row};
+use iced::widget::{Button, button, container, row, text};
 use iced::{Color, Element, alignment};
 
 use super::label;
@@ -20,6 +20,7 @@ pub fn primary<'a>(
             border: line(Color::TRANSPARENT, 3.0),
             ..container::Style::default()
         });
+    let key = (!shortcut.is_empty()).then_some(key);
     let content = row![label(text, SANS_MEDIUM, SM, ink), key];
     let content = content.spacing(6).align_y(alignment::Vertical::Center);
     small(content.into(), press)
@@ -41,7 +42,7 @@ pub fn primary<'a>(
 /// Something else that can be done.
 pub fn ghost<'a>(
     tokens: &'static Tokens,
-    text: &'a str,
+    text: impl text::IntoFragment<'a>,
     press: Option<Message>,
 ) -> Element<'a, Message> {
     let ink = if press.is_some() {
@@ -54,6 +55,63 @@ pub fn ghost<'a>(
             background: (status == button::Status::Hovered).then(|| tokens.hover.into()),
             border: line(Color::TRANSPARENT, SMALL),
             ..button::Style::default()
+        })
+        .into()
+}
+
+/// Something to do that is not the main thing.
+pub fn secondary<'a>(
+    tokens: &'static Tokens,
+    text: impl text::IntoFragment<'a>,
+    press: Message,
+) -> Element<'a, Message> {
+    outlined(
+        label(text, SANS_MEDIUM, SM, tokens.ink).into(),
+        press,
+        move |hovered| {
+            let ground = if hovered {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            (ground, tokens.border)
+        },
+    )
+}
+
+/// Something to do that takes something away.
+pub fn danger<'a>(
+    tokens: &'static Tokens,
+    text: impl text::IntoFragment<'a>,
+    press: Message,
+) -> Element<'a, Message> {
+    outlined(
+        label(text, SANS_MEDIUM, SM, tokens.error).into(),
+        press,
+        move |hovered| {
+            let ground = if hovered {
+                tokens.error_soft
+            } else {
+                Color::TRANSPARENT
+            };
+            (ground, tokens.error.scale_alpha(0.5))
+        },
+    )
+}
+
+fn outlined<'a>(
+    content: Element<'a, Message>,
+    press: Message,
+    colours: impl Fn(bool) -> (Color, Color) + 'a,
+) -> Element<'a, Message> {
+    small(content, Some(press))
+        .style(move |_, status| {
+            let (ground, edge) = colours(status == button::Status::Hovered);
+            button::Style {
+                background: Some(ground.into()),
+                border: line(edge, SMALL),
+                ..button::Style::default()
+            }
         })
         .into()
 }
