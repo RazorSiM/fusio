@@ -80,7 +80,12 @@
           "default": "solid",
           "description": "The plastic a cap or a doubleshot ink of this colour is moulded from."
         },
-        "hex": {"$ref": "#/$defs/HexColour"}
+        "hex": {"$ref": "#/$defs/HexColour"},
+        "ref": {
+          "description": "The physical swatch to compare it with, as its maker calls it: `RAL 9001`, `Pantone 432 C`. Nothing is calculated from it.",
+          "minLength": 1,
+          "type": "string"
+        }
       },
       "required": ["hex"],
       "type": "object"
@@ -317,9 +322,12 @@
       "description": "A keyboard layout whose seats take caps from the kits.",
       "properties": {
         "camera": {
-          "$ref": "#/$defs/KeyboardCamera",
+          "anyOf": [
+            {"$ref": "#/$defs/KeyboardCamera"},
+            {"items": {"$ref": "#/$defs/KeyboardCamera"}, "minItems": 1, "type": "array", "uniqueItems": true}
+          ],
           "default": "right",
-          "description": "Where the camera stands that takes the keyboard's picture."
+          "description": "Where the camera stands that takes the keyboard's picture, or a list for a picture from each."
         },
         "fill": {
           "description": "The style of caps made up for the seats that no kit covers (left out: such a seat is a problem).",

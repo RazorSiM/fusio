@@ -57,7 +57,7 @@ def check(folder):
         cc.check_blend_names(
             blend,
             folder,
-            (("Kit sheet", None), ("Kit sheet", "Both"), ("desk", "desk")),
+            (("Kit sheet", None), ("Kit sheet", "Both"), ("desk", "desk"), ("pair", "pair_aside")),
             lambda b, p: cycles.render_pictures(b, p, [], [], "preview", 1, False),
         )
     with cc.step("rendering pictures"):
@@ -68,6 +68,11 @@ def check(folder):
             for name in ("Both", "Both_shadow", "layout_desk")
         )
     cc.check_standard_pictures(sheet, shadow, keyboard, backdrop_tolerance=0.7)
+    with cc.step("taking a keyboard from all of its cameras"):
+        cc.check_keyboard_cameras(folder)
+        again = folder / "again"
+        cycles.render_pictures(blend, again, [], ["pair"], "preview", 1, cpu=False)
+        cc.expect(len(list(again.iterdir())) == 2, "--placement does not take all of its cameras")
 
     # Light linking: the lights of the kit sheet must not reach the backdrop. Paint it white, render
     # it and see whether it stays dark.

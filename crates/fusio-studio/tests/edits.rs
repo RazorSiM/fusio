@@ -8,7 +8,7 @@ use fusio_core::kit::templates::KitPreset;
 use fusio_core::material::Finish;
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{
-    ColourRef, Colourway, KeyEntry, KeyboardCamera, KeysetFile, KitFile, LayoutRef, NameMap,
+    ColourRef, Colourway, KeyEntry, KeyboardCameras, KeysetFile, KitFile, LayoutRef, NameMap,
     PaletteColour, Placement, Style,
 };
 use fusio_studio::compiled::{Advisory, compile, key_for};
@@ -187,6 +187,7 @@ fn what_is_in_use_stays() {
     let new = PaletteColour {
         hex: "#123456".parse().unwrap(),
         finish: Finish::Metallic,
+        swatch: None,
     };
     let mut draft = done(&Edit::SetColour {
         name: text("Sea"),
@@ -358,7 +359,7 @@ fn what_is_missing_can_be_added_and_a_wrong_row_is_no_error() {
         kits: vec![text("forty")],
         fill: None,
         swap: NameMap::default(),
-        camera: KeyboardCamera::default(),
+        camera: KeyboardCameras::default(),
     };
     Edit::SetPlacement {
         name: text("other"),
@@ -526,6 +527,7 @@ fn only_what_looks_different_is_drawn_again() {
     let copper = PaletteColour {
         hex: "#A9623E".parse().unwrap(),
         finish: Finish::Metallic,
+        swatch: None,
     };
     let with_copper = |kit: &KitFile| kit.keys.iter().filter(|key| key.style == "copper").count();
     let expected: usize = demo().kits.values().map(|kit| with_copper(kit)).sum();

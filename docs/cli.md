@@ -198,8 +198,8 @@ fusio blender render my-keyset --camera Overview --placement desk --preset final
 
 Takes the pictures that are missing or out of date, into `renders/`. Builds first if it has to.
 
-- `--camera` takes this picture of the kit sheet, `--placement` that keyboard. Both can be given
-  several times. Without either it is all pictures.
+- `--camera` takes this picture of the kit sheet, `--placement` that keyboard, from all of its
+  cameras. Both can be given several times. Without either it is all pictures.
 - `--preset` is `preview` or `final`.
 - `--octane` renders with [OctaneRender](pictures.md#octanerender) instead of Cycles.
 - `--force`, `--cpu`, `--underside` and `--script` are as for `build`.

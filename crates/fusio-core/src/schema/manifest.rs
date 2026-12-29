@@ -262,7 +262,20 @@ pub struct PlacedLayout {
     /// The keyboard's case, if it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case: Option<CaseMesh>,
-    /// The camera that takes its picture.
+    /// The camera that takes its picture. If there are several, the first of them.
+    pub camera: PlacedCamera,
+    /// All of its cameras, if there are several. A picture from one is called after the placement and
+    /// the camera, `desk_front`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cameras: Vec<NamedCamera>,
+}
+
+/// One of several cameras of a keyboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NamedCamera {
+    /// Its name in the placement: `front`.
+    pub name: String,
     pub camera: PlacedCamera,
 }
 

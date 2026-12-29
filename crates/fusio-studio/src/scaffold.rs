@@ -120,7 +120,7 @@ impl Scaffold {
             kits: kits.iter().map(|part| part.id.to_owned()).collect(),
             fill: None,
             swap: schema::NameMap::default(),
-            camera: schema::KeyboardCamera::default(),
+            camera: schema::KeyboardCameras::default(),
         };
         keyset.placements.insert("desk", placement);
         // The keyset comes last: until then, there is no project that lacks its kits.

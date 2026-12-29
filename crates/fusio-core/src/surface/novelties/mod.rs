@@ -224,7 +224,7 @@ impl Ink {
     pub fn colour_in(&self, palette: &NameMap<PaletteColour>) -> Option<PaletteColour> {
         match &self.colour {
             ColourRef::Hex(hex) => Some((*hex).into()),
-            ColourRef::Name(name) => palette.get(name).copied(),
+            ColourRef::Name(name) => palette.get(name).cloned(),
         }
     }
 

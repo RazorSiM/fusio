@@ -14,7 +14,7 @@ use crate::material::InkProcess;
 use crate::profile::bottom_row::Rows;
 use crate::profile::spec::CapSpec;
 use crate::profile::{ProfileId, SculptRow};
-use crate::schema::{KeyboardCamera, LayoutFile, NameMap, PaletteColour, ResolvedColour};
+use crate::schema::{KeyboardCameras, LayoutFile, NameMap, PaletteColour, ResolvedColour};
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
@@ -96,8 +96,8 @@ pub struct Placement {
     pub fill: Option<Arc<Style>>,
     /// Legend ids, each with the kit that its seats try before the others.
     pub swap: NameMap<usize>,
-    /// Where the camera stands that takes its picture.
-    pub camera: KeyboardCamera,
+    /// Where the cameras stand that take its pictures.
+    pub camera: KeyboardCameras,
 }
 
 /// A placement's keyboard. Of a file, only what its schema says has been checked: the seats are the
@@ -283,7 +283,7 @@ impl Keyset {
                     .as_ref()
                     .map(|fill| Arc::clone(by_name[fill.name.as_str()].0)),
                 swap: placement.swap.clone(),
-                camera: placement.camera,
+                camera: placement.camera.clone(),
             })
             .collect();
         Self {

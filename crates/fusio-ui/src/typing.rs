@@ -23,6 +23,8 @@ pub enum Field {
     Legend,
     ColourName,
     ColourHex,
+    /// What it is called on a physical swatch.
+    ColourSwatch,
     StyleName,
 }
 
@@ -121,9 +123,22 @@ impl Studio {
                 let hex: HexColour = format!("#{}", text.trim().trim_start_matches('#'))
                     .parse()
                     .ok()?;
+                let own = keyset.palette.get(name)?.clone();
+                let colour = PaletteColour { hex, ..own };
+                Some(Edit::SetColour {
+                    name: name.clone(),
+                    colour,
+                })
+            }
+            Field::ColourSwatch => {
+                let Some(Panel::Colour { name, .. }) = &self.panel else {
+                    return None;
+                };
+                let own = keyset.palette.get(name)?.clone();
+                // Without anything in it, there is none.
                 let colour = PaletteColour {
-                    hex,
-                    ..*keyset.palette.get(name)?
+                    swatch: filled(),
+                    ..own
                 };
                 Some(Edit::SetColour {
                     name: name.clone(),

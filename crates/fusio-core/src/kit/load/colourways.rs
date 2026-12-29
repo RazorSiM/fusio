@@ -54,7 +54,7 @@ impl Loader<'_> {
 
             let mut merged_palette = self.file.palette.clone();
             for (col_name, colour) in cw.palette.iter() {
-                merged_palette.insert(col_name, *colour);
+                merged_palette.insert(col_name, colour.clone());
             }
 
             let mut cw_colours = Names::new("unknown-colour", "colour", self.lost.field("palette"));

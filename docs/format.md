@@ -92,7 +92,8 @@ Snippets in other documents add to this project, unless they name another folder
 
 A **palette** colour is `"#RRGGBB"`, what the cap's top should measure. To choose its plastic as
 well, write `{"hex": "#RRGGBB", "finish": "metallic"}`: `hex` is the colour, and `finish` the
-[plastic](materials.md#finishes).
+[plastic](materials.md#finishes). There `ref` can name the physical swatch that you compare it with,
+such as `"ref": "RAL 9001"`. It is a note for people, and Fusio calculates nothing from it.
 
 A **style** names palette colours for a cap and its inks:
 

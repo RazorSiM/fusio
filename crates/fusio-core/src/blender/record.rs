@@ -184,10 +184,20 @@ pub struct Contents {
     /// What each of their pictures depends on. That is the whole kit sheet, as the lights are
     /// calibrated on all of it.
     kit_sheet: String,
-    /// The placements' names, and what the picture of each depends on.
-    placements: Vec<(String, String)>,
+    placements: Vec<PlacementContents>,
     /// What the `.blend` file holds.
     pub everything: String,
+}
+
+/// A keyboard that can be rendered.
+#[derive(Clone, Serialize, Deserialize)]
+struct PlacementContents {
+    /// The placement's name.
+    name: String,
+    /// What its pictures are called.
+    pictures: Vec<String>,
+    /// What they depend on.
+    shows: String,
 }
 
 /// Pictures that are taken together.
@@ -218,10 +228,24 @@ impl Contents {
             let case = placement.case.as_ref().map_or("", |case| &case.file);
             let text = schema::write(&placement)?;
             let shows = digest([shared.as_bytes(), text.as_bytes(), bytes(case)]);
-            Ok((placement.name, shows))
+            let name = placement.name;
+            let pictures = match &placement.cameras[..] {
+                [] => vec![name.clone()],
+                several => several
+                    .iter()
+                    .map(|one| format!("{name}_{}", one.name))
+                    .collect(),
+            };
+            Ok(PlacementContents {
+                name,
+                pictures,
+                shows,
+            })
         });
-        let placements: Vec<(String, String)> = placements.collect::<Result<_, FusioError>>()?;
-        let shown = placements.iter().map(|(_, shows)| shows.as_bytes());
+        let placements: Vec<_> = placements.collect::<Result<_, FusioError>>()?;
+        let shown = placements
+            .iter()
+            .map(|placement| placement.shows.as_bytes());
         let everything = digest(iter::once(shared.as_bytes()).chain(shown));
         let sheet = export.manifest.kit_sheet.iter();
         let cameras = sheet.flat_map(|sheet| &sheet.cameras);
@@ -242,7 +266,7 @@ impl Contents {
         program: &Program,
     ) -> Result<Vec<Shot>, ValidationError> {
         let cameras: Vec<&str> = self.cameras.iter().map(String::as_str).collect();
-        let placements = self.placements.iter().map(|(name, _)| name.as_str());
+        let placements = self.placements.iter().map(|of| of.name.as_str());
         let placements: Vec<&str> = placements.collect();
         let mut problems = strangers("camera", &pictures.cameras, &cameras);
         problems.extend(strangers("placement", &pictures.placements, &placements));
@@ -260,11 +284,16 @@ impl Contents {
             key: program.key(&self.kit_sheet),
         });
         let placements = self.placements.iter();
-        let placements = placements.filter(|(name, _)| all || pictures.placements.contains(name));
-        let placements = placements.map(|(name, shows)| Shot {
-            option: format!("--placement={name}"),
-            files: vec![format!("{}_layout_{name}_{quality}.png", self.slug)],
-            key: program.key(shows),
+        let placements = placements.filter(|of| all || pictures.placements.contains(&of.name));
+        let placements = placements.map(|of| {
+            let files = of.pictures.iter();
+            let files =
+                files.map(|picture| format!("{}_layout_{picture}_{quality}.png", self.slug));
+            Shot {
+                option: format!("--placement={}", of.name),
+                files: files.collect(),
+                key: program.key(&of.shows),
+            }
         });
         Ok(cameras.chain(placements).collect())
     }

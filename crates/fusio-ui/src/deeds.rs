@@ -101,7 +101,7 @@ impl Studio {
         *hsv = picked;
         let name = name.clone();
         let keyset = self.project.now().keyset.as_deref();
-        let own = keyset.and_then(|keyset| keyset.palette.get(&name)).copied();
+        let own = keyset.and_then(|keyset| keyset.palette.get(&name)).cloned();
         if let Some(own) = own {
             let hex = picked.hex();
             let colour = PaletteColour { hex, ..own };

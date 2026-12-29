@@ -13,7 +13,8 @@ EXPORT/<slug>.blend, which holds all of it, and EXPORT/colour-report.txt, unless
 sheet to measure colours on or --no-colour-check skips that. `render` writes to DIR, for each
 --camera NAME of the kit sheet, <slug>_<camera>_<preset>.png and, with only the shadows,
 <slug>_<camera>_shadow_<preset>.png. For each --placement NAME it writes the picture of the
-keyboard, <slug>_layout_<placement>_<preset>.png. Without either option it takes all pictures. The
+keyboard, <slug>_layout_<placement>_<preset>.png, or one from each of its cameras if it has several,
+<slug>_layout_<placement>_<camera>_<preset>.png. Without either option it takes all pictures. The
 preset is `preview` (8 bits, half size) or `final` (16 bits, full size); --samples N overrides its
 own number of samples. Shadows take a quarter of them.
 
@@ -32,7 +33,7 @@ start with `FUSIO `. The rest of such a line is a JSON object, and its `event` s
     rendered  {file, camera, pass, size_px, samples, seconds}
 
 A `pass` is `beauty` or `shadow` for a camera of the kit sheet. For a keyboard it is `keyboard`,
-and `camera` is the placement's name.
+and `camera` is the placement's name, with that of the camera after it if there are several.
 """
 
 import importlib.util
@@ -82,6 +83,7 @@ from fusio_common import (
     emit,
     existing,
     import_meshes as _import_meshes,
+    keyboard_cameras,
     linear,
     measure_probes,
     new_collection,
@@ -545,9 +547,10 @@ def add_keyboard(placed, manifest, meshes, case, materials):
         add_object("Case", case, placed["case"]["matrix"], scene.collection)
     add_suns(studio)
     add_sheet("Desk", desk_material(manifest["backdrop"]), studio)
-    entry = placed["camera"]
-    camera = add_camera(placed["name"], entry, entry["matrix"], studio)
-    camera.data.lens, camera.data.sensor_width = entry["lens_mm"], entry["sensor_width_mm"]
+    for name, entry in keyboard_cameras(placed).items():
+        camera = add_camera(name, entry, entry["matrix"], studio)
+        camera["placement"] = placed["name"]
+        camera.data.lens, camera.data.sensor_width = entry["lens_mm"], entry["sensor_width_mm"]
     return scene
 
 

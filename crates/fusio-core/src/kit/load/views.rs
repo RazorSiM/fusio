@@ -1,5 +1,6 @@
 //! What shows the kits: the kit sheet's cameras, and keyboards wearing their caps.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use super::print::KitLegends;
@@ -60,6 +61,25 @@ impl Loader<'_> {
         }
     }
 
+    /// Check that no two pictures of keyboards have the same name: `desk` from the front has that of
+    /// a keyboard called `desk_front`.
+    fn check_pictures(&mut self) {
+        let mut taken: BTreeMap<String, &str> = BTreeMap::new();
+        for (name, placement) in self.file.placements.iter() {
+            for picture in placement.camera.pictures_of(name) {
+                let other = taken.insert(picture.to_lowercase(), name);
+                // Names that differ by case alone are told of already.
+                let other = other.filter(|other| other.to_lowercase() != name.to_lowercase());
+                if let Some(other) = other {
+                    let message = format!(
+                        "its picture '{picture}' would be one of '{other}' as well: change a name"
+                    );
+                    self.report(KEYSET_FILE, at(&["placements", name]), "bad-name", message);
+                }
+            }
+        }
+    }
+
     /// The places of the kits that a list in the keyset names.
     fn kits_named(&mut self, ids: &[String], path: &JsonPath) -> Vec<usize> {
         let mut kits = Vec::new();
@@ -82,6 +102,7 @@ impl Loader<'_> {
 
     pub fn placements(&mut self, kits: &[Kit]) -> Vec<Placement> {
         self.check_file_names("placements", &self.file.placements);
+        self.check_pictures();
         let mut placements = Vec::new();
         for (name, placement) in self.file.placements.iter() {
             let path = at(&["placements", name]);
@@ -111,7 +132,7 @@ impl Loader<'_> {
                 kits: from,
                 fill,
                 swap,
-                camera: placement.camera,
+                camera: placement.camera.clone(),
             }));
         }
         placements

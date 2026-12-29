@@ -11,7 +11,7 @@ use crate::theme::{BASE, MONO, MONO_SMALL, SANS_MEDIUM, SMALL, TINY, Tokens, lin
 pub fn color_swatch_row<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
     name: &'a str,
-    of: PaletteColour,
+    of: &PaletteColour,
     is_chosen: bool,
     press: M,
 ) -> Element<'a, M> {
@@ -26,6 +26,10 @@ pub fn color_swatch_row<'a, M: Clone + 'a>(
         border: line(edge.scale_alpha(0.18), SMALL),
         ..container::Style::default()
     });
+    let number = of.swatch.as_ref().map_or_else(
+        || of.hex.to_string(),
+        |swatch| format!("{} · {swatch}", of.hex),
+    );
     let finish = match of.finish {
         Finish::Solid => "ABS",
         Finish::Metallic => "METALLIC",
@@ -37,7 +41,7 @@ pub fn color_swatch_row<'a, M: Clone + 'a>(
     ];
     let info = column![
         top.align_y(alignment::Vertical::Center),
-        label(of.hex.to_string(), MONO, MONO_SMALL, tokens.muted),
+        label(number, MONO, MONO_SMALL, tokens.muted),
     ];
     let content = row![chip, info.spacing(1)].spacing(9);
     let content = content.align_y(alignment::Vertical::Center);

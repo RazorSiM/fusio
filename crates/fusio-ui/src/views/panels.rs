@@ -124,7 +124,8 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
     let tokens = studio.tokens;
     let keyset = studio.project.now().keyset.as_deref();
     let own = keyset.and_then(|keyset| keyset.palette.get(name));
-    let own = own.copied().unwrap_or(PaletteColour::from(hsv.hex()));
+    let own = own.cloned().unwrap_or(PaletteColour::from(hsv.hex()));
+    let swatch = own.swatch.clone().unwrap_or_default();
     let lab = own.hex.to_lab();
     let lab = row![
         label("CIE Lab (D65)", MONO, MONO_SMALL, tokens.muted),
@@ -144,7 +145,10 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
     let finish = |finish: Finish, name: &'a str, hint: &'a str| {
         let edit = Edit::SetColour {
             name: studio.panel_name().to_owned(),
-            colour: PaletteColour { finish, ..own },
+            colour: PaletteColour {
+                finish,
+                ..own.clone()
+            },
         };
         card(
             tokens,
@@ -157,13 +161,20 @@ fn of_colour<'a>(studio: &'a Studio, name: &'a str, hsv: Hsv) -> Element<'a, Mes
     let content = column![
         colour_field(tokens, hsv),
         hue_line(tokens, hsv),
+        field(studio, "Name", Field::ColourName, name, ""),
         row![
-            field(studio, "Name", Field::ColourName, name, ""),
             field(
                 studio,
                 "Measured Hex",
                 Field::ColourHex,
                 own.hex.to_string(),
+                ""
+            ),
+            field(
+                studio,
+                "Physical Ref (optional)",
+                Field::ColourSwatch,
+                swatch,
                 ""
             ),
         ]

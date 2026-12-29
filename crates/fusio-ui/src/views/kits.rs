@@ -123,7 +123,7 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
         color_swatch_row(
             tokens,
             name,
-            *of,
+            of,
             is_chosen,
             Message::OpenColour(name.to_owned()),
         )

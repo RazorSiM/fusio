@@ -1172,6 +1172,11 @@ pub mod tests {
         studio.change(Message::Submit);
         assert_eq!(hex(&studio, "Leaf"), "#00FF00");
         assert!(matches!(&studio.panel, Some(Panel::Colour { name, .. }) if name == "Leaf"));
+        type_into(&mut studio, Field::ColourSwatch, &["R", "RAL 6018"]);
+        let swatch = |studio: &Studio| studio.keyset.palette.get("Leaf").unwrap().swatch.clone();
+        assert_eq!(swatch(&studio).as_deref(), Some("RAL 6018"));
+        type_into(&mut studio, Field::ColourSwatch, &[" "]);
+        assert_eq!(swatch(&studio), None);
         // One that is taken is not taken.
         type_into(&mut studio, Field::ColourName, &["Ink"]);
         studio.change(Message::Submit);

@@ -369,6 +369,7 @@ fn placement() -> PlacedLayout {
             size_px: [3840, 2160],
             grain_filter: GrainFilter::UNFILTERED,
         },
+        cameras: Vec::new(),
     }
 }
 
