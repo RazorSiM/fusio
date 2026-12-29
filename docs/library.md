@@ -80,6 +80,31 @@ Nothing but `files` and the functions that say so writes to the disk. To resolve
 use `Keyset::with_colourway`, and `preview::render2d::draw_many` draws individual and side-by-side
 comparison pictures in one batch.
 
+A program with a window has two more needs. `Keyset::load_draft` loads a project that is not finished:
+with files that are only in memory yet, and as far as its problems let it. `draw_rgba` and
+`draw_sprites` give pixels instead of files, of a whole picture or of each cap alone, so that a cap can
+be moved without drawing it again.
+
+```rust,no_run
+use std::path::Path;
+
+use fusio_core::FusioError;
+use fusio_core::kit::keyset::{Keyset, MemoryFiles};
+use fusio_core::preview::render2d::draw_sprites;
+
+fn main() -> Result<(), FusioError> {
+    let mut memory = MemoryFiles::default();
+    memory.files.insert("kits/base.json".into(), "{}".into());
+    let draft = Keyset::load_draft(Path::new("my-keyset"), &memory);
+    println!("{} problems", draft.diagnostics.len());
+    if let Some(keyset) = draft.keyset {
+        let caps = draw_sprites(&keyset, 4.0)?;
+        println!("{} keys share {} sprites", caps.keys.len(), caps.sprites.len());
+    }
+    Ok(())
+}
+```
+
 ## Check a keyboard
 
 ```rust,no_run

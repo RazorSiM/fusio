@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use super::print::KitLegends;
 use super::sources::{OUTSIDE, leads_outside};
-use super::{Loader, at, read_text};
+use super::{Loader, at};
 use crate::kit::keyset::{Camera, KEYSET_FILE, Placement, PlacementLayout};
 use crate::kit::kit::Kit;
 use crate::layout::model::Layout;
@@ -124,7 +124,7 @@ impl Loader<'_> {
         };
         let text = leads_outside(file)
             .map_or(Ok(()), |message| Err((OUTSIDE, message)))
-            .and_then(|()| read_text(self.folder, file));
+            .and_then(|()| self.source.read_text(file));
         match text {
             Ok(text) => {
                 let layout = schema::read(&text, file, &mut self.problems)?;

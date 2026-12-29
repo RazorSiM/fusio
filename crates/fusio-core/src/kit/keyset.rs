@@ -112,6 +112,33 @@ pub enum PlacementLayout {
     },
 }
 
+/// JSON files of a project that count instead of those in its folder, or that are not there yet:
+/// `keyset.json`, kits and layouts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryFiles {
+    /// Their text by their paths in the project's folder, such as `kits/base.json`.
+    pub files: BTreeMap<String, String>,
+}
+
+impl MemoryFiles {
+    /// The text of a file, if it is one of these. `./layouts/65.json` is `layouts/65.json`.
+    #[must_use]
+    pub fn get(&self, path: &str) -> Option<&str> {
+        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+        let path = parts.collect::<Vec<_>>().join("/");
+        self.files.get(&path).map(String::as_str)
+    }
+}
+
+/// What [`Keyset::load_draft`] makes of a project.
+#[derive(Debug, Clone)]
+pub struct DraftLoad {
+    /// The keyset without what has problems. `None` if there is nothing to go on with.
+    pub keyset: Option<Keyset>,
+    /// Every problem, as [`Keyset::load`] orders them.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
 impl Keyset {
     /// What the rows of its caps are, for the layouts that they go on.
     #[must_use]
@@ -127,7 +154,24 @@ impl Keyset {
     /// Everything about all of its files is checked in one go. The problems come file by file,
     /// `keyset.json` first, and the same project always gives the same ones in the same order.
     pub fn load(project: &Path) -> Result<Self, ValidationError> {
-        load(folder_of(project))
+        let DraftLoad {
+            keyset,
+            diagnostics,
+        } = Self::load_draft(project, &MemoryFiles::default());
+        match keyset {
+            Some(keyset) if diagnostics.is_empty() => Ok(keyset),
+            _ => Err(ValidationError { diagnostics }),
+        }
+    }
+
+    /// Load a project that is being worked on: with files that are not saved yet, and with whatever
+    /// is still wrong with it. It finds the same problems as [`Keyset::load`].
+    ///
+    /// What has a problem is left out or replaced by something harmless, so that the rest can be
+    /// drawn meanwhile. Nothing is written.
+    #[must_use]
+    pub fn load_draft(project: &Path, memory: &MemoryFiles) -> DraftLoad {
+        load(folder_of(project), memory)
     }
 
     /// A kit by its file's name.

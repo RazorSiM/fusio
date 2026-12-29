@@ -76,8 +76,36 @@ impl<T> NameMap<T> {
         }
     }
 
+    #[must_use]
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut T> {
+        let mut entries = self.0.iter_mut();
+        entries.find_map(|(key, value)| (key == name).then_some(value))
+    }
+
+    /// Take an entry out. The others keep their order.
+    pub fn remove(&mut self, name: &str) -> Option<T> {
+        let place = self.0.iter().position(|(key, _)| key == name)?;
+        Some(self.0.remove(place).1)
+    }
+
+    /// Give an entry another name, where it is. Whether that was possible: it is not if there is no
+    /// such entry, or if another one has the new name.
+    pub fn rename(&mut self, name: &str, new: impl Into<String>) -> bool {
+        let new = new.into();
+        if new != name && self.contains(&new) {
+            return false;
+        }
+        let entry = self.0.iter_mut().find(|(key, _)| key == name);
+        entry.map(|(key, _)| *key = new).is_some()
+    }
+
     pub fn iter(&self) -> impl ExactSizeIterator<Item = (&str, &T)> {
         self.0.iter().map(|(name, value)| (name.as_str(), value))
+    }
+
+    pub fn iter_mut(&mut self) -> impl ExactSizeIterator<Item = (&str, &mut T)> {
+        let entries = self.0.iter_mut();
+        entries.map(|(name, value)| (name.as_str(), value))
     }
 
     pub fn names(&self) -> impl ExactSizeIterator<Item = &str> {
@@ -238,4 +266,20 @@ pub fn at_least_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<St
         return Err(D::Error::custom("the list is empty: it needs at least one"));
     }
     Ok(names)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entries_change_where_they_are() {
+        let mut map: NameMap<i32> = [("a", 1), ("b", 2), ("c", 3)].into_iter().collect();
+        assert!(map.rename("b", "d") && map.rename("d", "d"));
+        assert!(!map.rename("a", "c") && !map.rename("x", "y"));
+        *map.get_mut("d").unwrap() += 5;
+        assert_eq!(map.remove("a"), Some(1));
+        assert_eq!(map.remove("a"), None);
+        assert_eq!(map.iter().collect::<Vec<_>>(), [("d", &7), ("c", &3)]);
+    }
 }

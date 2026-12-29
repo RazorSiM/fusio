@@ -9,7 +9,7 @@ use super::names::did_you_mean;
 use super::partly::{self, Partly};
 use super::print::KitLegends;
 use super::views::OVERVIEW;
-use super::{Loader, at, files_in, id_of, read_text, required};
+use super::{Loader, at, id_of, required};
 use crate::kit::footprint::{Footprint, Spare, each_overlap};
 use crate::kit::keyset::KEYSET_FILE;
 use crate::kit::kit::{Key, Kit};
@@ -79,14 +79,8 @@ impl Loader<'_> {
     /// The kits that the keyset lists. If its list could not be read, those that are there.
     fn listed_kits(&self) -> Vec<Listed> {
         if self.lost.field("kits") {
-            let files = files_in(&self.folder.join("kits"), "json").into_iter();
-            let ids = files.map(|file| file.file_stem().unwrap_or_default().to_owned());
-            return ids
-                .map(|id| Listed {
-                    id: id.to_string_lossy().into_owned(),
-                    place: None,
-                })
-                .collect();
+            let ids = self.source.kits().into_iter();
+            return ids.map(|id| Listed { id, place: None }).collect();
         }
         let kits = self.file.kits.iter().enumerate();
         let kits = kits.map(|(index, kit)| Listed {
@@ -113,12 +107,11 @@ impl Loader<'_> {
                 return None;
             }
         };
-        let text = match read_text(self.folder, &file) {
+        let text = match self.source.read_text(&file) {
             Ok(text) => text,
             Err((code, mut message)) => {
-                let there = files_in(&self.folder.join("kits"), "json");
-                let there = there.iter().filter_map(|file| file.file_stem()?.to_str());
-                message.extend(did_you_mean(id, there));
+                let there = self.source.kits();
+                message.extend(did_you_mean(id, there.iter().map(String::as_str)));
                 self.report(KEYSET_FILE, entry, code, message);
                 return None;
             }
