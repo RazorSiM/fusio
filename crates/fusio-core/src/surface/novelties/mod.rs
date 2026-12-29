@@ -20,7 +20,7 @@ use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
-use kurbo::{Rect, Size, Vec2};
+use kurbo::{BezPath, Rect, Size, Vec2};
 
 pub use error::NoveltyError;
 pub use template::template;
@@ -28,7 +28,7 @@ pub use template::template;
 use super::legends::model::{Art as Artwork, Content, Form, Item};
 use super::legends::shape::{Shape, bounds};
 use super::top::PrintedTop;
-use super::{Anchor, InkChannel};
+use super::{Anchor, Edge, InkChannel};
 use crate::profile::spec::CapSpec;
 use crate::registry::registry;
 use crate::schema::{Art, ColourRef, NameMap, PaletteColour};
@@ -169,22 +169,36 @@ impl Novelty {
     /// Whether all of its ink is on a cap's printed top where a key puts it. If not, there is a
     /// problem for each ink that is not, at its group in the novelty's file.
     pub fn check(&self, cap: &CapSpec, on_key: &Art) -> Result<(), ValidationError> {
-        let top = PrintedTop::of(cap);
-        let origin = origin(self.size, top.size, on_key);
         let mut problems = ValidationError::new();
-        for ink in &self.inks {
-            let past = top.overflow(ink.shapes(), origin);
-            if !past.is_empty() {
-                let error = NoveltyError::Overflow {
-                    cap: Box::new(*cap),
-                    top: top.size,
-                    past,
-                };
-                problems.push(error.diagnostic(file_of(&self.name), ink.channel.as_str()));
-            }
+        for (ink, past) in self.overflow(cap, on_key) {
+            let error = NoveltyError::Overflow {
+                cap: Box::new(*cap),
+                top: cap.top_rect().size(),
+                past,
+            };
+            problems.push(error.diagnostic(file_of(&self.name), ink.as_str()));
         }
         problems.into_result(())
     }
+
+    /// The inks that reach off a cap's printed top where a key puts the novelty, and how far past
+    /// which of its edges, in millimetres.
+    #[must_use]
+    pub fn overflow(&self, cap: &CapSpec, on_key: &Art) -> Vec<(InkChannel, Vec<(Edge, f64)>)> {
+        let top = PrintedTop::of(cap);
+        let origin = origin(self.size, top.size, on_key);
+        let inks = self.inks.iter();
+        let past = inks.map(|ink| (ink.channel, top.overflow(ink.shapes(), origin)));
+        past.filter(|(_, past)| !past.is_empty()).collect()
+    }
+}
+
+/// The edge of a cap's printed top in plan, in millimetres from the back left corner of the box round
+/// it, which is [`CapSpec::top_rect`] (y to the front).
+#[must_use]
+pub fn printed_edge(cap: &CapSpec) -> BezPath {
+    let edge = BezPath::from_svg(&PrintedTop::of(cap).edge());
+    edge.expect("it is path data that Fusio has written")
 }
 
 /// Where a page's top left corner is on a printed top, from the top's back left corner (y to the

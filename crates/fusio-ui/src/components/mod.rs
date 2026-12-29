@@ -1,5 +1,6 @@
 //! The pieces that screens are put together from, as in the design.
 
+mod anchor_grid;
 pub mod app_top_bar;
 mod badge;
 mod board_card;
@@ -8,7 +9,9 @@ pub mod color_picker;
 mod color_swatch_row;
 mod colour_change;
 mod colour_strip;
+mod cross;
 mod dialog;
+mod drop_zone;
 mod inputs;
 mod kit_list_row;
 mod link;
@@ -17,14 +20,17 @@ mod section_header;
 mod share_bar;
 mod tag;
 
+pub use anchor_grid::anchor_grid;
 pub use badge::{Tone, badge, badge_mono};
 pub use board_card::{BoardCard, board_card};
 pub use button::{danger, ghost, primary, secondary, wide_ghost, wide_primary, wide_secondary};
 pub use color_swatch_row::color_swatch_row;
 pub use colour_change::colour_change;
 pub use colour_strip::{chip, colour_strip};
+pub use cross::cross;
 pub use dialog::dialog;
-pub use inputs::{Choice, entry, field, list, list_or, segments, select, toggle_row};
+pub use drop_zone::drop_zone;
+pub use inputs::{Choice, entry, field, list, list_or, plain_entry, segments, select, toggle_row};
 pub use kit_list_row::kit_list_row;
 pub use link::{link, sign};
 pub use list_row::list_row;

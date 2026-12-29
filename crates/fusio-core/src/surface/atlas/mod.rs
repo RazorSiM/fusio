@@ -201,6 +201,12 @@ impl LegendAtlas {
         self.size
     }
 
+    /// How many different drawings it has, those of undersides included.
+    #[must_use]
+    pub fn drawings(&self) -> usize {
+        self.drawings.len()
+    }
+
     /// The image: red, green and blue of each pixel, row by row from the top left.
     #[must_use]
     pub fn pixels(&self) -> &[u8] {

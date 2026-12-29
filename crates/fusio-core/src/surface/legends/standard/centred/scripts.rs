@@ -12,7 +12,7 @@ use crate::schema::LegendOptions;
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::icons::{BuiltinIcon, DOTTED_BOX, DOTTED_CELL};
 use crate::surface::legends::model::{Form, IconItem, Item, LegendSet, Typeface};
-use crate::surface::legends::standard::alphabets::{Alphabet, CYRILLIC, GREEK, GREEK_FULL};
+use crate::surface::legends::standard::alphabets::{self, Alphabet};
 use crate::surface::legends::standard::enters::everywhere;
 use crate::surface::legends::standard::latin::{NUMBER_ROW, PUNCTUATION_KEYS, Row};
 use crate::surface::legends::standard::numpad::DIGITS;
@@ -34,7 +34,7 @@ const MARK_ALONE: f64 = 4.9;
 
 /// The faces of kana, so that their strokes are about as thick as those of the letters: beside one,
 /// alone, and for small kanji.
-const KANA_BESIDE: BundledFont = BundledFont::RoundedMplusMedium;
+pub const KANA_BESIDE: BundledFont = BundledFont::RoundedMplusMedium;
 const KANA_ALONE: BundledFont = BundledFont::RoundedMplusRegular;
 const KANJI: BundledFont = BundledFont::RoundedMplus;
 /// The same as weights of hangul: beside a letter, alone, and for words.
@@ -80,7 +80,11 @@ enum Kind<'a> {
         alone: Jamo<'a>,
         words: Jamo<'a>,
     },
-    Alphabet(&'static Alphabet),
+    Alphabet {
+        letters: &'static Alphabet,
+        /// The face that the keyset gives it. `None`: that of the Latin legends.
+        face: Option<Type<'a>>,
+    },
 }
 
 impl<'a> Scripts<'a> {
@@ -98,9 +102,10 @@ impl<'a> Scripts<'a> {
                 alone: Jamo::new(latin, HANGUL_ALONE)?,
                 words: Jamo::new(latin, HANGUL_WORDS)?,
             }),
-            Some(Script::Cyrillic) => Some(Kind::Alphabet(&CYRILLIC)),
-            Some(Script::Greek) => Some(Kind::Alphabet(&GREEK)),
-            Some(Script::GreekFull) => Some(Kind::Alphabet(&GREEK_FULL)),
+            Some(script) => {
+                let face = latin.own_script(script)?;
+                alphabets::of(script).map(|letters| Kind::Alphabet { letters, face })
+            }
             None => None,
         };
         Ok(Self {
@@ -220,17 +225,18 @@ impl Kind<'_> {
                 let own = lower(beside.item(*own, JAMO));
                 [own].into_iter().chain(shifted).collect()
             }
-            Self::Alphabet(alphabet) => {
-                let own = alphabet.on_key(id).map(|character| {
+            Self::Alphabet { letters, face } => {
+                let face = face.as_ref().unwrap_or(&faces.pairs);
+                let own = letters.on_key(id).map(|character| {
                     let item = if character.is_alphabetic() {
-                        letter_in(&faces.pairs, character, SUB.0)
+                        letter_in(face, character, SUB.0)
                     } else {
-                        sign(&faces.pairs, character, PAIR_BESIDE)
+                        sign(face, character, PAIR_BESIDE)
                     };
                     lower(item)
                 });
-                let shifted = alphabet.shifted_on(id).map(|character| {
-                    let sign = sign(&faces.pairs, character, SHIFTED_SIGN);
+                let shifted = letters.shifted_on(id).map(|character| {
+                    let sign = sign(face, character, SHIFTED_SIGN);
                     at_right(sign, PAIR_RISE).ink(InkChannel::Sub)
                 });
                 own.into_iter().chain(shifted).collect()
@@ -273,9 +279,10 @@ impl Kind<'_> {
                     None => alone.item(*own, JAMO_ALONE).into(),
                 })
             }
-            Self::Alphabet(alphabet) => {
-                let character = alphabet.on_key(id).filter(|c| c.is_alphabetic())?;
-                Some(letter_in(&faces.letters, character, LETTER).into())
+            Self::Alphabet { letters, face } => {
+                let character = letters.on_key(id).filter(|c| c.is_alphabetic())?;
+                let face = face.as_ref().unwrap_or(&faces.letters);
+                Some(letter_in(face, character, LETTER).into())
             }
         }
     }

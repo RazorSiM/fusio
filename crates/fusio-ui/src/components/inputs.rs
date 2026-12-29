@@ -12,6 +12,9 @@ use crate::app::{Message, Studio};
 use crate::theme::{BASE, FULL, MONO, SANS, SANS_MEDIUM, SMALL, Tokens, XS, line};
 use crate::typing::Field;
 
+/// How many choices show at once before the list scrolls.
+const MOST: usize = 12;
+
 /// Something to choose from a list, with what it is called there.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Choice<T> {
@@ -56,7 +59,7 @@ pub fn field<'a>(
     named(studio.tokens, name, entry(studio, of, value, unit))
 }
 
-/// What is typed into.
+/// What is typed into, without a name.
 pub fn entry<'a>(
     studio: &'a Studio,
     of: Field,
@@ -84,6 +87,23 @@ pub fn entry<'a>(
     stack![input, unit].into()
 }
 
+/// Something to type that is no value of the project. `is_good`: whether it can be what it is for.
+pub fn plain_entry<'a>(
+    tokens: &'static Tokens,
+    hint: &'a str,
+    value: &str,
+    is_good: bool,
+    typed: impl Fn(String) -> Message + 'a,
+) -> Element<'a, Message> {
+    text_input(hint, value)
+        .on_input(typed)
+        .font(SANS)
+        .size(BASE)
+        .padding(iced::padding::horizontal(9).vertical(6))
+        .style(move |_, status| input_style(tokens, status, is_good))
+        .into()
+}
+
 /// A value that is one of a few. Without a chosen one, the keys do not have the same.
 pub fn select<'a, T: Clone + PartialEq + 'a>(
     tokens: &'static Tokens,
@@ -105,10 +125,10 @@ pub fn list<'a, T: Clone + PartialEq + 'a>(
     list_or(tokens, "Several", choices, chosen, choose)
 }
 
-/// The same with other words for when nothing is chosen.
+/// The same with other words as long as nothing is chosen.
 pub fn list_or<'a, T: Clone + PartialEq + 'a>(
     tokens: &'static Tokens,
-    none: &'a str,
+    otherwise: &'a str,
     choices: Vec<Choice<T>>,
     chosen: Option<&T>,
     choose: impl Fn(T) -> Message + 'a,
@@ -126,8 +146,15 @@ pub fn list_or<'a, T: Clone + PartialEq + 'a>(
         line_height: text::LineHeight::default(),
         shaping: text::Shaping::Basic,
     };
+    // As long as it is short, all of it shows.
+    let height = if choices.len() > MOST {
+        Length::Fixed(320.0)
+    } else {
+        Length::Shrink
+    };
     pick_list(choices, chosen, move |choice| choose(choice.value))
-        .placeholder(none)
+        .placeholder(otherwise)
+        .menu_height(height)
         .handle(pick_list::Handle::Static(arrow))
         .font(SANS)
         .text_size(BASE)

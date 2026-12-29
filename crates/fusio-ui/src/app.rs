@@ -431,7 +431,8 @@ impl Studio {
                 | Message::Resize(_)
                 | Message::Follow(_)
                 | Message::InQmk(_)
-        ) || matches!(&message, Message::InBoards(message) if message.is_passive());
+        ) || matches!(&message, Message::InBoards(message) if message.is_passive())
+            || matches!(&message, Message::InLegends(message) if message.is_passive());
         if !is_passive {
             self.refused = None;
             self.news = None;
@@ -520,7 +521,7 @@ impl Studio {
             Message::InRender(message) => self.in_render(message),
             Message::InImport(message) => self.in_import(message),
             Message::InQmk(message) => self.in_qmk(message),
-            Message::Dropped(file) => match file.extension().and_then(|kind| kind.to_str()) {
+            Message::Dropped(file) => match kind_of(&file).as_deref() {
                 Some("svg" | "ttf" | "otf") => {
                     self.go(Tab::Legends);
                     self.in_legends(legends::Message::Dropped(file));
@@ -638,6 +639,10 @@ impl Studio {
                 self.attempts.drawn(&name, picture);
                 error
             }
+            Done::Legends(done) => {
+                self.made_for_legends(done);
+                Ok(())
+            }
         };
         if let Err(error) = failed {
             self.failed = Some(error);
@@ -647,6 +652,15 @@ impl Studio {
     /// Something that shows and is not drawn as it should be, if nobody draws it yet.
     pub fn next_job(&mut self) -> Option<Job> {
         if self.failed.is_some() {
+            return None;
+        }
+        if self.tab == Tab::Legends
+            && let Some(job) = self.next_in_legends()
+        {
+            return Some(Job::Legends(Box::new(job)));
+        }
+        if self.tab == Tab::Legends && self.project.history().is_live() {
+            // What shows comes first while something is dragged. The others wait until it is dropped.
             return None;
         }
         if self.shown == Shown::Compare {
@@ -833,6 +847,7 @@ impl Studio {
                     }
                     Edit::RenamePlacement { name, new } => self.boards.renamed(&name, &new),
                     Edit::UseColourway(_) => DEFAULT_COLOURWAY.clone_into(&mut self.colourway),
+                    Edit::RenameLegend { new, .. } => self.legend_is_now(new),
                     _ => {}
                 }
                 self.recompile();
@@ -988,6 +1003,11 @@ pub fn subscription(studio: &Studio) -> Subscription<Message> {
         keyboard::listen().filter_map(shortcut),
         Subscription::run_with(folder, changes_on_disk).map(Message::Follow),
     ])
+}
+
+/// What a file is by the end of its name, however that is written.
+fn kind_of(file: &Path) -> Option<String> {
+    Some(file.extension()?.to_str()?.to_lowercase())
 }
 
 /// Do something that takes time beside the window's own work. iced tries every task on the window's

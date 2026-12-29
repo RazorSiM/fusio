@@ -14,10 +14,11 @@ use crate::material::InkProcess;
 use crate::profile::bottom_row::Rows;
 use crate::profile::spec::CapSpec;
 use crate::profile::{ProfileId, SculptRow};
-use crate::schema::{KeyboardCameras, LayoutFile, NameMap, PaletteColour, ResolvedColour};
+use crate::schema::{Art, KeyboardCameras, LayoutFile, NameMap, PaletteColour, ResolvedColour};
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
+use crate::surface::novelties::Novelty;
 use crate::{Diagnostic, ValidationError};
 
 /// The name of a project's main file.
@@ -178,6 +179,22 @@ impl Keyset {
     #[must_use]
     pub fn kit(&self, id: &str) -> Option<&Kit> {
         self.kits.iter().find(|kit| kit.id == id)
+    }
+
+    /// A key as it would be with a novelty on it instead of its legend.
+    #[must_use]
+    pub fn wearing(&self, key: &Key, novelty: Arc<Novelty>, on_key: &Art) -> Key {
+        let mut styles = self.styles.iter().zip(&self.processes);
+        let processes = styles.find(|(style, _)| style.name == key.style.name);
+        let processes = processes.map(|(_, processes)| processes);
+        Key {
+            form: Arc::new(novelty.form(on_key)),
+            art: Some(KeyArt {
+                inks: novelty_inks(&novelty, &self.palette, &key.style, processes),
+                novelty,
+            }),
+            ..key.clone()
+        }
     }
 
     /// A named colourway from `keyset.json`.

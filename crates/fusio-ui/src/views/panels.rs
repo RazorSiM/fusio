@@ -14,7 +14,7 @@ use iced::widget::{
 };
 use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
-use super::inspector::{capital, process_name};
+use super::inspector::{process_name, profile_name};
 use super::project::count;
 use crate::app::{Message, Studio};
 use crate::canvas::cap_canvas::CapCanvas;
@@ -714,7 +714,7 @@ fn presets(studio: &Studio) -> Element<'_, Message> {
     ];
     let words = format!(
         "They are {} caps, in the keyset's own styles.",
-        capital(studio.keyset.profile.as_str())
+        profile_name(studio.keyset.profile)
     );
     let footer = label(words, SANS, XS, tokens.subtle);
     let rows = Column::with_children(rows).spacing(2);

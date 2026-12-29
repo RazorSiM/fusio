@@ -6,6 +6,8 @@
 //! - [`colourways`]: attempts at the colours, seen and changed one at a time.
 //! - [`history`]: undo, and changes that go on while a pointer moves.
 //! - [`compiled`]: what they come to: caps, keyboards and problems.
+//! - [`typography`] and [`artwork`]: the faces, rules and legends of a keyset, and its SVG files.
+//! - [`specimen`]: caps to look at that no kit has.
 //! - [`scaffold`] and [`overview`]: new projects, and those that there are, at a glance.
 //! - [`config`]: what is remembered between two starts.
 //! - [`render`] and [`image`]: pictures with Blender, and looking at them.
@@ -19,6 +21,7 @@
 //!
 //! None of it needs a screen, so all of it can be tested without one.
 
+pub mod artwork;
 pub mod audit;
 pub mod colourways;
 pub mod compiled;
@@ -36,4 +39,6 @@ pub mod render;
 pub mod scaffold;
 pub mod seats;
 pub mod spatial;
+pub mod specimen;
+pub mod typography;
 pub mod watch;

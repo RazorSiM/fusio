@@ -110,6 +110,13 @@ pub fn capital(name: &str) -> String {
     first.unwrap_or_default() + letters.as_str()
 }
 
+pub fn profile_name(profile: ProfileId) -> &'static str {
+    match profile {
+        ProfileId::Cherry => "Cherry",
+        ProfileId::Sa => "SA",
+    }
+}
+
 fn shape_name(shape: CapShape) -> &'static str {
     match shape {
         CapShape::Plain => "Plain",
@@ -475,12 +482,8 @@ fn of_keyset(studio: &Studio) -> Element<'_, Message> {
 fn keyset_fields<'a>(studio: &'a Studio, own: &'a KeysetFile) -> Element<'a, Message> {
     let tokens = studio.tokens;
     let profiles = ProfileId::ALL.iter().copied();
-    let name = |profile: ProfileId| match profile {
-        ProfileId::Cherry => "Cherry",
-        ProfileId::Sa => "SA",
-    };
     let profiles = profiles
-        .map(|profile| Choice::new(profile, name(profile)))
+        .map(|profile| Choice::new(profile, profile_name(profile)))
         .collect();
     let usual = format!("{} (default)", own.profile.profile().bottom_row);
     let bottom = rows(own.profile).into_iter();

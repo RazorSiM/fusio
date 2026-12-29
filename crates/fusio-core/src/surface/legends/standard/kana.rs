@@ -172,6 +172,15 @@ pub fn escape() -> Item {
         .offset(ring(size.width), ring(size.height))
 }
 
+/// The face of kana that the keyset gives none.
+pub const fn bundled(katakana: bool) -> BundledFont {
+    if katakana {
+        BundledFont::RoundedMplus
+    } else {
+        BundledFont::NotoSansJp
+    }
+}
+
 /// A face that kana are set in, with their sizes.
 struct KanaType<'a> {
     face: Type<'a>,
@@ -189,12 +198,12 @@ struct KanaType<'a> {
 
 impl<'a> KanaType<'a> {
     fn new(latin: &Type<'a>, katakana: bool) -> Result<Self, FontError> {
-        let (script, bundled) = if katakana {
-            (Script::Katakana, BundledFont::RoundedMplus)
+        let script = if katakana {
+            Script::Katakana
         } else {
-            (Script::Hiragana, BundledFont::NotoSansJp)
+            Script::Hiragana
         };
-        let face = latin.script(script, bundled)?;
+        let face = latin.script(script, bundled(katakana))?;
         let metrics = *face.face.metrics();
         let (height, alone, natural, sink) = if katakana {
             (4.82, 4.62, metrics.katakana, sink(&face))

@@ -72,6 +72,16 @@ fn a_weight_must_be_one_the_font_has() {
 }
 
 #[test]
+fn a_font_says_its_name_and_its_weights() {
+    let label = Face::load("Label", JOST.to_vec(), None).unwrap();
+    assert_eq!(label.own_name().as_deref(), Some("Jost"));
+    assert_eq!(label.weights(), Some([100, 900]));
+    let sans = Face::load("Label", FUSIO_SANS.to_vec(), None).unwrap();
+    assert_eq!(sans.own_name().as_deref(), Some("Fusio Sans Bold"));
+    assert_eq!(sans.weights(), None);
+}
+
+#[test]
 fn a_heavier_weight_draws_more_ink_at_the_same_type_size() {
     let library = FontLibrary::new();
     let regular = library.bundled(BundledFont::NotoSansJp);

@@ -30,7 +30,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
 fn top_bar(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let keyset = &studio.keyset;
-    let profile = inspector::capital(keyset.profile.as_str());
+    let profile = inspector::profile_name(keyset.profile);
     let profile = format!("{profile} · {} bottom", keyset.bottom_row);
     let entries = Entry::all(&studio.compiled);
     let of = |shelf| {

@@ -1,5 +1,5 @@
 use iced::widget::{Row, button, container, row, space};
-use iced::{Color, Element, Length, alignment};
+use iced::{Color, Element, alignment};
 
 use super::{Tone, badge_mono, label};
 use crate::icons;
@@ -26,13 +26,15 @@ pub fn app_top_bar<'a, M: Clone + 'a>(
     let tabs = tabs.into_iter().enumerate();
     let tabs = tabs.map(|(n, (name, is_on, press))| nav_tab(tokens, n + 1, name, is_on, press));
     let right = Row::with_children(actions).spacing(8);
+    // As much space on both sides of the parts, however much there is to do.
     let bar = row![
         left.spacing(10).align_y(alignment::Vertical::Center),
-        // In the middle of what the sides leave: some parts have much to do on the right.
-        container(Row::with_children(tabs).spacing(4)).center_x(Length::Fill),
+        space::horizontal(),
+        Row::with_children(tabs).spacing(4),
+        space::horizontal(),
         right.align_y(alignment::Vertical::Center),
     ];
-    container(bar.spacing(16).align_y(alignment::Vertical::Center))
+    container(bar.spacing(8).align_y(alignment::Vertical::Center))
         .center_y(48)
         .padding([0, 14])
         .style(|_| tokens.chrome.into())

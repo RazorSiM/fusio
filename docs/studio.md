@@ -50,6 +50,30 @@ yours. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to
 
 ## Legends and art
 
+**Typography & Scripts** shows every [script](surface.md#options-of-a-kit) and every form of the
+modifiers beside the others, with your fonts and colours. The last rows of the second picture are the
+chosen kit as it prints now.
+
+- A click on a [font](surface.md#fonts) says what it is for: all legends, or some of the scripts.
+  *+ .ttf/.otf* copies one of yours into the project. If a font lacks a character, the caps that need
+  it stay blank, and the line below the pictures says so.
+- *+ Rule* lets one modifier print [otherwise than the rest](surface.md#words-icons-or-a-mix). Keys
+  that say it themselves are in the same list.
+- *+ SVG* gives a character or a built-in icon [another shape](surface.md#icons-and-glyphs).
+- On the right are the script of the kit and [legends of your own](surface.md#your-own-legends), with
+  a cap that shows the one you are working on.
+
+**Novelty SVG Studio** shows a [novelty](surface.md#novelties) on the cap that wears it. The dashed
+line is the edge of the printed top. Drag the novelty to move it, or choose where it hangs on the
+right, where you also see its inks, where each colour is from, and what is wrong with the file. An
+SVG without layers for inks is an icon, which legends of yours can print.
+
+*Export 1:1 Template SVG* saves a file to draw in, for the cap that shows. Keep it in `novelties/`:
+each time you save it in Inkscape or another program, the cap follows.
+
+Files that you add are copies, and never replace another one: a name that is taken gets a number.
+`Ctrl Z` takes back what a step changed in the keyset, and leaves those files where they are.
+
 ## Render studio
 
 [Blender](install.md#optional-programs) takes the pictures. The left side lists what there is to

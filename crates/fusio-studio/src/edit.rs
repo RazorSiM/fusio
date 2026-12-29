@@ -19,6 +19,7 @@ use fusio_core::surface::legends::{ModifierForm, Script};
 
 use crate::colourways;
 use crate::draft::{ProjectDraft, kit_path};
+use crate::typography;
 
 /// A key by its kit's id and its place in the `keys` of the kit's file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -164,6 +165,11 @@ pub enum Edit {
         id: String,
         legend: LegendEntry,
     },
+    /// Give a legend another name, wherever keys and other legends name it.
+    RenameLegend {
+        id: String,
+        new: String,
+    },
     DeleteLegend(String),
 
     /// Several changes as one, or none of them if one is not possible.
@@ -218,7 +224,7 @@ pub enum EditError {
     NoKey(KeyRef),
 }
 
-type Done = Result<(), EditError>;
+pub(crate) type Done = Result<(), EditError>;
 
 fn unknown(kind: &'static str, name: &str) -> EditError {
     EditError::Unknown {
@@ -254,6 +260,7 @@ impl Edit {
             | Self::SetGlyph { .. }
             | Self::DeleteGlyph(_)
             | Self::SetLegend { .. }
+            | Self::RenameLegend { .. }
             | Self::DeleteLegend(_) => return self.apply_to_legends(draft),
             Self::InColourway { name, edit } => {
                 return match &**edit {
@@ -339,6 +346,11 @@ impl Edit {
     }
 
     fn apply_to_legends(&self, draft: &mut ProjectDraft) -> Done {
+        match self {
+            Self::RenameLegend { id, new } => return typography::rename(draft, id, new),
+            Self::DeleteLegend(id) => typography::check_free(draft, id)?,
+            _ => {}
+        }
         let keyset = keyset(draft)?;
         match self.clone() {
             Self::SetFace { name, face } => {
@@ -505,6 +517,7 @@ impl Edit {
             Self::SetGlyph { name, .. } => format!("Change the glyph {name}"),
             Self::DeleteGlyph(name) => format!("Delete the glyph {name}"),
             Self::SetLegend { id, .. } => format!("Change the legend {id}"),
+            Self::RenameLegend { id, new } => format!("Rename the legend {id} to {new}"),
             Self::DeleteLegend(id) => format!("Delete the legend {id}"),
             Self::Several(edits) => edits.first().map_or_else(String::new, Self::label),
         }
@@ -536,7 +549,7 @@ impl KeyChange {
 
 // ------------------------------------------------------------------------------ finding things
 
-fn keyset(draft: &mut ProjectDraft) -> Result<&mut KeysetFile, EditError> {
+pub(crate) fn keyset(draft: &mut ProjectDraft) -> Result<&mut KeysetFile, EditError> {
     let keyset = draft.keyset.as_mut().ok_or(EditError::NoKeyset)?;
     Ok(Arc::make_mut(keyset))
 }
@@ -589,7 +602,7 @@ pub(crate) fn check_colour_name(name: &str) -> Done {
 }
 
 /// Give an entry another name, where it is.
-fn rename<T>(map: &mut NameMap<T>, kind: &'static str, name: &str, new: &str) -> Done {
+pub(crate) fn rename<T>(map: &mut NameMap<T>, kind: &'static str, name: &str, new: &str) -> Done {
     if !map.contains(name) {
         return Err(unknown(kind, name));
     }
@@ -616,7 +629,7 @@ pub fn free_name<'a>(
     free.unwrap_or_default()
 }
 
-fn swap_name(name: &mut String, old: &str, new: &str) {
+pub(crate) fn swap_name(name: &mut String, old: &str, new: &str) {
     if name == old {
         new.clone_into(name);
     }
@@ -819,7 +832,14 @@ fn delete_face(keyset: &mut KeysetFile, name: &str) -> Done {
     let script = fonts.scripts.iter().find(|(_, face)| *face == name);
     let by = script.map(|(script, _)| format!("the script {script}"));
     let is_default = fonts.default.as_deref() == Some(name);
-    if let Some(by) = by.or_else(|| is_default.then(|| "all legends".to_owned())) {
+    let by = by.or_else(|| is_default.then(|| "all legends".to_owned()));
+    let legend = keyset.legends.iter().find(|(_, legend)| {
+        let items = typography::items(legend).iter();
+        let is_it = |family: &Option<String>| family.as_deref() == Some(name);
+        items.clone().any(|item| is_it(&item.family))
+            || matches!(legend, LegendEntry::Items { family, .. } if is_it(family))
+    });
+    if let Some(by) = by.or_else(|| legend.map(|(id, _)| format!("the legend '{id}'"))) {
         return Err(EditError::InUse {
             kind: "face",
             name: name.to_owned(),

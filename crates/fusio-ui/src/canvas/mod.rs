@@ -3,6 +3,7 @@
 pub mod camera;
 pub mod cap_canvas;
 pub mod dots;
+pub mod guide_canvas;
 pub mod kit_canvas;
 pub mod overlay;
 pub mod pan;

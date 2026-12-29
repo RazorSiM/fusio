@@ -72,6 +72,8 @@ pub enum Job {
     /// A colourway by its name, and the keyset in its colours: the placement at this place, or the
     /// kit sheet without one.
     Attempt(String, Arc<Keyset>, Option<usize>, f64, (u64, u64)),
+    /// What the part for legends and art shows.
+    Legends(Box<crate::legends::drawing::Job>),
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +81,7 @@ pub enum Done {
     Sheet(Result<Arc<Sheet>, String>),
     Board(Result<Arc<Board>, String>),
     Attempt(String, Result<Arc<Picture>, String>),
+    Legends(crate::legends::drawing::Done),
 }
 
 impl Job {
@@ -104,6 +107,7 @@ impl Job {
                 let picture = picture.map(Arc::new).map_err(|error| error.to_string());
                 Done::Attempt(name, picture)
             }
+            Self::Legends(job) => Done::Legends(job.run()),
         }
     }
 }
@@ -169,6 +173,15 @@ impl Picture {
             size_px: image.size_px,
             strips: strips(image.size_px, &image.rgba),
         }
+    }
+
+    /// The kit sheet of a keyset.
+    pub fn draw_sheet(
+        keyset: &Keyset,
+        px_per_mm: f64,
+        look: (u64, u64),
+    ) -> Result<Self, FusioError> {
+        Self::draw(keyset, Subject::Sheet, px_per_mm, look)
     }
 
     fn draw(

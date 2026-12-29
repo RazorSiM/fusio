@@ -35,12 +35,16 @@ pub enum Field {
     BoardName,
     TypingAngle,
     CaseColour,
+    InLegends(crate::legends::fields::Field),
 }
 
 impl Field {
     /// Whether what is typed shows at once. A name counts when it is finished: half of it may be the
     /// name of something else.
     pub fn is_live(self) -> bool {
+        if let Self::InLegends(field) = self {
+            return field.is_live();
+        }
         !matches!(
             self,
             Self::ColourName
@@ -195,6 +199,7 @@ impl Studio {
             Field::BoardName | Field::TypingAngle | Field::CaseColour => {
                 self.typed_on_board(field, text)
             }
+            Field::InLegends(field) => self.typed_in_legends(field, text),
         }
     }
 }

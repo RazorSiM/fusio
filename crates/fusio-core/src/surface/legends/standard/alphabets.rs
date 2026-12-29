@@ -1,9 +1,10 @@
-//! Cyrillic and Greek, in the face of the Latin letters.
+//! Cyrillic and Greek, in the face of the Latin letters unless the keyset gives them another.
 
 use super::add_sub;
 use super::latin::{Row, letter};
 use super::numbers::{DIGIT, DIGIT_BASELINE, LETTER, LETTER_BASELINE, PUNCTUATION, WIDE};
 use super::typeset::Type;
+use crate::surface::legends::Script;
 use crate::surface::legends::model::{DEFAULT_INSET, Item, Legend, LegendSet};
 use crate::surface::{Anchor, InkChannel};
 
@@ -23,7 +24,7 @@ pub struct Alphabet {
 }
 
 /// The Russian layout.
-pub const CYRILLIC: Alphabet = Alphabet {
+const CYRILLIC: Alphabet = Alphabet {
     keys: &[
         ("`", 'Ё'),
         ("Q", 'Й'),
@@ -77,7 +78,7 @@ pub const CYRILLIC: Alphabet = Alphabet {
 };
 
 /// The Greek layout, under every letter.
-pub const GREEK_FULL: Alphabet = Alphabet {
+const GREEK_FULL: Alphabet = Alphabet {
     keys: &[
         ("Q", ';'),
         ("W", 'ς'),
@@ -114,7 +115,7 @@ pub const GREEK_FULL: Alphabet = Alphabet {
 };
 
 /// The Greek layout, at the right of the letters that differ from the key's.
-pub const GREEK: Alphabet = Alphabet {
+const GREEK: Alphabet = Alphabet {
     alike: "ETYIOAHKZXBNM",
     under: false,
     lowercase: 0.91,
@@ -131,6 +132,16 @@ const BASELINE_UNDER: f64 = LETTER_BASELINE + 1.5 * LETTER;
 const FLOOR: f64 = 13.47;
 /// The key whose signs stay as close on wide caps as on narrow ones.
 const TOGETHER: &str = "\\";
+
+/// The alphabet that a script is, if it is one.
+pub const fn of(script: Script) -> Option<&'static Alphabet> {
+    match script {
+        Script::Cyrillic => Some(&CYRILLIC),
+        Script::Greek => Some(&GREEK),
+        Script::GreekFull => Some(&GREEK_FULL),
+        Script::Hiragana | Script::Katakana | Script::Hangul => None,
+    }
+}
 
 fn find(keys: &[(&str, char)], id: &str) -> Option<char> {
     let key = keys.iter().find(|(key, _)| *key == id);

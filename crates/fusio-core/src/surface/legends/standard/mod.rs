@@ -28,7 +28,6 @@ use std::collections::BTreeSet;
 
 pub use self::names::{LegendName, names};
 
-use self::alphabets::{CYRILLIC, GREEK, GREEK_FULL};
 use self::typeset::Type;
 use self::words::{WORDS, Word};
 use super::context::LegendContext;
@@ -66,6 +65,19 @@ pub fn usual_face(profile: ProfileId) -> Typeface {
     match profile.profile().legends {
         LegendStyle::Corner => BundledFont::FusioSans.into(),
         LegendStyle::Centred => centred::bundled(centred::WORD_WEIGHT),
+    }
+}
+
+/// The bundled face of a script beside the Latin legends, if the keyset does not choose one. `None`
+/// for an alphabet, which has that of the Latin legends.
+#[must_use]
+pub fn usual_script_face(profile: ProfileId, script: Script) -> Option<BundledFont> {
+    match (script, profile.profile().legends) {
+        (Script::Hiragana | Script::Katakana, LegendStyle::Centred) => Some(centred::KANA_BESIDE),
+        (Script::Hiragana, LegendStyle::Corner) => Some(kana::bundled(false)),
+        (Script::Katakana, LegendStyle::Corner) => Some(kana::bundled(true)),
+        (Script::Hangul, _) => Some(BundledFont::NotoSansKr),
+        (Script::Cyrillic | Script::Greek | Script::GreekFull, _) => None,
     }
 }
 
@@ -121,9 +133,12 @@ fn print(
             }
         }
         Some(Script::Hangul) => hangul::add(&mut set, &latin, only)?,
-        Some(Script::Cyrillic) => alphabets::add(&mut set, &latin, &CYRILLIC, only),
-        Some(Script::Greek) => alphabets::add(&mut set, &latin, &GREEK, only),
-        Some(Script::GreekFull) => alphabets::add(&mut set, &latin, &GREEK_FULL, only),
+        Some(script) => {
+            let own = latin.own_script(script)?;
+            if let Some(alphabet) = alphabets::of(script) {
+                alphabets::add(&mut set, own.as_ref().unwrap_or(&latin), alphabet, only);
+            }
+        }
         None => {}
     }
     Ok(set)

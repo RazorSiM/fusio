@@ -22,6 +22,7 @@ use skrifa::raw::ps::cff::CffFontRef;
 use skrifa::raw::ps::charstring::NopFilterSink;
 use skrifa::raw::types::F48Dot16;
 use skrifa::raw::{FontRef, ReadError, TableProvider};
+use skrifa::string::StringId;
 use skrifa::{GlyphId, MetadataProvider, Tag};
 
 use crate::Diagnostic;
@@ -437,6 +438,29 @@ impl Face {
     #[must_use]
     pub const fn weight(&self) -> Option<u16> {
         self.weight
+    }
+
+    /// The lightest and the heaviest weight that it can be drawn at, `None` if it has only one.
+    #[must_use]
+    pub fn weights(&self) -> Option<[u16; 2]> {
+        let axis = self.font.parsed().axes().get_by_tag(WEIGHT_AXIS)?;
+        let (min, max) = (axis.min_value().ceil(), axis.max_value().floor());
+        (min < max).then_some([min as u16, max as u16])
+    }
+
+    /// What the font's own file calls it, whatever a project does: with its style, unless that can be
+    /// chosen by a weight.
+    #[must_use]
+    pub fn own_name(&self) -> Option<String> {
+        let font = self.font.parsed();
+        let full = self.weights().is_none().then_some(StringId::FULL_NAME);
+        let family = [StringId::TYPOGRAPHIC_FAMILY_NAME, StringId::FAMILY_NAME];
+        let names = full.into_iter().chain(family).filter_map(|name| {
+            let name = font.localized_strings(name).english_or_first()?;
+            Some(name.chars().collect::<String>().trim().to_owned())
+        });
+        let mut names = names.filter(|name| !name.is_empty());
+        names.next()
     }
 
     #[must_use]
