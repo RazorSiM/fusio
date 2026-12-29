@@ -170,6 +170,46 @@ fn main() -> Result<(), FusioError> {
 Take the fingerprint before you load the keyset. If a file changes in between, the export then
 counts as outdated, and not as one of the new version. [The export](export.md) describes the files.
 
+## Render with Blender
+
+A `Backend` runs Blender for a project, as `fusio blender` does, and says what happens as it goes.
+`Cancel` stops it from another thread: Blender ends at once, `render` returns the error `cancelled`,
+and the pictures that were done stay.
+
+```rust,no_run
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use fusio_core::FusioError;
+use fusio_core::blender::{Backend, Cancel, Pictures, Renderer};
+use fusio_core::manifest::Underside;
+use fusio_core::preview::kitsheet::Quality;
+
+fn main() -> Result<(), FusioError> {
+    let cancel = Cancel::new();
+    let backend = Backend {
+        project: Path::new("my-keyset"),
+        renderer: Renderer::Cycles { cpu: false },
+        script: None,
+        force: false,
+        underside: Underside::Closed,
+        blender: None, // the one on the PATH
+        cancel: Some(&cancel),
+    };
+    let everything = Pictures { cameras: vec![], placements: vec![] };
+    let done = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_secs(60));
+            cancel.cancel();
+        });
+        backend.render(&everything, Quality::Preview, &mut |event| println!("{event:?}"))
+    })?;
+    println!("{} files are new", done.written.len());
+    Ok(())
+}
+```
+
 ## Write files
 
 The JSON files are Rust types in `schema`, and `KitBuilder` lays out a kit row by row:

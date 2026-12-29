@@ -414,7 +414,12 @@ def write_colour_report(file, name, scale, results, label="", emit_fn=emit):
         line = f"{cap:{width}}  {wanted}  {shown}  {difference:5.2f}"
         lines.append(line + (f"  {glinting:11.2f}" if glinting is not None else ""))
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    emit_fn("colour", mean=round(mean, 3), max=round(worst, 3), worst=results[0][0], file=str(file))
+    probes = []
+    for cap, wanted, got, difference, glinting in results:
+        probe = {"cap": cap, "wanted": wanted, "rendered": format_hex(got), "delta_e": round(difference, 3)}
+        probes.append(probe if glinting is None else {**probe, "with_glints": round(glinting, 3)})
+    summary = {"mean": round(mean, 3), "max": round(worst, 3), "worst": results[0][0]}
+    emit_fn("colour", **summary, rig_scale=round(float(scale), 6), probes=probes, file=str(file))
     if mean > MEAN_LIMIT or worst > MAX_LIMIT:
         message = f"the limits are a mean of {MEAN_LIMIT} and a maximum of {MAX_LIMIT}"
         emit_fn("warning", code="colours-off", message=message)

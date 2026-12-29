@@ -97,6 +97,8 @@ impl Shared {
             script: self.script.as_deref(),
             force: self.force,
             underside: export::underside(self.underside),
+            blender: None,
+            cancel: None,
         }
     }
 }
@@ -142,7 +144,9 @@ fn summary(done: &Done) -> String {
 }
 
 fn colours(check: &ColourCheck) -> String {
-    let ColourCheck { mean, max, worst } = check;
+    let ColourCheck {
+        mean, max, worst, ..
+    } = check;
     format!(
         "Colours are off by {mean:.2} on average, and by {max:.2} at most, on {worst} (Delta E 2000)"
     )

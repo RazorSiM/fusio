@@ -28,7 +28,7 @@ start with `FUSIO `. The rest of such a line is a JSON object, and its `event` s
     progress  {task, done, of}                    samples of the picture being rendered
     warning   {code, message}
     error     {code, message}                     the last one; the exit code is 1
-    colour    {mean, max, worst, file}            the colour check: Delta E 2000 over all probes
+    colour    {mean, max, worst, rig_scale, probes, file}            the colour check: Delta E 2000 over all probes
     built     {file, caps, meshes, cameras, placements, seconds}
     rendered  {file, camera, pass, size_px, samples, seconds}
 

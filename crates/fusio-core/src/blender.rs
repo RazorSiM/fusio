@@ -27,7 +27,7 @@
 //! `build/` folder and asks [`keep_out`] first. A `.blend` file whose export was changed while
 //! Blender was reading it does not count.
 //!
-//! A run can be stopped at any time, and Blender ends with it. The pictures that were done by then
+//! A run can be stopped at any time, by [`Cancel`] or with the whole process, and Blender ends with it. The pictures that were done by then
 //! count, and the others have never been in `renders/`.
 
 mod program;
@@ -39,6 +39,8 @@ use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{self, Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -50,7 +52,7 @@ use crate::{Diagnostic, FusioError};
 use program::{Line, Program, failure};
 use record::{BuildRecord, Built, Contents, Exported, Files, Picture, RenderRecord, Shot};
 
-pub use program::ColourCheck;
+pub use program::{CANCELLED, Cancel, ColourCheck, ProbeResult};
 pub use renderer::Renderer;
 
 /// Where pictures are until they are done, in the folder where they go then.
@@ -92,6 +94,10 @@ pub struct Backend<'a> {
     pub force: bool,
     /// What the caps are like from below.
     pub underside: Underside,
+    /// The Blender to use, instead of the one on the `PATH`.
+    pub blender: Option<&'a Path>,
+    /// What can stop the run from another thread.
+    pub cancel: Option<&'a Cancel>,
 }
 
 /// Which pictures to take: those of some cameras of the kit sheet and of some placements, by their
@@ -222,6 +228,7 @@ struct Run<'a> {
     renderer: Renderer,
     underside: Underside,
     program: Program,
+    cancel: Option<&'a Cancel>,
     built: BuildRecord,
     taken: RenderRecord,
     done: Done,
@@ -229,7 +236,7 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(backend: &Backend, listener: &'a mut dyn FnMut(&Event)) -> Result<Self, FusioError> {
+    fn new(backend: &Backend<'a>, listener: &'a mut dyn FnMut(&Event)) -> Result<Self, FusioError> {
         let project = folder_of(backend.project);
         let (build, renders) = (project.join("build"), project.join("renders"));
         Ok(Self {
@@ -237,7 +244,8 @@ impl<'a> Run<'a> {
             force: backend.force,
             renderer: backend.renderer,
             underside: backend.underside,
-            program: Program::find(backend.renderer, backend.script)?,
+            program: Program::find(backend.renderer, backend.script, backend.blender)?,
+            cancel: backend.cancel,
             built: record::read(&build),
             taken: record::read(&renders),
             done: Done::default(),
@@ -286,7 +294,19 @@ impl<'a> Run<'a> {
             File::create(&path)
         };
         let file = open().map_err(|error| FusioError::io(&path, error))?;
-        lock(file, &path, || (self.listener)(&Event::Waiting))
+        let Some(cancel) = self.cancel else {
+            return lock(file, &path, || (self.listener)(&Event::Waiting));
+        };
+        // Waiting for a lock cannot be stopped, so look again and again.
+        let mut is_told = false;
+        while file.try_lock().is_err() {
+            if !std::mem::replace(&mut is_told, true) {
+                (self.listener)(&Event::Waiting);
+            }
+            cancel.check()?;
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(file)
     }
 
     /// Whether the `.blend` file is up to date, and as true as it has to be.
@@ -334,7 +354,7 @@ impl<'a> Run<'a> {
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let mut is_built = false;
         listener(&Event::Building);
-        let last_lines = self.program.run(&arguments, |line| {
+        let last_lines = self.program.run(&arguments, self.cancel, |line| {
             let event = match line {
                 Line::Built { seconds } => {
                     is_built = true;
@@ -427,7 +447,7 @@ impl<'a> Run<'a> {
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let pictures = left.len();
         listener(&Event::Rendering { pictures });
-        let ended = self.program.run(&arguments, |line| {
+        let ended = self.program.run(&arguments, self.cancel, |line| {
             let Line::Rendered { file, seconds } = line else {
                 other_event(line, done).iter().for_each(&mut *listener);
                 return Ok(());
