@@ -185,9 +185,7 @@ impl Studio {
             }
             Taken::Template(path) => {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
-                let own = path.strip_prefix(self.project.folder()).ok();
-                if let Some(own) = own.and_then(Path::to_str) {
-                    let own = own.replace('\\', "/");
+                if let Some(own) = self.project.inside(&path) {
                     let novelty = own.strip_prefix(&format!("{NOVELTIES}/"));
                     let novelty = novelty.and_then(|name| name.strip_suffix(".svg"));
                     if let Some(novelty) = novelty {

@@ -81,7 +81,7 @@ impl Project {
             _ => project,
         };
         // Its files are told by their paths from there, whatever the working folder is later.
-        let folder = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
+        let folder = disk::real(folder);
         let disk = disk::read(&folder);
         Self {
             history: History::new(disk.draft.clone()),
@@ -96,6 +96,17 @@ impl Project {
     #[must_use]
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// The path of a file from the project's folder, with `/` between the parts, if it is in there.
+    /// Somebody may have come to it by a link.
+    #[must_use]
+    pub fn inside(&self, file: &Path) -> Option<String> {
+        let folder = disk::real(file.parent()?);
+        let file = folder.join(file.file_name()?);
+        let own = file.strip_prefix(&self.folder).ok()?;
+        let parts = own.iter().map(|part| part.to_str());
+        Some(parts.collect::<Option<Vec<_>>>()?.join("/"))
     }
 
     /// Its files as they are here.

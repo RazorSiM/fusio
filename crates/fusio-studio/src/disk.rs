@@ -1,7 +1,7 @@
 //! A project's files as they are on disk.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
 
@@ -11,6 +11,26 @@ use fusio_core::{Diagnostic, ValidationError, files};
 use sha2::{Digest, Sha256};
 
 use crate::draft::ProjectDraft;
+
+/// A folder's path without links on the way, so that each folder has one. If it is not there, as it is.
+#[must_use]
+pub fn real(folder: &Path) -> PathBuf {
+    let real = fs::canonicalize(folder).unwrap_or_else(|_| folder.to_owned());
+    match real.to_str().and_then(plain) {
+        Some(plain) => PathBuf::from(plain),
+        None => real,
+    }
+}
+
+/// Windows gives such a path as `\\?\C:\keysets`, a form that no person and few programs know.
+/// This is the usual one, if the path can have it.
+fn plain(path: &str) -> Option<&str> {
+    /// Longer ones need the other form.
+    const LONGEST: usize = 259;
+    let plain = path.strip_prefix(r"\\?\")?;
+    let has_drive = plain.as_bytes().get(1) == Some(&b':');
+    (has_drive && plain.len() <= LONGEST).then_some(plain)
+}
 
 /// What tells one content of a file from another.
 pub type Hash = [u8; 32];
@@ -139,4 +159,20 @@ impl OnDisk {
 #[must_use]
 pub fn kit_id(path: &str) -> Option<&str> {
     path.strip_prefix("kits/")?.strip_suffix(".json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_of_windows_have_their_usual_names() {
+        assert_eq!(plain(r"\\?\C:\keysets\pour"), Some(r"C:\keysets\pour"));
+        // A folder of another computer, one that is too deep, and those of other systems.
+        assert_eq!(plain(r"\\?\UNC\there\keysets"), None);
+        let deep = format!(r"\\?\C:\{}", "deep\\".repeat(60));
+        assert_eq!(plain(&deep), None);
+        assert_eq!(plain(r"C:\keysets"), None);
+        assert_eq!(plain("/home/keysets"), None);
+    }
 }

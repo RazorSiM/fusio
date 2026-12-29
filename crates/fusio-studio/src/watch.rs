@@ -46,7 +46,7 @@ pub fn watch(
             .filter_map(|event| in_project(&root, &event.path));
         let paths: BTreeSet<String> = paths.collect();
         if !paths.is_empty() {
-            changed(Change::Files(paths.into_iter().collect()));
+            changed(Change::Files(without_folders(&paths)));
         }
     };
     let mut debouncer = new_debouncer(QUIET, handler)?;
@@ -54,6 +54,21 @@ pub fn watch(
         .watcher()
         .watch(folder, RecursiveMode::Recursive)?;
     Ok(Watcher(debouncer))
+}
+
+/// The paths without the folders of others among them. Windows tells of a folder too when a file in it
+/// changes, and that says nothing more.
+fn without_folders(paths: &BTreeSet<String>) -> Vec<String> {
+    let has_others = |path: &String| {
+        let inside = format!("{path}/");
+        let mut after = paths.range(inside.clone()..);
+        after.next().is_some_and(|next| next.starts_with(&inside))
+    };
+    paths
+        .iter()
+        .filter(|path| !has_others(path))
+        .cloned()
+        .collect()
 }
 
 /// The path of a file from its project's folder, if it can be one of the project's.
@@ -79,6 +94,22 @@ fn in_project(folder: &Path, file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_folder_says_nothing_beside_its_files() {
+        let told =
+            |paths: &[&str]| without_folders(&paths.iter().map(ToString::to_string).collect());
+        assert_eq!(
+            told(&["kits", "kits-old", "kits/base.json"]),
+            ["kits-old", "kits/base.json"]
+        );
+        assert_eq!(told(&["a", "a/b", "a/b/c.svg"]), ["a/b/c.svg"]);
+        assert_eq!(
+            told(&["novelties"]),
+            ["novelties"],
+            "it may be new, with all that is in it"
+        );
+    }
 
     #[test]
     fn only_files_of_the_project_count() {

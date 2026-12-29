@@ -443,6 +443,27 @@ fn a_file_that_cannot_be_written_stays_unsaved() {
     assert_eq!(project.save().written, ["layouts/one.json"]);
 }
 
+#[test]
+fn a_file_is_inside_by_whatever_way_somebody_comes_to_it() {
+    let folder = demo();
+    let project = Project::open(folder.path());
+    let inside = |file: &Path| project.inside(file);
+    let kit = folder.path().join("kits").join("base.json");
+    assert_eq!(inside(&kit).as_deref(), Some("kits/base.json"));
+    let new = folder.path().join("kits").join("new.json");
+    assert_eq!(inside(&new).as_deref(), Some("kits/new.json"));
+    let elsewhere = tempfile::tempdir().unwrap();
+    assert_eq!(inside(&elsewhere.path().join("base.json")), None);
+    #[cfg(unix)]
+    {
+        let link = elsewhere.path().join("link");
+        std::os::unix::fs::symlink(folder.path(), &link).unwrap();
+        let kit = link.join("kits/base.json");
+        assert_eq!(inside(&kit).as_deref(), Some("kits/base.json"));
+        assert_eq!(Project::open(&link).folder(), project.folder());
+    }
+}
+
 /// All of it together, with real events.
 #[test]
 fn the_watcher_tells_of_others_and_saving_goes_round_in_no_circle() {
