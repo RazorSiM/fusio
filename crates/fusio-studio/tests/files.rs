@@ -735,17 +735,23 @@ fn the_watcher_tells_of_others_and_saving_goes_round_in_no_circle() {
             .expect("to be told")
     };
 
+    // Windows tells of the folder too, and now and then not in the same moment.
+    let is_folder = |change: &Change| cfg!(windows) && *change == Change::Files(paths(&["kits"]));
+
     project.edit(&move_key("base", 0.25)).unwrap();
     assert_eq!(project.save().written, ["kits/base.json"]);
-    let change = next();
+    let mut change = next();
+    while is_folder(&change) {
+        assert_eq!(project.follow(change).files, [""; 0]);
+        change = next();
+    }
     let own = Change::Files(paths(&["kits/base.json"]));
     assert_eq!(change, own, "not of the file on its way");
     assert!(project.follow(change).is_empty());
     assert_eq!(project.unsaved(), [""; 0]);
-    assert!(
-        told.recv_timeout(Duration::from_millis(300)).is_err(),
-        "and that was all"
-    );
+    if let Ok(change) = told.recv_timeout(Duration::from_millis(300)) {
+        assert!(is_folder(&change), "that was all, but {change:?}");
+    }
 
     replace(&folder, "keyset.json", "First Pour", "Theirs");
     fs::create_dir(folder.path().join("novelties")).unwrap();

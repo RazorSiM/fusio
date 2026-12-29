@@ -392,7 +392,7 @@ impl Studio {
         F: Future<Output = Option<rfd::FileHandle>> + Send + 'static,
     {
         if !self.is_asking.replace(true) {
-            self.dialog = Some(Task::perform(open(), |file| {
+            self.dialog = Some(Task::perform(shown(open), |file| {
                 Message::Asked(file.map(|file| Box::new(then(file.path().to_owned()))))
             }));
         }
@@ -1461,6 +1461,18 @@ fn beside_with_news(work: Work) -> Task<Message> {
         });
     });
     Task::stream(news)
+}
+
+/// Show the system's own window for files, and wait for what somebody chooses in it.
+#[cfg(not(test))]
+pub fn shown<F>(open: impl FnOnce() -> F) -> F {
+    open()
+}
+
+/// Nobody chooses anything in a test. macOS shows such a window only in an app that runs.
+#[cfg(test)]
+pub fn shown<F>(_: impl FnOnce() -> F) -> future::Pending<Option<rfd::FileHandle>> {
+    future::pending()
 }
 
 /// What others change in a folder, as long as somebody listens.

@@ -580,7 +580,7 @@ impl Shell {
         if let Some(from) = there.into_iter().find(|folder| folder.is_dir()) {
             dialog = dialog.set_directory(from);
         }
-        Task::perform(dialog.pick_folder(), move |folder| {
+        Task::perform(app::shown(move || dialog.pick_folder()), move |folder| {
             Message::Asked(folder.map(|folder| Box::new(chosen(folder.path().to_owned()))))
         })
     }
