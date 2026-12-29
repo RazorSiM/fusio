@@ -4,6 +4,8 @@ Fusio Studio is a window on a keyset project, for people who would rather see an
 JSON. It works on the same files as the command line: whatever you do is saved by itself, and what
 another program or an agent changes in the files shows at once.
 
+<Film name="fusio-studio" title="Film, 82 seconds: a tour of Fusio Studio, from a new keyset to its render" />
+
 [Install](install.md#download) has it for Linux and Windows. Name a project behind it to open that:
 `fusio-studio my-keyset`. To build it, you need Rust 1.92 or newer and the tools of
 [Install](install.md#build-it):
@@ -101,6 +103,11 @@ files, and they show when you come back.
 renderer](export.md) needs into `export/`, and flat [previews](pictures.md#previews) into `previews/`.
 
 ## New keysets and imports
+
+This film makes a keyset from the first click to the render, in seven steps. It is the beginning of
+[Disc Two](https://disc2.raz.wtf), which has more kits and drawings by now.
+
+<Film name="making-of" title="Film, 2 minutes: making the keyset Disc Two from scratch, in seven steps" />
 
 *New Keyset Project* on the first screen puts a keyset together: a [profile](profiles.md), any of the
 [ready-made kits](cli.md#fusio-kit-scaffold), a palette, and how the caps are printed. The right side
