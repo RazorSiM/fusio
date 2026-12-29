@@ -172,6 +172,8 @@ pub enum EditError {
     NoKeyset,
     #[error("{0} is not there or cannot be read, so it cannot be changed")]
     NoFile(String),
+    #[error("{0} has a mistake in it that has to be corrected first: a change here would lose it")]
+    Locked(String),
     #[error("there is no {kind} '{name}'")]
     Unknown { kind: &'static str, name: String },
     #[error("there is a {kind} '{name}' already")]

@@ -14,6 +14,7 @@ categories = ["graphics"]
 [dependencies]
 fusio-core.workspace = true
 kurbo.workspace = true
+notify-debouncer-mini.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

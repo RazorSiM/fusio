@@ -19,6 +19,7 @@ use iced::widget::image::Handle;
 #[derive(Debug)]
 pub struct Sheet {
     pub px_per_mm: f64,
+    pub assets: u64,
     pub sprites: Vec<Sprite>,
     /// By what a key looks like, see [`Looks`].
     looks: HashMap<u64, CapLayers>,
@@ -38,8 +39,8 @@ pub struct Sprite {
 #[derive(Debug)]
 pub struct Board {
     pub px_per_mm: f64,
-    /// What it looked like when it was drawn, see [`Looks`].
-    pub look: u64,
+    /// What it looked like when it was drawn, see [`Looks`], and which icons and fonts it is for.
+    pub look: (u64, u64),
     /// What its placement calls its layout.
     pub layout: String,
     pub totals: Totals,
@@ -53,9 +54,10 @@ pub struct Board {
 /// Something to draw, for a screen with so many pixels to a millimetre of cap.
 #[derive(Debug, Clone)]
 pub enum Job {
-    Sheet(Arc<Keyset>, Arc<Looks>, f64),
+    /// The last number tells which icons and fonts it is for.
+    Sheet(Arc<Keyset>, Arc<Looks>, f64, u64),
     /// The keyset's placement at this place.
-    Board(Arc<Keyset>, usize, f64, u64),
+    Board(Arc<Keyset>, usize, f64, (u64, u64)),
 }
 
 #[derive(Debug, Clone)]
@@ -67,8 +69,8 @@ pub enum Done {
 impl Job {
     pub fn run(self) -> Done {
         match self {
-            Self::Sheet(keyset, looks, scale) => {
-                let sheet = Sheet::draw(&keyset, &looks, scale).map(Arc::new);
+            Self::Sheet(keyset, looks, scale, assets) => {
+                let sheet = Sheet::draw(&keyset, &looks, scale, assets).map(Arc::new);
                 Done::Sheet(sheet.map_err(|error| error.to_string()))
             }
             Self::Board(keyset, placement, scale, look) => {
@@ -92,7 +94,12 @@ impl Sheet {
         looks.all(|look| self.looks.contains_key(look))
     }
 
-    fn draw(keyset: &Keyset, looks: &Looks, px_per_mm: f64) -> Result<Self, FusioError> {
+    fn draw(
+        keyset: &Keyset,
+        looks: &Looks,
+        px_per_mm: f64,
+        assets: u64,
+    ) -> Result<Self, FusioError> {
         let drawn = draw_sprites(keyset, px_per_mm)?;
         let sprites = drawn.sprites.into_iter().map(|sprite| {
             let [width, height] = sprite.size_px;
@@ -116,6 +123,7 @@ impl Sheet {
         });
         Ok(Self {
             px_per_mm,
+            assets,
             looks: looks.collect(),
             keys: keys.collect(),
             sprites: sprites.collect(),
@@ -128,7 +136,7 @@ impl Board {
         keyset: &Keyset,
         placement: &Placement,
         px_per_mm: f64,
-        look: u64,
+        look: (u64, u64),
     ) -> Result<Self, FusioError> {
         let layout = Layout::of(&placement.layout, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));

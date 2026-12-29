@@ -3,17 +3,20 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
-use fusio_core::kit::keyset::{KEYSET_FILE, Keyset};
+use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kit::{Key, Kit};
 use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
-use fusio_studio::compiled::{Compiled, Looks, compile};
-use fusio_studio::disk::{self, OnDisk};
+use fusio_studio::compiled::{Compiled, Looks};
 use fusio_studio::edit::{Edit, KeyRef};
-use fusio_studio::history::History;
+use fusio_studio::project::{Project, Reloaded};
 use fusio_studio::spatial::{self, KeyAt};
+use fusio_studio::watch::{Change, watch};
+use iced::futures::Stream;
 use iced::keyboard::{self, key::Named};
 use iced::widget::canvas;
 use iced::{Element, Size, Subscription, Task, window};
@@ -26,6 +29,9 @@ use crate::views;
 
 /// How far apart the lines of the grid are that keys stop on, in units.
 pub const GRID: f64 = 0.25;
+
+/// How long nothing has to change before it is saved.
+const PAUSE: Duration = Duration::from_millis(250);
 
 /// A millimetre of a cap in units.
 pub const UNIT_MM: f64 = 19.05;
@@ -58,6 +64,12 @@ pub enum Message {
     Nudge([f64; 2]),
     Undo,
     Redo,
+    /// Write what has changed, if nothing has changed since this was asked for.
+    Save(u64),
+    /// Others have changed something on disk.
+    Follow(Change),
+    /// Somebody closes the window.
+    Close(window::Id),
     Drawn(Done),
     /// So many pixels of the screen are one of the window.
     Scaled(f32),
@@ -73,11 +85,13 @@ pub enum Shown {
 
 pub struct Studio {
     pub tokens: &'static Tokens,
-    folder: PathBuf,
-    /// The project's files, and the way back.
-    pub history: History,
-    /// The files as they are on disk.
-    disk: OnDisk,
+    pub project: Project,
+    /// Counts what is asked to be saved.
+    changes: u64,
+    /// Why something could not be saved.
+    pub unsaved: Option<String>,
+    /// Counts how often fonts, icons and novelties may have changed.
+    assets: u64,
     /// What the files come to.
     pub compiled: Compiled,
     /// The keyset to show: the last one that could be loaded.
@@ -92,6 +106,8 @@ pub struct Studio {
     pub overlapping: BTreeSet<KeyAt>,
     /// What was not possible, until something else is done.
     pub refused: Option<String>,
+    /// What somebody else did, until something is done here.
+    pub news: Option<String>,
 
     /// How the sheet is looked at. `None` until it is known how large it is on the screen.
     pub camera: Option<Camera>,
@@ -123,6 +139,7 @@ pub fn run(studio: Studio) -> iced::Result {
         .subscription(subscription)
         .default_font(SANS)
         .antialiasing(true)
+        .exit_on_close_request(false)
         .window_size(Size::new(1440.0, 900.0));
     for font in FONTS {
         app = app.font(font);
@@ -133,12 +150,8 @@ pub fn run(studio: Studio) -> iced::Result {
 impl Studio {
     /// Open a project. If there is nothing to show of it, what is wrong with it.
     pub fn open(project: &Path, tokens: &'static Tokens) -> Result<Self, Vec<Diagnostic>> {
-        let folder = match project.parent() {
-            Some(folder) if project.ends_with(KEYSET_FILE) => folder,
-            _ => project,
-        };
-        let disk = disk::read(folder);
-        let compiled = compile(folder, &disk.draft, []);
+        let project = Project::open(project);
+        let compiled = project.compile();
         let failed = |error: FusioError| vec![Diagnostic::new("", "", "failed", error.to_string())];
         let compiled = compiled.map_err(failed)?;
         let Some(keyset) = compiled.keyset.clone() else {
@@ -146,9 +159,10 @@ impl Studio {
         };
         let mut studio = Self {
             tokens,
-            folder: folder.to_owned(),
-            history: History::new(disk.draft.clone()),
-            disk,
+            project,
+            changes: 0,
+            unsaved: None,
+            assets: 0,
             looks: Arc::new(compiled.looks.clone()),
             compiled,
             keyset,
@@ -157,6 +171,7 @@ impl Studio {
             kit: 0,
             overlapping: BTreeSet::new(),
             refused: None,
+            news: None,
             camera: None,
             fitted: true,
             scale: 1.0,
@@ -178,8 +193,31 @@ impl Studio {
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
+        if let Message::Close(window) = message {
+            return self.close(window);
+        }
+        let before = self.changes;
         self.change(message);
-        self.jobs()
+        let save = if self.changes == before {
+            Task::none()
+        } else {
+            let change = self.changes;
+            Task::perform(async { thread::sleep(PAUSE) }, move |()| {
+                Message::Save(change)
+            })
+        };
+        Task::batch([save, self.jobs()])
+    }
+
+    /// Close the window, unless something could not be saved: whoever then closes it again knows.
+    fn close(&mut self, window: window::Id) -> Task<Message> {
+        let was_told = self.unsaved.is_some();
+        self.project.stop();
+        self.save();
+        if self.unsaved.is_some() && !was_told {
+            return Task::none();
+        }
+        window::close(window)
     }
 
     fn jobs(&mut self) -> Task<Message> {
@@ -196,6 +234,17 @@ impl Studio {
             Message::Drawn(_) | Message::SheetSized(_) | Message::BoardSized(_)
         ) {
             self.refused = None;
+        }
+        if !matches!(
+            message,
+            Message::Drawn(_)
+                | Message::SheetSized(_)
+                | Message::BoardSized(_)
+                | Message::Save(_)
+                | Message::Look(_)
+                | Message::Follow(_)
+        ) {
+            self.news = None;
         }
         match message {
             Message::Show(shown) => self.shown = shown,
@@ -232,6 +281,26 @@ impl Studio {
                 self.selected = keys;
                 self.caps.clear();
             }
+            Message::Save(change) if change == self.changes => self.save(),
+            Message::Follow(change) => {
+                let reloaded = self.project.follow(change);
+                self.told_of(&reloaded);
+            }
+            Message::Drawn(done) => self.drawn(done),
+            Message::Scaled(scale) => {
+                self.scale = scale;
+                self.caps.clear();
+                if self.fitted {
+                    self.fit();
+                }
+            }
+            _ => self.change_files(message),
+        }
+    }
+
+    /// What changes the project's files.
+    fn change_files(&mut self, message: Message) {
+        match message {
             Message::Drag(by) => self.edit(true, |keys| Edit::MoveKeys {
                 keys,
                 by: [by.x, by.y],
@@ -241,7 +310,9 @@ impl Studio {
                     keys: self.selected_keys(),
                     by: [0.0; 2],
                 };
-                self.history.keep(label.label());
+                let reloaded = self.project.keep(label.label());
+                self.changes += 1;
+                self.told_of(&reloaded);
             }
             Message::Edit(edit) => self.edit(false, |_| edit),
             Message::SelectAll => {
@@ -256,25 +327,15 @@ impl Studio {
             Message::Nudge(by) if !self.selected.is_empty() => {
                 self.edit(false, |keys| Edit::MoveKeys { keys, by });
             }
-            Message::Duplicate | Message::Delete | Message::Nudge(_) => {}
-            Message::Undo => {
-                if self.history.undo() {
-                    self.recompile();
-                }
+            Message::Undo if self.project.undo() => {
+                self.changes += 1;
+                self.recompile();
             }
-            Message::Redo => {
-                if self.history.redo() {
-                    self.recompile();
-                }
+            Message::Redo if self.project.redo() => {
+                self.changes += 1;
+                self.recompile();
             }
-            Message::Drawn(done) => self.drawn(done),
-            Message::Scaled(scale) => {
-                self.scale = scale;
-                self.caps.clear();
-                if self.fitted {
-                    self.fit();
-                }
-            }
+            _ => {}
         }
     }
 
@@ -307,11 +368,12 @@ impl Studio {
         {
             let wanted = camera.px_per_mm(self.scale);
             let sheet = self.sheet.as_ref();
-            let has_all = sheet.is_some_and(|sheet| sheet.has(&self.looks));
+            let has_all =
+                sheet.is_some_and(|sheet| sheet.assets == self.assets && sheet.has(&self.looks));
             if !has_all || !is(sheet.map(|sheet| sheet.px_per_mm), wanted) {
                 self.drawing_sheet = true;
                 let (keyset, looks) = (Arc::clone(&self.keyset), Arc::clone(&self.looks));
-                return Some(Job::Sheet(keyset, looks, wanted));
+                return Some(Job::Sheet(keyset, looks, wanted, self.assets));
             }
         }
         if !self.drawing_board && !self.keyset.placements.is_empty() && self.board_size.width > 0.0
@@ -319,14 +381,18 @@ impl Studio {
             let drawn = self.board.as_ref();
             // How large the keyboard is shows when it is drawn for the first time.
             let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
-            let is_new = drawn.is_none_or(|board| board.look != self.looks.boards);
+            let is_new = drawn.is_none_or(|board| board.look != self.board_look());
             if is_new || !is(drawn.map(|board| board.px_per_mm), wanted) {
                 self.drawing_board = true;
                 let keyset = Arc::clone(&self.keyset);
-                return Some(Job::Board(keyset, 0, wanted, self.looks.boards));
+                return Some(Job::Board(keyset, 0, wanted, self.board_look()));
             }
         }
         None
+    }
+
+    fn board_look(&self) -> (u64, u64) {
+        (self.looks.boards, self.assets)
     }
 
     /// How many pixels a millimetre of the keyboard has, so that all of it is in its place.
@@ -369,12 +435,38 @@ impl Studio {
     /// The key as its file has it.
     pub fn entry(&self, at: KeyAt) -> Option<&KeyEntry> {
         let KeyRef { kit, key } = at.in_file(&self.keyset);
-        self.history.now().kits.get(&kit)?.keys.get(key)
+        self.project.now().kits.get(&kit)?.keys.get(key)
     }
 
-    /// Whether the files on disk say something else.
+    /// Whether something still has to be saved.
     pub fn is_changed(&self) -> bool {
-        !self.history.now().differs_from(&self.disk.draft).is_empty()
+        !self.project.unsaved().is_empty()
+    }
+
+    fn save(&mut self) {
+        let saved = self.project.save();
+        let failed = saved.failed.first();
+        self.unsaved = failed.map(|(file, error)| format!("{file} cannot be saved: {error}"));
+        self.told_of(&saved.reloaded);
+    }
+
+    /// Go on with what others have changed.
+    fn told_of(&mut self, reloaded: &Reloaded) {
+        if reloaded.is_empty() {
+            return;
+        }
+        self.assets += u64::from(reloaded.assets);
+        self.news = match (&reloaded.broken[..], &reloaded.files[..]) {
+            ([], []) => self.news.take(),
+            ([broken, ..], []) => Some(format!("{broken} has a mistake in it now")),
+            _ if !reloaded.over.is_empty() => Some(format!(
+                "{} has changed on disk, and so your own change there is a step back: Ctrl Z",
+                reloaded.over.join(" and ")
+            )),
+            (_, [file]) => Some(format!("{file} has changed on disk")),
+            (_, files) => Some(format!("{} files have changed on disk", files.len())),
+        };
+        self.recompile();
     }
 
     fn selected_keys(&self) -> Vec<KeyRef> {
@@ -386,19 +478,24 @@ impl Studio {
     fn edit(&mut self, is_live: bool, edit: impl FnOnce(Vec<KeyRef>) -> Edit) {
         let edit = edit(self.selected_keys());
         let done = if is_live {
-            self.history.edit_live(&edit)
+            self.project.edit_live(&edit)
         } else {
-            self.history.edit(&edit)
+            let reloaded = self.project.stop();
+            self.told_of(&reloaded);
+            self.project.edit(&edit)
         };
         match done {
-            Ok(()) => self.recompile(),
+            Ok(()) => {
+                self.changes += u64::from(!is_live);
+                self.recompile();
+            }
             Err(error) => self.refused = Some(error.to_string()),
         }
     }
 
     /// Load the project again after a change of its files.
     fn recompile(&mut self) {
-        match compile(&self.folder, self.history.now(), []) {
+        match self.project.compile() {
             Ok(compiled) => self.compiled = compiled,
             Err(error) => {
                 self.failed = Some(error.to_string());
@@ -458,12 +555,35 @@ impl Studio {
     }
 }
 
-fn subscription(_: &Studio) -> Subscription<Message> {
+fn subscription(studio: &Studio) -> Subscription<Message> {
     let window = iced::event::listen_with(|event, _, _| match event {
         iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
         _ => None,
     });
-    Subscription::batch([keyboard::listen().filter_map(shortcut), window])
+    let folder = studio.project.folder().to_owned();
+    Subscription::batch([
+        keyboard::listen().filter_map(shortcut),
+        window::close_requests().map(Message::Close),
+        Subscription::run_with(folder, changes_on_disk).map(Message::Follow),
+        window,
+    ])
+}
+
+/// What others change in a folder, as long as somebody listens.
+#[expect(clippy::ptr_arg, reason = "a subscription passes what it is told by")]
+fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
+    let folder = folder.clone();
+    iced::stream::channel(64, async move |output| {
+        let told = watch(&folder, move |change| {
+            // If there is no room for another one, much happens at once and more will follow.
+            let _ = output.clone().try_send(change);
+        });
+        match told {
+            // The watcher watches as long as it is there.
+            Ok(_watcher) => iced::futures::future::pending().await,
+            Err(error) => eprintln!("changes on disk will not show: {error}"),
+        }
+    })
 }
 
 fn shortcut(event: keyboard::Event) -> Option<Message> {
@@ -502,6 +622,7 @@ pub mod tests {
     use iced::{Settings, Vector, mouse};
     use iced_test::Simulator;
     use kurbo::Point;
+    use tempfile::TempDir;
 
     use super::*;
     use crate::theme::{DARK, LIGHT};
@@ -541,8 +662,27 @@ pub mod tests {
         }
     }
 
+    /// A copy of the demo, as the window writes to what it has open.
+    fn copy() -> TempDir {
+        let copy = tempfile::tempdir().unwrap();
+        std::fs::create_dir(copy.path().join("kits")).unwrap();
+        for file in demo()
+            .kits
+            .iter()
+            .map(|kit| &*kit.file)
+            .chain(["keyset.json"])
+        {
+            std::fs::copy(folder().join(file), copy.path().join(file)).unwrap();
+        }
+        copy
+    }
+
     fn opened(tokens: &'static Tokens) -> Studio {
-        let mut studio = Studio::open(&folder(), tokens).unwrap();
+        opened_in(&folder(), tokens)
+    }
+
+    fn opened_in(folder: &Path, tokens: &'static Tokens) -> Studio {
+        let mut studio = Studio::open(folder, tokens).unwrap();
         // Pictures of tests have two pixels for one of the window.
         studio.change(Message::Scaled(2.0));
         settle(&mut studio);
@@ -698,7 +838,7 @@ pub mod tests {
         );
         studio.change(Message::Delete);
         assert_eq!((count(&studio), studio.selected.len()), (87, 0));
-        assert_eq!(studio.history.undo_label(), Some("Delete a key"));
+        assert_eq!(studio.project.history().undo_label(), Some("Delete a key"));
 
         // Everything is drawn again for keys that look different, and nothing for the same ones.
         settle(&mut studio);
@@ -709,7 +849,7 @@ pub mod tests {
         for _ in 0..4 {
             studio.change(Message::Undo);
         }
-        assert!(!studio.is_changed() && !studio.history.undo());
+        assert!(!studio.is_changed() && studio.project.history().undo_label().is_none());
 
         // Not every kit can go.
         for kit in ["numpad", "kana", "base"] {
@@ -724,5 +864,70 @@ pub mod tests {
                 .is_some_and(|why| why.contains("in use"))
         );
         settle(&mut studio);
+    }
+
+    #[test]
+    fn what_is_done_is_saved_and_what_others_do_shows() {
+        let folder = copy();
+        let read = |file: &str| std::fs::read_to_string(folder.path().join(file)).unwrap();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let at = named(&studio, "Caps Lock");
+        studio.change(Message::Select(vec![at]));
+        let before = read("kits/base.json");
+        studio.change(Message::Nudge([0.0, 0.25]));
+        let first = studio.changes;
+        studio.change(Message::Nudge([0.0, 0.25]));
+        studio.change(Message::Save(first));
+        assert_eq!(read("kits/base.json"), before, "something was done since");
+        studio.change(Message::Save(studio.changes));
+        assert_ne!(read("kits/base.json"), before);
+        assert!(!studio.is_changed() && studio.unsaved.is_none() && studio.news.is_none());
+
+        let theirs = read("keyset.json")
+            .replace("First Pour", "Theirs")
+            .replace("#D9773F", "#3F77D9");
+        std::fs::write(folder.path().join("keyset.json"), theirs).unwrap();
+        let change = Change::Files(vec!["keyset.json".to_owned()]);
+        studio.change(Message::Follow(change));
+        assert_eq!(studio.keyset.name, "Theirs");
+        assert_eq!(
+            studio.news.as_deref(),
+            Some("keyset.json has changed on disk")
+        );
+        assert!(studio.next_job().is_some(), "caps have another colour");
+        settle(&mut studio);
+        studio.change(Message::Undo);
+        studio.change(Message::Save(studio.changes));
+        assert!(read("keyset.json").contains("First Pour"));
+
+        let drawn = studio.assets;
+        studio.change(Message::Follow(Change::Files(vec![
+            "icons/a.svg".to_owned(),
+        ])));
+        assert_eq!(studio.assets, drawn + 1);
+        settle(&mut studio);
+        assert!(studio.next_job().is_none());
+
+        std::fs::write(folder.path().join("kits/base.json"), "{").unwrap();
+        studio.change(Message::Follow(Change::Files(vec![
+            "kits/base.json".to_owned(),
+        ])));
+        let codes: Vec<_> = studio
+            .compiled
+            .errors
+            .iter()
+            .map(|error| &*error.code)
+            .collect();
+        // The key that was moved lies on the one below it.
+        assert_eq!(codes, ["not-json", "overlapping-keys"]);
+        studio.change(Message::Select(vec![at]));
+        studio.change(Message::Nudge([0.0, 0.25]));
+        assert!(
+            studio
+                .refused
+                .as_ref()
+                .is_some_and(|why| why.contains("mistake"))
+        );
+        assert_eq!(read("kits/base.json"), "{");
     }
 }

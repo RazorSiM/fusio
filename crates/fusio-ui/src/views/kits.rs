@@ -63,12 +63,12 @@ fn top_bar(studio: &Studio) -> Element<'_, Message> {
         ghost(
             tokens,
             "Undo",
-            studio.history.undo_label().map(|_| Message::Undo),
+            studio.project.history().undo_label().map(|_| Message::Undo),
         ),
         ghost(
             tokens,
             "Redo",
-            studio.history.redo_label().map(|_| Message::Redo),
+            studio.project.history().redo_label().map(|_| Message::Redo),
         ),
         state,
         ghost(tokens, "Projects", None),
@@ -308,31 +308,21 @@ fn inspector(studio: &Studio) -> Element<'_, Message> {
         [only] => of_key(studio, only),
         _ => of_keys(studio),
     };
-    let state = if studio.is_changed() {
-        "● Not saved"
-    } else {
-        "● As on disk"
-    };
-    let ink = if studio.is_changed() {
-        tokens.warn
-    } else {
-        tokens.ok
-    };
     let file = &studio.keyset.kits[studio.kit].file;
-    let refused = studio.refused.as_ref().map(|why| {
-        let why = iced::widget::text(why)
-            .font(SANS)
-            .size(XS)
-            .color(tokens.error);
-        container(why)
-            .padding([8, 10])
-            .width(Length::Fill)
-            .style(|_| container::Style {
-                background: Some(tokens.error_soft.into()),
-                border: line(tokens.error.scale_alpha(0.35), SMALL),
-                ..container::Style::default()
-            })
-    });
+    let (state, ink) = if studio.unsaved.is_some() {
+        ("● Not saved", tokens.error)
+    } else if studio.project.locked().any(|locked| locked == file) {
+        ("● Locked", tokens.warn)
+    } else if studio.is_changed() {
+        ("● Saving", tokens.warn)
+    } else {
+        ("● Saved", tokens.ok)
+    };
+    let bad = [&studio.unsaved, &studio.refused].into_iter().flatten();
+    let bad = bad.map(|why| note(why, tokens.error, tokens.error_soft));
+    let news = studio.news.iter();
+    let news = news.map(|what| note(what, tokens.brand, tokens.brand_soft));
+    let notes = Column::with_children(bad.chain(news)).spacing(6);
     let footer = row![
         label(state, MONO, MONO_SMALL, ink),
         space::horizontal(),
@@ -341,10 +331,22 @@ fn inspector(studio: &Studio) -> Element<'_, Message> {
     let content = column![
         content,
         space::vertical(),
-        refused,
+        notes,
         column![hairline(tokens), footer].spacing(10),
     ];
     container(content).padding([14, 16]).into()
+}
+
+/// A few words that matter now.
+fn note(words: &str, ink: Color, ground: Color) -> Element<'_, Message> {
+    let words = iced::widget::text(words).font(SANS).size(XS).color(ink);
+    let note = container(words).padding([8, 10]).width(Length::Fill);
+    note.style(move |_| container::Style {
+        background: Some(ground.into()),
+        border: line(ink.scale_alpha(0.35), SMALL),
+        ..container::Style::default()
+    })
+    .into()
 }
 
 fn heading<'a>(
