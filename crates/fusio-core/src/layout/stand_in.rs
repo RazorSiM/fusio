@@ -8,7 +8,7 @@
 //! and Command, Alt and Option, Enter and Num Enter, `ISO \` and `\`, and short names such as Return
 //! and `PgUp`.
 //!
-//! **Could fit** is another legend that the seat accepts, and any that can stand in for its first:
+//! **Could fit** is any legend that can stand in for the first, and another one that the seat accepts:
 //!
 //! | The seat has | What can stand in |
 //! | --- | --- |
@@ -42,8 +42,8 @@ pub enum LegendFit {
 /// How close a legend is to the one that a seat has. The least is the closest.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Closeness {
-    /// The seat accepts it, at this place among its legends. The first is at 0, and is as designed.
-    Accepted(usize),
+    /// Only the layout says that it could go there: the seat accepts it.
+    Listed,
     /// It does nearly the same, as Fn, Lower and Raise do.
     Akin,
     /// It is of the same kind, such as another modifier.
@@ -78,35 +78,6 @@ pub enum Closeness {
 #[must_use]
 pub fn legend_fit(seat: &Seat, legend: &str) -> Option<LegendFit> {
     Wants::new(seat).fit(Named::new(legend))
-}
-
-impl LegendFit {
-    /// That of the legend at a place among those that a seat accepts.
-    pub(super) fn accepted(place: usize) -> Self {
-        match place {
-            0 => Self::AsDesigned,
-            place => Self::CouldFit(Closeness::Accepted(place)),
-        }
-    }
-
-    /// Whether the seat accepts it, and it does not only stand in.
-    pub(super) fn is_accepted(self) -> bool {
-        matches!(
-            self,
-            Self::AsDesigned | Self::CouldFit(Closeness::Accepted(_))
-        )
-    }
-
-    /// How far a stand-in is from the seat's legend. One that the seat accepts is not.
-    pub(super) fn distance(self) -> isize {
-        match self {
-            Self::AsDesigned | Self::CouldFit(Closeness::Accepted(_)) => 0,
-            Self::CouldFit(Closeness::Akin) => 1,
-            Self::CouldFit(Closeness::SameKind) => 2,
-            Self::CouldFit(Closeness::Other) => 3,
-            Self::CouldFit(Closeness::Blank) => 4,
-        }
-    }
 }
 
 // ------------------------------------------------------------------------------------ the table
@@ -210,11 +181,20 @@ impl<'a> Wants<'a> {
 
     /// How a legend goes with the seat.
     pub fn fit(&self, legend: Named) -> Option<LegendFit> {
-        let mut places = 0..self.legends.len();
-        let accepted = places.find(|place| self.is_same_key(*place, legend));
-        accepted
-            .map(LegendFit::accepted)
-            .or_else(|| self.stand_in(legend).map(LegendFit::CouldFit))
+        if self.is_same_key(0, legend) {
+            return Some(LegendFit::AsDesigned);
+        }
+        let mut places = 1..self.legends.len();
+        let is_listed = places.any(|place| self.is_same_key(place, legend));
+        let closeness = self.stand_in(legend);
+        let closeness = closeness.or_else(|| is_listed.then_some(Closeness::Listed));
+        closeness.map(LegendFit::CouldFit)
+    }
+
+    /// How the legend at a place among the seat's goes with it.
+    pub fn listed(&self, place: usize) -> LegendFit {
+        let fit = self.fit(self.legends[place]);
+        fit.unwrap_or(LegendFit::CouldFit(Closeness::Listed))
     }
 
     /// Whether a legend is for the same key as the one at this place among the seat's.
@@ -223,7 +203,7 @@ impl<'a> Wants<'a> {
     }
 
     /// How close a legend is that can stand in for the seat's first, whatever else it accepts.
-    pub fn stand_in(&self, legend: Named) -> Option<Closeness> {
+    fn stand_in(&self, legend: Named) -> Option<Closeness> {
         let own = self.legends.first()?;
         if own.is_literal || legend.is_literal {
             return None;

@@ -1,7 +1,7 @@
 //! Which legends can go on a seat, and which of them is the closest.
 
 use fusio_core::layout::model::{Layout, Seat};
-use fusio_core::layout::stand_in::Closeness::{Accepted, Akin, Blank, Other, SameKind};
+use fusio_core::layout::stand_in::Closeness::{Akin, Blank, Listed, Other, SameKind};
 use fusio_core::layout::stand_in::LegendFit::{self, AsDesigned, CouldFit};
 use fusio_core::layout::stand_in::legend_fit;
 use fusio_core::profile::ProfileId;
@@ -280,9 +280,10 @@ fn the_closest_legend_comes_first() {
     let seat = seat(&["Lower", "Menu"], "R4", 1.0);
     let expected = [
         ("Lower", AsDesigned),
-        ("Menu", CouldFit(Accepted(1))),
         ("Fn", CouldFit(Akin)),
         ("Raise", CouldFit(Akin)),
+        // That the layout names it makes it no closer.
+        ("Menu", CouldFit(SameKind)),
         ("Alt", CouldFit(SameKind)),
         ("End", CouldFit(Other)),
         ("text:M1", CouldFit(Other)),
@@ -299,7 +300,7 @@ fn the_closest_legend_comes_first() {
 fn a_seat_accepts_what_its_layout_says() {
     // Even if nothing else could be there.
     let letter = seat(&["Q", "W", "Win"], "R2", 1.0);
-    assert_eq!(legend_fit(&letter, "W"), Some(CouldFit(Accepted(1))));
-    assert_eq!(legend_fit(&letter, "Command"), Some(CouldFit(Accepted(2))));
+    assert_eq!(legend_fit(&letter, "W"), Some(CouldFit(Listed)));
+    assert_eq!(legend_fit(&letter, "Command"), Some(CouldFit(Listed)));
     assert_eq!(legend_fit(&letter, "Fn"), None);
 }

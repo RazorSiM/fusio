@@ -233,8 +233,8 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
     });
     let wrong_row = totals.wrong_row;
     let wrong_row = (wrong_row > 0).then(|| {
-        let wrong_row = thousands(wrong_row);
-        format!("{wrong_row} more do not count: some of their keys only have caps of a wrong row.")
+        let how = "only have caps of a wrong row on some keys, and do not count.";
+        format!("{} {how}", count(wrong_row, "keyboard"))
     });
     let all = standard.len();
     let standard =
@@ -286,7 +286,8 @@ fn advice<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message>
     let about = if steps.is_empty() {
         "There is nothing to add that would win another keyboard."
     } else {
-        "Each step adds to those before. Keys whose legend nobody knows are left out."
+        "Each step adds to those before. Keys whose legend nobody knows are left out: keyboards that fit but \
+         for these are in all."
     };
     let about = text(about).font(SANS).size(XS).color(tokens.subtle);
     let is_old = studio.boards.counting.is_old();

@@ -422,11 +422,51 @@ fn the_closest_stand_in_goes_before_the_first_kit() {
 
 #[test]
 fn how_many_legends_a_seat_accepts_makes_no_difference_to_stand_ins() {
-    let kits = [("base", keys("mod", &["Raise R4"]))];
+    let one = [("base", keys("mod", &["Raise R4"]))];
+    let two = [
+        ("one", keys("mod", &["Ctrl R4"])),
+        ("two", keys("mod", &["Fn R4"])),
+    ];
     for lower in ["Lower R4", "Lower/Fn/Alt/Win/Menu/Ctrl R4"] {
         let layout = seats(&["Shift R4", lower]);
-        assert_eq!(with_stand_ins(&kits, &layout), ["none", "base[0] Raise"]);
+        assert_eq!(with_stand_ins(&one, &layout), ["none", "base[0] Raise"]);
+        assert_eq!(with_stand_ins(&two, &seats(&[lower])), ["two[0] Fn"]);
     }
+}
+
+#[test]
+fn as_many_keys_as_possible_are_as_designed() {
+    // Two seats would rather have the second Alt, and only one of them was designed with it.
+    let kits = [("base", keys("mod", &["Alt R4", "Alt R4", "AltGr R4"]))];
+    let layout = seats(&[
+        "Alt R4",
+        "Alt/AltGr/Win/Fn/Menu/Ctrl R4",
+        "Fn/Alt/Win/Menu/Ctrl R4",
+    ]);
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[0] Alt", "base[1] Alt", "base[2] AltGr"]
+    );
+}
+
+#[test]
+fn an_empty_seat_takes_no_cap_away_from_the_key_that_has_its_legend() {
+    let kits = [("base", keys("mod", &["Delete R1", "Delete R2"]))];
+    for other in ["Blank R1", "Home R1"] {
+        let layout = seats(&["Delete R1", other]);
+        let expected = ["base[0] Delete", "none"];
+        assert_eq!(with_stand_ins(&kits, &layout), expected, "{other}");
+    }
+    let kits = [("base", keys("mod", &["Delete R1", "Delete R2", "Fn R1"]))];
+    let layout = seats(&["Delete R1", "Delete R2", "Blank R2"]);
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[0] Delete", "base[1] Delete", "none"]
+    );
+    // Not even a cap of a wrong row, if a key with its legend has no other.
+    let kits = [("base", keys("mod", &["Esc R2"]))];
+    let layout = seats(&["Blank R2", "Esc R1"]);
+    assert_eq!(with_stand_ins(&kits, &layout), ["none", "base[0] Esc!"]);
 }
 
 #[test]
@@ -1015,6 +1055,15 @@ fn what_is_left_over_goes_to_the_empty_seats_only() {
     assert_eq!(left_over(&["Fn R4"], &layout), []);
     let layout = seats(&["Fn R4", "Delete R3"]);
     assert_eq!(left_over(&["Fn R3"], &layout), []);
+    // A kit that only a swap names gives nothing else.
+    let kits = [
+        ("base", keys("mod", &["Tab R1"])),
+        ("accents", keys("alpha", &["Fn R4"])),
+    ];
+    let keyset = with_placement(&kits, json!({"kits": ["base"], "swap": {"Esc": "accents"}}));
+    let layout = seats(&["Lower R4"]);
+    let placed = place(&keyset, &layout, keyset.placements.first());
+    assert!(left_over_for(&keyset, &placed).is_empty());
     // Each goes to one seat, and one of another row to none.
     let layout = seats(&["Win R4 1.25", "Win R4 1.25", "Win R4 1.25"]);
     let caps = ["Alt R4 1.25", "Menu R3 1.25", "Menu R4 1.25", "A R4"];

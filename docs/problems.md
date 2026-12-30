@@ -151,7 +151,7 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `overlapping-seats` | Two seats lie on each other, so that less than half a millimetre would be between their caps |
 | `wrong-case-angle` | The file asks for a [case](layouts.md#cases), and a case leans from 0 to 15 degrees. Change the angle, or leave out `case` |
 | `halves-too-close` | The file asks for a case round each half, and there is no room for two, or there are no two halves. Move the halves apart by as much as the message says |
-| `missing-cap` | No kit of a placement has a cap for a seat. Add one, or set `fill`. If the message names caps that are left over, one of these can go there once the seat [accepts its legend](layouts.md#what-pictures-show). A board built into Fusio needs a layout file of your own for that |
+| `missing-cap` | No kit of a placement has a cap for a seat. Add one, or set `fill`. The seat of a knob needs none: take it out of the layout. If the message names caps that are left over, one of these can go there once the seat [accepts its legend](layouts.md#what-pictures-show). A board built into Fusio needs a layout file of your own for that |
 
 ## QMK import
 

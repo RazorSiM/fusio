@@ -40,6 +40,10 @@ pub struct Step {
     pub wins: Vec<KeyboardId>,
 }
 
+/// On how many keyboards a cap would be as designed and is not there: at the first place at least once,
+/// at the second at least twice, and so on.
+pub type Wishes = HashMap<Added, Vec<usize>>;
+
 /// What a layout lacks.
 struct Lacks {
     /// The kinds of the seats without a cap that fits, sorted.
@@ -55,19 +59,20 @@ pub fn steps(
     patterns: &Patterns,
     keyboards: &[(KeyboardId, Vec<PatternId>)],
     lacks: Vec<Vec<KindId>>,
+    wishes: &Wishes,
 ) -> Vec<Step> {
     // Without a kit nobody knows what a cap would print.
     if keyset.kits.is_empty() {
         return Vec::new();
     }
-    let wanted = Wanted::new(keyset, patterns);
+    let wanted = Wanted::new(keyset, patterns, wishes);
     let lacks = lacks.into_iter();
     let mut lacks: Vec<Lacks> = lacks.map(|kinds| Lacks { kinds, after: 0 }).collect();
     let mut open: Vec<&(KeyboardId, Vec<PatternId>)> = keyboards.iter().collect();
     let mut added: Vec<Added> = Vec::new();
     let mut steps = Vec::new();
     while steps.len() < STEPS {
-        let Some(caps) = best(&wanted, &open, &lacks) else {
+        let Some(caps) = best(&wanted, &open, &lacks, &added) else {
             break;
         };
         let before = added.len();
@@ -113,6 +118,7 @@ fn best(
     wanted: &Wanted,
     open: &[&(KeyboardId, Vec<PatternId>)],
     lacks: &[Lacks],
+    added: &[Added],
 ) -> Option<Vec<CapId>> {
     // The keyboards that lack no more than these kinds of seats.
     let mut sets: BTreeMap<&[KindId], Vec<KeyboardId>> = BTreeMap::new();
@@ -124,13 +130,13 @@ fn best(
             }
         }
     }
-    // The caps for them, each with the seat's first legend, and how often just these are lacking.
-    let mut offers: BTreeMap<Vec<CapId>, usize> = BTreeMap::new();
-    for (kinds, keyboards) in &sets {
+    // The caps for them, each with the seat's first legend.
+    let offers = sets.keys().map(|kinds| {
         let mut caps: Vec<CapId> = kinds.iter().map(|kind| wanted.kinds[kind.0].cap).collect();
         caps.sort_by(|a, b| wanted.caps[a.0].cmp(&wanted.caps[b.0]));
-        *offers.entry(caps).or_default() += keyboards.len();
-    }
+        caps
+    });
+    let offers: BTreeSet<Vec<CapId>> = offers.collect();
     let propose = |caps: Vec<CapId>| {
         let served = sets.iter().filter(|(kinds, _)| wanted.serves(&caps, kinds));
         Proposal {
@@ -138,17 +144,53 @@ fn best(
                 .flat_map(|(_, keyboards)| keyboards)
                 .copied()
                 .collect(),
-            asked: offers.get(&caps).copied().unwrap_or_default(),
+            wishes: wanted.wishes(&caps, added),
             names: caps.iter().map(|cap| &wanted.caps[cap.0]).collect(),
             caps,
         }
     };
-    let rated = offers.par_iter().map(|(caps, _)| propose(caps.clone()));
+    let rated = offers.par_iter().map(|caps| propose(caps.clone()));
     let mut best = rated.max_by(Proposal::compare)?;
     while let Some(part) = one_idea(&best, propose) {
         best = part;
     }
-    Some(best.caps)
+    Some(most_wished(wanted, &best, added, propose))
+}
+
+/// The same caps with other legends where these win as much, and more keyboards were designed with them.
+/// So a cap that any word is good enough for is a Shift, and not the word that some layout lacks. A
+/// cap that prints nothing is the last choice, as hardly any kit has one.
+fn most_wished<'a>(
+    wanted: &Wanted,
+    best: &Proposal<'a>,
+    added: &[Added],
+    propose: impl Fn(Vec<CapId>) -> Proposal<'a>,
+) -> Vec<CapId> {
+    let mut caps = best.caps.clone();
+    for place in 0..caps.len() {
+        let others: Vec<CapId> = caps
+            .iter()
+            .enumerate()
+            .filter_map(|(other, cap)| (other != place).then_some(*cap))
+            .collect();
+        let rank = |cap: CapId| {
+            let wishes = wanted.wish(cap, &others, added);
+            let name = std::cmp::Reverse(&wanted.caps[cap.0]);
+            (!wanted.is_blank(cap), wishes, name)
+        };
+        let own = caps[place];
+        let mut choices: Vec<CapId> = (0..wanted.caps.len()).map(CapId).collect();
+        choices.retain(|cap| wanted.is_same_place(*cap, own) && rank(*cap) > rank(own));
+        choices.sort_by(|a, b| rank(*b).cmp(&rank(*a)));
+        let wins_as_much = |cap: &CapId| {
+            let mut changed = others.clone();
+            changed.push(*cap);
+            propose(changed).wins.is_superset(&best.wins)
+        };
+        caps[place] = choices.into_iter().find(wins_as_much).unwrap_or(own);
+    }
+    caps.sort_by(|a, b| wanted.caps[a.0].cmp(&wanted.caps[b.0]));
+    caps
 }
 
 /// The better part of some caps, if they fall into two that have nothing to do with each other: by
@@ -178,33 +220,24 @@ fn one_idea<'a>(
 struct Proposal<'a> {
     /// The keyboards that lack nothing more with them.
     wins: BTreeSet<KeyboardId>,
-    /// How many layouts lack just these, with their first legends.
-    asked: usize,
+    /// On how many keyboards they would be as designed and are not there, each counted by itself.
+    wishes: usize,
     /// In the order of their names.
     caps: Vec<CapId>,
     names: Vec<&'a Added>,
 }
 
 impl Proposal<'_> {
-    /// How many of them are spacebars of less than 2u.
-    fn short_spaces(&self) -> usize {
-        let names = self.names.iter();
-        let short = names.filter(|(cap, legend)| legend == "Space" && cap.width() < 2.0);
-        short.count()
-    }
-
     /// Which is better: keyboards won per square root of the caps, then the fewer caps. Many legends can
-    /// stand in for each other, so many sets win the same. Then a set with fewer blank thumb keys is
-    /// better, as hardly any kit has these, then what is asked for most often, and at last the first by
-    /// name, so that there is always one best.
+    /// stand in for each other, so many sets win the same: then what the most keyboards were designed
+    /// with, and at last the first by name, so that there is always one best.
     fn compare(&self, other: &Self) -> Ordering {
         // Squared, both sides are whole numbers.
         let rate = |own: &Self, other: &Self| own.wins.len().pow(2) * other.caps.len();
         rate(self, other)
             .cmp(&rate(other, self))
             .then_with(|| other.caps.len().cmp(&self.caps.len()))
-            .then_with(|| other.short_spaces().cmp(&self.short_spaces()))
-            .then_with(|| self.asked.cmp(&other.asked))
+            .then_with(|| self.wishes.cmp(&other.wishes))
             .then_with(|| other.names.cmp(&self.names))
     }
 }
@@ -215,6 +248,8 @@ struct Wanted {
     kinds: Vec<Wanting>,
     /// By [`CapId`]: every cap that some kind has as its first choice.
     caps: Vec<Added>,
+    /// By [`CapId`] as well, see [`Wishes`].
+    wishes: Vec<Vec<usize>>,
 }
 
 struct Wanting {
@@ -225,7 +260,7 @@ struct Wanting {
 }
 
 impl Wanted {
-    fn new(keyset: &Keyset, patterns: &Patterns) -> Self {
+    fn new(keyset: &Keyset, patterns: &Patterns, wishes: &Wishes) -> Self {
         let mut caps: Vec<Added> = Vec::new();
         let mut numbers: HashMap<Added, CapId> = HashMap::new();
         let options = keyset.kits.first().map(|kit| &kit.options);
@@ -254,10 +289,39 @@ impl Wanted {
         };
         let takes: Vec<Vec<bool>> = patterns.kinds().par_iter().map(takes).collect();
         let kinds = firsts.into_iter().zip(takes);
+        let wishes = caps.iter().map(|cap| wishes.get(cap).cloned());
         Self {
             kinds: kinds.map(|(cap, takes)| Wanting { cap, takes }).collect(),
+            wishes: wishes.map(Option::unwrap_or_default).collect(),
             caps,
         }
+    }
+
+    /// On how many keyboards one more of a cap would be as designed, beside these and what was added.
+    fn wish(&self, cap: CapId, others: &[CapId], added: &[Added]) -> usize {
+        let there = others.iter().filter(|other| **other == cap).count();
+        let before = added.iter().filter(|own| **own == self.caps[cap.0]).count();
+        let wishes = self.wishes[cap.0].get(there + before);
+        wishes.copied().unwrap_or_default()
+    }
+
+    /// The same for all of these caps.
+    fn wishes(&self, caps: &[CapId], added: &[Added]) -> usize {
+        let each = caps.iter().enumerate();
+        each.map(|(place, cap)| self.wish(*cap, &caps[..place], added))
+            .sum()
+    }
+
+    /// Whether a cap prints nothing and is no spacebar for more than a thumb key.
+    fn is_blank(&self, cap: CapId) -> bool {
+        let (cap, legend) = &self.caps[cap.0];
+        legend == "Blank" || (legend == "Space" && cap.width() < 2.0)
+    }
+
+    /// Whether two caps have the same foot and row.
+    fn is_same_place(&self, one: CapId, other: CapId) -> bool {
+        let [one, other] = [one, other].map(|cap| self.caps[cap.0].0);
+        one.row() == other.row() && one.cells() == other.cells()
     }
 
     /// Whether these caps are enough for these kinds of seats, a cap for each.

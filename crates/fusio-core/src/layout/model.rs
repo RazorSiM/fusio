@@ -195,8 +195,8 @@ impl Seat {
         self.legends.first().map_or("", String::as_str)
     }
 
-    /// Whether nobody knows the legend of its key. In a file that somebody wrote, it can also want a
-    /// blank cap: that is the same to every cap.
+    /// Whether nobody knows the legend of its key. Somebody who writes a layout can also mean a blank cap
+    /// by it. There is no telling these two apart, so other keys go before it.
     #[must_use]
     pub fn is_unknown(&self) -> bool {
         self.legend() == UNKNOWN

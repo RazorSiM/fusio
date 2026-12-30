@@ -28,11 +28,12 @@ impl<const N: usize> Sub for Cost<N> {
     }
 }
 
-/// An item that a taker can have.
+/// An item that a taker can have, and what else there is to know about that.
 #[derive(Debug, Clone, Copy)]
-pub struct Choice<const N: usize> {
+pub struct Choice<const N: usize, T = ()> {
     pub item: usize,
     pub cost: Cost<N>,
+    pub about: T,
 }
 
 /// How an item can be got on the way to a better deal: who takes it, and what all changes up to
@@ -43,30 +44,38 @@ struct Step<const N: usize> {
     taker: usize,
 }
 
-/// The item of each taker, `None` for one that goes without, which costs `without`. No item is
-/// taken twice, and no other way to give them out costs less in sum. Items count from 0 to `items`.
+/// The item of each taker, `None` for one that goes without, which costs what `without` says for its
+/// place. No item is taken twice, and no other way to give them out costs less in sum. Items count from
+/// 0 to `items`.
 ///
 /// Takers come one after the other. Each gets what costs the least if those before may change to
 /// another of their choices to make room, and so on (successive shortest paths). Takers that want
 /// different items never meet, so this is quick for many of them with a few choices each.
-pub fn assign<const N: usize>(
-    takers: &[Vec<Choice<N>>],
+pub fn assign<const N: usize, T>(
+    takers: &[Vec<Choice<N, T>>],
     items: usize,
-    without: Cost<N>,
+    without: impl Fn(usize) -> Cost<N>,
 ) -> Vec<Option<usize>> {
     // To go without is to take an item that nobody else can.
-    let nothing = |taker: usize| Choice {
-        item: items + taker,
-        cost: without,
+    let choices = |taker: usize| {
+        let own = takers[taker].iter().map(|choice| Choice {
+            item: choice.item,
+            cost: choice.cost,
+            about: (),
+        });
+        own.chain([Choice {
+            item: items + taker,
+            cost: without(taker),
+            about: (),
+        }])
     };
-    let choices = |taker: usize| takers[taker].iter().copied().chain([nothing(taker)]);
     let mut taker_of: Vec<Option<usize>> = vec![None; items + takers.len()];
     let mut held: Vec<Option<Choice<N>>> = vec![None; takers.len()];
     for new in 0..takers.len() {
         let mut steps: BTreeMap<usize, Step<N>> = BTreeMap::new();
         let mut looking = VecDeque::from([(new, Cost::NOTHING)]);
         while let Some((taker, so_far)) = looking.pop_front() {
-            for Choice { item, cost } in choices(taker) {
+            for Choice { item, cost, .. } in choices(taker) {
                 let cost = so_far + cost;
                 if steps.get(&item).is_some_and(|known| known.cost <= cost) {
                     continue;
@@ -146,11 +155,12 @@ mod tests {
                     let choice = |item| Choice {
                         item,
                         cost: Cost([0, below(5).cast_signed()]),
+                        about: (),
                     };
                     wanted.into_iter().map(choice).collect()
                 })
                 .collect();
-            let given = assign(&takers, items, WITHOUT);
+            let given = assign(&takers, items, |_| WITHOUT);
             let mut taken: Vec<usize> = given.iter().flatten().copied().collect();
             taken.sort_unstable();
             assert!(

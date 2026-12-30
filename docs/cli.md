@@ -118,20 +118,22 @@ With `--qmk`, `--refresh` fetches QMK's repository again, to have its newest boa
 
 `--json` with `--layout`: `ok`, and `reports` with `ok`, `layout`, `placement`, `totals`, `missing`,
 `wrong_row`, `could_fit`, `filled`, `kits` and `seats` each. In `wrong_row` and `could_fit`, `legend` and
-`cap` are what the keyboard has, and `has` is the cap from a kit. [Coverage](layouts.md#coverage)
-explains the words.
+`cap` are what the keyboard has, and `has` is the cap from a kit. Where nobody knows the legend of a
+key, there is `"unknown": true`. [Coverage](layouts.md#coverage) explains the words.
 
 `--json` with `--qmk`:
 
 - `source`: the `commit` and `date` of QMK's repository, and `least_keys`, the 30.
 - `totals`: how many `keyboards` were checked, and how many of these are `as_designed`, `could_fit`,
   only have caps of a `wrong_row` on some keys, or fit but for keys whose legend nobody knows
-  (`unknown_only`). `unknown` have such keys at all, `guessed` have legends by where the keys are, and
-  `unchecked` count nowhere.
+  (`unknown_only`). `unknown` have such keys at all, and `guessed` have legends by where the keys are,
+  both in the layout that the kits fit best. `unchecked` count nowhere.
 - `families`: the same by kind of keyboard.
 - `near_misses`: what keyboards lack that lack one to three caps, with the names of the `keyboards`.
 - `advice`: the steps, each with the caps to `add`, the names of the keyboards that it `wins`, and
   how many are `fitting` then, those of `unknown_only` included.
+- `own_legends`: up to twelve caps that others stand in for, each with its `legend`, its `cap` and the
+  names of the `keyboards` that fit without it.
 - `keyboards`: each with its `name`, its `family`, the `layout` that the kits fit best, its `status`,
   what it `lacks`, and how many seats are `unknown` and have no cap. The `status` is the worst of its
   keys: `as-designed`, `could-fit`, `unknown-only`, `wrong-row` or `missing`. `could_fit` and `wrong_row`

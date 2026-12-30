@@ -15,14 +15,14 @@ mod advice;
 mod check;
 mod family;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use serde::Serialize;
 
 pub use self::family::Family;
 
-use self::advice::KeyboardId;
+use self::advice::{KeyboardId, Wishes};
 use self::check::{Fit, KindId, PatternId, Patterns};
 use super::coverage::OtherCap;
 use super::model::Layout;
@@ -35,6 +35,8 @@ use crate::registry::registry;
 
 /// The most caps that a keyboard lacks which the kits just miss.
 const JUST_MISSED: usize = 3;
+/// The most caps that a survey names in place of stand-ins.
+const MOST_OWN: usize = 12;
 
 /// A keyboard to look at.
 #[derive(Debug, Clone)]
@@ -65,8 +67,11 @@ pub struct Survey {
     pub standard: Vec<KeyboardReport>,
     /// What keyboards lack that lack one to three caps, the most frequent first.
     pub near_misses: Vec<NearMiss>,
-    /// The caps to add, each step to those of the steps before.
+    /// The caps to add for more keyboards to fit, each step to those of the steps before.
     pub advice: Vec<Step>,
+    /// The caps with keyboards' own legends that others stand in for, on the keyboards that the kits fit.
+    /// Up to twelve, those for the most keyboards first.
+    pub own_legends: Vec<OwnLegend>,
     /// Every keyboard that could be checked.
     pub keyboards: Vec<KeyboardReport>,
     /// Those of which no layout could be checked.
@@ -120,7 +125,8 @@ pub struct Totals {
     pub wrong_row: usize,
     /// Those that the kits fit but for keys whose legend nobody knows, such as a knob.
     pub unknown_only: usize,
-    /// How many have keys whose legend nobody knows, whether these have caps or not.
+    /// How many have keys whose legend nobody knows, whether these have caps or not. This goes by the
+    /// layout that the kits fit best, and so does the next one.
     pub unknown: usize,
     /// How many have legends that are a guess by where the keys are.
     pub guessed: usize,
@@ -179,7 +185,7 @@ pub struct KeyboardReport {
 /// A cap in place of the one that a keyboard was designed with.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StandIn {
-    /// The legend that the keyboard has there. `Blank` if nobody knows it.
+    /// The legend that the keyboard has there.
     pub legend: String,
     /// The cap that belongs there.
     #[serde(serialize_with = "as_text")]
@@ -187,6 +193,9 @@ pub struct StandIn {
     pub has: OtherCap,
     /// How many of it.
     pub count: usize,
+    /// Whether nobody knows the legend of the key, see [`Seat::is_unknown`](super::model::Seat::is_unknown).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
 }
 
 /// A cap that no kit has, or not often enough.
@@ -217,6 +226,16 @@ pub struct Step {
     pub wins: Vec<String>,
     /// How many keyboards the kits fit then, but for keys whose legend nobody knows.
     pub fitting: usize,
+}
+
+/// A cap that keyboards were designed with, and that no kit has often enough.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct OwnLegend {
+    pub legend: String,
+    #[serde(serialize_with = "as_text")]
+    pub cap: CapSpec,
+    /// The keyboards that fit without it. With it, one key more is as designed.
+    pub keyboards: Vec<String>,
 }
 
 /// A keyboard of which no layout could be checked.
@@ -281,7 +300,8 @@ impl Survey {
         let open: Vec<(KeyboardId, Vec<PatternId>)> = open.collect();
         let lacks = fits.iter().map(Fit::lacks).collect();
         let mut fitting = totals.fitting() + totals.unknown_only;
-        let steps = advice::steps(keyset, &patterns, &open, lacks).into_iter();
+        let wishes = wishes(&reports);
+        let steps = advice::steps(keyset, &patterns, &open, lacks, &wishes).into_iter();
         let advice = steps.map(|step| {
             fitting += step.wins.len();
             let wins = step
@@ -302,6 +322,7 @@ impl Survey {
             totals,
             families: families(&reports),
             advice: advice.collect(),
+            own_legends: own_legends(&reports),
             near_misses: near_misses(&reports),
             standard,
             keyboards: reports,
@@ -350,7 +371,12 @@ fn best<'a, 'k>(known: &'k Known<'a>, fits: &[Fit]) -> &'k Checked<'a> {
     let best = layouts.min_by_key(|layout| {
         let fit = &fits[layout.pattern.0];
         let lacks = fit.missing.len() + fit.wrong_row.len();
-        (lacks, fit.unknown.len(), fit.others.len())
+        (
+            lacks,
+            fit.missing.len(),
+            fit.unknown.len(),
+            fit.others.len(),
+        )
     });
     // `known` has none without a layout.
     best.unwrap_or(&known.layouts[0])
@@ -374,7 +400,7 @@ fn report(known: &Known, fits: &[Fit], needed: &Needed, offer: &Offer) -> Keyboa
         status: BoardStatus::of(fit),
         could_fit: stand_ins(&fit.others, needed, offer),
         wrong_row: stand_ins(&fit.wrong_row, needed, offer),
-        lacks: together(lacks.map(|kind| needed.0[kind.0].clone())),
+        lacks: together(lacks.map(|kind| needed.caps[kind.0].clone())),
         unknown: fit.unknown.len(),
         guessed: best.is_guessed,
     }
@@ -382,15 +408,18 @@ fn report(known: &Known, fits: &[Fit], needed: &Needed, offer: &Offer) -> Keyboa
 
 /// The caps on these kinds of seats, by what the seats need, equal ones together.
 fn stand_ins(caps: &[(KindId, usize)], needed: &Needed, offer: &Offer) -> Vec<StandIn> {
-    let mut counts: BTreeMap<(CapSpec, &str, CapSpec, &str), usize> = BTreeMap::new();
+    let mut counts: BTreeMap<(CapSpec, &str, bool, CapSpec, &str), usize> = BTreeMap::new();
     for (kind, item) in caps {
-        let (cap, legend, _) = &needed.0[kind.0];
+        let (cap, legend, _) = &needed.caps[kind.0];
+        let unknown = needed.unknown[kind.0];
         let (has, other) = offer.cap(*item);
-        *counts.entry((*cap, legend, has, other)).or_default() += 1;
+        *counts
+            .entry((*cap, legend, unknown, has, other))
+            .or_default() += 1;
     }
     let caps = counts
         .into_iter()
-        .map(|((cap, legend, has, other), count)| StandIn {
+        .map(|((cap, legend, unknown, has, other), count)| StandIn {
             legend: legend.to_owned(),
             cap,
             has: OtherCap {
@@ -398,6 +427,7 @@ fn stand_ins(caps: &[(KindId, usize)], needed: &Needed, offer: &Offer) -> Vec<St
                 cap: has,
             },
             count,
+            unknown,
         });
     caps.collect()
 }
@@ -407,7 +437,11 @@ type Need = (CapSpec, String, Vec<String>);
 
 /// What a kit would need for each kind of seat, by the number of the kind, as in a
 /// [`Coverage`](super::coverage::Coverage).
-struct Needed(Vec<Need>);
+struct Needed {
+    caps: Vec<Need>,
+    /// Whether nobody knows the legends of these keys.
+    unknown: Vec<bool>,
+}
 
 impl Needed {
     fn new(keyset: &Keyset, patterns: &Patterns) -> Self {
@@ -417,7 +451,14 @@ impl Needed {
             let or = seat.legends.iter().skip(1).cloned().collect();
             (cap, seat.legend().to_owned(), or)
         });
-        Self(kinds.collect())
+        Self {
+            caps: kinds.collect(),
+            unknown: patterns
+                .kinds()
+                .iter()
+                .map(|seat| seat.is_unknown())
+                .collect(),
+        }
     }
 }
 
@@ -436,6 +477,49 @@ fn together(needs: impl Iterator<Item = Need>) -> Vec<NeededCap> {
             count,
         });
     caps.collect()
+}
+
+/// On how many keyboards each cap would be as designed and is not there.
+fn wishes(reports: &[KeyboardReport]) -> Wishes {
+    let mut wishes = Wishes::new();
+    for report in reports {
+        let lacks = report.lacks.iter();
+        let lacks = lacks.map(|own| ((own.cap, &*own.legend), own.count));
+        let others = report.could_fit.iter().filter(|own| !own.unknown);
+        let others = others.map(|own| ((own.cap, &*own.legend), own.count));
+        // Several caps can stand in for the same one.
+        let mut counts: BTreeMap<(CapSpec, &str), usize> = BTreeMap::new();
+        for (cap, count) in lacks.chain(others) {
+            *counts.entry(cap).or_default() += count;
+        }
+        for ((cap, legend), count) in counts {
+            let keyboards = wishes.entry((cap, legend.to_owned())).or_default();
+            keyboards.resize(keyboards.len().max(count), 0);
+            keyboards[..count].iter_mut().for_each(|own| *own += 1);
+        }
+    }
+    wishes
+}
+
+/// The caps that others stand in for on the keyboards that fit, those for the most keyboards first.
+fn own_legends(reports: &[KeyboardReport]) -> Vec<OwnLegend> {
+    let mut found: BTreeMap<(CapSpec, &str), BTreeSet<&str>> = BTreeMap::new();
+    for report in reports.iter().filter(|report| report.status.fits()) {
+        for own in report.could_fit.iter().filter(|own| !own.unknown) {
+            let keyboards = found.entry((own.cap, &own.legend)).or_default();
+            keyboards.insert(&report.name);
+        }
+    }
+    let mut found: Vec<_> = found.into_iter().collect();
+    // Equal ones stay in the order of the map: that of their caps.
+    found.sort_by_key(|(_, keyboards)| std::cmp::Reverse(keyboards.len()));
+    let found = found.into_iter().take(MOST_OWN);
+    let found = found.map(|((cap, legend), keyboards)| OwnLegend {
+        legend: legend.to_owned(),
+        cap,
+        keyboards: keyboards.into_iter().map(str::to_owned).collect(),
+    });
+    found.collect()
 }
 
 fn families(reports: &[KeyboardReport]) -> Vec<FamilyShare> {
@@ -489,13 +573,19 @@ const MOST_UNCHECKED: usize = 5;
 impl fmt::Display for NeededCap {
     /// As a designer would say it: `2 x 1.5u R4 Alt`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self { cap, count, .. } = self;
-        write!(f, "{count} x {} {} ", cap.size(), cap.row())?;
-        if cap.shape() != usual_shape(&self.legend) {
-            write!(f, "{} ", cap.shape())?;
-        }
-        write!(f, "{}", self.legend)
+        let words = cap_words(&self.cap, &self.legend);
+        write!(f, "{} x {words}", self.count)
     }
+}
+
+/// `1.5u R4 Alt`, with the shape if it is not the usual one.
+fn cap_words(cap: &CapSpec, legend: &str) -> String {
+    let shape = if cap.shape() == usual_shape(legend) {
+        String::new()
+    } else {
+        format!("{} ", cap.shape())
+    };
+    format!("{} {} {shape}{legend}", cap.size(), cap.row())
 }
 
 /// Caps side by side.
@@ -568,6 +658,23 @@ impl fmt::Display for Survey {
             }
             _ => writeln!(f, "Keys whose legend nobody knows are left out here.")?,
         }
+        let unknown_only = self.totals.unknown_only;
+        if unknown_only > 0 && !self.advice.is_empty() {
+            writeln!(
+                f,
+                "What is in all has the {unknown_only} that fit but for such keys."
+            )?;
+        }
+        if !self.own_legends.is_empty() {
+            writeln!(
+                f,
+                "\nCaps that would take the place of a stand-in, by on how many keyboards that fit:"
+            )?;
+        }
+        for own in &self.own_legends {
+            let caps = cap_words(&own.cap, &own.legend);
+            writeln!(f, "  {:>4}  {caps}", own.keyboards.len())?;
+        }
 
         if guessed > 0 {
             writeln!(
@@ -619,9 +726,10 @@ impl Survey {
             "  {could_fit:>5}  with other legends on some keys ({others})"
         )?;
         if wrong_row > 0 {
+            let have = if wrong_row == 1 { "has" } else { "have" };
             writeln!(
                 f,
-                "They do not fit {wrong_row} more, which only have caps of a wrong row on some keys."
+                "They do not fit {wrong_row} more, which only {have} caps of a wrong row on some keys."
             )?;
         }
         if unknown_only > 0 {
@@ -633,7 +741,7 @@ impl Survey {
         if unknown > 0 {
             writeln!(
                 f,
-                "Keyboards with keys whose legend nobody knows: {unknown}"
+                "Keyboards with keys whose legend nobody knows, in the layout that fits best: {unknown}"
             )?;
         }
         Ok(())
@@ -644,6 +752,7 @@ impl Survey {
         if all == 0 {
             return Ok(());
         }
+        let layouts = if all == 1 { "layout" } else { "layouts" };
         let names = |status| {
             let layouts = self.standard.iter();
             let layouts = layouts.filter(|layout| layout.status == status);
@@ -654,9 +763,9 @@ impl Survey {
         let [own, others] = [BoardStatus::AsDesigned, BoardStatus::CouldFit].map(names);
         let fitting = own.len() + others.len();
         if fitting == 0 {
-            return writeln!(f, "\nOf {all} standard layouts the kits fit none.");
+            return writeln!(f, "\nOf {all} standard {layouts} the kits fit none.");
         }
-        writeln!(f, "\nOf {all} standard layouts the kits fit {fitting}:")?;
+        writeln!(f, "\nOf {all} standard {layouts} the kits fit {fitting}:")?;
         for (how, names) in [("as designed", own), ("with other legends", others)] {
             if !names.is_empty() {
                 writeln!(f, "  {} {how}: {}", names.len(), names.join(", "))?;
@@ -679,7 +788,11 @@ impl Survey {
         let rest: Vec<usize> = rest.map(|miss| miss.keyboards.len()).collect();
         if !rest.is_empty() {
             let (sets, rest) = (rest.len(), rest.iter().sum::<usize>());
-            writeln!(f, "  {rest:>4}  others, by {sets} different sets of caps")?;
+            let sets = match sets {
+                1 => "another set of caps".to_owned(),
+                sets => format!("{sets} different sets of caps"),
+            };
+            writeln!(f, "  {rest:>4}  others, by {sets}")?;
         }
         Ok(())
     }

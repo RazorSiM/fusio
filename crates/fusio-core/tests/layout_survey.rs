@@ -28,7 +28,7 @@ fn side_by_side(caps: &str, field: &str) -> Vec<Value> {
             .next()
             .unwrap()
             .split('/')
-            .map(str::to_owned)
+            .map(|legend| legend.replace('_', " "))
             .collect();
         let row = words.next().unwrap_or("R3");
         let width: f64 = words.next().map_or(1.0, |width| width.parse().unwrap());
@@ -232,6 +232,7 @@ fn other_legends_are_named_and_the_own_ones_go_first() {
                 cap,
                 has,
                 count,
+                ..
             } = own;
             format!(
                 "{count} x {} on {} for {legend} {}",
@@ -280,6 +281,62 @@ fn a_cap_to_add_has_the_right_row_and_can_stand_in() {
     let boards = keyboards(&["Q, Space", "Q, Space", "Q, Shift"]);
     let survey = Survey::new(&with("Q"), &boards, &[]);
     assert_eq!(advice(&survey), [("1 x 1u R3 Shift".to_owned(), 3, 3)]);
+}
+
+#[test]
+fn a_cap_to_add_has_the_legend_that_most_keyboards_want() {
+    // Any word would win the first two, which lack an End. More keyboards were designed with a Shift,
+    // though these fit as they are.
+    let boards = keyboards(&["Fn, End", "Fn, End", "Shift", "Shift", "Shift"]);
+    let survey = Survey::new(&with("Fn"), &boards, &[]);
+    assert_eq!(survey.totals.could_fit, 3);
+    assert_eq!(advice(&survey), [("1 x 1u R3 Shift".to_owned(), 2, 5)]);
+    // Nobody is told to get a blank, however many keys have no legend that anybody knows.
+    let boards = keyboards(&["Fn, End", "Fn, Blank", "Fn, Blank", "Fn, Blank"]);
+    let survey = Survey::new(&with("Fn"), &boards, &[]);
+    assert_eq!(advice(&survey), [("1 x 1u R3 End".to_owned(), 1, 4)]);
+    // Two are not both a Shift if none wants two of these.
+    let boards = keyboards(&["Fn, End, Home", "Shift", "Shift", "Tab"]);
+    let survey = Survey::new(&with("Fn"), &boards, &[]);
+    let expected = "1 x 1u R3 End, 1 x 1u R3 Shift".to_owned();
+    assert_eq!(advice(&survey), [(expected, 1, 4)]);
+}
+
+#[test]
+fn own_legends_are_those_that_others_stand_in_for() {
+    let keyset = with("Q, Fn, Fn");
+    let boards = keyboards(&[
+        "Q, Lower, Raise",
+        "Q, Lower",
+        // Twice on one keyboard is one keyboard.
+        "Raise, Raise",
+        "Q, Fn",
+        // These do not fit, and nobody knows what the last one wants.
+        "Q, W, Space",
+        "Q, Blank",
+    ]);
+    let survey = Survey::new(&keyset, &boards, &[]);
+    let own = survey.own_legends.iter();
+    let own: Vec<(&str, String)> = own
+        .map(|own| (&*own.legend, own.keyboards.join(" ")))
+        .collect();
+    assert_eq!(
+        own,
+        [("Lower", "0 1".to_owned()), ("Raise", "0 2".to_owned())]
+    );
+    let text = survey.to_string();
+    let expected = "
+Caps that would take the place of a stand-in, by on how many keyboards that fit:
+     2  1u R3 Lower
+     2  1u R3 Raise
+";
+    assert!(text.contains(expected), "{text}");
+    // With them, all of these are as designed.
+    let survey = Survey::new(&with("Q, Fn, Lower, Raise, Raise"), &boards[..4], &[]);
+    assert_eq!(
+        (survey.totals.as_designed, survey.own_legends.len()),
+        (4, 0)
+    );
 }
 
 #[test]
@@ -448,25 +505,76 @@ fn a_key_of_unknown_legend_hides_nothing_that_is_missing() {
 }
 
 #[test]
-fn a_kit_with_the_added_caps_covers_what_was_promised() {
-    let boards = keyboards(&[
-        "Q, W, E",
-        "Q, Shift R4 1.75, Alt/Win R4 1.5",
-        "Shift R4 1.75",
-        "Q, W, Shift R4 1.75, Win/Alt R4 1.5",
-        "Q, W, W",
-    ]);
-    let survey = Survey::new(&with("Q"), &boards, &[]);
-    let mut keys = "Q".to_owned();
-    for step in &survey.advice {
-        for cap in &step.add {
-            let key = format!(", {} {} {}", cap.legend, cap.cap.row(), cap.cap.width());
-            keys += &key.repeat(cap.count);
+fn a_kit_with_the_added_caps_fits_what_was_promised() {
+    for (kit, boards) in [
+        (
+            "Q",
+            &[
+                "Q, W, E",
+                "Q, Shift R4 1.75, Alt/Win R4 1.5",
+                "Shift R4 1.75",
+                "Q, W, Shift R4 1.75, Win/Alt R4 1.5",
+                "Q, W, W",
+            ][..],
+        ),
+        // Wrong rows, other legends, and keys that nobody knows the legend of.
+        (
+            "Q, Esc R2",
+            &["Q, Esc R1, Blank R1", "Q, Esc R1, Blank R1, Blank R1"],
+        ),
+        (
+            "PgUp, Home R2",
+            &["PgUp R2, Blank R2", "PgUp R2, End R2, Tab R2"],
+        ),
+        (
+            "Q, Fn, Blank",
+            &[
+                "Lower, Raise, Blank",
+                "Space, Shift, Shift, Q",
+                "Q, Num_0, Blank",
+            ],
+        ),
+    ] {
+        let boards = keyboards(boards);
+        let survey = Survey::new(&with(kit), &boards, &[]);
+        let mut keys = kit.to_owned();
+        for step in &survey.advice {
+            assert_ne!(step.wins.len(), 0, "{kit}: {}", texts(&step.add));
+            for cap in &step.add {
+                let legend = cap.legend.replace(' ', "_");
+                let key = format!(", {legend} {} {}", cap.cap.row(), cap.cap.width());
+                keys += &key.repeat(cap.count);
+            }
+            let totals = Survey::new(&with(&keys), &boards, &[]).totals;
+            assert_eq!(
+                totals.fitting() + totals.unknown_only,
+                step.fitting,
+                "{keys}"
+            );
         }
-        let again = Survey::new(&with(&keys), &boards, &[]);
-        assert_eq!(again.totals.fitting(), step.fitting, "{keys}");
+        let last = survey
+            .advice
+            .last()
+            .map_or(boards.len(), |step| step.fitting);
+        assert_eq!(last, boards.len(), "{kit}");
     }
-    assert_eq!(survey.advice.last().unwrap().fitting, 5);
+}
+
+#[test]
+fn a_knob_takes_nothing_from_the_key_that_has_the_legend() {
+    let boards = keyboards(&["PgUp R2, Blank R2"]);
+    for kit in ["PgUp, PgUp R2", "PgUp R2"] {
+        let survey = Survey::new(&with(kit), &boards, &[]);
+        assert_eq!(
+            survey.keyboards[0].status,
+            BoardStatus::UnknownOnly,
+            "{kit}"
+        );
+    }
+    // A blank of another row is no cap for it.
+    let survey = Survey::new(&with("PgUp R2, Blank"), &boards, &[]);
+    let report = &survey.keyboards[0];
+    assert_eq!((report.unknown, report.wrong_row.len()), (1, 0));
 }
 
 #[test]
@@ -708,25 +816,34 @@ fn the_text_says_where_keys_without_a_known_legend_are_left_out() {
 
 #[test]
 fn the_text_is_for_a_designer() {
-    let mut boards = keyboards(&["Q", "Q R2", "Q, Blank", "Q, Shift R4 1.75", "Q, E, R, T, Y"]);
+    let mut boards = keyboards(&[
+        "Q",
+        "Q R2",
+        "Q, Blank",
+        "Q, Shift R4 1.75",
+        "Q, E, R, T, Y",
+        "Lower R4, Q",
+    ]);
     boards[2].layouts[0].is_guessed = true;
-    let standard = [keyboard("one", &["Q"]), keyboard("two", &["Q, W"])];
-    let survey = Survey::new(&with("Q"), &boards, &standard);
+    let standard = [("one", "Q"), ("two", "Q, W"), ("three", "Raise R4")];
+    let standard = standard.map(|(name, layout)| keyboard(name, &[layout]));
+    let survey = Survey::new(&with("Q, Fn R4"), &boards, &standard);
     assert_eq!(
         survey.to_string(),
         "\
-The kits fit 1 of 5 keyboards (20 %):
-      1  as designed (20 %)
-      0  with other legends on some keys (0 %)
-They do not fit 1 more, which only have caps of a wrong row on some keys.
+The kits fit 2 of 6 keyboards (33 %):
+      1  as designed (17 %)
+      1  with other legends on some keys (17 %)
+They do not fit 1 more, which only has caps of a wrong row on some keys.
 They fit 1 more but for keys whose legend nobody knows, such as a knob.
-Keyboards with keys whose legend nobody knows: 1
+Keyboards with keys whose legend nobody knows, in the layout that fits best: 1
 
 Kind       Keyboards      As designed         Could fit
-other              5      1      20 %       0       0 %
+other              6      1      17 %       1      17 %
 
-Of 2 standard layouts the kits fit 1:
+Of 3 standard layouts the kits fit 2:
   1 as designed: one
+  1 with other legends: three
 
 Keyboards that lack one to three caps: 2
      1  1 x 1u R2 Q
@@ -734,12 +851,16 @@ Keyboards that lack one to three caps: 2
 
 Caps that would win the most, each step added to those before:
   1. 1 x 1u R2 Q
-     1 more, 3 in all (60 %)
+     1 more, 4 in all (67 %)
   2. 1 x 1.75u R4 Shift
-     1 more, 4 in all (80 %)
+     1 more, 5 in all (83 %)
   3. 1 x 1u R3 E, 1 x 1u R3 R, 1 x 1u R3 T, 1 x 1u R3 Y
-     1 more, 5 in all (100 %)
+     1 more, 6 in all (100 %)
 Keys whose legend nobody knows are left out of both.
+What is in all has the 1 that fit but for such keys.
+
+Caps that would take the place of a stand-in, by on how many keyboards that fit:
+     1  1u R4 Lower
 
 Keyboards on which some legends are a guess by where the keys are: 1
 "

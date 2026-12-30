@@ -76,6 +76,12 @@ fn no_cap(lacking: &Lacking) -> String {
         [seat] => format!("the seat '{seat}'"),
         seats => format!("the seats '{}'", seats.join("', '")),
     };
+    if lacking.unknown {
+        return format!(
+            "nobody knows the legend of {seats} ({cap}): write it into the layout, or take the seat out \
+             if it is a knob"
+        );
+    }
     let help = lacking.not_filled.as_ref().map_or_else(
         || "add one to a kit, or name the style of made-up caps as `fill`".to_owned(),
         |why| format!("it cannot be made up: {why}"),

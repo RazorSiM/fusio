@@ -159,6 +159,18 @@ fn a_seat_that_another_cap_could_fit_is_empty_and_a_wrong_row_is_no_problem() {
     let expected = ". What is left over could go on them, if it is in their `accepted_legends`: \
                     'Alt', 'Lower'";
     assert!(message.ends_with(expected), "{message}");
+
+    // A knob needs none.
+    let knob = json!({"schema_version": 1, "name": "Own", "seats": [
+        {"x": 0, "y": 0, "row": "R4", "accepted_legends": ["Blank"]},
+    ]});
+    std::fs::write(folder.path().join("keys/own.json"), knob.to_string()).unwrap();
+    let out = json(&fusio(&["validate", "keys", "--json"]));
+    let message = out["errors"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("take the seat out if it is a knob. What is left over"),
+        "{message}"
+    );
 }
 
 #[test]

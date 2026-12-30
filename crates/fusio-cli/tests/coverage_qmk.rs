@@ -161,13 +161,13 @@ The kits fit 1 of 4 keyboards (25 %):
       1  as designed (25 %)
       0  with other legends on some keys (0 %)
 They fit 1 more but for keys whose legend nobody knows, such as a knob.
-Keyboards with keys whose legend nobody knows: 1
+Keyboards with keys whose legend nobody knows, in the layout that fits best: 1
 
 Kind       Keyboards      As designed         Could fit
 60                 3      1      33 %       0       0 %
 65                 1      0       0 %       0       0 %
 
-Of 1 standard layouts the kits fit 1:
+Of 1 standard layout the kits fit 1:
   1 as designed: 60_hhkb
 
 Keyboards that lack one to three caps: 2
@@ -177,6 +177,7 @@ Caps that would win the most, each step added to those before:
   1. 1 x 2.75u R4 Shift
      2 more, 4 in all (100 %)
 Keys whose legend nobody knows are left out of both.
+What is in all has the 1 that fit but for such keys.
 
 Keyboards on which some legends are a guess by where the keys are: 1
 
