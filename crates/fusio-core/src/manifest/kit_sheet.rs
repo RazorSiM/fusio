@@ -73,7 +73,7 @@ fn resolve_camera(keyset: &Keyset, camera: &Camera) -> KitCamera {
     let caps = boxes.reduce(|a, b| a.union(b)).unwrap_or_default();
     let frame = frame(caps, keyset.margin, keyset.size);
     let pixel_um = frame.width() * PITCH * 1e3 / f64::from(keyset.size[0]);
-    let grain = KeycapMaterials::default().textured_abs.grain;
+    let grain = KeycapMaterials::of(keyset.profile).textured_abs.grain;
     KitCamera {
         name: camera.name.clone(),
         kits: kits.map(|kit| kit.id.clone()).collect(),

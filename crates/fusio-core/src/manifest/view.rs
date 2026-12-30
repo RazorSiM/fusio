@@ -3,7 +3,7 @@
 use glam::{DAffine3, DMat3, DVec2, DVec3, Vec3Swizzles};
 
 use crate::layout::stand::rows;
-use crate::material::KeycapMaterials;
+use crate::material::Grain;
 use crate::schema::{KeyboardCamera, PlacedCamera};
 
 /// A short telephoto lens on a sensor of the usual width: from as far away as it needs to be, the
@@ -29,8 +29,8 @@ const fn angles(from: KeyboardCamera) -> [f64; 2] {
 const AIR: f64 = 0.08;
 
 /// The camera for a keyboard: these points of it, or a hull of them, are in the picture. It is as
-/// near as it can be from where it looks, and level.
-pub fn camera(from: KeyboardCamera, keyboard: &[DVec3]) -> PlacedCamera {
+/// near as it can be from where it looks, and level. The `grain` is that of the caps.
+pub fn camera(from: KeyboardCamera, keyboard: &[DVec3], grain: Grain) -> PlacedCamera {
     let [aside, down] = angles(from).map(f64::to_radians);
     let backwards = DVec3::new(
         aside.sin() * down.cos(),
@@ -60,7 +60,6 @@ pub fn camera(from: KeyboardCamera, keyboard: &[DVec3]) -> PlacedCamera {
         });
     let depth = (place - (low + high) / 2.0).dot(backwards);
     let pixel_um = depth * SENSOR_WIDTH_MM / LENS_MM / width * 1e3;
-    let grain = KeycapMaterials::default().textured_abs.grain;
     PlacedCamera {
         matrix: rows(DAffine3::from_mat3_translation(axes, place)),
         lens_mm: LENS_MM,

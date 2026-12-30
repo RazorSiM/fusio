@@ -135,6 +135,13 @@ without it. The Cycles script uses Burley's method for that, because Blender's d
 the palette; the Octane script wires the subsurface inputs and leaves their weight at zero until
 its random-walk scatter is calibrated.
 
+Each profile has numbers of its own, because their moulds differ: with Cherry's grain, SA caps looked
+like sandpaper in a hard light. The gloss of SA's tops comes from photographs. Its dish is a sphere of
+a known radius, so the width of a lamp's highlight in it says how rough the plastic is, and a render
+measured the same way has to agree. The size of its grain is measured too, while its depth, the walls
+and the joint round the legends are judged by eye. A keyset cannot choose another plastic than its
+profile's: it says which caps they are, not how to render them.
+
 ## Any renderer, and thin backends for Blender
 
 The core knows no renderer. It exports standard `.glb` files, an image and a manifest with

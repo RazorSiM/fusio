@@ -20,10 +20,17 @@ A keyset names colours, and Fusio knows what a plastic or an ink looks like. In 
 
 `finish` is the plastic of a palette colour.
 
-- `solid` is textured ABS: a fine grain of round domes all over, glossier on the top than on the
-  walls. It is what a plain `"#RRGGBB"` gets.
+- `solid` is textured ABS, with a fine grain of round domes. It is what a plain `"#RRGGBB"` gets.
 - `metallic` is the same with aluminium flakes in it, which glint, swirl and leave faint lines where
   the melt met. The palette colour stays the colour of the plastic between the glints.
+
+Real caps of the two [profiles](profiles.md#profiles) do not have the same surface, and Fusio's do not
+either:
+
+| Profile | Top | Walls | Doubleshot legends |
+| --- | --- | --- | --- |
+| `cherry` | a grain that you can see and feel | satin, with half of the grain | flush |
+| `sa` | glossier, with a finer and shallower grain, so a lamp is a soft round glow in each dish | nearly smooth, so they mirror the caps beside them | with a fine joint round them, which catches the light |
 
 Light also travels a little way inside the plastic, further the lighter its colour. So a red legend
 looks smoother than the dark cap round it, though both have the same grain.
@@ -39,8 +46,8 @@ A cap has up to three inks: `legend`, `sub` and `sub2`.
 
 `process` in a style is how an ink gets on the cap.
 
-- `doubleshot` is moulded from plastic of its own, so it is flush, textured like the cap, and can be
-  metallic.
+- `doubleshot` is moulded from plastic of its own, so it is level with the cap, textured like it, and
+  can be metallic.
 - `uv-print` is a thin matte film on the surface. It is always solid, even in a metallic colour.
 
 Without a `process`, the legend is doubleshot, and so is a sublegend of the same colour. A sublegend
@@ -87,7 +94,8 @@ A `.glb` has no legends because glTF has no material that mixes three inks by a 
 is a quarter opaque there, not refracting, so that every viewer shows it.
 
 The numbers behind the real materials, such as grain size, roughness and refractive index, are in
-physical units under `materials` in the manifest, so any renderer can use them. What each means is
+physical units under `materials` in the manifest, for the keyset's profile, so any renderer can use
+them. What each means is
 in `fusio schema manifest`. The Blender scripts build their shaders from them. Then they compare the
 rendered colours with the palette at the manifest's `probes`, correct their lights and write the
 differences to `build/colour-report.txt` (Cycles) or `build/colour-report-octane.txt`

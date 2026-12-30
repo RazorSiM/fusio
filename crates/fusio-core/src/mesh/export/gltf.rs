@@ -35,6 +35,7 @@ use serde_json::{Value, json};
 use super::{Distinct, SLOTS};
 use crate::material::{Finish, KeycapMaterials};
 use crate::mesh::{CapMesh, Corner, Slot};
+use crate::profile::ProfileId;
 use crate::schema::ResolvedColour;
 
 /// A corner of a triangle, in Fusio's frame.
@@ -111,10 +112,16 @@ pub fn cap_triangles(mesh: &CapMesh) -> Vec<(Slot, Vec<[Point; 3]>)> {
         .collect()
 }
 
-/// What a slot of a cap looks like in a viewer if the cap is of this plastic, which goes by `name`.
+/// What a slot of a cap looks like in a viewer if the cap is of this profile and plastic. The plastic
+/// goes by `name`.
 #[must_use]
-pub fn cap_material(slot: Slot, name: &str, plastic: &ResolvedColour) -> Material {
-    let neutral = super::preview(slot);
+pub fn cap_material(
+    slot: Slot,
+    name: &str,
+    profile: ProfileId,
+    plastic: &ResolvedColour,
+) -> Material {
+    let neutral = super::preview(slot, profile);
     if slot == Slot::Clear {
         return neutral;
     }
@@ -122,7 +129,7 @@ pub fn cap_material(slot: Slot, name: &str, plastic: &ResolvedColour) -> Materia
     let (metallic, roughness) = match plastic.finish {
         Finish::Solid => (neutral.metallic, neutral.roughness),
         Finish::Metallic => {
-            let flakes = KeycapMaterials::default().metallic_abs.flakes;
+            let flakes = KeycapMaterials::of(profile).metallic_abs.flakes;
             (flakes.reflectance, flakes.roughness)
         }
     };

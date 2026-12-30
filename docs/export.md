@@ -115,8 +115,8 @@ apart for that.
 
 ## Materials
 
-`materials` has the grain, roughness, refractive index and flakes of the real plastics in physical
-units, and how far light travels inside them, so that a renderer can build its own shaders.
-[Materials](materials.md) says what they look like, and the scripts in `backends/blender/` are
-complete examples. A camera's `grain_filter` says how to render each size of the grain's domes when a
-pixel is larger than they are.
+`materials` has the grain, roughness, refractive index and flakes of the real plastics of the
+keyset's profile in physical units, and how far light travels inside them, so that a renderer can
+build its own shaders. [Materials](materials.md) says what they look like, and the scripts in
+`backends/blender/` are complete examples. A camera's `grain_filter` says how to render each size of
+the grain's domes when a pixel is larger than they are.

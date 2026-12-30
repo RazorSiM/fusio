@@ -47,7 +47,9 @@ pub fn add_caps(
             .entry((worn.cap, style.name.as_str()))
             .or_insert_with(|| {
                 let slots = geometries[&worn.cap].iter().map(|(slot, geometry)| {
-                    (geometry, cap_material(*slot, &style.name, &style.cap))
+                    let profile = worn.cap.profile();
+                    let material = cap_material(*slot, &style.name, profile, &style.cap);
+                    (geometry, material)
                 });
                 let slots: Vec<_> = slots.collect();
                 let slots: Vec<_> = slots.iter().map(|(g, m)| (*g, m)).collect();

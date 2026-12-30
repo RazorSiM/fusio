@@ -47,7 +47,7 @@ use fusio_core::profile::spec::CapSpec;
 fn main() -> Result<(), Box<dyn Error>> {
     let cap: CapSpec = "cherry R3 2.25u".parse()?;
     let mesh = mesh::build(&cap.resolve(), Detail::Normal)?;
-    let file = MeshFormat::Stl.encode(&cap.to_string(), &mesh);
+    let file = MeshFormat::Stl.encode(&cap.to_string(), cap.profile(), &mesh);
     println!("{cap} is {} wide, and {} bytes", cap.size(), file.len());
     Ok(())
 }

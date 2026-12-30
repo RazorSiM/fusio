@@ -40,7 +40,7 @@ import importlib.util
 import sys
 import time
 import zlib
-from math import pi, radians, sin
+from math import cos, pi, radians, sin
 from pathlib import Path
 
 import bpy
@@ -226,12 +226,16 @@ class Graph:
 ATLAS_PARTS = ("legend", "underside")  # what of a cap is in the atlas, each with a rectangle
 INK_WINDOW = 0.1  # range of coverage over which an ink's edge turns from cap to ink
 INK_WANDER = 10.0  # features per mm along an ink's edge
+JOINT_READS = 6  # of the atlas, round a point, for the slopes of a doubleshot ink's joint
 
 
-def ink_coverage(g, at, atlas, image, edge):
+def ink_coverage(g, at, atlas, image, edge, has_joint):
     """How much of each ink covers a point: the atlas, read a little beside the point. A random
     distance softens the edge and a slow wander makes it uneven, both in micrometres on the cap,
     so the edge is the same at any resolution of the atlas.
+
+    With `has_joint` there is a second set, which is as soft but not by chance: the mean of a ring
+    of reads. A bump needs slopes, and random numbers have none.
 
     Inside a hollow cap, what covers a point is the plastic of an ink. The atlas has that too."""
     place = g.node("ShaderNodeTexCoord")("UV")
@@ -249,11 +253,19 @@ def ink_coverage(g, at, atlas, image, edge):
     wander = (g.noise(at, INK_WANDER, 2.0, "Color") * 2.0 - 1.0) * edge["wobble_um"]
     width, height = atlas["size_px"]
     per_um = atlas["px_per_mm"] / 1000
-    beside = (blur + wander) * (per_um / width, per_um / height, 0.0)
-    texture = g.node(
-        "ShaderNodeTexImage", {"Vector": uv + beside}, image=image, extension="CLIP"
-    )
-    return g.split(texture("Color"))
+
+    def read(beside_um):
+        inputs = {"Vector": uv + beside_um * (per_um / width, per_um / height, 0.0)}
+        return g.node("ShaderNodeTexImage", inputs, image=image, extension="CLIP")("Color")
+
+    coverages = g.split(read(blur + wander))
+    if not has_joint:
+        return coverages, coverages
+    ring = (0.0, 0.0, 0.0)
+    for n in range(JOINT_READS):
+        turn, reach = 2 * pi * n / JOINT_READS, edge["blur_um"] / 2
+        ring = read(wander + (reach * cos(turn), reach * sin(turn), 0.0)) + ring
+    return coverages, g.split(ring / JOINT_READS)
 
 
 def packed_domes(g, at, grain):
@@ -293,15 +305,16 @@ def keycap_material(manifest, image, metallic):
     film, groove = 0.0, 0.0
     printed = g.split(g.property("inks_printed", "Vector"))
     ink_metallic = g.split(g.property("inks_metallic", "Vector"))
-    coverages = ink_coverage(g, at, manifest["atlas"], image, materials["ink_edge"])
-    for ink, coverage, is_printed, is_metallic in zip(INKS, coverages, printed, ink_metallic):
+    has_joint = seam["seam_depth_um"] > 0
+    inks = ink_coverage(g, at, manifest["atlas"], image, materials["ink_edge"], has_joint)
+    for ink, coverage, smooth, is_printed, is_metallic in zip(INKS, *inks, printed, ink_metallic):
         inked = g.step(coverage, 0.5 - INK_WINDOW / 2, 0.5 + INK_WINDOW / 2)
         colour = g.mix(inked, colour, g.property(f"{ink}_colour", "Color"), "Color")
         metal = g.mix(inked, metal, is_metallic)
         film = g.math("MAXIMUM", film, inked * is_printed)
-        if seam["seam_depth_um"] > 0:
+        if has_joint:
             across = g.math(
-                "ADD", (coverage - 0.5) / seam["seam_coverage_width"], 0.5, clamp=True
+                "ADD", (smooth - 0.5) / seam["seam_coverage_width"], 0.5, clamp=True
             )
             notch = across * (1.0 - across) * 4.0 * (1.0 - is_printed)
             groove = g.math("MAXIMUM", groove, notch)

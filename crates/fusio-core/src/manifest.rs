@@ -155,6 +155,7 @@ impl Export {
             let has_kits = target != Target::Layout;
             has_kits.then(|| kit_sheet::resolve(keyset, on_sheet, &atlas))
         };
+        let materials = KeycapMaterials::of(keyset.profile);
         let keyboards = placed.iter().zip(&layouts).zip(cases);
         let keyboards: Vec<Keyboard> = keyboards
             .map(|((placed, (placement, _)), case)| Keyboard::new(placement, placed, case))
@@ -162,7 +163,7 @@ impl Export {
         let placements = keyboards.iter().zip(&placed).map(|(keyboard, placed)| {
             let (own, others) = uvs.split_at(placed.caps.len());
             uvs = others;
-            keyboard.resolve(&meshes, own)
+            keyboard.resolve(&meshes, own, materials.textured_abs.grain)
         });
         let placements: Vec<PlacedLayout> = placements.collect();
         let scenes = || -> Result<Vec<_>, FusioError> {
@@ -188,7 +189,7 @@ impl Export {
             palette: palette(keyset),
             backdrop: keyset.backdrop.clone(),
             styles: styles(keyset),
-            materials: KeycapMaterials::default(),
+            materials,
             atlas: atlas.describe(ATLAS_FILE),
             meshes: meshes
                 .iter()
