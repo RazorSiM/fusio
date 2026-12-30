@@ -280,13 +280,24 @@ pub fn mark(cap: &CapSpec) -> String {
 /// The radius of a cap's corners where it touches what it lies on, as good as sharp.
 pub const FOOT_CORNER: f64 = 0.4;
 
+/// A corner of something that casts a shadow.
+#[derive(Debug, Clone, Copy)]
+pub struct Corner {
+    /// Where it is before it is rounded.
+    pub at: DVec2,
+    pub radius: f64,
+}
+
 /// The shadow that something casts on what it lies on, as SVG elements like a cap's. The foot is
-/// given by its corners, counter-clockwise, each with its radius.
+/// given by its corners, counter-clockwise.
 ///
 /// It is made of a strip along each side and a piece round each corner that sticks out, from the way
 /// that one side looks to that of the next: a square at a right angle. They fade outwards, and are
 /// drawn with sharp edges: they lie side by side, so no pixel is in two of them or in none.
-pub fn shadow(foot: &[(DVec2, f64)]) -> String {
+///
+/// Each side needs room for what its two ends take, at a right angle 2 mm each or the corner's
+/// radius if that is more, which the sides of all caps and cases have.
+pub fn shadow(foot: &[Corner]) -> String {
     /// How dark it is under the foot.
     const DARKEST: f64 = 0.36;
     /// Where it begins to fade and where it ends, from the foot outwards.
@@ -317,7 +328,7 @@ pub fn shadow(foot: &[(DVec2, f64)]) -> String {
         }
     };
     let n = foot.len();
-    let along = |i: usize| (foot[(i + 1) % n].0 - foot[i % n].0).normalize();
+    let along = |i: usize| (foot[(i + 1) % n].at - foot[i % n].at).normalize();
     let sticks_out = |i: usize| along(i + n - 1).perp_dot(along(i)) > 0.0;
     // How far lines a millimetre in from both sides of a corner meet from it, along either side: 1
     // at a right angle, and next to nothing where a corner hardly turns.
@@ -326,11 +337,11 @@ pub fn shadow(foot: &[(DVec2, f64)]) -> String {
         arriving.perp_dot(leaving).abs() / (1.0 + arriving.dot(leaving))
     };
     for i in 0..n {
-        let ((start, first), (end, last)) = (foot[i], foot[(i + 1) % n]);
+        let (start, end) = (foot[i], foot[(i + 1) % n]);
         let way = along(i);
         // Outwards is on the right.
         let out = -way.perp();
-        let [from, to] = FADE.map(|by| on_page(start + out * by));
+        let [from, to] = FADE.map(|by| on_page(start.at + out * by));
         let paint = fade(
             &mut elements,
             &format!(
@@ -346,10 +357,10 @@ pub fn shadow(foot: &[(DVec2, f64)]) -> String {
         };
         // Each end begins as far inside as its own corner is round. On a short side, the two would
         // cross further in.
-        let at_first = [HIDDEN.min(-first), -first, FADE[1]]
-            .map(|by| start + out * by + way * cut(i, first, by));
-        let at_last = [FADE[1], -last, HIDDEN.min(-last)]
-            .map(|by| end + out * by - way * cut(i + 1, last, by));
+        let at_first = [HIDDEN.min(-start.radius), -start.radius, FADE[1]]
+            .map(|by| start.at + out * by + way * cut(i, start.radius, by));
+        let at_last = [FADE[1], -end.radius, HIDDEN.min(-end.radius)]
+            .map(|by| end.at + out * by - way * cut(i + 1, end.radius, by));
         let strip = [at_first, at_last].concat();
         elements.path(&joined(&strip), &format!(r#"fill="{paint}""#));
 
@@ -357,15 +368,15 @@ pub fn shadow(foot: &[(DVec2, f64)]) -> String {
             let before = -along(i + n - 1).perp();
             // From the corner's middle to where lines a millimetre out from both sides meet.
             let outwards = (before + out) / (1.0 + before.dot(out));
-            let middle = start - outwards * first;
-            let reach = first + FADE[1];
+            let middle = start.at - outwards * start.radius;
+            let reach = start.radius + FADE[1];
             let (x, y) = on_page(middle);
             let paint = fade(
                 &mut elements,
                 &format!(
                     r#"radialGradient cx="{x}" cy="{y}" r="{}" fr="{}""#,
                     rounded(reach),
-                    rounded((first + FADE[0]).max(0.0))
+                    rounded((start.radius + FADE[0]).max(0.0))
                 ),
             );
             let piece = [
@@ -453,8 +464,7 @@ mod tests {
                 let foot: Vec<DVec2> = foot.iter().copied().map(DVec2::from).collect();
                 let radii = [CORNER, other].into_iter().cycle();
                 let corners = foot.iter().zip(radii);
-                let corners: Vec<(DVec2, f64)> =
-                    corners.map(|(at, radius)| (*at, radius)).collect();
+                let corners: Vec<_> = corners.map(|(&at, radius)| Corner { at, radius }).collect();
                 let drawn = shadow(&corners);
                 let pieces: Vec<BezPath> = drawn
                     .split(r#"<path d=""#)

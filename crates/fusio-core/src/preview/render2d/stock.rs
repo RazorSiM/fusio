@@ -8,7 +8,7 @@ use std::sync::Arc;
 use kurbo::Rect;
 use rayon::prelude::*;
 
-use super::cap::{CapDrawing, FOOT_CORNER, Look, shadow};
+use super::cap::{CapDrawing, Corner, FOOT_CORNER, Look, shadow};
 use super::elements::rounded;
 use super::scene::{Piece, Scene};
 use crate::ValidationError;
@@ -82,7 +82,8 @@ impl Stock {
             shadows: shadows
                 .map(|(name, cap)| {
                     let foot = cap.footprint().into_iter();
-                    let foot: Vec<_> = foot.map(|at| (at, FOOT_CORNER)).collect();
+                    let radius = FOOT_CORNER;
+                    let foot: Vec<_> = foot.map(|at| Corner { at, radius }).collect();
                     (name, shadow(&foot))
                 })
                 .collect(),
