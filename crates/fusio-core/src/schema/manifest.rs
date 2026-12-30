@@ -188,6 +188,9 @@ pub struct CapInstance {
     /// The inks to use instead of its style's: a novelty brings its own colours.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inks: Option<Inks>,
+    /// What the melt left on it where it flowed. Left out for a cap that is not metallic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow_marks: Option<FlowMarks>,
     /// From the mesh's frame to where the cap stands.
     pub matrix: [[f64; 4]; 4],
     /// On a kit sheet, its footprint before it is turned: x, y, width and height in units of
@@ -205,6 +208,49 @@ pub struct LegendUv {
     pub cap: [f64; 4],
     /// In the atlas's UVs.
     pub atlas: [f64; 4],
+}
+
+/// Where fronts of the melt met on a metallic cap, always the same for the same cap. All places are
+/// in millimetres in the mesh's frame. What the marks look like is in the materials.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlowMarks {
+    /// Behind the legend, the strongest first: at most four, and none on a cap without a doubleshot
+    /// legend.
+    pub lines: Vec<FlowLine>,
+    /// At the foot of the front wall, to the left and to the right of its middle: the melt came in
+    /// there, and closed round it.
+    pub arcs: [FlowArc; 2],
+}
+
+/// A line from the legend to the front, where the melt that had parted round the ink met again. It
+/// runs over the front edge and down the wall. It passes under the ink, so it can begin in the
+/// counter of a letter and go on below it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlowLine {
+    /// Where it begins.
+    pub from_mm: [f64; 2],
+    /// Where it has drifted to. From there it keeps its x.
+    pub to_mm: [f64; 2],
+    /// The y at which it ends. Left out if it goes on to the foot of the front wall.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_y_mm: Option<f64>,
+    /// How marked it is, 0 to 1.
+    pub strength: f64,
+}
+
+/// A mark that rises from the foot of the front wall and away from its middle, fading as it does: at a
+/// height z it is at x = `foot_x_mm` + `lean` * z.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlowArc {
+    /// Where it stands on the foot.
+    pub foot_x_mm: f64,
+    /// How far it leans for each millimetre up: to the left if less than 0.
+    pub lean: f64,
+    /// How marked it is, 0 to 1.
+    pub strength: f64,
 }
 
 /// The kits laid out flat on the backdrop, z = 0, and the cameras over them.

@@ -20,6 +20,7 @@ import numpy as np
 
 ORANGE, DARK, BLUE, LIGHT, GREY = "#D9773F", "#3A3340", "#5B7F9C", "#E3DED2", "#9C9088"
 SAMPLES = 32  # of the pictures that are looked at
+SHEEN_LIMIT = 4  # Delta E, of a level metallic top that has some flakes and folds on it
 PX = 2  # pixels per mm in them
 # Where the caps stand and where things are on them, in mm from left to right and front to back.
 # The first ink is at the back left of a cap, the second at the back right.
@@ -27,6 +28,7 @@ SOLID, METALLIC = (-12, 0), (12, 0)
 FIRST_INK, SECOND_INK, BARE = (-4.5, 4.5), (4.5, 4.5), (0, -4.5)
 SIDE, HEIGHT = 18, 8  # of a cap
 INSIDE, PATCH = (-24, -14), 8  # a piece whose top is the inside of a cap, and its side
+FLOW_X, LINE_WIDTH_UM = 5.5, 1500  # a flow line on the metallic cap, far wider than a real one
 LINING, UNLINED = (-2, 0), (2, 0)  # on it: the plastic of the first ink, and the cap's own
 FRAME = (60, 40)  # what the camera of the kit sheet sees, the origin in the middle
 
@@ -46,16 +48,57 @@ MATERIALS = {
         "subsurface_radius_mm": 1,
     },
     "metallic_abs": {
-        "flakes": {
-            "spacing_um": 20,
-            "visible_share": 0.9,
-            "max_tilt_slope": 0.2,
-            "roughness": 0.3,
-            "reflectance": 0.7,
-            "tint": 0.8,
+        "sheen": {
+            "share": 0.82,
+            "roughness": 0.52,
+            "tight_share": 0.38,
+            "tight_roughness": 0.34,
+            "tight_tint": 0.5,
+            "grain_share": 0.25,
+            "max_tilt_slope": 0.14,
         },
-        "marbling": {"patch_size_um": 2000, "max_tilt_slope": 0.22},
-        "weld_lines": {"cell_size_um": 9000, "width_um": 25, "darkening": 0.3},
+        "flakes": {
+            "spacing_um": 32,
+            "tilted_share": 0.35,
+            "max_tilt_slope": 0.5,
+            "roughness": 0.28,
+            "reflectance": 0.6,
+            "rarity": 6,
+            "tint": 0.88,
+            "side_wall_share": 0.6,
+            "mean_share": 0.035,
+        },
+        "folds": {
+            "spacing_mm": 3.8,
+            "wander": 2.6,
+            "patch_mm": [5, 14],
+            "side_wall_slant": 0.55,
+            "top_contrast": 0.05,
+            "front_wall_contrast": 0.06,
+            "side_wall_contrast": 0.26,
+            "top_lean_slope": 0.012,
+            "side_wall_lean_slope": 0.05,
+        },
+        "swirls": {
+            "spacing_mm": 1.6,
+            "wander": 2.4,
+            "patch_mm": [3.5, 9],
+            "contrast": 0.5,
+            "wake_width_mm": 3.2,
+            "elsewhere_share": 0.4,
+        },
+        "flow_lines": {
+            "line_width_um": LINE_WIDTH_UM,
+            "arc_width_um": 90,
+            "arc_share": 0.9,
+            "arc_height_mm": 5.5,
+            "sheen_loss": 0.8,
+            "darkening": 0.55,
+            "fold_width_mm": 0.45,
+            "fold_lean_slope": 0.25,
+            "wander_mm": 0,
+            "wander_length_mm": 13.3,
+        },
     },
     "ink_edge": {"blur_um": 70, "wobble_um": 15},
     "doubleshot": {"seam_coverage_width": 0.35, "seam_depth_um": 1},
@@ -262,9 +305,12 @@ def make_export(folder, extra_cameras=None, metallic_kit="kit", extra_styles=Non
     }
     if extra_styles:
         styles.update(extra_styles(colour, style))
+    line = {"from_mm": [FLOW_X, 1], "to_mm": [FLOW_X, -4], "strength": 1}
+    arcs = [{"foot_x_mm": side * 2, "lean": side, "strength": 0.5} for side in (-1, 1)]
+    flow_marks = {"lines": [line], "arcs": arcs}
     caps = [
         cap("one", "solid", (*SOLID, 0), kit="kit"),
-        cap("two", "metallic", (*METALLIC, 0), kit=metallic_kit),
+        {**cap("two", "metallic", (*METALLIC, 0), kit=metallic_kit), "flow_marks": flow_marks},
         turned_over,
     ]
     if extra_caps:
@@ -439,8 +485,8 @@ class Picture:
         expect(off <= tolerance, message)
 
 
-def check_calibration_and_glints(events, results):
-    """Verify calibrated probe Delta E limits and metallic flake glint visibility."""
+def check_calibration_and_sheen(events, results):
+    """Verify calibrated probe Delta E limits, with the sheen of metallic plastic and without it."""
     colour = next(event for event in events if event["event"] == "colour")
     expect(
         colour["mean"] <= common.MEAN_LIMIT and colour["max"] <= common.MAX_LIMIT,
@@ -448,12 +494,24 @@ def check_calibration_and_glints(events, results):
         f"off by a Delta E of up to {colour['max']}. A light, the plastic or the view transform "
         "works differently now",
     )
-    glints = next(glinting for cap, *_, glinting in results if cap == "two")
+    with_sheen = next(sheen for cap, *_, sheen in results if cap == "two")
     expect(
-        glints > 1,
-        "the flakes of metallic plastic do not glint: they change the colour by a Delta E of only "
-        f"{glints:.1f}",
+        with_sheen <= SHEEN_LIMIT,
+        "a level metallic top does not come out in its palette colour, sheen included: it is off "
+        f"by a Delta E of {with_sheen:.1f}",
     )
+
+
+def check_flow_line(sheet):
+    """Verify that a flow line is dark in the sheen of metallic plastic. Chance hides parts of it."""
+
+    def light(x, y):
+        return float(common.linear(sheet.at(METALLIC, (x, y))[:3]) @ (0.2126, 0.7152, 0.0722))
+
+    beside = light(*BARE)
+    share = min(light(FLOW_X, y) for y in (-3, -4, -5, -6, -7)) / beside
+    message = f"it shows {share:.0%} of the light beside it"
+    expect(share < 0.7, f"a flow line on a metallic cap is not dark: {message}")
 
 
 def check_standard_pictures(sheet, shadow, keyboard, backdrop_tolerance):

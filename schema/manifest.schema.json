@@ -25,6 +25,10 @@
       "description": "A cap where it stands.",
       "properties": {
         "art": {"description": "The novelty it prints instead of its legend.", "type": "string"},
+        "flow_marks": {
+          "$ref": "#/$defs/FlowMarks",
+          "description": "What the melt left on it where it flowed. Left out for a cap that is not metallic."
+        },
         "inks": {
           "$ref": "#/$defs/Inks",
           "description": "The inks to use instead of its style's: a novelty brings its own colours."
@@ -153,40 +157,217 @@
     },
     "Flakes": {
       "additionalProperties": false,
-      "description": "The aluminium flakes, moulded nearly flat to the surface.",
+      "description": "The flakes that are tilted, and so glint one by one.",
       "properties": {
         "max_tilt_slope": {
-          "description": "Largest random tilt of a flake off the surface, as a slope (the tangent of the angle).",
+          "description": "Largest random tilt of these, as a slope (the tangent of the angle).",
+          "type": "number"
+        },
+        "mean_share": {
+          "description": "What all of them add to a level top on average, as a share of `reflectance`.",
+          "type": "number"
+        },
+        "rarity": {
+          "description": "How rare bright ones are: a flake has a random number from 0 to 1 to the power of this as its share of `reflectance`.",
           "type": "number"
         },
         "reflectance": {
-          "description": "Strength of a flake's reflection, 0 to 1.",
+          "description": "Strength of the brightest flake's reflection in a white plastic. In another one multiply it by the root of the colour's luminance, for the pigment dims it.",
           "type": "number"
         },
         "roughness": {
           "description": "Microfacet roughness (GGX, perceptual, 0 to 1) of a flake's reflection.",
           "type": "number"
         },
+        "side_wall_share": {
+          "description": "Strength on the side walls, as a share of that elsewhere.",
+          "type": "number"
+        },
         "spacing_um": {
-          "description": "Mean distance between neighbouring flakes, in micrometres.",
+          "description": "Mean distance between neighbouring flakes, in micrometres: one in every cube of a grid that wide.",
           "type": "number"
         },
+        "tilted_share": {"description": "Share of them that is tilted, 0 to 1.", "type": "number"},
         "tint": {
-          "description": "How far the plastic's colour, at full brightness, tints the reflection: 0 is bare aluminium, 1 the full tint.",
-          "type": "number"
-        },
-        "visible_share": {
-          "description": "Share of the flakes near enough the surface to glint, 0 to 1.",
+          "description": "How far the plastic's colour, at full brightness, tints them: 0 is bare aluminium, 1 the full tint.",
           "type": "number"
         }
       },
       "required": [
         "spacing_um",
-        "visible_share",
+        "tilted_share",
         "max_tilt_slope",
         "roughness",
         "reflectance",
-        "tint"
+        "rarity",
+        "tint",
+        "side_wall_share",
+        "mean_share"
+      ],
+      "type": "object"
+    },
+    "FlowArc": {
+      "additionalProperties": false,
+      "description": "A mark that rises from the foot of the front wall and away from its middle, fading as it does: at a height z it is at x = `foot_x_mm` + `lean` * z.",
+      "properties": {
+        "foot_x_mm": {"description": "Where it stands on the foot.", "type": "number"},
+        "lean": {
+          "description": "How far it leans for each millimetre up: to the left if less than 0.",
+          "type": "number"
+        },
+        "strength": {"description": "How marked it is, 0 to 1.", "type": "number"}
+      },
+      "required": ["foot_x_mm", "lean", "strength"],
+      "type": "object"
+    },
+    "FlowLine": {
+      "additionalProperties": false,
+      "description": "A line from the legend to the front, where the melt that had parted round the ink met again. It runs over the front edge and down the wall. It passes under the ink, so it can begin in the counter of a letter and go on below it.",
+      "properties": {
+        "end_y_mm": {
+          "description": "The y at which it ends. Left out if it goes on to the foot of the front wall.",
+          "type": "number"
+        },
+        "from_mm": {
+          "description": "Where it begins.",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "strength": {"description": "How marked it is, 0 to 1.", "type": "number"},
+        "to_mm": {
+          "description": "Where it has drifted to. From there it keeps its x.",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": ["from_mm", "to_mm", "strength"],
+      "type": "object"
+    },
+    "FlowLines": {
+      "additionalProperties": false,
+      "description": "What the lines and arcs of a cap's [`FlowMarks`](crate::schema::FlowMarks) look like: dark hairlines where two fronts of the melt met, with a soft lean of the flakes on either side.",
+      "properties": {
+        "arc_height_mm": {
+          "description": "How high the arcs reach, in millimetres above the foot.",
+          "type": "number"
+        },
+        "arc_share": {"description": "How strong an arc is beside a line.", "type": "number"},
+        "arc_width_um": {
+          "description": "The same of an arc at the foot of the front wall.",
+          "type": "number"
+        },
+        "darkening": {
+          "description": "How much darker the plastic between them is on it, 0 to 1.",
+          "type": "number"
+        },
+        "fold_lean_slope": {
+          "description": "How much they lean, as a slope (the tangent of the angle).",
+          "type": "number"
+        },
+        "fold_width_mm": {
+          "description": "How far from a line the flakes lean most, in millimetres.",
+          "type": "number"
+        },
+        "line_width_um": {
+          "description": "Half the width of a line behind the legend, in micrometres: `exp(-(d / width)^2)` is how much of it there is at a distance `d` from its middle.",
+          "type": "number"
+        },
+        "sheen_loss": {
+          "description": "How much of the sheen and of the flakes' glints the strongest line takes away, 0 to 1.",
+          "type": "number"
+        },
+        "wander_length_mm": {
+          "description": "Over what length it does so, in millimetres.",
+          "type": "number"
+        },
+        "wander_mm": {
+          "description": "How far a line wanders to either side of its way, in millimetres.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "line_width_um",
+        "arc_width_um",
+        "arc_share",
+        "arc_height_mm",
+        "sheen_loss",
+        "darkening",
+        "fold_width_mm",
+        "fold_lean_slope",
+        "wander_mm",
+        "wander_length_mm"
+      ],
+      "type": "object"
+    },
+    "FlowMarks": {
+      "additionalProperties": false,
+      "description": "Where fronts of the melt met on a metallic cap, always the same for the same cap. All places are in millimetres in the mesh's frame. What the marks look like is in the materials.",
+      "properties": {
+        "arcs": {
+          "description": "At the foot of the front wall, to the left and to the right of its middle: the melt came in there, and closed round it.",
+          "items": {"$ref": "#/$defs/FlowArc"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "lines": {
+          "description": "Behind the legend, the strongest first: at most four, and none on a cap without a doubleshot legend.",
+          "items": {"$ref": "#/$defs/FlowLine"},
+          "type": "array"
+        }
+      },
+      "required": ["lines", "arcs"],
+      "type": "object"
+    },
+    "Folds": {
+      "additionalProperties": false,
+      "description": "Folds in the melt: long lines side by side, each with a sharp edge on one side that fades to the other. They run to the front on a top and down its front wall, and slant to the front down the side walls, where they show most.",
+      "properties": {
+        "front_wall_contrast": {
+          "description": "The same on the front and back walls.",
+          "type": "number"
+        },
+        "patch_mm": {
+          "description": "Over what width they change their place, and over what length, in millimetres.",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "side_wall_contrast": {"description": "The same on the side walls.", "type": "number"},
+        "side_wall_lean_slope": {"description": "The same on the side walls.", "type": "number"},
+        "side_wall_slant": {
+          "description": "Sine of the angle by which they slant on the side walls, off the upright.",
+          "type": "number"
+        },
+        "spacing_mm": {
+          "description": "Mean distance between two folds, in millimetres.",
+          "type": "number"
+        },
+        "top_contrast": {
+          "description": "How much brighter and darker the sheen is by them on a top, 0 to 1.",
+          "type": "number"
+        },
+        "top_lean_slope": {
+          "description": "Lean of the flakes in them on a top, as a slope (the tangent of the angle).",
+          "type": "number"
+        },
+        "wander": {"description": "How far they wander, in spacings.", "type": "number"}
+      },
+      "required": [
+        "spacing_mm",
+        "wander",
+        "patch_mm",
+        "side_wall_slant",
+        "top_contrast",
+        "front_wall_contrast",
+        "side_wall_contrast",
+        "top_lean_slope",
+        "side_wall_lean_slope"
       ],
       "type": "object"
     },
@@ -383,19 +564,6 @@
       "required": ["cap", "atlas"],
       "type": "object"
     },
-    "Marbling": {
-      "additionalProperties": false,
-      "description": "Swirls the melt's flow leaves: patches where the flakes lean the same way, light or dark as the light moves.",
-      "properties": {
-        "max_tilt_slope": {
-          "description": "Largest shared lean of a patch's flakes, as a slope (the tangent of the angle).",
-          "type": "number"
-        },
-        "patch_size_um": {"description": "Size of a patch, in micrometres.", "type": "number"}
-      },
-      "required": ["patch_size_um", "max_tilt_slope"],
-      "type": "object"
-    },
     "MaterialSlot": {
       "description": "A part of a cap mesh with a material of its own.\n\n- `keycap`: The cap itself: its style's plastic, with the legend.\n- `clear`: A clear second piece: an indicator window or a relegendable cap's lid.",
       "enum": ["keycap", "clear"],
@@ -403,13 +571,15 @@
     },
     "MetallicAbs": {
       "additionalProperties": false,
-      "description": "Metallic ABS: aluminium flakes in the resin, under the same moulded surface.\n\nThe palette colour stays the body's exact colour. The flakes add a mirror-like lobe on top of it that only light from the right angle reaches, and the melt's flow leaves its marks.",
+      "description": "Metallic ABS: aluminium flakes in the resin, under the same moulded surface.\n\nNearly all of its light is mirrored by the flakes: tops shine, and walls that face nothing bright go dark. The palette's colour is what a level top shows, sheen included, so the plastic between the flakes has only what the sheen and the flakes leave of it.\n\nThe melt leaves marks where it flowed. Folds are all over a cap, and where its lines and arcs run is worked out for each cap from its legend: [`FlowMarks`](crate::schema::FlowMarks).",
       "properties": {
         "flakes": {"$ref": "#/$defs/Flakes"},
-        "marbling": {"$ref": "#/$defs/Marbling"},
-        "weld_lines": {"$ref": "#/$defs/WeldLines"}
+        "flow_lines": {"$ref": "#/$defs/FlowLines"},
+        "folds": {"$ref": "#/$defs/Folds"},
+        "sheen": {"$ref": "#/$defs/Sheen"},
+        "swirls": {"$ref": "#/$defs/Swirls"}
       },
-      "required": ["flakes", "marbling", "weld_lines"],
+      "required": ["sheen", "flakes", "folds", "swirls", "flow_lines"],
       "type": "object"
     },
     "NamedCamera": {
@@ -547,6 +717,86 @@
       "enum": ["R0", "R1", "R2", "R3", "R4", "R5"],
       "type": "string"
     },
+    "Sheen": {
+      "additionalProperties": false,
+      "description": "The even shine of the flakes that lie flat under the surface, which are too many and too small to be seen one by one.\n\nIt is the sum of two mirror-like lobes (GGX). The broad one is deeper in colour than the palette and the tight one paler, because its light has passed less pigment: so gold is pale where it is bright and orange where it is dark. Together they have the palette's colour.",
+      "properties": {
+        "grain_share": {
+          "description": "How far the sheen follows the grain of the surface: 0 not at all, 1 as the surface does.",
+          "type": "number"
+        },
+        "max_tilt_slope": {
+          "description": "Largest random tilt of the flat flakes, as a slope (the tangent of the angle). Each cell of the flakes' grid has one.",
+          "type": "number"
+        },
+        "roughness": {
+          "description": "Microfacet roughness (GGX, perceptual, 0 to 1) of the broad lobe.",
+          "type": "number"
+        },
+        "share": {
+          "description": "Share of a level top's light that is sheen, 0 to 1.",
+          "type": "number"
+        },
+        "tight_roughness": {"description": "Roughness of the tight lobe.", "type": "number"},
+        "tight_share": {
+          "description": "Share of the sheen that is in the tight lobe, 0 to 1.",
+          "type": "number"
+        },
+        "tight_tint": {
+          "description": "How much of the palette's hue is in the tight lobe: 0 is the grey of the same luminance, 1 the palette's colour. The broad lobe has as much more as the tight one has less.",
+          "type": "number"
+        }
+      },
+      "required": [
+        "share",
+        "roughness",
+        "tight_share",
+        "tight_roughness",
+        "tight_tint",
+        "grain_share",
+        "max_tilt_slope"
+      ],
+      "type": "object"
+    },
+    "Swirls": {
+      "additionalProperties": false,
+      "description": "Swirls on a top: folds that are finer and softer than [`Folds`], and dark. Most of them are in front of the legend, on either side of the lines where the melt met again.",
+      "properties": {
+        "contrast": {
+          "description": "How much of the sheen the darkest takes away, 0 to 1.",
+          "type": "number"
+        },
+        "elsewhere_share": {
+          "description": "How strong they are elsewhere on the top, as a share of that.",
+          "type": "number"
+        },
+        "patch_mm": {
+          "description": "Over what width they change their place, and over what length, in millimetres.",
+          "items": {"type": "number"},
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "spacing_mm": {
+          "description": "Mean distance between two of them, in millimetres.",
+          "type": "number"
+        },
+        "wake_width_mm": {
+          "description": "How far from a line behind the legend they are at their strongest, in millimetres.",
+          "type": "number"
+        },
+        "wander": {"description": "How far they wander, in spacings.", "type": "number"}
+      },
+      "required": [
+        "spacing_mm",
+        "wander",
+        "patch_mm",
+        "contrast",
+        "wake_width_mm",
+        "elsewhere_share"
+      ],
+      "type": "object"
+    },
     "TexturedAbs": {
       "additionalProperties": false,
       "description": "Textured ABS: a grain all over the cap, deeper and glossier on the top than on the walls.\n\nThe surface normal says which is which. With `z` its component along the cap's upward axis, a point is wall up to `wall_max_normal_z`, top from `top_min_normal_z`, and a smooth step between, so the change falls on the bevel round the top.",
@@ -618,23 +868,6 @@
         }
       },
       "required": ["roughness", "height_um", "texture_fill"],
-      "type": "object"
-    },
-    "WeldLines": {
-      "additionalProperties": false,
-      "description": "Thin dark lines where two fronts of the melt met and the flakes stand on edge. They run along the borders of large irregular cells, faint on most caps and marked on a few.",
-      "properties": {
-        "cell_size_um": {
-          "description": "Size of the cells the lines bound, in micrometres.",
-          "type": "number"
-        },
-        "darkening": {
-          "description": "How much darker the body is on the strongest line, 0 to 1. No flake glints there.",
-          "type": "number"
-        },
-        "width_um": {"description": "Width of a line, in micrometres.", "type": "number"}
-      },
-      "required": ["cell_size_um", "width_um", "darkening"],
       "type": "object"
     }
   },

@@ -164,87 +164,222 @@ impl Default for Grain {
 
 /// Metallic ABS: aluminium flakes in the resin, under the same moulded surface.
 ///
-/// The palette colour stays the body's exact colour. The flakes add a mirror-like lobe on top of
-/// it that only light from the right angle reaches, and the melt's flow leaves its marks.
+/// Nearly all of its light is mirrored by the flakes: tops shine, and walls that face nothing bright
+/// go dark. The palette's colour is what a level top shows, sheen included, so the plastic between
+/// the flakes has only what the sheen and the flakes leave of it.
+///
+/// The melt leaves marks where it flowed. Folds are all over a cap, and where its lines and arcs run
+/// is worked out for each cap from its legend: [`FlowMarks`](crate::schema::FlowMarks).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MetallicAbs {
+    pub sheen: Sheen,
     pub flakes: Flakes,
-    pub marbling: Marbling,
-    pub weld_lines: WeldLines,
+    pub folds: Folds,
+    pub swirls: Swirls,
+    pub flow_lines: FlowLines,
 }
 
-/// The aluminium flakes, moulded nearly flat to the surface.
+/// The even shine of the flakes that lie flat under the surface, which are too many and too small to
+/// be seen one by one.
+///
+/// It is the sum of two mirror-like lobes (GGX). The broad one is deeper in colour than the palette
+/// and the tight one paler, because its light has passed less pigment: so gold is pale where it is
+/// bright and orange where it is dark. Together they have the palette's colour.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Sheen {
+    /// Share of a level top's light that is sheen, 0 to 1.
+    pub share: f64,
+    /// Microfacet roughness (GGX, perceptual, 0 to 1) of the broad lobe.
+    pub roughness: f64,
+    /// Share of the sheen that is in the tight lobe, 0 to 1.
+    pub tight_share: f64,
+    /// Roughness of the tight lobe.
+    pub tight_roughness: f64,
+    /// How much of the palette's hue is in the tight lobe: 0 is the grey of the same luminance, 1 the
+    /// palette's colour. The broad lobe has as much more as the tight one has less.
+    pub tight_tint: f64,
+    /// How far the sheen follows the grain of the surface: 0 not at all, 1 as the surface does.
+    pub grain_share: f64,
+    /// Largest random tilt of the flat flakes, as a slope (the tangent of the angle). Each cell of the
+    /// flakes' grid has one.
+    pub max_tilt_slope: f64,
+}
+
+impl Default for Sheen {
+    fn default() -> Self {
+        Self {
+            share: 0.82,
+            roughness: 0.52,
+            tight_share: 0.38,
+            tight_roughness: 0.34,
+            tight_tint: 0.5,
+            grain_share: 0.25,
+            max_tilt_slope: 0.14,
+        }
+    }
+}
+
+/// The flakes that are tilted, and so glint one by one.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Flakes {
-    /// Mean distance between neighbouring flakes, in micrometres.
+    /// Mean distance between neighbouring flakes, in micrometres: one in every cube of a grid that
+    /// wide.
     pub spacing_um: f64,
-    /// Share of the flakes near enough the surface to glint, 0 to 1.
-    pub visible_share: f64,
-    /// Largest random tilt of a flake off the surface, as a slope (the tangent of the angle).
+    /// Share of them that is tilted, 0 to 1.
+    pub tilted_share: f64,
+    /// Largest random tilt of these, as a slope (the tangent of the angle).
     pub max_tilt_slope: f64,
     /// Microfacet roughness (GGX, perceptual, 0 to 1) of a flake's reflection.
     pub roughness: f64,
-    /// Strength of a flake's reflection, 0 to 1.
+    /// Strength of the brightest flake's reflection in a white plastic. In another one multiply it by
+    /// the root of the colour's luminance, for the pigment dims it.
     pub reflectance: f64,
-    /// How far the plastic's colour, at full brightness, tints the reflection: 0 is bare
-    /// aluminium, 1 the full tint.
+    /// How rare bright ones are: a flake has a random number from 0 to 1 to the power of this as its
+    /// share of `reflectance`.
+    pub rarity: f64,
+    /// How far the plastic's colour, at full brightness, tints them: 0 is bare aluminium, 1 the full
+    /// tint.
     pub tint: f64,
+    /// Strength on the side walls, as a share of that elsewhere.
+    pub side_wall_share: f64,
+    /// What all of them add to a level top on average, as a share of `reflectance`.
+    pub mean_share: f64,
 }
 
 impl Default for Flakes {
     fn default() -> Self {
         Self {
-            spacing_um: 45.0,
-            visible_share: 0.8,
-            max_tilt_slope: 0.25,
-            roughness: 0.2,
-            reflectance: 1.0,
-            tint: 0.8,
+            spacing_um: 32.0,
+            tilted_share: 0.35,
+            max_tilt_slope: 0.5,
+            roughness: 0.28,
+            reflectance: 0.6,
+            rarity: 6.0,
+            tint: 0.88,
+            side_wall_share: 0.6,
+            mean_share: 0.035,
         }
     }
 }
 
-/// Swirls the melt's flow leaves: patches where the flakes lean the same way, light or dark as
-/// the light moves.
+/// Folds in the melt: long lines side by side, each with a sharp edge on one side that fades to the
+/// other. They run to the front on a top and down its front wall, and slant to the front down the
+/// side walls, where they show most.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct Marbling {
-    /// Size of a patch, in micrometres.
-    pub patch_size_um: f64,
-    /// Largest shared lean of a patch's flakes, as a slope (the tangent of the angle).
-    pub max_tilt_slope: f64,
+pub struct Folds {
+    /// Mean distance between two folds, in millimetres.
+    pub spacing_mm: f64,
+    /// How far they wander, in spacings.
+    pub wander: f64,
+    /// Over what width they change their place, and over what length, in millimetres.
+    pub patch_mm: [f64; 2],
+    /// Sine of the angle by which they slant on the side walls, off the upright.
+    pub side_wall_slant: f64,
+    /// How much brighter and darker the sheen is by them on a top, 0 to 1.
+    pub top_contrast: f64,
+    /// The same on the front and back walls.
+    pub front_wall_contrast: f64,
+    /// The same on the side walls.
+    pub side_wall_contrast: f64,
+    /// Lean of the flakes in them on a top, as a slope (the tangent of the angle).
+    pub top_lean_slope: f64,
+    /// The same on the side walls.
+    pub side_wall_lean_slope: f64,
 }
 
-impl Default for Marbling {
+impl Default for Folds {
     fn default() -> Self {
         Self {
-            patch_size_um: 2000.0,
-            max_tilt_slope: 0.34,
+            spacing_mm: 3.8,
+            wander: 2.6,
+            patch_mm: [5.0, 14.0],
+            side_wall_slant: 0.55,
+            top_contrast: 0.05,
+            front_wall_contrast: 0.06,
+            side_wall_contrast: 0.26,
+            top_lean_slope: 0.012,
+            side_wall_lean_slope: 0.05,
         }
     }
 }
 
-/// Thin dark lines where two fronts of the melt met and the flakes stand on edge. They run along
-/// the borders of large irregular cells, faint on most caps and marked on a few.
+/// Swirls on a top: folds that are finer and softer than [`Folds`], and dark. Most of them are in front
+/// of the legend, on either side of the lines where the melt met again.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct WeldLines {
-    /// Size of the cells the lines bound, in micrometres.
-    pub cell_size_um: f64,
-    /// Width of a line, in micrometres.
-    pub width_um: f64,
-    /// How much darker the body is on the strongest line, 0 to 1. No flake glints there.
+pub struct Swirls {
+    /// Mean distance between two of them, in millimetres.
+    pub spacing_mm: f64,
+    /// How far they wander, in spacings.
+    pub wander: f64,
+    /// Over what width they change their place, and over what length, in millimetres.
+    pub patch_mm: [f64; 2],
+    /// How much of the sheen the darkest takes away, 0 to 1.
+    pub contrast: f64,
+    /// How far from a line behind the legend they are at their strongest, in millimetres.
+    pub wake_width_mm: f64,
+    /// How strong they are elsewhere on the top, as a share of that.
+    pub elsewhere_share: f64,
+}
+
+impl Default for Swirls {
+    fn default() -> Self {
+        Self {
+            spacing_mm: 1.6,
+            wander: 2.4,
+            patch_mm: [3.5, 9.0],
+            contrast: 0.5,
+            wake_width_mm: 3.2,
+            elsewhere_share: 0.4,
+        }
+    }
+}
+
+/// What the lines and arcs of a cap's [`FlowMarks`](crate::schema::FlowMarks) look like: dark
+/// hairlines where two fronts of the melt met, with a soft lean of the flakes on either side.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FlowLines {
+    /// Half the width of a line behind the legend, in micrometres: `exp(-(d / width)^2)` is how much
+    /// of it there is at a distance `d` from its middle.
+    pub line_width_um: f64,
+    /// The same of an arc at the foot of the front wall.
+    pub arc_width_um: f64,
+    /// How strong an arc is beside a line.
+    pub arc_share: f64,
+    /// How high the arcs reach, in millimetres above the foot.
+    pub arc_height_mm: f64,
+    /// How much of the sheen and of the flakes' glints the strongest line takes away, 0 to 1.
+    pub sheen_loss: f64,
+    /// How much darker the plastic between them is on it, 0 to 1.
     pub darkening: f64,
+    /// How far from a line the flakes lean most, in millimetres.
+    pub fold_width_mm: f64,
+    /// How much they lean, as a slope (the tangent of the angle).
+    pub fold_lean_slope: f64,
+    /// How far a line wanders to either side of its way, in millimetres.
+    pub wander_mm: f64,
+    /// Over what length it does so, in millimetres.
+    pub wander_length_mm: f64,
 }
 
-impl Default for WeldLines {
+impl Default for FlowLines {
     fn default() -> Self {
         Self {
-            cell_size_um: 9000.0,
-            width_um: 25.0,
-            darkening: 0.3,
+            line_width_um: 32.0,
+            arc_width_um: 90.0,
+            arc_share: 0.9,
+            arc_height_mm: 5.5,
+            sheen_loss: 0.8,
+            darkening: 0.55,
+            fold_width_mm: 0.45,
+            fold_lean_slope: 0.25,
+            wander_mm: 1.9,
+            wander_length_mm: 13.3,
         }
     }
 }

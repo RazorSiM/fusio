@@ -61,6 +61,9 @@ A cap looks like this:
    a factor of 1000. [Frames and units](architecture.md#frames-and-units) has all of them.
 4. Colour it. `material_slots` says what each material of the mesh is: `keycap` is the plastic,
    whose colour is `styles[cap.style].cap`, and `clear` is a window's insert or a lid.
+   A metallic cap also has `flow_marks`: where the [lines and arcs](materials.md#finishes) of the melt
+   run on it, in millimetres in the mesh's frame. `materials.metallic_abs.flow_lines` says what they
+   look like.
 5. Print the legend from the atlas, as below. The inks are the cap's own `inks` if it has any, which
    novelties do, and else those of its style. Lay `legend` on the plastic first, then `sub`, then
    `sub2`.
@@ -115,7 +118,7 @@ apart for that.
 
 ## Materials
 
-`materials` has the grain, roughness, refractive index and flakes of the real plastics of the
+`materials` has the grain, roughness, refractive index, sheen and flakes of the real plastics of the
 keyset's profile in physical units, and how far light travels inside them, so that a renderer can
 build its own shaders. [Materials](materials.md) says what they look like, and the scripts in
 `backends/blender/` are complete examples. A camera's `grain_filter` says how to render each size of

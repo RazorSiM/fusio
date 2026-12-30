@@ -36,19 +36,26 @@ DEVICES |= {port + n for port in ("COM", "LPT") for n in "123456789¹²³"}
 
 INKS = ("legend", "sub", "sub2")  # as the atlas's red, green and blue
 INSIDE_FROM_U = 1.5  # between the UVs of a cap's top and those of its inside, which start at 2
-FLAKE_LIGHT = 1.0  # how strongly the kit sheet's key light shows in metallic flakes
+FLAKE_LIGHT = 1.0  # how strongly metallic plastic mirrors the light that is for it alone
+FLOW_LINES = 4  # that a cap can have behind its legend
 
 # The suns: azimuth (0 from the back, 90 from the right) and elevation in degrees,
 # share of the light on a flat top, angular size in degrees, and whether surfaces mirror it. The
 # first two light the plastic's own colour only, as through crossed polarisers, because colours are
 # measured without gloss. The last is so low that the tops mirror it away from the camera: it
 # draws the edges.
-KEY_LIGHT = (-40, 64)
 RIG = {
-    "Key": (*KEY_LIGHT, 0.58, 20, False),
+    "Key": (-40, 64, 0.58, 20, False),
     "Fill": (145, 60, 0.30, 40, False),
     "Rim": (60, 20, 0.12, 6, True),
 }
+# The suns that light a plastic's colour cannot be seen in it, and metal without something to mirror
+# is black. So metallic plastic has a light of its own, which its shader works out: an arch on the
+# left, from low up to overhead. No front wall mirrors it, so those go dark, as they do in photographs.
+# Its azimuths and elevations, how wide it is in degrees, and how wide its bright middle, which is
+# what the flakes glint in.
+SHEEN_ARCH = ((-55, 28), (-55, 58), (-55, 86))
+SHEEN_ARCH_WIDTH, FLAKE_GLINT_WIDTH = 70, 26
 CAMERA_HEIGHT_MM = 1000
 SHEET_SIZE = 10.0  # m
 
@@ -221,6 +228,20 @@ def keyboard_cameras(placed):
     if not several:
         return {placed["name"]: placed["camera"]}
     return {f"{placed['name']}_{entry['name']}": entry["camera"] for entry in several}
+
+
+def flow_properties(cap):
+    """The flow marks of a cap of the manifest as properties of its object, three numbers in each. A
+    line that it does not have has no strength."""
+    marks = cap.get("flow_marks") or {"lines": [], "arcs": []}
+    found = {f"flow_line_{i}_{end}": [0.0] * 3 for i in range(FLOW_LINES) for end in ("from", "to")}
+    found |= {f"flow_arc_{side}": [0.0] * 3 for side in ("left", "right")}
+    for i, line in enumerate(marks["lines"][:FLOW_LINES]):
+        found[f"flow_line_{i}_from"] = [*map(float, line["from_mm"]), float(line["strength"])]
+        found[f"flow_line_{i}_to"] = [*map(float, line["to_mm"]), float(line.get("end_y_mm", -1000))]
+    for side, arc in zip(("left", "right"), marks["arcs"]):
+        found[f"flow_arc_{side}"] = [float(arc[k]) for k in ("foot_x_mm", "lean", "strength")]
+    return found
 
 
 def cameras_of(scene):
@@ -404,15 +425,16 @@ def write_colour_report(file, name, scale, results, label="", emit_fn=emit):
     if glints:
         average = sum(glints) / len(glints)
         lines += [
-            f"The metallic ones ({len(glints)}) are measured without the glints of their flakes.",
-            f"Pictures show them, which lightens: mean {average:.2f}, max {max(glints):.2f}.",
+            f"The metallic ones ({len(glints)}) are measured without their sheen, as plain plastic.",
+            f"It runs from bright to dark across a top. At these places: mean {average:.2f}, max "
+            f"{max(glints):.2f}.",
         ]
     width = max(len(result[0]) for result in results)
-    lines += ["", f"{'cap':{width}}  wanted   rendered    dE" + "  with glints" * bool(glints)]
+    lines += ["", f"{'cap':{width}}  wanted   rendered    dE" + "  with sheen" * bool(glints)]
     for cap, wanted, got, difference, glinting in results:
         shown = format_hex(got)
         line = f"{cap:{width}}  {wanted}  {shown}  {difference:5.2f}"
-        lines.append(line + (f"  {glinting:11.2f}" if glinting is not None else ""))
+        lines.append(line + (f"  {glinting:10.2f}" if glinting is not None else ""))
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     probes = []
     for cap, wanted, got, difference, glinting in results:

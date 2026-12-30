@@ -11,7 +11,7 @@ shared kit collections), a bright metallic cap, and a keyboard, has fusio_octane
 render that as it would a real one, and checks colours, separate colour-report file, final sample
 counts, the atlas, its lookups and its place, a server that stops answering, backdrop reflections,
 max cap seed precision, grain strength and fade, wall grain share, ink-edge softening, UV-print
-texture fill and edge relief, doubleshot seam groove, weld lines, foreign-UV fallback, shadow
+texture fill and edge relief, doubleshot seam groove, flow lines, foreign-UV fallback, shadow
 cleanup, reopening, appending, and linking. The last line it prints says `ok`, or in plain words
 what is broken, and then the exit code is 1.
 """
@@ -195,13 +195,14 @@ def check_scene_isolation_and_materials(blend, folder):
     )
     for style_name in ("Style_metallic", "Style_bright_metal"):
         metal_nodes = bpy.data.materials[style_name].node_tree.nodes
-        for required in ("FlakeLayer", "fusio_metallic_body.osl", "fusio_flake_glint.osl"):
+        for required in ("SheenLayer", *octane.METALLIC_NODES):
             cc.expect(required in metal_nodes, f"{style_name} is missing '{required}'")
-        glint_light = octane.get_osl_input(metal_nodes["fusio_flake_glint.osl"], "flake_light").default_value
-        cc.expect(
-            abs(glint_light - common.FLAKE_LIGHT) < 1e-6,
-            f"saved flake_light on {style_name} is {glint_light}, expected {common.FLAKE_LIGHT}",
-        )
+        for name in octane.METALLIC_NODES:
+            light = octane.get_osl_input(metal_nodes[name], "flake_light").default_value
+            cc.expect(
+                abs(light - common.FLAKE_LIGHT) < 1e-6,
+                f"saved flake_light of {name} on {style_name} is {light}, expected {common.FLAKE_LIGHT}",
+            )
 
     seeds = {}
     for cap_name in ("one", "two"):
@@ -270,7 +271,7 @@ def _set_cap_seed(mesh, seed_id):
 def check_surface_features(blend, folder):
     """Verify grain strength, Grain fade toggle, wall_share, ink-edge softening, UV-print
     texture_fill and edge relief (including at the largest possible seed), doubleshot groove,
-    and metallic weld lines."""
+    and metallic flow lines."""
     bpy.ops.wm.open_mainfile(filepath=str(blend))
     scene = bpy.data.scenes[octane.kit_scene_name("Both")]
     cam = scene.objects["Both"]
@@ -403,8 +404,8 @@ def check_surface_features(blend, folder):
     _set_single_sun(scene, azimuth=-90.0, elevation=15.0, power=6.0)
     metal_nodes = bpy.data.materials["Style_metallic"].node_tree.nodes
     metal_grain = metal_nodes["fusio_grain_normal.osl"]
-    for name in ("fusio_metallic_body.osl", "fusio_flake_share.osl", "fusio_flake_glint.osl"):
-        octane.set_osl_input(metal_nodes[name], "reflectance", 0.0)
+    for name in octane.METALLIC_NODES:
+        octane.set_osl_input(metal_nodes[name], "flake_light", 0.0)
     metal_nodes["Cap colour"].a_value = (0.3, 0.3, 0.3)
     metal_nodes["Legend colour"].a_value = (0.3, 0.3, 0.3)
     metal_nodes["UV print roughness"].a_value = tuple(metal_nodes["Top roughness"].a_value)
@@ -469,36 +470,26 @@ def check_surface_features(blend, folder):
             f"{style_name} ({param_name}={height_val} um) showed no visible edge relief under grazing light (max diff {max_diff:.4f})",
         )
 
-    # 7. Metallic weld lines: compare weld_darkening=0 vs 0.8 on bare metallic cap 'two'.
+    # 7. Flow lines: the one of the bare metallic cap 'two' with and without strength.
     _set_single_sun(scene, azimuth=0.0, elevation=80.0, power=3.0, mirrored=False)
-    metal_body = metal_nodes["fusio_metallic_body.osl"]
+    # A cap finds its marks by its own seed, and step 6 has changed that.
+    _set_cap_seed(scene.objects["two"].data, octane.cap_seed_id("two"))
     metal_nodes["Grain strength"].a_value = (0.0, 0.0, 0.0, 0.0)
     octane.set_osl_input(metal_grain, "uv_height_um", 0.0)
-    octane.set_osl_input(metal_body, "weld_cell_um", 4000.0)
-    octane.set_osl_input(metal_body, "weld_width_um", 400.0)
-    cam.location = ((cc.METALLIC[0] + cc.BARE[0]) / 1000.0, (cc.METALLIC[1] + cc.BARE[1]) / 1000.0, 1.0)
-    cam.data.ortho_scale = 0.008
+    cam.location = ((cc.METALLIC[0] + cc.FLOW_X) / 1000.0, (cc.METALLIC[1] - 5.0) / 1000.0, 1.0)
+    cam.data.ortho_scale = 0.005
     scene.render.resolution_x = scene.render.resolution_y = 64
-
-    octane.set_osl_input(metal_body, "weld_darkening", 0.0)
-    no_weld_file = folder / "weld_0.png"
-    octane.render(scene, no_weld_file, "8", 16, "weld off")
-    no_weld = common.load_pixels(no_weld_file)[8:56, 8:56, 0]
-
-    octane.set_osl_input(metal_body, "weld_darkening", 0.8)
-    best_weld_diff = 0.0
-    for trial_seed in range(8):
-        _set_cap_seed(scene.objects["two"].data, trial_seed)
-        weld_file = folder / f"weld_{trial_seed}.png"
-        octane.render(scene, weld_file, "8", 16, f"weld seed {trial_seed}")
-        with_weld = common.load_pixels(weld_file)[8:56, 8:56, 0]
-        best_weld_diff = max(best_weld_diff, float(np.max(no_weld - with_weld)))
-        if best_weld_diff > 0.02:
-            break
-    cc.expect(
-        best_weld_diff > 0.02,
-        f"metallic weld lines did not darken cap 'two' across 8 seeds (max drop {best_weld_diff:.4f})",
-    )
+    shown = []
+    for strength in (0.0, 1.0):
+        for name in octane.METALLIC_NODES:
+            octane.set_osl_input(metal_nodes[name], "flake_light", common.FLAKE_LIGHT)
+            octane.set_osl_input(metal_nodes[name], "flow_marks", strength)
+        file = folder / f"flow_{strength:.0f}.png"
+        octane.render(scene, file, "8", 64, f"flow lines {strength:.0f}")
+        shown.append(common.linear(common.load_pixels(file)[:, 28:36, :3].astype(float)).mean(axis=(1, 2)))
+    # Along the line, as chance hides parts of it.
+    share = float((shown[1] / np.maximum(shown[0], 1e-4)).min())
+    cc.expect(share < 0.7, f"a flow line on metallic plastic is not dark: it shows {share:.0%} of its light")
 
 
 def check_append_and_link(blend, folder):
@@ -773,12 +764,12 @@ def check(folder):
         cycles_report.read_text(encoding="utf-8") == "cycles sentinel\n",
         "Octane build overwrote Cycles' colour-report.txt",
     )
-    cc.check_calibration_and_glints(events, results)
+    cc.check_calibration_and_sheen(events, results)
 
     blend = folder / "check-octane.blend"
     with cc.step("verifying per-camera scenes, suns, materials, samples, and per-cap seeds"):
         check_scene_isolation_and_materials(blend, folder)
-    with cc.step("verifying grain fade, wall_share, ink edge, texture_fill, relief, and weld lines"):
+    with cc.step("verifying grain fade, wall_share, ink edge, texture_fill, relief, and flow lines"):
         check_surface_features(blend, folder)
     with cc.step("verifying the atlas beside the .blend file and how often it is looked up"):
         check_atlas(blend, folder)

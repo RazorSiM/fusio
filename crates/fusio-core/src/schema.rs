@@ -35,9 +35,9 @@ pub use keyset::{
 pub use kit::{Art, KeyEntry, KeyHoming, KitFile, LegendOptions};
 pub use layout::{CaseEntry, CaseOptions, LayoutFile, LayoutRef, SeatEntry};
 pub use manifest::{
-    Atlas, CapInstance, CapMesh, CaseMesh, Inks, KitCamera, KitSheet, LegendUv, Manifest,
-    MaterialSlot, NamedCamera, PlacedCamera, PlacedLayout, Probe, ResolvedColour, ResolvedInk,
-    ResolvedStyle, Tool,
+    Atlas, CapInstance, CapMesh, CaseMesh, FlowArc, FlowLine, FlowMarks, Inks, KitCamera, KitSheet,
+    LegendUv, Manifest, MaterialSlot, NamedCamera, PlacedCamera, PlacedLayout, Probe,
+    ResolvedColour, ResolvedInk, ResolvedStyle, Tool,
 };
 
 registry! {

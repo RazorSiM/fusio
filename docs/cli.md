@@ -193,7 +193,8 @@ Exports the project to `build/` and makes a calibrated `.blend` file there, see
 - `mean`, `max` and `worst`: how far the colours are off, and the cap that is furthest off.
 - `rig_scale`: how strong the lights are after the calibration.
 - `probes`: for every cap that was measured its `cap`, the colours `wanted` and `rendered`, and
-  their `delta_e`. A metallic one also has it `with_glints`.
+  their `delta_e`. A metallic one is measured as plain plastic, and also has it `with_glints`: with
+  its sheen and its flakes.
 
 ## `fusio blender render`
 

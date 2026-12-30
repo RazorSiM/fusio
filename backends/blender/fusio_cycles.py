@@ -68,12 +68,15 @@ def _load_common():
 _load_common()
 from fusio_common import (
     CAMERA_HEIGHT_MM,
+    FLAKE_GLINT_WIDTH,
     FLAKE_LIGHT,
+    FLOW_LINES,
     INKS,
     INSIDE_FROM_U,
-    KEY_LIGHT,
     PRESETS,
     RIG,
+    SHEEN_ARCH,
+    SHEEN_ARCH_WIDTH,
     SHEET_SIZE,
     Failure,
     RenderHooks,
@@ -82,6 +85,7 @@ from fusio_common import (
     cameras_of,
     emit,
     existing,
+    flow_properties,
     import_meshes as _import_meshes,
     keyboard_cameras,
     linear,
@@ -199,9 +203,19 @@ class Graph:
         parts = self.node("ShaderNodeSeparateXYZ", {"Vector": vector})
         return [parts(axis) for axis in "XYZ"]
 
+    def join(self, x, y, z):
+        return self.node("ShaderNodeCombineXYZ", {"X": x, "Y": y, "Z": z})("Vector")
+
+    def dot(self, a, b):
+        return self.math("DOT_PRODUCT", a, b, output="Value")
+
     def noise(self, at, scale, detail, output="Fac", distortion=0.0):
         inputs = {"Vector": at, "Scale": scale, "Detail": detail, "Distortion": distortion}
         return self.node("ShaderNodeTexNoise", inputs)(output)
+
+    def noise_along(self, at, detail):
+        """Noise along a line: `at` is a number."""
+        return self.node("ShaderNodeTexNoise", {"W": at, "Scale": 1.0, "Detail": detail}, noise_dimensions="1D")("Fac")
 
     def cells(self, at, scale, feature="F1"):
         inputs = {"Vector": at, "Scale": scale}
@@ -282,7 +296,7 @@ def packed_domes(g, at, grain):
 
 def keycap_material(manifest, image, metallic):
     """The plastic of all caps, with their inks. What differs from cap to cap is in properties of
-    the objects. Only the `metallic` one has flakes, as they take long to render."""
+    the objects. Only the `metallic` one has flakes and a sheen, as they take long to render."""
     materials = manifest["materials"]
     plastic, printed_ink = materials["textured_abs"], materials["uv_print"]
     grain, seam = plastic["grain"], materials["doubleshot"]
@@ -327,14 +341,15 @@ def keycap_material(manifest, image, metallic):
     roughness = (roughness**4.0 + lost**4.0 * height**2.0) ** 0.25
     roughness = g.mix(film, g.math("MINIMUM", roughness, 1.0), printed_ink["roughness"])
 
-    flakes = None
+    grained = g.node("ShaderNodeBump", {"Distance": 1e-6, "Height": relief})("Normal")
+    sheen = None
     if metallic:
-        colour, flakes = metallic_abs(g, at, colour, metal, materials["metallic_abs"])
+        colour, sheen = metallic_abs(g, at, colour, metal, grained, materials["metallic_abs"])
     surface = {
         "Base Color": colour,
         "Roughness": roughness,
         "IOR": plastic["index_of_refraction"],
-        "Normal": g.node("ShaderNodeBump", {"Distance": 1e-6, "Height": relief})("Normal"),
+        "Normal": grained,
         # Light gets the further inside the plastic, the less of it the pigment takes.
         "Subsurface Weight": plastic["subsurface_weight"],
         "Subsurface Radius": colour,
@@ -342,59 +357,181 @@ def keycap_material(manifest, image, metallic):
     }
     # Blender's default method for that light, a random walk, darkens the palette.
     shader = g.node("ShaderNodeBsdfPrincipled", surface, subsurface_method="BURLEY")("BSDF")
-    if flakes:
-        shader = g.node("ShaderNodeAddShader", {"Shader": shader, "Shader_001": flakes})("Shader")
+    if sheen:
+        shader = g.node("ShaderNodeAddShader", {"Shader": shader, "Shader_001": sheen})("Shader")
     return g.finish(shader)
 
 
-def metallic_abs(g, at, colour, metal, numbers):
-    """What aluminium flakes add where the plastic is metallic: the body's colour, darker along the
-    weld lines, and the shader of the flakes' own reflections."""
-    flakes, marbling, welds = numbers["flakes"], numbers["marbling"], numbers["weld_lines"]
+def melt_flow(g, folds, swirls, lines):
+    """What the melt left where it flowed: how much brighter or darker the sheen is by its folds and
+    swirls, how dark the lines are where it met, which way the flakes lean by folds and lines, in the
+    cap's frame, and how far a point is on a side wall."""
+    place, seed = g.node("ShaderNodeTexCoord"), g.property("seed")
+    x, y, z = g.split(place("Object") * 1000.0)
+    facing_x, facing_y, facing_z = g.split(place("Normal"))
+    on_side = g.step(g.math("ABSOLUTE", facing_x), 0.5, 0.8)
+    on_front = g.step(facing_y * -1.0, 0.5, 0.8)
+    on_wall = 1.0 - g.step(facing_z, 0.45, 0.8)
+    along = y * -1.0 - z  # to the front on a top, and on down the front wall
 
-    # Weld lines: the borders of large cells, warped, on each cap as strong as chance has it.
-    warped = at + g.noise(at, 0.4, 2.0, "Color") * 1.5
-    border = g.cells(warped, 1000 / welds["cell_size_um"], "DISTANCE_TO_EDGE")("Distance")
-    line = 1.0 - g.step(border, 0.0, welds["width_um"] / welds["cell_size_um"])
-    seed = g.property("seed")
-    chance = g.node("ShaderNodeTexWhiteNoise", {"W": seed}, noise_dimensions="1D")("Value")
-    weld = line * chance**3.0 * metal
-    body = colour * (1.0 - weld * welds["darkening"])
+    def folded(across, down, numbers, edge, offset):
+        """A saw across the flow, with an edge on one side, and where on the cap there is one."""
+        width, length = numbers["patch_mm"]
+        where = g.join(across / width, down / length, seed + offset)
+        wander = g.noise(where, 1.0, 1.0) * numbers["wander"]
+        saw = g.math("FRACT", across / numbers["spacing_mm"] + wander + seed + offset)
+        here = g.step(g.noise(where + 31.7, 0.8, 1.0), 0.45, 0.70)
+        return g.step(saw, 0.0, edge) * (1.0 - saw), here
+
+    # Folds, on all of the cap.
+    slant = folds["side_wall_slant"]
+    upright = (1.0 - slant * slant) ** 0.5
+    across = g.mix(on_side, x, y * upright - z * slant)
+    down = g.mix(on_side, along, y * -slant - z * upright)
+    fold, here = folded(across, down, folds, 0.1, 0.0)
+    fold = (fold * 2.0 - 0.9) * here
+    contrast = g.mix(on_wall, folds["top_contrast"], folds["front_wall_contrast"])
+    contrast = g.mix(on_side, contrast, folds["side_wall_contrast"])
+    lean = fold * g.mix(on_side, folds["top_lean_slope"], folds["side_wall_lean_slope"])
+    even = 1.0 + fold * contrast
+
+    # Lines and arcs: a dark core, and flakes that lean away from it on either side.
+    dark, beside, wake = 0.0, 0.0, 0.0
+
+    def mark(away, width_um, strength):
+        nonlocal dark, beside
+        core, soft = away / (width_um / 1000), away / lines["fold_width_mm"]
+        dark = g.math("MAXIMUM", dark, g.math("EXPONENT", core * core * -1.0) * strength)
+        return soft * g.math("EXPONENT", soft * soft * -1.0) * strength
+
+    for i in range(FLOW_LINES):
+        from_x, from_y, strength = g.split(g.property(f"flow_line_{i}_from", "Vector"))
+        to_x, to_y, end_y = g.split(g.property(f"flow_line_{i}_to", "Vector"))
+        swing = g.noise_along(along / lines["wander_length_mm"] + from_x * 7.7 + seed, 0.9)
+        way = g.mix(g.step(y * -1.0, from_y * -1.0, to_y * -1.0), from_x, to_x)
+        way = way + (swing - 0.5) * (2 * lines["wander_mm"])
+        there = g.math("LESS_THAN", y, from_y) * g.math("GREATER_THAN", y, end_y) * (1.0 - on_side)
+        there = there * g.step(g.noise_along(along * 0.35 + from_x * 3.1 + seed, 1.0), 0.25, 0.5)
+        beside = beside + mark(x - way, lines["line_width_um"], strength * there)
+        # The melt is stirred on either side of where it met.
+        reach = (x - way) / swirls["wake_width_mm"]
+        reach = g.math("EXPONENT", reach * reach * -1.0) * g.math("GREATER_THAN", strength, 0.0)
+        in_front = g.step(from_y - y, -1.0, 1.0)
+        wake = g.math("MAXIMUM", wake, reach * in_front)
+    top = lines["arc_height_mm"]
+    for side in ("left", "right"):
+        foot, slope, strength = g.split(g.property(f"flow_arc_{side}", "Vector"))
+        outwards = g.math("SIGN", slope)
+        bend = (g.noise_along(z * 0.5 + foot * 5.3 + seed, 1.0) - 0.5) * 1.2
+        away = (x - foot) * outwards - z * slope * outwards - z * z * 0.06 - bend
+        there = on_front * g.step(z, top, top * 0.4)
+        there = there * g.math("GREATER_THAN", (x - foot) * outwards, -1.0)
+        strength = strength * there * lines["arc_share"]
+        beside = beside + mark(away * 0.7, lines["arc_width_um"], strength) * outwards
+
+    # Swirls, most of them in front of the legend.
+    swirl, here = folded(x, along, swirls, 0.3, 50.0)
+    swirl = swirl * here * g.mix(wake, swirls["elsewhere_share"], 1.0) * (1.0 - on_wall)
+    even = even * (1.0 - swirl * swirls["contrast"])
+    lean = lean + beside * lines["fold_lean_slope"]
+    return even, dark, g.join(lean * (1.0 - on_side), lean * on_side, 0.0), on_side
+
+
+def metallic_abs(g, at, colour, metal, grained, numbers):
+    """The body's colour where the plastic is metallic, which is what the sheen and the flakes leave
+    of the palette's, and the shader of these two. `grained` is the normal of the grain."""
+    sheen, flakes, lines = numbers["sheen"], numbers["flakes"], numbers["flow_lines"]
+    metal = metal * g.property("sheen", of="VIEW_LAYER")
+    even, dark, flow, on_side = melt_flow(g, numbers["folds"], numbers["swirls"], lines)
+    surface = g.node("ShaderNodeNewGeometry")
 
     # Each flake leans its own way, and with those around it as the melt flowed.
     cells = g.cells(at, 1000 / flakes["spacing_um"])
-    flow = g.noise(at, 1000 / marbling["patch_size_um"], 4.0, "Color", distortion=1.5)
-    lean = (cells("Color") * 2.0 - 1.0) * flakes["max_tilt_slope"]
-    lean = lean + (flow * 2.0 - 1.0) * marbling["max_tilt_slope"]
-    spaces = {"vector_type": "VECTOR", "convert_from": "OBJECT", "convert_to": "WORLD"}
-    lean = g.node("ShaderNodeVectorTransform", {"Vector": lean}, **spaces)("Vector")
-    surface = g.node("ShaderNodeNewGeometry")
-    normal = surface("Normal")
-    lean = lean - normal * g.math("DOT_PRODUCT", lean, normal, output="Value")
-    normal = g.math("NORMALIZE", normal + lean)
-
-    # Some lie too deep to glint, the others are the brighter the higher they lie.
+    own = cells("Color") * 2.0 - 1.0
     dice = g.random(cells("Position"))
-    glints = g.math("LESS_THAN", dice("Value"), flakes["visible_share"])
-    brightness = g.split(dice("Color"))[0] * 0.7 + 0.3
-    strength = glints * brightness * metal * (1.0 - weld) * flakes["reflectance"]
+    # Its red is the same number as its value.
+    chosen, _, bright = dice("Value"), *g.split(dice("Color"))[:2]
+    base = g.mix(sheen["grain_share"], surface("Normal"), grained, "Vector")
+
+    def leaning(lean):
+        spaces = {"vector_type": "VECTOR", "convert_from": "OBJECT", "convert_to": "WORLD"}
+        lean = g.node("ShaderNodeVectorTransform", {"Vector": lean}, **spaces)("Vector")
+        return g.math("NORMALIZE", base + lean - base * g.dot(lean, base))
+
+    flat = leaning(flow + own * sheen["max_tilt_slope"])
+    tilted = leaning(flow + own * flakes["max_tilt_slope"])
+
+    # The tight lobe is paler than the palette and the broad one deeper, by as much in all.
+    grey = g.dot(colour, (0.2126, 0.7152, 0.0722))
+    grey = g.join(grey, grey, grey)
+    tight, tint = sheen["tight_share"], sheen["tight_tint"]
+    pale = grey + (colour - grey) * tint
+    deep = grey + (colour - grey) * ((1.0 - tight * tint) / (1.0 - tight))
+    deep = g.math("MAXIMUM", deep, 0.0)
     red, green, blue = g.split(colour)
     brightest = g.math("MAXIMUM", g.math("MAXIMUM", red, green), g.math("MAXIMUM", blue, 1e-4))
-    tint = g.mix(flakes["tint"], (1.0, 1.0, 1.0, 1.0), colour / brightest, "Color") * strength
-    inputs = {"Color": tint, "Roughness": flakes["roughness"], "Normal": normal}
-    mirror = g.node("ShaderNodeBsdfGlossy", inputs, distribution="MULTI_GGX")("BSDF")
+    glint = g.mix(flakes["tint"], (1.0, 1.0, 1.0, 1.0), colour / brightest, "Color")
+    # A dark pigment dims a flake, as light has to pass it twice.
+    glint = glint * g.math("SQRT", g.split(grey)[0]) * flakes["reflectance"]
+    taken = (pale * tight + deep * (1.0 - tight)) * sheen["share"] + glint * flakes["mean_share"]
+    body = g.math("MAXIMUM", colour - taken * metal, 0.0)
+    body = body * (1.0 - dark * metal * lines["darkening"])
 
-    # The kit sheet's key light is off for reflections (see `RIG`), but flakes live off it. So its
-    # image in them is worked out here: a lobe as wide as their roughness.
-    towards = to_light(*KEY_LIGHT)
-    away = surface("Incoming") * -1.0
-    aligned = g.math(
-        "DOT_PRODUCT", g.math("REFLECT", away, normal), tuple(towards), output="Value"
-    )
-    lobe = g.math("MAXIMUM", aligned, 0.0) ** (2 / flakes["roughness"] ** 2)
-    inputs = {"Color": tint, "Strength": lobe * g.property("flake_light", of="VIEW_LAYER")}
-    glint = g.node("ShaderNodeEmission", inputs)("Emission")
-    return body, g.node("ShaderNodeAddShader", {"Shader": mirror, "Shader_001": glint})("Shader")
+    kept = metal * (1.0 - dark * lines["sheen_loss"])
+    share = even * kept * sheen["share"]
+    glint = glint * kept * g.math("LESS_THAN", chosen, flakes["tilted_share"])
+    glint = glint * bright ** flakes["rarity"] * g.mix(on_side, 1.0, flakes["side_wall_share"])
+    lobes = [
+        (deep * share * (1.0 - tight), sheen["roughness"], flat),
+        (pale * share * tight, sheen["tight_roughness"], flat),
+        (glint, flakes["roughness"], tilted),
+    ]
+    shader = arch_in(g, surface, lobes)
+    for tone, roughness, normal in lobes:
+        inputs = {"Color": tone, "Roughness": roughness, "Normal": normal}
+        mirror = g.node("ShaderNodeBsdfGlossy", inputs, distribution="MULTI_GGX")("BSDF")
+        shader = g.node("ShaderNodeAddShader", {"Shader": shader, "Shader_001": mirror})("Shader")
+    return body, shader
+
+
+def arch_in(g, surface, lobes):
+    """The image of `SHEEN_ARCH` in some lobes, the last of which is that of the flakes: a colour, a
+    roughness and a normal each. It is what they mirror over what a level top does from the same
+    side, so tops are as bright from every camera."""
+    view, glow = surface("Incoming"), (0.0, 0.0, 0.0)
+    beams = []
+    for lamp in SHEEN_ARCH:
+        light = tuple(to_light(*lamp))
+        half = g.math("NORMALIZE", view + light)
+        beams.append((light, half, g.dot(half, light)))
+
+    def mirrored(normal, roughness, width):
+        """By GGX, with a lobe as much wider as the lamps are."""
+        spread, total = roughness**4 + (radians(width) / 4) ** 2, 0.0
+        for light, half, steepness in beams:
+            aligned = g.math("MAXIMUM", g.dot(normal, half), 0.0)
+            lit = g.math("MAXIMUM", g.dot(normal, light), 0.0)
+            below = (aligned * aligned * (spread - 1.0) + 1.0) * steepness
+            total = lit * (spread / (4 * pi)) / (below * below) + total
+        return total
+
+    level = None
+    for tone, roughness, normal in lobes:
+        is_flakes = normal is lobes[-1][2]
+        width, most = (FLAKE_GLINT_WIDTH, 40.0) if is_flakes else (SHEEN_ARCH_WIDTH, 3.0)
+        if not is_flakes:
+            level = g.math("MAXIMUM", mirrored((0.0, 0.0, 1.0), roughness, width), 1e-4)
+        glow = tone * g.math("MINIMUM", mirrored(normal, roughness, width) / level, most) + glow
+
+    # From a camera, or from a cap that mirrors this one from about there. A level top is no measure
+    # for light that leaves to the side: that would glow.
+    ray = g.node("ShaderNodeLightPath")
+    from_above = g.step(g.split(view)[2], 0.05, 0.35) * 0.6
+    seen = g.math("MAXIMUM", ray("Is Camera Ray"), ray("Is Glossy Ray") * from_above)
+    near = {"Distance": 0.012, "Normal": surface("Normal")}
+    is_open = g.node("ShaderNodeAmbientOcclusion", near, samples=4)("AO")
+    strength = g.property("flake_light", of="VIEW_LAYER") * is_open * seen
+    return g.node("ShaderNodeEmission", {"Color": glow, "Strength": strength})("Emission")
 
 
 def clear_material(numbers):
@@ -463,6 +600,8 @@ def add_cap(cap, manifest, meshes, materials, collection):
     item["cap_metallic"] = float(cap_metallic)
     for ink in INKS:
         item[f"{ink}_colour"] = inks[ink]["colour"]["linear_rgb"]
+    for name, numbers in flow_properties(cap).items():
+        item[name] = numbers
     item["inks_metallic"] = [float(m) for m in metallic]
     item["inks_printed"] = [float(p) for p in printed]
     for part in ATLAS_PARTS:
@@ -570,7 +709,7 @@ def add_keyboard(placed, manifest, meshes, case, materials):
 def new_scene(name, manifest):
     """A scene for Cycles, with a view that shows a material's colour as the same on screen."""
     scene = bpy.data.scenes.new(name)
-    scene["slug"], scene["flake_light"] = manifest["slug"], FLAKE_LIGHT
+    scene["slug"], scene["flake_light"], scene["sheen"] = manifest["slug"], FLAKE_LIGHT, 1.0
     scene.unit_settings.length_unit = "MILLIMETERS"
     scene.render.engine = "CYCLES"
     scene.display_settings.display_device = "sRGB"
@@ -679,7 +818,11 @@ def who_sees(probes, scene):
 def calibrate(scene, plan):
     """Set the rig so that the probes' colours come out closest to what they should be. Returns
     the scale it found and, for each probe: its cap, the colour wanted, the colour rendered, the
-    CIEDE2000 difference and, on metallic plastic, the difference with the flakes' glints."""
+    CIEDE2000 difference and, on metallic plastic, the difference with its sheen."""
+
+    def set_sheen(light):
+        scene["flake_light"], scene["sheen"] = light, float(light > 0.0)
+
     caps = {item["cap"]: item for item in scene.objects if "cap" in item}
     # A picture is as bright as its lights, so one tells how all others would come out.
     return run_calibration(
@@ -688,7 +831,7 @@ def calibrate(scene, plan):
         RIG_SCALE,
         np.linspace(0.8, 1.25, 4501),
         set_rig,
-        lambda value: scene.__setitem__("flake_light", value),
+        set_sheen,
         lambda s, cam, seen: measure_probes(s, cam, seen, PROBE_SAMPLES, look_through, render),
     )
 

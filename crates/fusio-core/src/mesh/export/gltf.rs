@@ -129,8 +129,8 @@ pub fn cap_material(
     let (metallic, roughness) = match plastic.finish {
         Finish::Solid => (neutral.metallic, neutral.roughness),
         Finish::Metallic => {
-            let flakes = KeycapMaterials::of(profile).metallic_abs.flakes;
-            (flakes.reflectance, flakes.roughness)
+            let sheen = KeycapMaterials::of(profile).metallic_abs.sheen;
+            (sheen.share, sheen.roughness)
         }
     };
     Material {

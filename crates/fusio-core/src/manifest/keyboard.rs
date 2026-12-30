@@ -6,6 +6,7 @@ use glam::{DAffine3, DVec3};
 use rayon::prelude::*;
 
 use super::caps::Cap;
+use super::flow::Moulded;
 use super::{CapUvs, ExportFile, view};
 use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
 use crate::layout::body::Body;
@@ -18,6 +19,7 @@ use crate::material::Grain;
 use crate::mesh::export::gltf::Document;
 use crate::mesh::{Detail, Underside};
 use crate::schema::{CapInstance, CaseMesh, NamedCamera, PlacedLayout};
+use crate::surface::atlas::LegendAtlas;
 use crate::{Diagnostic, FusioError, JsonPath, ValidationError};
 
 /// The name of a case's node. A cap's has a dot in it.
@@ -117,9 +119,15 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// The keyboard as the manifest has it, with where each of its caps finds what it shows. The
-    /// `grain` is that of the caps.
-    pub fn resolve(&self, meshes: &[Cap], uvs: &[CapUvs], grain: Grain) -> PlacedLayout {
+    /// The keyboard as the manifest has it, with where each of its caps finds what it shows in the
+    /// atlas. The `grain` is that of the caps.
+    pub fn resolve(
+        &self,
+        meshes: &[Cap],
+        uvs: &[CapUvs],
+        atlas: &LegendAtlas,
+        grain: Grain,
+    ) -> PlacedLayout {
         let case = self.case.iter().flat_map(|case| case.points());
         let mut points: Vec<DVec3> = case.map(|at| self.stand.transform_point3(at)).collect();
         let caps = self.placed.caps.iter().zip(uvs);
@@ -128,7 +136,7 @@ impl<'a> Keyboard<'a> {
             let mesh = meshes.iter().find(|mesh| mesh.spec == worn.cap);
             let corners = mesh.into_iter().flat_map(|mesh| mesh.corners);
             points.extend(corners.map(|corner| matrix.transform_point3(corner)));
-            instance(worn, matrix, *uvs)
+            instance(worn, matrix, *uvs, atlas)
         });
         let caps: Vec<CapInstance> = caps.collect();
         // They have to see all of the points that the caps have brought.
@@ -183,7 +191,14 @@ impl<'a> Keyboard<'a> {
     }
 }
 
-fn instance(worn: &Worn, matrix: DAffine3, uvs: CapUvs) -> CapInstance {
+fn instance(worn: &Worn, matrix: DAffine3, uvs: CapUvs, atlas: &LegendAtlas) -> CapInstance {
+    let moulded = Moulded {
+        name: &worn.name,
+        cap: worn.cap,
+        plastic: &worn.style.cap,
+        inks: worn.art.map_or(&worn.style.inks, |art| &art.inks),
+        legend: uvs.legend.as_ref(),
+    };
     CapInstance {
         name: worn.name.clone(),
         kit: worn.from.map(|(kit, _)| kit.id.clone()),
@@ -195,6 +210,7 @@ fn instance(worn: &Worn, matrix: DAffine3, uvs: CapUvs) -> CapInstance {
         legend_uv: uvs.legend,
         underside_uv: uvs.underside,
         inks: worn.art.map(|art| art.inks.clone()),
+        flow_marks: moulded.flow_marks(atlas),
         matrix: rows(matrix),
         unit_rect: None,
     }

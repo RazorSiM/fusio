@@ -9,10 +9,10 @@ use fusio_core::material::{Finish, GrainFilter, InkProcess, KeycapMaterials};
 use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
 use fusio_core::schema::{
     self, Art, Atlas, CapInstance, CapMesh, CaseEntry, CaseMesh, CaseOptions, ColourRef, FileKind,
-    Glyph, Inks, KeyEntry, KeyHoming, KeyboardCamera, KeysetFile, KitCamera, KitFile, KitSheet,
-    LayoutFile, LayoutRef, LegendContent, LegendEntry, LegendUv, Manifest, MaterialSlot, NameMap,
-    PlacedCamera, PlacedLayout, Probe, ResolvedColour, ResolvedInk, ResolvedStyle, SchemaVersion,
-    SeatEntry, Tool,
+    FlowArc, FlowLine, FlowMarks, Glyph, Inks, KeyEntry, KeyHoming, KeyboardCamera, KeysetFile,
+    KitCamera, KitFile, KitSheet, LayoutFile, LayoutRef, LegendContent, LegendEntry, LegendUv,
+    Manifest, MaterialSlot, NameMap, PlacedCamera, PlacedLayout, Probe, ResolvedColour,
+    ResolvedInk, ResolvedStyle, SchemaVersion, SeatEntry, Tool,
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::surface::{Anchor, InkChannel};
@@ -318,6 +318,27 @@ fn kit_sheet() -> KitSheet {
                 atlas: [0.5, 0.0, 0.75, 0.25],
             }),
             inks: Some(inks()),
+            flow_marks: Some(FlowMarks {
+                lines: vec![
+                    FlowLine {
+                        from_mm: [-1.5, 6.25],
+                        to_mm: [-2.0, 0.5],
+                        end_y_mm: None,
+                        strength: 0.75,
+                    },
+                    FlowLine {
+                        from_mm: [2.5, 6.25],
+                        to_mm: [2.5, 4.0],
+                        end_y_mm: Some(3.9),
+                        strength: 0.25,
+                    },
+                ],
+                arcs: [-1.0, 1.0].map(|side| FlowArc {
+                    foot_x_mm: 2.0 * side,
+                    lean: 1.25 * side,
+                    strength: 0.5,
+                }),
+            }),
             matrix: MATRIX,
             unit_rect: Some([0.0, 0.0, 1.0, 1.0]),
         }],
@@ -354,6 +375,7 @@ fn placement() -> PlacedLayout {
             legend_uv: None,
             underside_uv: None,
             inks: None,
+            flow_marks: None,
             matrix: MATRIX,
             unit_rect: None,
         }],

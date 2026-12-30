@@ -42,7 +42,7 @@ def check(folder):
         cc.check_mesh_files(folder, lambda f: cycles.build(f, False, False))
     with cc.step("building a .blend file from an export"):
         cycles.build(folder, colour_check=True, cpu=False)
-    cc.check_calibration_and_glints(events, results)
+    cc.check_calibration_and_sheen(events, results)
 
     blend = folder / "check.blend"
     with cc.step("verifying saved final sample count"):
@@ -68,6 +68,7 @@ def check(folder):
             for name in ("Both", "Both_shadow", "layout_desk")
         )
     cc.check_standard_pictures(sheet, shadow, keyboard, backdrop_tolerance=0.7)
+    cc.check_flow_line(sheet)
     with cc.step("taking a keyboard from all of its cameras"):
         cc.check_keyboard_cameras(folder)
         again = folder / "again"
