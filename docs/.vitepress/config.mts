@@ -19,7 +19,8 @@ const sidebar: DefaultTheme.SidebarItem[] = [
       { text: 'Install', link: '/install' },
       { text: 'Your first keyset', link: '/getting-started' },
       { text: 'Pictures', link: '/pictures' },
-      { text: 'Problems', link: '/problems' }
+      { text: 'Problems', link: '/problems' },
+      { text: 'Fusio Studio', link: '/studio' }
     ]
   },
   {

@@ -1,4 +1,4 @@
-//! From pictures to PNGs.
+//! From pictures to pixels, and to PNGs.
 //!
 //! A picture is hundreds of caps that are made of far fewer symbols. So each symbol is drawn once,
 //! from the very elements that the SVG has, and then put wherever a cap has it.
@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::hash::Hash;
 
 use glam::DVec2;
-use kurbo::{Affine, Point};
+use kurbo::{Affine, Point, Vec2};
 use rayon::prelude::*;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
@@ -16,6 +16,7 @@ use super::cap::{SHADOW, mark};
 use super::elements::{OWN, Ramp};
 use super::scene::Scene;
 use super::stock::{Parts, Stock};
+use super::{CapLayers, CapSprite};
 use crate::FusioError;
 use crate::surface::legends::svg::NAMESPACE;
 
@@ -41,30 +42,111 @@ const BAND: usize = 32;
 /// Red, green and blue.
 const CHANNELS: usize = 3;
 
-/// A picture's size in pixels, and its file.
-pub type Png = ([u32; 2], Vec<u8>);
+/// A picture's size in pixels, and its file or its pixels.
+pub type Picture = ([u32; 2], Vec<u8>);
 
-/// Draw all the pictures that the stock was made for.
-pub fn pngs(scenes: &[Scene], stock: &Stock) -> Result<Vec<Png>, FusioError> {
+/// Draw all the pictures that the stock was made for, as PNGs.
+pub fn pngs(scenes: &[Scene], stock: &Stock) -> Result<Vec<Picture>, FusioError> {
+    pictures(scenes, stock, PX_PER_MM, |pixels, size| {
+        encode(&pixels, size)
+            .map_err(|error| FusioError::runtime(format!("a preview makes no PNG: {error}")))
+    })
+}
+
+/// Draw them as red, green, blue and full cover of each pixel, row by row from the top left.
+pub fn bitmaps(
+    scenes: &[Scene],
+    stock: &Stock,
+    px_per_mm: f64,
+) -> Result<Vec<Picture>, FusioError> {
+    pictures(scenes, stock, px_per_mm, |pixels, _| {
+        let (pixels, _) = pixels.as_chunks::<CHANNELS>();
+        Ok(pixels
+            .iter()
+            .flat_map(|&[r, g, b]| [r, g, b, 255])
+            .collect())
+    })
+}
+
+/// Draw all the pictures that the stock was made for. `finish` turns the pixels of one, red, green
+/// and blue, into what is wanted of it.
+fn pictures(
+    scenes: &[Scene],
+    stock: &Stock,
+    px_per_mm: f64,
+    finish: impl Fn(Vec<u8>, [u32; 2]) -> Result<Vec<u8>, FusioError> + Sync,
+) -> Result<Vec<Picture>, FusioError> {
     let mut sprites = Wanted::default();
     let pages: Vec<_> = scenes
         .iter()
         .zip(&stock.scenes)
-        .map(|(scene, parts)| Page::of(scene, parts, stock, &mut sprites))
+        .map(|(scene, parts)| Page::of(scene, parts, stock, px_per_mm, &mut sprites))
         .collect();
-    let sprites = sprites.list.into_par_iter();
-    let sprites: Vec<Sprite> = sprites
-        .map(|wanted| wanted.draw(stock))
-        .collect::<Result<_, _>>()?;
+    let sprites = sprites.draw(stock)?;
     pages
         .into_par_iter()
-        .map(|page| {
-            let pixels = page.put_together(&sprites)?;
-            let png = encode(&pixels, page.size)
-                .map_err(|error| FusioError::runtime(format!("a preview makes no PNG: {error}")))?;
-            Ok((page.size, png))
-        })
+        .map(|page| Ok((page.size, finish(page.put_together(&sprites)?, page.size)?)))
         .collect()
+}
+
+/// The sprites of the caps in a scene, whose stock was made for it alone, and which ones each cap
+/// is put together from.
+pub fn sprites(
+    scene: &Scene,
+    stock: &Stock,
+    px_per_mm: f64,
+) -> Result<(Vec<CapSprite>, Vec<CapLayers>), FusioError> {
+    let falls = steps(SHADOW * px_per_mm);
+    let mut wanted = Wanted::default();
+    let caps = scene.caps().zip(&stock.scenes[0]).map(|(piece, parts)| {
+        let mut place = |symbol, at: DVec2| {
+            wanted.place(Look {
+                symbol,
+                turned: piece.place.rotation_deg,
+                scale: px_per_mm,
+                phase: at - at.floor(),
+            })
+        };
+        let clear = !stock.caps[parts.cap].1.clear.is_empty();
+        CapLayers {
+            shadow: place(Symbol::Shadow(parts.shadow), falls),
+            cap: place(Symbol::Cap(parts.cap), DVec2::ZERO),
+            legend: parts
+                .legend
+                .map(|legend| place(Symbol::Legend(legend), DVec2::ZERO)),
+            clear: clear.then(|| place(Symbol::Clear(parts.cap), DVec2::ZERO)),
+        }
+    });
+    let caps = caps.collect();
+    let drawn = wanted.draw(stock)?;
+    let sprites = wanted.list.iter().zip(drawn).map(|(look, sprite)| {
+        let moved = match look.symbol {
+            Symbol::Shadow(_) => falls.floor(),
+            _ => DVec2::ZERO,
+        };
+        let corner = moved + DVec2::from(sprite.corner.map(f64::from));
+        CapSprite {
+            corner_px: corner.as_ivec2().to_array(),
+            size_px: [sprite.width, sprite.pixels.len() / sprite.width].map(|side| side as u32),
+            rgba: sprite.pixels.into_iter().flat_map(uncovered).collect(),
+        }
+    });
+    Ok((sprites.collect(), caps))
+}
+
+/// A colour that was multiplied by its cover, as it was before.
+fn uncovered([r, g, b, cover]: [u8; 4]) -> [u8; 4] {
+    let all = u16::from(cover);
+    let own = |channel: u8| match all {
+        0 => 0,
+        _ => ((u16::from(channel) * 255 + all / 2) / all).min(255) as u8,
+    };
+    [own(r), own(g), own(b), cover]
+}
+
+/// A place in pixels, to the share of one that symbols are put to.
+fn steps(at: Vec2) -> DVec2 {
+    (DVec2::new(at.x, at.y) * PHASES).round() / PHASES
 }
 
 /// A part of the stock.
@@ -106,6 +188,11 @@ impl Wanted {
             self.list.len() - 1
         })
     }
+
+    fn draw(&self, stock: &Stock) -> Result<Vec<Sprite>, FusioError> {
+        let looks = self.list.par_iter();
+        looks.map(|look| look.draw(stock)).collect()
+    }
 }
 
 /// Pixels to put into pictures, each with how much of it covers what is there.
@@ -132,13 +219,19 @@ struct Page {
 }
 
 impl Page {
-    fn of(scene: &Scene, parts: &[Parts], stock: &Stock, sprites: &mut Wanted) -> Self {
+    fn of(
+        scene: &Scene,
+        parts: &[Parts],
+        stock: &Stock,
+        px_per_mm: f64,
+        sprites: &mut Wanted,
+    ) -> Self {
         let [width, height] = scene.size();
-        let scale = PX_PER_MM.min(MAX_SIDE / width.max(height));
+        let scale = px_per_mm.min(MAX_SIDE / width.max(height));
         let size = [width, height].map(|mm| (mm * scale).round().max(1.0) as u32);
         let mut layers = Vec::new();
         let mut put = |symbol: Symbol, at: Point, turned: f64| {
-            let at = (DVec2::new(at.x, at.y) * scale * PHASES).round() / PHASES;
+            let at = steps(at.to_vec2() * scale);
             let look = Look {
                 symbol,
                 turned,
@@ -383,9 +476,11 @@ fn draw(
     [width, height]: [usize; 2],
 ) -> Result<Vec<[u8; 4]>, FusioError> {
     let fine = FINER as f64;
-    let (across, down) = ((width * FINER) as u32, (height * FINER) as u32);
-    let mut pixels = Pixmap::new(across, down)
-        .ok_or_else(|| FusioError::runtime("there is no memory for a preview"))?;
+    let finer = |pixels: usize| u32::try_from(pixels.saturating_mul(FINER)).ok();
+    let both = finer(width).zip(finer(height));
+    let pixels = both.and_then(|(across, down)| Some((Pixmap::new(across, down)?, down)));
+    let (mut pixels, down) =
+        pixels.ok_or_else(|| FusioError::runtime("there is no memory for a preview"))?;
     let origin = (origin - DVec2::new(from[0].into(), from[1].into())) * fine;
     let size = (scale * fine) as f32;
     let place = Transform::from_scale(size, size).post_translate(origin.x as f32, origin.y as f32);

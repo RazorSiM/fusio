@@ -1,9 +1,12 @@
 # Architecture
 
-Fusio turns a keyset project into pictures, checks and meshes. It has two crates: `fusio-core` does
-all of the work, and `fusio`, in `crates/fusio-cli/`, is the program, which parses arguments and
-prints results. Rendering with Cycles (`fusio_cycles.py`) or OctaneRender (`fusio_octane.py`) is in
-`backends/blender/`, sharing `fusio_common.py` and knowing only the exported files.
+Fusio turns a keyset project into pictures, checks and meshes. `fusio-core` does all of the work,
+and `fusio`, in `crates/fusio-cli/`, is the program, which parses arguments and prints results.
+`fusio-ui` is a window on a project, the program `fusio-studio`, on top of an engine without one in
+`crates/fusio-studio/`. Only the window needs the libraries of a desktop, so `cargo` builds it when it
+is named. Rendering with Cycles
+(`fusio_cycles.py`) or OctaneRender (`fusio_octane.py`) is in `backends/blender/`, sharing
+`fusio_common.py` and knowing only the exported files.
 
 ```text
 keyset.json  --kit-->  Keyset  --preview-->  SVG and PNG of kits and keyboards
@@ -34,6 +37,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `manifest` | [the export](export.md) |
 | `preview` | 2D previews, kit sheet labels, finished kit sheets, WebP and AVIF |
 | `blender` | runs a renderer's script in Blender for what is out of date, and keeps track of that |
+| `process` | starting other programs without a window of their own |
 | `files` | writing files whole or not at all |
 
 [The Rust library](library.md) has examples, and `cargo doc --open` the rest. Good places to start
@@ -80,8 +84,8 @@ table but for the scale from metres.
 - **`f64` inside**, `f32` only in mesh files.
 - **No system fonts.**
 - **No network**, but for one file: `fusio import qmk` and `fusio coverage --qmk` have curl fetch
-  QMK's repository, the first time and with `--refresh`. Everything else, also a second import,
-  works without one.
+  QMK's repository, the first time and with `--refresh`, and Fusio Studio does when somebody asks for
+  it. Everything else, also a second import, works without one.
 
 ## Adding things
 

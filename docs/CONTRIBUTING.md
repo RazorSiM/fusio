@@ -48,6 +48,7 @@ devenv shell -- cargo run -- schema --write schema
 | `crates/fusio-core/tests/` | the library, with real projects and files |
 | `crates/fusio-cli/tests/` | the program: arguments, answers, exit codes |
 | `crates/fusio-cli/tests/docs.rs` | these documents |
+| `crates/fusio-studio/tests/` | the Studio's engine, without a window |
 | `crates/fusio-core/tests/golden/` | numbers that must not change by accident |
 
 Golden files hold the measures of every standard cap, legend and icon, and of one example board's
@@ -55,6 +56,16 @@ body. If a test says that one has changed, find out why first. Change the file o
 is what you wanted, and say so in the change. A test never does that by itself.
 
 No test needs Blender: those of `fusio blender` put a small stand-in on the `PATH`.
+
+Fusio Studio has checks of its own, because its window takes a while to build:
+
+```sh
+devenv shell -- cargo test -p fusio-studio -p fusio-ui
+devenv shell -- cargo clippy -p fusio-studio -p fusio-ui --all-targets -- -D warnings
+```
+
+Those of the window click and type in it, and need neither a screen nor a graphics card. They cannot
+say how it feels: use what you have changed by hand as well.
 
 ## Documents
 
@@ -83,6 +94,16 @@ devenv shell -- pnpm dev
 
 `pnpm build` writes the site to `docs/.vitepress/dist` and stops at a dead link. For a site in a
 folder of its host, set `DOCS_BASE` to that folder, such as `/fusio/`.
+
+The films of [Fusio Studio](studio.md) are in the release `films`, and the site gets them from there
+when it is published. For a new cut, in the folder of the four files:
+
+```sh
+gh release upload films *.mp4 *.webm --clobber
+sha256sum *.mp4 *.webm
+```
+
+The checksums go into `docs/films.sha256`. The site is not published while they differ.
 
 Fusio makes the pictures in `docs/images/` itself, from the snippets of the documents, from
 `examples/demo` and from the small keysets in `docs/images/source/`. After a change that shows, make

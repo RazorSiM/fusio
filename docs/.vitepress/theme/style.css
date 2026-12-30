@@ -249,3 +249,45 @@ h3 {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* Films, and the silent loop on the home page */
+.film {
+  width: 100%;
+  height: auto;
+  margin: 1.5rem 0;
+  border-radius: 10px;
+  background: #1e1a22;
+}
+
+.loop {
+  position: relative;
+}
+
+.loop video {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+  background: #1e1a22;
+}
+
+.loop button {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 8px;
+  background: rgb(30 26 34 / 0.82);
+  color: #ece8ef;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.loop button:hover {
+  background: #1e1a22;
+}
+
+.loop button:focus-visible {
+  outline: 3px solid var(--vp-c-brand-2);
+  outline-offset: 2px;
+}

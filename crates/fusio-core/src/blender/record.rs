@@ -13,7 +13,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::program::{ColourCheck, Program};
+use super::program::ColourCheck;
 use super::{Pictures, Renderer};
 use crate::kit::load::names::unknown;
 use crate::manifest::{ATLAS_FILE, CAPS_FILE, Export};
@@ -184,20 +184,33 @@ pub struct Contents {
     /// What each of their pictures depends on. That is the whole kit sheet, as the lights are
     /// calibrated on all of it.
     kit_sheet: String,
-    /// The placements' names, and what the picture of each depends on.
-    placements: Vec<(String, String)>,
+    placements: Vec<PlacementContents>,
     /// What the `.blend` file holds.
     pub everything: String,
 }
 
+/// A keyboard that can be rendered.
+#[derive(Clone, Serialize, Deserialize)]
+struct PlacementContents {
+    /// The placement's name.
+    name: String,
+    /// What its pictures are called.
+    pictures: Vec<String>,
+    /// What they depend on.
+    shows: String,
+}
+
 /// Pictures that are taken together.
 pub struct Shot {
+    /// The camera or the placement.
+    pub name: String,
+    pub is_placement: bool,
     /// How the script is asked for them.
     pub option: String,
     /// Their files in `renders/`.
     pub files: Vec<String>,
-    /// Another one if they would come out differently.
-    pub key: String,
+    /// What they show: another one if they would come out differently from the same Blender.
+    pub shows: String,
 }
 
 impl Contents {
@@ -218,10 +231,24 @@ impl Contents {
             let case = placement.case.as_ref().map_or("", |case| &case.file);
             let text = schema::write(&placement)?;
             let shows = digest([shared.as_bytes(), text.as_bytes(), bytes(case)]);
-            Ok((placement.name, shows))
+            let name = placement.name;
+            let pictures = match &placement.cameras[..] {
+                [] => vec![name.clone()],
+                several => several
+                    .iter()
+                    .map(|one| format!("{name}_{}", one.name))
+                    .collect(),
+            };
+            Ok(PlacementContents {
+                name,
+                pictures,
+                shows,
+            })
         });
-        let placements: Vec<(String, String)> = placements.collect::<Result<_, FusioError>>()?;
-        let shown = placements.iter().map(|(_, shows)| shows.as_bytes());
+        let placements: Vec<_> = placements.collect::<Result<_, FusioError>>()?;
+        let shown = placements
+            .iter()
+            .map(|placement| placement.shows.as_bytes());
         let everything = digest(iter::once(shared.as_bytes()).chain(shown));
         let sheet = export.manifest.kit_sheet.iter();
         let cameras = sheet.flat_map(|sheet| &sheet.cameras);
@@ -239,10 +266,9 @@ impl Contents {
         &self,
         pictures: &Pictures,
         quality: Quality,
-        program: &Program,
     ) -> Result<Vec<Shot>, ValidationError> {
         let cameras: Vec<&str> = self.cameras.iter().map(String::as_str).collect();
-        let placements = self.placements.iter().map(|(name, _)| name.as_str());
+        let placements = self.placements.iter().map(|of| of.name.as_str());
         let placements: Vec<&str> = placements.collect();
         let mut problems = strangers("camera", &pictures.cameras, &cameras);
         problems.extend(strangers("placement", &pictures.placements, &placements));
@@ -252,19 +278,28 @@ impl Contents {
         let cameras = self.cameras.iter();
         let cameras = cameras.filter(|name| all || pictures.cameras.contains(name));
         let cameras = cameras.map(|name| Shot {
+            name: name.clone(),
+            is_placement: false,
             option: format!("--camera={name}"),
             files: vec![
                 format!("{}_{name}_{quality}.png", self.slug),
                 format!("{}_{name}_shadow_{quality}.png", self.slug),
             ],
-            key: program.key(&self.kit_sheet),
+            shows: self.kit_sheet.clone(),
         });
         let placements = self.placements.iter();
-        let placements = placements.filter(|(name, _)| all || pictures.placements.contains(name));
-        let placements = placements.map(|(name, shows)| Shot {
-            option: format!("--placement={name}"),
-            files: vec![format!("{}_layout_{name}_{quality}.png", self.slug)],
-            key: program.key(shows),
+        let placements = placements.filter(|of| all || pictures.placements.contains(&of.name));
+        let placements = placements.map(|of| {
+            let files = of.pictures.iter();
+            let files =
+                files.map(|picture| format!("{}_layout_{picture}_{quality}.png", self.slug));
+            Shot {
+                name: of.name.clone(),
+                is_placement: true,
+                option: format!("--placement={}", of.name),
+                files: files.collect(),
+                shows: of.shows.clone(),
+            }
         });
         Ok(cameras.chain(placements).collect())
     }

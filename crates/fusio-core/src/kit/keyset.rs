@@ -14,11 +14,12 @@ use crate::material::InkProcess;
 use crate::profile::bottom_row::Rows;
 use crate::profile::spec::CapSpec;
 use crate::profile::{ProfileId, SculptRow};
-use crate::schema::{KeyboardCamera, LayoutFile, NameMap, PaletteColour, ResolvedColour};
+use crate::schema::{Art, KeyboardCameras, LayoutFile, NameMap, PaletteColour, ResolvedColour};
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::Form;
-use crate::{Diagnostic, ValidationError};
+use crate::surface::novelties::Novelty;
+use crate::{Diagnostic, ValidationError, files};
 
 /// The name of a project's main file.
 pub const KEYSET_FILE: &str = "keyset.json";
@@ -96,8 +97,8 @@ pub struct Placement {
     pub fill: Option<Arc<Style>>,
     /// Legend ids, each with the kit that its seats try before the others.
     pub swap: NameMap<usize>,
-    /// Where the camera stands that takes its picture.
-    pub camera: KeyboardCamera,
+    /// Where the cameras stand that take its pictures.
+    pub camera: KeyboardCameras,
 }
 
 /// A placement's keyboard. Of a file, only what its schema says has been checked: the seats are the
@@ -110,6 +111,37 @@ pub enum PlacementLayout {
         file: String,
         layout: LayoutFile,
     },
+}
+
+/// JSON files of a project that count instead of those in its folder, or that are not there yet:
+/// `keyset.json`, kits and layouts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MemoryFiles {
+    /// Their text by their paths in the project's folder, such as `kits/base.json`.
+    pub files: BTreeMap<String, String>,
+}
+
+impl MemoryFiles {
+    /// The text of a file, if it is one of these. `./layouts/65.json` is `layouts/65.json`.
+    #[must_use]
+    pub fn get(&self, path: &str) -> Option<&str> {
+        let path = files::plain(path);
+        let as_it_is = self.files.get(&path);
+        let found = as_it_is.or_else(|| {
+            let mut files = self.files.iter();
+            Some(files.find(|(own, _)| files::plain(own) == path)?.1)
+        });
+        found.map(String::as_str)
+    }
+}
+
+/// What [`Keyset::load_draft`] makes of a project.
+#[derive(Debug, Clone)]
+pub struct DraftLoad {
+    /// The keyset without what has problems. `None` if there is nothing to go on with.
+    pub keyset: Option<Keyset>,
+    /// Every problem, as [`Keyset::load`] orders them.
+    pub diagnostics: Vec<Diagnostic>,
 }
 
 impl Keyset {
@@ -127,13 +159,46 @@ impl Keyset {
     /// Everything about all of its files is checked in one go. The problems come file by file,
     /// `keyset.json` first, and the same project always gives the same ones in the same order.
     pub fn load(project: &Path) -> Result<Self, ValidationError> {
-        load(folder_of(project))
+        let DraftLoad {
+            keyset,
+            diagnostics,
+        } = Self::load_draft(project, &MemoryFiles::default());
+        match keyset {
+            Some(keyset) if diagnostics.is_empty() => Ok(keyset),
+            _ => Err(ValidationError { diagnostics }),
+        }
+    }
+
+    /// Load a project that is being worked on: with files that are not saved yet, and with whatever
+    /// is still wrong with it. It finds the same problems as [`Keyset::load`].
+    ///
+    /// What has a problem is left out or replaced by something harmless, so that the rest can be
+    /// drawn meanwhile. Nothing is written.
+    #[must_use]
+    pub fn load_draft(project: &Path, memory: &MemoryFiles) -> DraftLoad {
+        load(folder_of(project), memory)
     }
 
     /// A kit by its file's name.
     #[must_use]
     pub fn kit(&self, id: &str) -> Option<&Kit> {
         self.kits.iter().find(|kit| kit.id == id)
+    }
+
+    /// A key as it would be with a novelty on it instead of its legend.
+    #[must_use]
+    pub fn wearing(&self, key: &Key, novelty: Arc<Novelty>, on_key: &Art) -> Key {
+        let mut styles = self.styles.iter().zip(&self.processes);
+        let processes = styles.find(|(style, _)| style.name == key.style.name);
+        let processes = processes.map(|(_, processes)| processes);
+        Key {
+            form: Arc::new(novelty.form(on_key)),
+            art: Some(KeyArt {
+                inks: novelty_inks(&novelty, &self.palette, &key.style, processes),
+                novelty,
+            }),
+            ..key.clone()
+        }
     }
 
     /// A named colourway from `keyset.json`.
@@ -190,6 +255,8 @@ impl Keyset {
             .zip(&cw.processes)
             .map(|(style, processes)| (style.name.as_str(), (style, processes)))
             .collect();
+        // A draft has caps of a style that is unknown. They stay as they are.
+        let of = |style: &Arc<Style>| by_name.get(style.name.as_str()).copied();
         let kits = self
             .kits
             .iter()
@@ -198,9 +265,10 @@ impl Keyset {
                     .keys
                     .iter()
                     .map(|key| {
-                        let (style, processes) = by_name[key.style.name.as_str()];
+                        let (style, processes) = of(&key.style).unzip();
+                        let style = style.unwrap_or(&key.style);
                         let art = key.art.as_ref().map(|art| KeyArt {
-                            inks: novelty_inks(&art.novelty, &cw.palette, style, Some(processes)),
+                            inks: novelty_inks(&art.novelty, &cw.palette, style, processes),
                             novelty: Arc::clone(&art.novelty),
                         });
                         Key {
@@ -237,9 +305,9 @@ impl Keyset {
                 fill: placement
                     .fill
                     .as_ref()
-                    .map(|fill| Arc::clone(by_name[fill.name.as_str()].0)),
+                    .map(|fill| Arc::clone(of(fill).map_or(fill, |(style, _)| style))),
                 swap: placement.swap.clone(),
-                camera: placement.camera,
+                camera: placement.camera.clone(),
             })
             .collect();
         Self {

@@ -20,6 +20,18 @@ show in a finished picture.
 Files of keyboard-layout-editor and boards of QMK can be imported, but are not formats to work in:
 they have no place for styles, kits, inks or sculpt rows.
 
+## A window is optional, and works on the same files
+
+Fusio Studio is a window for people who would rather see and drag than write JSON. It opens the same
+folder, uses the same library, and saves nothing that `fusio` cannot read. So an agent and a person
+can work on one project at the same time, and nobody has to choose a side.
+
+`fusio` stays a program without a window. Everything that a keyset can have can be written by hand
+and checked at a terminal, and the Studio is never needed for it. It is a program of its own, so that
+nobody who wants only the commands has to install what a window takes.
+
+It is for keysets. Deskmats, cables and whole desks are not, and there is no format for them.
+
 ## All problems at once, with codes
 
 A check that stops at the first mistake makes people and agents go in circles. So Fusio reads on
@@ -109,7 +121,7 @@ people begin to see them.
 
 ## Cameras of a keyboard have names
 
-A placement chooses one of a few cameras, not two angles. The lights do not move with the camera, so
+A placement chooses one or several of a few cameras, not two angles. The lights do not move with the camera, so
 an angle can put a glare on the caps or hide their legends. Each of the named ones was looked at in
 a render first. `right` stays the usual one, so that pictures of older keysets do not change.
 
@@ -187,16 +199,15 @@ Everything in the repository is original or under a free licence.
 
 ## One file to download
 
-A release has the program for Linux and Windows as one file with everything in it, because a
-designer should not need a compiler. The Linux one is built against an old glibc, and the Windows one
-has Microsoft's libraries inside, so both run on systems that are not up to date. The fonts are plain
-files in the repository and not in Git LFS. GitHub leaves LFS files out of the archives that Nix
-downloads, and 31 MB are little enough.
+A release has each of the two programs for Linux, Windows and macOS as one file with everything in
+it, because a designer should not need a compiler. The Linux ones are built against an old glibc, the
+Windows ones have Microsoft's libraries inside, and the Mac ones are built for macOS 14, so all run
+on systems that are not up to date. Macs with an Intel processor have none: Apple makes no more of
+them. The fonts are plain files in the repository and not in Git LFS. GitHub leaves LFS files out of
+the archives that Nix downloads, and 31 MB are little enough.
 
 ## Left out on purpose
 
-- **A graphical interface.** The files and the previews are the interface. The website only shows the
-  documents.
 - **Bindings for Python or the web.** Any language can run a program and read JSON. They can be
   added if somebody needs them.
 - **Staged photographs**, with desk mats, dust, or film grain. Renders are to show the caps.

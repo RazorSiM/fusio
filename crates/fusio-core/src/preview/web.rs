@@ -6,13 +6,14 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process;
 
 use image_webp::{ColorType, WebPEncoder};
 use rayon::prelude::*;
 use serde::Serialize;
 
 use super::kitsheet::{KitSheets, Picture, Quality};
+use crate::process::quiet;
 use crate::registry::registry;
 use crate::schema::KitCamera;
 use crate::{Diagnostic, FusioError, ValidationError, files};
@@ -161,7 +162,7 @@ fn avif(png: &Path, out: &Path, threads: usize) -> Result<(), FusioError> {
     fs::create_dir_all(out.parent().unwrap_or(Path::new(""))).map_err(io)?;
     // It takes the file's name only when all of it is there.
     let beside = out.with_extension(format!("{}.tmp.avif", process::id()));
-    let encoded = Command::new(AVIFENC)
+    let encoded = quiet(AVIFENC)
         .args(AVIF_SETTINGS)
         .args(["--jobs", &threads.to_string()])
         .arg("--")

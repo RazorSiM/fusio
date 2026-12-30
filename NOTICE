@@ -23,6 +23,14 @@ the MIT License (`LICENSE`), and the others are under the SIL Open Font License
                      Copyright 2021 The M+ FONTS Project Authors
                      (https://github.com/coz-m/MPLUS_FONTS)
 
+Those in crates/fusio-ui/assets/fonts/ are under the SIL Open Font License 1.1
+(`OFL.txt`) too. Only the fusio-studio program has them built in.
+
+  Instrument Sans    Copyright 2022 The Instrument Sans Project Authors
+                     (https://github.com/Instrument/instrument-sans)
+  JetBrains Mono     Copyright 2020 The JetBrains Mono Project Authors
+                     (https://github.com/JetBrains/JetBrainsMono)
+
 
 Libraries in the fusio program
 
@@ -48,3 +56,11 @@ Rust crates
   They are under the Apache License 2.0, the MIT, BSD 2-Clause, BSD 3-Clause,
   zlib and Unicode 3.0 licences. `cargo tree -p fusio -e normal -f "{p} {l}"`
   lists them, and each crate's source has its notice.
+
+
+Libraries in the fusio-studio program
+
+It has those of the fusio program, and more Rust crates, some of which are under
+the ISC, Boost 1.0 and CC0 1.0 licences. `cargo tree -p fusio-ui -e normal -f
+"{p} {l}"` lists them, `licences/collect.sh fusio-ui` writes their notices, and
+every release has them beside the program.

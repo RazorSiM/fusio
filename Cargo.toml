@@ -3,12 +3,16 @@ resolver = "2"
 members = [
     "crates/fusio-core",
     "crates/fusio-cli",
+    "crates/fusio-studio",
+    "crates/fusio-ui",
 ]
+# Fusio Studio needs the libraries of a desktop, and the command line does not: name it to build it.
+default-members = ["crates/fusio-core", "crates/fusio-cli"]
 
 [workspace.package]
 version = "0.8.0"
 edition = "2024"
-# What the newest of the dependencies needs (resvg).
+# What the newest of the dependencies needs (resvg). Fusio Studio has newer ones, and says so itself.
 rust-version = "1.89"
 license = "Apache-2.0"
 description = "Keycap modeling, legends, materials, kitting, and keyboard placement toolkit"
@@ -19,6 +23,7 @@ keywords = ["keycap", "keyboard", "mechanical-keyboard", "3d", "design"]
 
 [workspace.dependencies]
 fusio-core = { path = "crates/fusio-core" }
+fusio-studio = { path = "crates/fusio-studio" }
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip: every number in a file parses to exactly the f64 that was written.
@@ -46,6 +51,23 @@ flate2 = "1"
 tar = { version = "0.4", default-features = false }
 jsonschema = { version = "0.67", default-features = false }
 tempfile = "3"
+# Fusio Studio's window. "web-colors" mixes colours as browsers do, and leaves those of caps alone.
+iced = { version = "0.14", default-features = false, features = [
+    "advanced",
+    "canvas",
+    "image-without-codecs",
+    "thread-pool",
+    "tiny-skia",
+    "wayland",
+    "web-colors",
+    "wgpu",
+    "x11",
+] }
+iced_test = "0.14"
+# To follow files that others change.
+notify-debouncer-mini = "0.8"
+# The system's own dialogs for folders.
+rfd = "0.18"
 
 # Rasterising, booleans and font parsing are unusably slow unoptimised: optimise the dependencies
 # fully (built once) and Fusio's own code lightly, so `cargo test` stays quick.

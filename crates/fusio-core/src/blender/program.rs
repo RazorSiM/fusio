@@ -7,12 +7,16 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use super::Renderer;
 use super::record::{digest, identity};
+use crate::colour::HexColour;
+use crate::process::quiet;
 use crate::{Diagnostic, FusioError, files};
 
 /// Shared Python helpers imported by Blender backend scripts.
@@ -28,9 +32,11 @@ const DOWNLOADS: &str = "https://www.blender.org/download/";
 const END_WITH_INPUT: &str = "\
 import os, threading
 def watch():
-    while os.read(0, 1):
-        pass
-    os._exit(1)
+    try:
+        while os.read(0, 1):
+            pass
+    finally:
+        os._exit(1)
 threading.Thread(target=watch, daemon=True).start()
 ";
 
@@ -67,21 +73,121 @@ pub struct ColourCheck {
     pub max: f64,
     /// The name of the cap with the largest one.
     pub worst: String,
+    /// How strong the lights are with which this was measured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig_scale: Option<f64>,
+    /// Every cap that was measured, the one that is furthest off first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub probes: Vec<ProbeResult>,
+}
+
+/// What a cap's top was measured to have, against what it should.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeResult {
+    /// The cap's name.
+    pub cap: String,
+    /// Its colour in the palette.
+    pub wanted: HexColour,
+    pub rendered: HexColour,
+    /// How far they are apart, as a CIEDE2000 difference.
+    pub delta_e: f64,
+    /// The same with the glints of the flakes, for a metallic one: pictures show those, and they are
+    /// left out otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with_glints: Option<f64>,
+}
+
+/// Stops a run from another thread, by any of its copies. One that was used stops every run that it
+/// is given to.
+#[derive(Debug, Clone, Default)]
+pub struct Cancel(Arc<Stop>);
+
+#[derive(Debug, Default)]
+struct Stop {
+    is_asked: AtomicBool,
+    /// The Blender that runs now.
+    blender: Mutex<Option<Arc<Running>>>,
+}
+
+/// The code of a run that was stopped.
+pub const CANCELLED: &str = "cancelled";
+
+impl Cancel {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Stop. Blender ends at once, and the run with it: it returns the error [`CANCELLED`]. Pictures
+    /// that are done by then stay, and nothing is left of the one that is not.
+    pub fn cancel(&self) {
+        self.0.is_asked.store(true, Ordering::SeqCst);
+        if let Some(blender) = held(&self.0.blender).take() {
+            blender.end();
+        }
+    }
+
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.0.is_asked.load(Ordering::SeqCst)
+    }
+
+    /// The error of a run that was stopped, if this one was.
+    pub(super) fn check(&self) -> Result<(), FusioError> {
+        if self.is_cancelled() {
+            return Err(failure(CANCELLED, "the run was stopped", ""));
+        }
+        Ok(())
+    }
+
+    fn holds(&self, blender: Option<Arc<Running>>) {
+        *held(&self.0.blender) = blender;
+        // Somebody may have asked for it just before.
+        if self.is_cancelled() {
+            self.cancel();
+        }
+    }
+}
+
+/// Blender in the hands of whoever may stop it, for as long as the run goes on.
+struct Held<'a>(&'a Cancel);
+
+impl<'a> Held<'a> {
+    fn by(cancel: &'a Cancel, blender: &Arc<Running>) -> Self {
+        cancel.holds(Some(Arc::clone(blender)));
+        Self(cancel)
+    }
+}
+
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        // However the run ends, nothing but the run itself may keep Blender.
+        self.0.holds(None);
+    }
+}
+
+/// What a lock holds. Nothing here leaves it half changed, so it does not matter whether somebody
+/// who had it has failed.
+fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
+    lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl Program {
-    pub fn find(renderer: Renderer, script: Option<&Path>) -> Result<Self, FusioError> {
-        let folders = env::var_os("PATH").unwrap_or_default();
-        let name = format!("blender{}", env::consts::EXE_SUFFIX);
-        let mut files = env::split_paths(&folders).map(|folder| folder.join(&name));
-        let blender = files.find(|file| file.is_file()).ok_or_else(|| {
-            let message = format!(
-                "Blender is not installed, or `blender` is not on the PATH: get version \
-                 {} or a newer one from {DOWNLOADS}",
-                renderer.oldest_blender()
-            );
-            failure("missing-blender", &message, "")
-        })?;
+    /// The Blender at a path, or else the one on the `PATH`, with the script for a renderer or one's
+    /// own.
+    pub fn find(
+        renderer: Renderer,
+        script: Option<&Path>,
+        blender: Option<&Path>,
+    ) -> Result<Self, FusioError> {
+        let blender = match blender {
+            Some(file) if file.is_file() => file.to_owned(),
+            Some(file) => {
+                let message = format!("there is no Blender at {}", file.display());
+                return Err(failure("missing-blender", &message, ""));
+            }
+            None => Self::on_path(renderer)?,
+        };
         let (text, common): (Cow<[u8]>, Cow<[u8]>) = match script {
             Some(file) => {
                 let text = fs::read(file).map_err(|error| FusioError::io(file, error))?;
@@ -112,6 +218,20 @@ impl Program {
         })
     }
 
+    fn on_path(renderer: Renderer) -> Result<PathBuf, FusioError> {
+        let folders = env::var_os("PATH").unwrap_or_default();
+        let name = format!("blender{}", env::consts::EXE_SUFFIX);
+        let mut files = env::split_paths(&folders).map(|folder| folder.join(&name));
+        files.find(|file| file.is_file()).ok_or_else(|| {
+            let message = format!(
+                "Blender is not installed, or `blender` is not on the PATH: get version \
+                 {} or a newer one from {DOWNLOADS}",
+                renderer.oldest_blender()
+            );
+            failure("missing-blender", &message, "")
+        })
+    }
+
     /// What tells one result from another: the digest of what it shows, and of what makes it.
     pub fn key(&self, shows: &str) -> String {
         digest([self.id.as_bytes(), shows.as_bytes()])
@@ -125,8 +245,12 @@ impl Program {
     pub fn run(
         &self,
         arguments: &[OsString],
+        cancel: Option<&Cancel>,
         mut listener: impl FnMut(Line) -> Result<(), FusioError>,
     ) -> Result<String, FusioError> {
+        let unused = Cancel::new();
+        let cancel = cancel.unwrap_or(&unused);
+        cancel.check()?;
         let (mut staging, script) = if let Some(script) = &self.script {
             (None, script.clone())
         } else {
@@ -141,7 +265,9 @@ impl Program {
             (Some(staging), file)
         };
         let failed = |error| FusioError::io(&self.blender, error);
-        let (mut blender, output) = self.start(&script, arguments).map_err(failed)?;
+        let (blender, output) = self.start(&script, arguments).map_err(failed)?;
+        let blender = Arc::new(blender);
+        let _held = Held::by(cancel, &blender);
         let mut last_lines = VecDeque::new();
         let mut problem = None;
         for line in BufReader::new(output).split(b'\n') {
@@ -170,7 +296,8 @@ impl Program {
                 }
             }
         }
-        let status = blender.0.wait().map_err(failed)?;
+        let status = blender.wait().map_err(failed)?;
+        cancel.check()?;
         let last_lines = Vec::from(last_lines).join("\n");
         match problem {
             Some((code, message)) => Err(self.explain(code, &message, &last_lines)),
@@ -189,7 +316,7 @@ impl Program {
         arguments: &[OsString],
     ) -> io::Result<(Running, io::PipeReader)> {
         let (output, writer) = io::pipe()?;
-        let child = Command::new(&self.blender)
+        let mut child = quiet(&self.blender)
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .arg("-b")
             .args(self.renderer.startup())
@@ -202,7 +329,11 @@ impl Program {
             .stdout(writer.try_clone()?)
             .stderr(writer)
             .spawn()?;
-        Ok((Running(child), output))
+        let running = Running {
+            input: Mutex::new(child.stdin.take()),
+            child: Mutex::new(child),
+        };
+        Ok((running, output))
     }
 
     /// The error that the script reports, with what helps to deal with it.
@@ -240,14 +371,32 @@ impl Program {
 }
 
 /// Blender while it runs. It does not outlive this.
-struct Running(Child);
+#[derive(Debug)]
+struct Running {
+    /// It ends when this is closed, see [`END_WITH_INPUT`].
+    input: Mutex<Option<ChildStdin>>,
+    child: Mutex<Child>,
+}
+
+impl Running {
+    /// Make it end. Closing its input does that too if what was started, and is killed here, is only
+    /// a launcher. Neither does anything if it has ended by itself.
+    fn end(&self) {
+        drop(held(&self.input).take());
+        let _ = held(&self.child).kill();
+    }
+
+    /// Wait for its end, which has to be near: nobody can kill it in the meantime.
+    fn wait(&self) -> io::Result<ExitStatus> {
+        drop(held(&self.input).take());
+        held(&self.child).wait()
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // Neither does anything if it has ended by itself, as it should. Waiting closes its input
-        // first, so it also ends if what was started, and is killed here, is only a launcher.
-        let _ = self.0.kill();
-        let _ = self.0.wait();
+        self.end();
+        let _ = self.wait();
     }
 }
 

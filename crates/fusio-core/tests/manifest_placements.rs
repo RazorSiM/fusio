@@ -440,7 +440,8 @@ fn a_placement_says_where_its_camera_stands() {
         "high": on_example(&json!({"camera": "high"})),
         "front": on_example(&json!({"camera": "front"})),
     });
-    let export = export(&keyset(&placements, &[]), Target::Layout);
+    let export_of = |placements: &Value| export(&keyset(placements, &[]), Target::Layout);
+    let export = export_of(&placements);
     let of = |name: &str| {
         let mut placements = export.manifest.placements.iter();
         placements.find(|placed| placed.name == name).unwrap()
@@ -464,6 +465,28 @@ fn a_placement_says_where_its_camera_stands() {
         ..of("left").clone()
     };
     assert_eq!(left, *of("right"));
+
+    let several = json!({"desk": on_example(&json!({"camera": ["front", "left"]}))});
+    let several = export_of(&several);
+    let desk = &several.manifest.placements[0];
+    assert_eq!(
+        desk.camera,
+        of("front").camera,
+        "whoever takes one picture takes the first"
+    );
+    let cameras: Vec<_> = desk
+        .cameras
+        .iter()
+        .map(|one| (&*one.name, &one.camera))
+        .collect();
+    assert_eq!(
+        cameras,
+        [("front", &of("front").camera), ("left", &of("left").camera)]
+    );
+    assert!(
+        of("left").cameras.is_empty(),
+        "a manifest with one camera is as it was"
+    );
 }
 
 #[test]

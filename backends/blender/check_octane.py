@@ -795,7 +795,7 @@ def check(folder):
         cc.check_blend_names(
             blend,
             folder,
-            ((both_scene, None), (both_scene, "Both"), ("desk", "desk")),
+            ((both_scene, None), (both_scene, "Both"), ("desk", "desk"), ("pair", "pair_aside")),
             lambda b, p: octane.render_pictures(b, p, [], [], "preview", 1),
         )
     with cc.step("rendering pictures"):
@@ -814,6 +814,7 @@ def check(folder):
         extra_sheet = cc.Picture(folder / "check_Extra_preview.png", frame=EXTRA_FRAME)
         extra_shadow = cc.Picture(folder / "check_Extra_shadow_preview.png", frame=EXTRA_FRAME)
     cc.check_standard_pictures(sheet, shadow, keyboard, backdrop_tolerance=1.0)
+    cc.check_keyboard_cameras(folder)
     sheet.expect_colour("a bright metallic cap", BRIGHT_SILVER, 5, BRIGHT_POS)
     extra_sheet.expect_colour("printed legend on Extra kit-sheet scene", cc.LIGHT, 5, cc.FIRST_INK)
     cc.expect(extra_shadow.at((0, 0))[3] < 0.05, "Extra shadow pass shows cap")

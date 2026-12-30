@@ -16,7 +16,7 @@ use crate::layout::scene;
 use crate::layout::stand::rows;
 use crate::mesh::export::gltf::Document;
 use crate::mesh::{Detail, Underside};
-use crate::schema::{CapInstance, CaseMesh, PlacedLayout};
+use crate::schema::{CapInstance, CaseMesh, NamedCamera, PlacedLayout};
 use crate::{Diagnostic, FusioError, JsonPath, ValidationError};
 
 /// The name of a case's node. A cap's has a dot in it.
@@ -128,17 +128,29 @@ impl<'a> Keyboard<'a> {
             points.extend(corners.map(|corner| matrix.transform_point3(corner)));
             instance(worn, matrix, *uvs)
         });
+        let caps: Vec<CapInstance> = caps.collect();
+        // They have to see all of the points that the caps have brought.
+        let cameras = self.placement.camera.iter().map(|from| NamedCamera {
+            name: from.to_string(),
+            camera: view::camera(from, &points),
+        });
+        let mut cameras: Vec<NamedCamera> = cameras.collect();
+        let first = cameras[0].camera.clone();
+        if !self.placement.camera.has_several() {
+            cameras.clear();
+        }
         PlacedLayout {
             name: self.placement.name.clone(),
             layout: self.placed.layout.name.clone(),
             typing_angle_deg: self.placed.layout.typing_angle_deg,
-            caps: caps.collect(),
+            caps,
             case: self.case.as_ref().map(|_| CaseMesh {
                 file: self.case_file(),
                 node: CASE_NODE.to_owned(),
                 matrix: rows(self.stand),
             }),
-            camera: view::camera(self.placement.camera, &points),
+            camera: first,
+            cameras,
         }
     }
 

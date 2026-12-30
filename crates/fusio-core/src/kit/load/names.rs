@@ -46,11 +46,6 @@ impl<T> Names<T> {
         self.entries.iter().map(|(known, _)| known.as_str())
     }
 
-    /// The entries that have a value.
-    pub fn into_values(self) -> impl Iterator<Item = T> {
-        self.entries.into_iter().filter_map(|(_, value)| value)
-    }
-
     /// What a place in a file names. A name that is not there is a problem of that place, unless it
     /// may only be missing because of one that has been reported.
     pub fn find(

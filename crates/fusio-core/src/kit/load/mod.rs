@@ -20,7 +20,7 @@ pub(crate) mod styles;
 mod views;
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{fs, io};
@@ -31,7 +31,7 @@ use self::names::Names;
 use self::novelties::Novelties;
 use self::partly::{Lost, Partly};
 use self::print::Printer;
-use super::keyset::{KEYSET_FILE, Keyset};
+use super::keyset::{DraftLoad, KEYSET_FILE, Keyset, MemoryFiles};
 use super::kit::Style;
 use crate::colour::HexColour;
 use crate::material::Finish;
@@ -42,17 +42,28 @@ use crate::{Diagnostic, JsonPath, ValidationError};
 /// The code and the message of something wrong, for whoever knows the place to report it at.
 type Problem = (Cow<'static, str>, String);
 
-/// Load the project in a folder.
-pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
-    let text = read_text(folder, KEYSET_FILE).map_err(|(code, message)| {
-        let message = format!("{message} in {}", folder.display());
-        ValidationError::from(Diagnostic::new(KEYSET_FILE, "", code, message))
-    })?;
+/// Load the project in a folder, as far as its problems let it. `memory` has files of it that count
+/// instead of those in the folder.
+pub fn load(folder: &Path, memory: &MemoryFiles) -> DraftLoad {
+    let source = Source { folder, memory };
+    let text = match source.read_text(KEYSET_FILE) {
+        Ok(text) => text,
+        Err((code, message)) => {
+            let message = format!("{message} in {}", folder.display());
+            return DraftLoad {
+                keyset: None,
+                diagnostics: vec![Diagnostic::new(KEYSET_FILE, "", code, message)],
+            };
+        }
+    };
     let mut problems = ValidationError::new();
     let empty = json!({"name": "", "palette": {}, "styles": {}, "kits": []});
     let read = partly::read::<KeysetFile>(&text, KEYSET_FILE, &required(empty), &mut problems);
     let Some(Partly { mut file, lost }) = read else {
-        return Err(problems);
+        return DraftLoad {
+            keyset: None,
+            diagnostics: problems.diagnostics,
+        };
     };
 
     let colours = styles::colours(&file, &lost, &mut problems);
@@ -74,7 +85,7 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
         file.profile.into()
     });
     let mut loader = Loader {
-        folder,
+        source,
         file: &file,
         rows,
         lost: &lost,
@@ -94,16 +105,20 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
     let Loader {
         styles, problems, ..
     } = loader;
-    let processes = file.styles.iter().map(|(_, style)| style.process.clone());
-    let processes = processes.collect();
+    // Side by side, so without the styles that have a problem of their own.
+    let whole = file.styles.iter().filter_map(|(name, style)| {
+        let resolved = Arc::clone(styles.get(name)?);
+        Some((resolved, style.process.clone()))
+    });
+    let (styles, processes) = whole.unzip();
 
-    in_order(problems).into_result(Keyset {
+    let keyset = Keyset {
         folder: folder.to_owned(),
         name: file.name,
         profile: rows.profile,
         bottom_row: rows.bottom,
         palette: file.palette,
-        styles: styles.into_values().collect(),
+        styles,
         colourways,
         context: sources.context,
         kits,
@@ -114,11 +129,15 @@ pub fn load(folder: &Path) -> Result<Keyset, ValidationError> {
         placements,
         processes,
         own: None,
-    })
+    };
+    DraftLoad {
+        keyset: Some(keyset),
+        diagnostics: in_order(problems).diagnostics,
+    }
 }
 
 struct Loader<'a> {
-    folder: &'a Path,
+    source: Source<'a>,
     file: &'a KeysetFile,
     rows: Rows,
     lost: &'a Lost,
@@ -216,14 +235,37 @@ fn in_order(problems: ValidationError) -> ValidationError {
     }
 }
 
-/// A file of the project as text, or the code and the message of why there is none.
-fn read_text(folder: &Path, file: &str) -> Result<String, (&'static str, String)> {
-    fs::read_to_string(folder.join(file)).map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
-            ("missing-file", format!("there is no file '{file}'"))
+/// Where the project's JSON files come from.
+#[derive(Clone, Copy)]
+struct Source<'a> {
+    folder: &'a Path,
+    memory: &'a MemoryFiles,
+}
+
+impl Source<'_> {
+    /// A file as text, or the code and the message of why there is none.
+    fn read_text(&self, file: &str) -> Result<String, (&'static str, String)> {
+        if let Some(text) = self.memory.get(file) {
+            return Ok(text.to_owned());
         }
-        _ => ("unreadable-file", format!("cannot read '{file}': {error}")),
-    })
+        fs::read_to_string(self.folder.join(file)).map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory => {
+                ("missing-file", format!("there is no file '{file}'"))
+            }
+            _ => ("unreadable-file", format!("cannot read '{file}': {error}")),
+        })
+    }
+
+    /// The ids of the kits that have a file, sorted.
+    fn kits(&self) -> BTreeSet<String> {
+        let there = files_in(&self.folder.join("kits"), "json").into_iter();
+        let there = there.filter_map(|file| Some(file.file_stem()?.to_string_lossy().into_owned()));
+        let own = self.memory.files.keys();
+        let own = own.filter_map(|file| file.strip_prefix("kits/")?.strip_suffix(".json"));
+        // As on disk, what is in a folder of its own there is none.
+        let own = own.filter(|id| !id.contains('/'));
+        there.chain(own.map(str::to_owned)).collect()
+    }
 }
 
 /// The files in a folder with an extension, by name. None if there is no such folder.

@@ -2,26 +2,41 @@
 
 ## Download
 
-| System | File |
-| --- | --- |
-| Linux, Intel and AMD | [fusio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz) |
-| Linux, ARM | [fusio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-arm64.tar.gz) |
-| Windows | [fusio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-windows-x86_64.zip) |
+| System | `fusio`, for the terminal | [Fusio Studio](studio.md), a window |
+| --- | --- | --- |
+| Linux, Intel and AMD | [fusio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz) | [fusio-studio-linux-x86_64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-linux-x86_64.tar.gz) |
+| Linux, ARM | [fusio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-arm64.tar.gz) | [fusio-studio-linux-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-linux-arm64.tar.gz) |
+| Windows | [fusio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-windows-x86_64.zip) | [fusio-studio-windows-x86_64.zip](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-windows-x86_64.zip) |
+| macOS, Apple silicon | [fusio-macos-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-macos-arm64.tar.gz) | [fusio-studio-macos-arm64.tar.gz](https://github.com/RazorSiM/fusio/releases/latest/download/fusio-studio-macos-arm64.tar.gz) |
 
-Unpack it and copy `fusio` to a folder on your `PATH`. The program is one file and needs nothing
-else. On Linux that is
+Either works without the other. Each is one file and needs nothing else. Releases up to 0.8 have
+neither Fusio Studio nor anything for macOS.
+
+Unpack Fusio Studio and start `fusio-studio`. For the terminal, copy `fusio` to a folder on your
+`PATH`. On Linux that is
 
 ```sh
 curl -L https://github.com/RazorSiM/fusio/releases/latest/download/fusio-linux-x86_64.tar.gz | tar -xz
 install -D fusio-linux-x86_64/fusio ~/.local/bin/fusio
 ```
 
-It runs on Linux with glibc 2.28 or newer, which is every large distribution since 2019. NixOS and
+and on macOS
+
+```sh
+curl -L https://github.com/RazorSiM/fusio/releases/latest/download/fusio-macos-arm64.tar.gz | tar -xz
+sudo mkdir -p /usr/local/bin
+sudo cp fusio-macos-arm64/fusio /usr/local/bin/
+```
+
+Both run on Linux with glibc 2.28 or newer, which is every large distribution since 2019. NixOS and
 Alpine are different: use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
 
-There is no download for macOS. Use [Nix](#nix-nixos-and-devenv) there, or [build it](#build-it).
+On a Mac, both need macOS 14 or newer. There is no download for Macs with an Intel processor:
+[build it](#build-it) there.
 
-The program is not signed, so Windows asks once whether to run it.
+The programs are not signed, so Windows asks once whether to run them. macOS refuses those that a
+browser has fetched until you allow them in System Settings, under Privacy & Security. It does not
+mind those that `curl` has fetched, as above.
 
 [All releases](https://github.com/RazorSiM/fusio/releases) have a list of their changes, and `SHA256SUMS` to check a download.
 For those after 0.1.0, `gh attestation verify <file> -R RazorSiM/fusio` proves that a file was built
@@ -104,7 +119,9 @@ without one, set `MANIFOLD3D_LIB_DIR` to a folder that has the library already.
 | `avifenc` from [libavif](https://github.com/AOMediaCodec/libavif) | [AVIF files](pictures.md#for-the-web). The devenv has it |
 | [curl](https://curl.se) | [keyboards from QMK](layouts.md#importing-from-qmk). Windows, macOS and most Linux systems have it |
 
-Fusio finds them on the `PATH`. Everything else works without them.
+Fusio finds them on the `PATH`. Everything else works without them. On a Mac, Blender is not on it by
+itself. For the terminal, add its folder, `/Applications/Blender.app/Contents/MacOS`, and in Fusio
+Studio, name `/Applications/Blender.app/Contents/MacOS/Blender` in the settings.
 
 What curl fetches is QMK's repository as one file of about 15 MB, `qmk_firmware.tar.gz`. Fusio keeps
 it in its cache folder and reads it from there the next time. `fusio import qmk` and `fusio coverage

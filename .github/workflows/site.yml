@@ -35,6 +35,13 @@ jobs:
           node-version: 24
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: |
+          gh release download films --dir .vitepress/dist/films
+          cd .vitepress/dist/films
+          sha256sum --check --strict "$GITHUB_WORKSPACE/docs/films.sha256"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: docs/.vitepress/dist

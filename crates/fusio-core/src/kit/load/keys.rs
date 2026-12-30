@@ -115,14 +115,16 @@ impl Loader<'_> {
             return Form::default();
         };
         let form = legend.for_cap(cap).clone();
-        for (code, message) in self.problems_on(&form, cap, &key.legend) {
+        let (can_be_drawn, problems) = self.problems_on(&form, cap, &key.legend);
+        for (code, message) in problems {
             self.report(file, path.key("legend"), code, message);
         }
-        form
+        if can_be_drawn { form } else { Form::default() }
     }
 
     /// What keeps a form from being printed on a cap: glyphs that are missing, or too little room.
-    fn problems_on(&self, form: &Form, cap: &CapSpec, legend: &str) -> Vec<Problem> {
+    /// And whether it can be drawn all the same.
+    fn problems_on(&self, form: &Form, cap: &CapSpec, legend: &str) -> (bool, Vec<Problem>) {
         let context = self.printer.context();
         let top = PrintedTop::of(cap);
         let Ok(art) = form.draw(top.size, context) else {
@@ -130,16 +132,16 @@ impl Loader<'_> {
                 .items
                 .iter()
                 .filter_map(|item| item.check(form, context).err());
-            return wrong
+            let wrong = wrong
                 .filter(|error| self.printer.is_of_note(error.code()))
-                .map(|error| (error.code().into(), error.to_string()))
-                .collect();
+                .map(|error| (error.code().into(), error.to_string()));
+            return (false, wrong.collect());
         };
         let inks = InkChannel::ALL.iter();
         let shapes: Vec<Shape> = inks.flat_map(|&ink| art.ink(ink).to_vec()).collect();
         let past = top.overflow(&shapes, Vec2::ZERO);
         if past.is_empty() || !self.printer.is_of_note(OVERFLOW) {
-            return Vec::new();
+            return (true, Vec::new());
         }
         let message = format!(
             "'{legend}' reaches off the printed top of {cap} ({:.2} x {:.2} mm): {}",
@@ -147,7 +149,7 @@ impl Loader<'_> {
             top.size.height,
             top::describe(&past)
         );
-        vec![(OVERFLOW.into(), message)]
+        (true, vec![(OVERFLOW.into(), message)])
     }
 
     fn novelty(

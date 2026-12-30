@@ -9,6 +9,24 @@ markdownStyles: false
 <section class="show">
 <div>
 
+## Or see it and drag it
+
+Fusio Studio is a window on the same files, for Linux, Windows and macOS. Drag a colour, and every
+cap follows. Look for a keyboard, and add the caps that it lacks with a click.
+
+[Fusio Studio, with two films](studio.md)
+
+</div>
+<div class="pictures">
+
+<Loop title="Fusio Studio: a colour is dragged through the rainbow while the caps follow, then the keyboard is rendered" />
+
+</div>
+</section>
+
+<section class="show">
+<div>
+
 ## It says what is missing
 
 Give Fusio the layout of a keyboard, and it tells which caps your kits lack, by row and size. Boards

@@ -80,6 +80,31 @@ Nothing but `files` and the functions that say so writes to the disk. To resolve
 use `Keyset::with_colourway`, and `preview::render2d::draw_many` draws individual and side-by-side
 comparison pictures in one batch.
 
+A program with a window has two more needs. `Keyset::load_draft` loads a project that is not finished:
+with files that are only in memory yet, and as far as its problems let it. `draw_rgba` and
+`draw_sprites` give pixels instead of files, of a whole picture or of each cap alone, so that a cap can
+be moved without drawing it again.
+
+```rust,no_run
+use std::path::Path;
+
+use fusio_core::FusioError;
+use fusio_core::kit::keyset::{Keyset, MemoryFiles};
+use fusio_core::preview::render2d::draw_sprites;
+
+fn main() -> Result<(), FusioError> {
+    let mut memory = MemoryFiles::default();
+    memory.files.insert("kits/base.json".into(), "{}".into());
+    let draft = Keyset::load_draft(Path::new("my-keyset"), &memory);
+    println!("{} problems", draft.diagnostics.len());
+    if let Some(keyset) = draft.keyset {
+        let caps = draw_sprites(&keyset, 4.0)?;
+        println!("{} keys share {} sprites", caps.keys.len(), caps.sprites.len());
+    }
+    Ok(())
+}
+```
+
 ## Check a keyboard
 
 ```rust,no_run
@@ -144,6 +169,47 @@ fn main() -> Result<(), FusioError> {
 
 Take the fingerprint before you load the keyset. If a file changes in between, the export then
 counts as outdated, and not as one of the new version. [The export](export.md) describes the files.
+
+## Render with Blender
+
+A `Backend` runs Blender for a project, as `fusio blender` does, and says what happens as it goes.
+`Cancel` stops it from another thread: Blender ends at once, `render` returns the error `cancelled`,
+and the pictures that were done stay. `look` says which pictures are up to date without starting
+Blender.
+
+```rust,no_run
+use std::path::Path;
+use std::thread;
+use std::time::Duration;
+
+use fusio_core::FusioError;
+use fusio_core::blender::{Backend, Cancel, Pictures, Renderer};
+use fusio_core::manifest::Underside;
+use fusio_core::preview::kitsheet::Quality;
+
+fn main() -> Result<(), FusioError> {
+    let cancel = Cancel::new();
+    let backend = Backend {
+        project: Path::new("my-keyset"),
+        renderer: Renderer::Cycles { cpu: false },
+        script: None,
+        force: false,
+        underside: Underside::Closed,
+        blender: None, // the one on the PATH
+        cancel: Some(&cancel),
+    };
+    let everything = Pictures { cameras: vec![], placements: vec![] };
+    let done = thread::scope(|scope| {
+        scope.spawn(|| {
+            thread::sleep(Duration::from_secs(60));
+            cancel.cancel();
+        });
+        backend.render(&everything, Quality::Preview, &mut |event| println!("{event:?}"))
+    })?;
+    println!("{} files are new", done.written.len());
+    Ok(())
+}
+```
 
 ## Write files
 

@@ -215,6 +215,8 @@ impl Export {
     /// manifest that says which files count. A file that would stay the same is left alone, so the
     /// manifest's date is that of the last export that made a difference.
     pub fn write(&self, folder: &Path) -> Result<(), FusioError> {
+        let mut names = self.files.iter().map(|file| &*file.name);
+        names.try_for_each(files::check_inside)?;
         self.files.iter().try_for_each(|file| {
             let path = folder.join(&file.name);
             if fs::read(&path).is_ok_and(|bytes| bytes == file.bytes) {

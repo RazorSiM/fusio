@@ -34,7 +34,7 @@ As long as the project and the version of Fusio stay the same, so does every byt
 | `atlas` | the size and scale of `legends.png` |
 | `meshes` | where the mesh of each different cap is, and what its materials stand for |
 | `kit_sheet` | the caps of all kits, the cameras over them, and points to measure colours at |
-| `placements` | for each keyboard its caps, its case and a camera |
+| `placements` | for each keyboard its caps, its case and a camera, or `cameras` if it has several |
 
 A cap looks like this:
 
@@ -67,6 +67,7 @@ A cap looks like this:
 6. Set up the camera. One of `kit_sheet` is orthographic, looks straight down and shows the
    rectangle from `lo_mm` to `hi_mm`. One of a placement is a perspective camera with a `matrix`, a
    lens and a sensor width, and looks along its own -z. `size_px` is the size of the final picture.
+   If the placement has `cameras`, take a picture from each; `camera` is then the first of them.
 7. To check the colours, render the kit sheet and compare it with `kit_sheet.probes`: each is a
    point on a cap and the colour that a calibrated render shows there.
 

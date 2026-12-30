@@ -41,7 +41,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, windows-2025]
+        runner: [ubuntu-24.04, windows-2025, macos-26]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -51,6 +51,24 @@ jobs:
       - run: rustup toolchain install "$RUST" --profile minimal && rustup default "$RUST"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --locked --no-fail-fast
+
+  # Fusio Studio is no default member, because only it needs the libraries of a desktop.
+  studio:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUST" --profile minimal -c clippy && rustup default "$RUST"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo clippy --locked -p fusio-studio -p fusio-ui --all-targets -- -D warnings
+      - run: cargo test --locked -p fusio-studio -p fusio-ui --no-fail-fast
+      - run: cargo build --locked --release -p fusio-ui
 
   oldest-rust:
     runs-on: ubuntu-24.04
@@ -65,6 +83,11 @@ jobs:
           rustup toolchain install "$version" --profile minimal && rustup default "$version"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo check --locked --all-targets
+      - name: Install the Rust that Fusio Studio promises
+        run: |
+          version=$(sed -n 's/^rust-version = "\(.*\)"$/\1/p' crates/fusio-ui/Cargo.toml)
+          rustup toolchain install "$version" --profile minimal && rustup default "$version"
+      - run: cargo check --locked --all-targets -p fusio-studio -p fusio-ui
 
   nix:
     runs-on: ubuntu-24.04

@@ -37,8 +37,14 @@ impl<'a> Type<'a> {
 
     /// The face the keyset gives a script, else a bundled one.
     pub fn script(&self, script: Script, bundled: impl Into<Typeface>) -> Result<Self, FontError> {
+        let own = self.own_script(script)?;
+        own.map_or_else(|| self.named(bundled), Ok)
+    }
+
+    /// The face the keyset gives a script, if it does.
+    pub fn own_script(&self, script: Script) -> Result<Option<Self>, FontError> {
         let own = self.context.script_face(script).cloned();
-        self.named(own.unwrap_or_else(|| bundled.into()))
+        own.map(|own| self.named(own)).transpose()
     }
 
     fn new(

@@ -3,12 +3,13 @@
 use std::collections::BTreeMap;
 
 use rayon::prelude::*;
+use serde::Serialize;
 
 use super::archive::Archive;
 use super::board::{Board, BoardLayout, Boards};
 use super::import;
 use crate::layout::model::Layout;
-use crate::layout::survey::{Candidate, Keyboard};
+use crate::layout::survey::{Candidate, Keyboard, Survey};
 use crate::profile::bottom_row::Rows;
 use crate::{Diagnostic, FusioError};
 
@@ -64,6 +65,37 @@ impl Keyboards {
         Self {
             keyboards: keyboards.into_values().collect(),
             standard: standard.into_iter().map(|(_, layout)| layout).collect(),
+        }
+    }
+}
+
+/// What the kits cover of an archive's keyboards, as `fusio coverage --qmk --json` answers it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Report<'a> {
+    source: Source<'a>,
+    #[serde(flatten)]
+    survey: &'a Survey,
+}
+
+/// Which state of QMK's repository a survey is of.
+#[derive(Debug, Clone, Serialize)]
+struct Source<'a> {
+    /// `None` if the archive does not say.
+    commit: Option<&'a str>,
+    date: &'a str,
+    least_keys: usize,
+}
+
+impl<'a> Report<'a> {
+    #[must_use]
+    pub fn new(archive: &'a Archive, survey: &'a Survey) -> Self {
+        Self {
+            source: Source {
+                commit: Some(archive.commit()).filter(|commit| !commit.is_empty()),
+                date: archive.date(),
+                least_keys: LEAST_KEYS,
+            },
+            survey,
         }
     }
 }

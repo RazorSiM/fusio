@@ -27,8 +27,8 @@ legends, and twelve example keyboards of common shapes, from 40% to full size, A
 
 ## Quick start
 
-[Download Fusio](docs/install.md) for Linux or Windows. It is one file, and nothing to build. With
-Nix, also on a Mac, `nix run github:RazorSiM/fusio` runs it. Then make a keyset:
+[Download Fusio](docs/install.md) for Linux, Windows or macOS. It is one file, and nothing to build.
+With Nix, `nix run github:RazorSiM/fusio` runs it. Then make a keyset:
 
 ```sh
 fusio init my-keyset
@@ -51,6 +51,7 @@ Start here:
 - [Your first keyset](docs/getting-started.md): from an empty folder to two kits and a keyboard.
 - [Pictures](docs/pictures.md): previews, renders with Blender, kit sheets, files for the web.
 - [Problems](docs/problems.md): every message code, and what to do about it.
+- [Fusio Studio](docs/studio.md): the same in a window, to see and drag instead of writing JSON.
 
 Designing a keyset:
 
@@ -85,7 +86,6 @@ Working on Fusio:
 - Cherry and SA are the only profiles so far.
 - Every keyboard gets a [case](docs/layouts.md#cases) of Fusio's own design, made round its keys. You
   cannot bring a case of yours.
-- There is no graphical interface.
 
 ## Licence
 

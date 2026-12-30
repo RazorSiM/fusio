@@ -13,6 +13,7 @@ mod words;
 
 use kurbo::Vec2;
 
+pub use self::scripts::KANA_BESIDE;
 pub use self::words::literal;
 
 use self::scripts::Scripts;

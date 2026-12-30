@@ -172,8 +172,8 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
 - `swap` takes the caps of a legend from one kit first, for example a novelty Esc.
 - `fill` makes up caps in this style for seats that no kit covers. Without it such a seat is an
   error, which `fusio validate` reports.
-- `camera` is where the [render](pictures.md#renders) is taken from, `right` if left out. For
-  pictures from several sides, make a placement for each.
+- `camera` is where the [render](pictures.md#renders) is taken from: `right`, which it is if left
+  out, `left`, `high` or `front`. For pictures from several sides write a list, `["right", "front"]`.
 
 ![The same keyboard four times: from the right, from the left, from higher up and from the front](images/cameras.webp)
 

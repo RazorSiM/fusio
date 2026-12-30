@@ -15,7 +15,8 @@ has to stay beside it. EXPORT/colour-report-octane.txt comes with them, unless t
 to measure colours on or --no-colour-check skips that. `render` writes to DIR, for each --camera NAME
 of the kit sheet, <slug>_<camera>_<preset>.png and, with only the shadows,
 <slug>_<camera>_shadow_<preset>.png. For each --placement NAME it writes the picture of the
-keyboard, <slug>_layout_<placement>_<preset>.png. Without either option it takes all pictures. The
+keyboard, <slug>_layout_<placement>_<preset>.png, or one from each of its cameras if it has several,
+<slug>_layout_<placement>_<camera>_<preset>.png. Without either option it takes all pictures. The
 preset is `preview` (8 bits, half size) or `final` (16 bits, full size); --samples N overrides its
 own number of samples. Shadows take a quarter of them.
 
@@ -26,12 +27,12 @@ start with `FUSIO `. The rest of such a line is a JSON object, and its `event` s
     progress  {task, done, of}                    samples of the picture being rendered
     warning   {code, message}
     error     {code, message}                     the last one; the exit code is 1
-    colour    {mean, max, worst, file}            the colour check: Delta E 2000 over all probes
+    colour    {mean, max, worst, rig_scale, probes, file}            the colour check: Delta E 2000 over all probes
     built     {file, caps, meshes, cameras, placements, seconds}
     rendered  {file, camera, pass, size_px, samples, seconds}
 
 A `pass` is `beauty` or `shadow` for a camera of the kit sheet. For a keyboard it is `keyboard`,
-and `camera` is the placement's name.
+and `camera` is the placement's name, with that of the camera after it if there are several.
 """
 
 from dataclasses import dataclass, field
@@ -84,6 +85,7 @@ from fusio_common import (
     emit,
     existing,
     import_meshes as _import_meshes,
+    keyboard_cameras,
     linear,
     load_pixels,
     measure_probes,
@@ -1419,10 +1421,13 @@ def add_keyboard(placed, case, ctx):
         add_object("Case", case, placed["case"]["matrix"], scene.collection)
     add_suns(studio, light_pass_id=SUN_LIGHT_PASS_ID, prefix=scene.name)
     add_sheet("Desk", desk_material(ctx.manifest["backdrop"]), studio, block_suns=False)
-    entry = placed["camera"]
-    camera = add_camera(placed["name"], entry, entry["matrix"], studio)
-    camera.data.lens, camera.data.sensor_width = entry["lens_mm"], entry["sensor_width_mm"]
-    look_through(scene, camera)
+    cameras = []
+    for name, entry in keyboard_cameras(placed).items():
+        camera = add_camera(name, entry, entry["matrix"], studio)
+        camera["placement"] = placed["name"]
+        camera.data.lens, camera.data.sensor_width = entry["lens_mm"], entry["sensor_width_mm"]
+        cameras.append(camera)
+    look_through(scene, cameras[0])
     return scene
 
 

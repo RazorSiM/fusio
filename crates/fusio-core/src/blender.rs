@@ -27,7 +27,7 @@
 //! `build/` folder and asks [`keep_out`] first. A `.blend` file whose export was changed while
 //! Blender was reading it does not count.
 //!
-//! A run can be stopped at any time, and Blender ends with it. The pictures that were done by then
+//! A run can be stopped at any time, by [`Cancel`] or with the whole process, and Blender ends with it. The pictures that were done by then
 //! count, and the others have never been in `renders/`.
 
 mod program;
@@ -36,9 +36,11 @@ mod renderer;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::ErrorKind;
 use std::path::{self, Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use serde::Serialize;
 
@@ -50,7 +52,7 @@ use crate::{Diagnostic, FusioError};
 use program::{Line, Program, failure};
 use record::{BuildRecord, Built, Contents, Exported, Files, Picture, RenderRecord, Shot};
 
-pub use program::ColourCheck;
+pub use program::{CANCELLED, Cancel, ColourCheck, ProbeResult};
 pub use renderer::Renderer;
 
 /// Where pictures are until they are done, in the folder where they go then.
@@ -92,6 +94,10 @@ pub struct Backend<'a> {
     pub force: bool,
     /// What the caps are like from below.
     pub underside: Underside,
+    /// The Blender to use, instead of the one on the `PATH`.
+    pub blender: Option<&'a Path>,
+    /// What can stop the run from another thread.
+    pub cancel: Option<&'a Cancel>,
 }
 
 /// Which pictures to take: those of some cameras of the kit sheet and of some placements, by their
@@ -100,6 +106,44 @@ pub struct Backend<'a> {
 pub struct Pictures {
     pub cameras: Vec<String>,
     pub placements: Vec<String>,
+}
+
+/// What there is of a project's pictures, see [`Backend::look`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Overview {
+    /// The cameras of the kit sheet, and then the placements.
+    pub shots: Vec<ShotState>,
+    /// The `.blend` file, if there is one. It may be out of date.
+    pub blend: Option<PathBuf>,
+    /// How true its colours were, if that was checked.
+    pub colour: Option<ColourCheck>,
+    /// What its build had to say.
+    pub warnings: Vec<Diagnostic>,
+    /// Why there is no Blender to render with.
+    pub trouble: Option<Diagnostic>,
+}
+
+/// The pictures of a camera or a placement, which are taken together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShotState {
+    pub name: String,
+    /// Whether that is a placement, and not a camera of the kit sheet.
+    pub is_placement: bool,
+    /// The render and its shadow for a camera, and a picture from each of its cameras for a
+    /// placement. They may not be there.
+    pub files: Vec<PathBuf>,
+    pub is: Taken,
+}
+
+/// Whether pictures have to be taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    /// They show what there is now.
+    Current,
+    /// They are there, but would come out differently now.
+    Outdated,
+    /// One of them at least is not there.
+    Missing,
 }
 
 /// What a run did.
@@ -175,6 +219,65 @@ impl Backend<'_> {
         Ok(run.done)
     }
 
+    /// Look which pictures there are and which would be taken, without Blender and without writing
+    /// anything. That takes milliseconds, or as long as an export if the project has changed.
+    ///
+    /// Without a Blender nothing can be known to be up to date.
+    pub fn look(&self, quality: Quality) -> Result<Overview, FusioError> {
+        let project = folder_of(self.project);
+        let (build, renders) = (project.join("build"), project.join("renders"));
+        let last: BuildRecord = record::read(&build);
+        let taken: RenderRecord = record::read(&renders);
+        let fingerprint = manifest::fingerprint(project, Target::All, self.underside);
+        let made;
+        let contents = if let Some(known) = known(&last, &build, &fingerprint) {
+            known
+        } else {
+            let keyset = Keyset::load(project)?;
+            made = Contents::of(&Export::new(
+                &keyset,
+                Target::All,
+                self.underside,
+                fingerprint?,
+            )?)?;
+            &made
+        };
+        let (program, trouble) = match Program::find(self.renderer, self.script, self.blender) {
+            Ok(program) => (Some(program), None),
+            Err(FusioError::External(problem)) => (None, Some(problem)),
+            Err(error) => return Err(error),
+        };
+        let shots = contents.shots(&Pictures::default(), quality)?;
+        let shots = shots.into_iter().map(|shot| {
+            let key = program.as_ref().map(|program| program.key(&shot.shows));
+            let all = |has: &dyn Fn(&String) -> bool| shot.files.iter().all(has);
+            let is_current = key.is_some_and(|key| all(&|file| taken.has(file, &key, &renders)));
+            let is = if is_current {
+                Taken::Current
+            } else if all(&|file| renders.join(file).is_file()) {
+                Taken::Outdated
+            } else {
+                Taken::Missing
+            };
+            let files = shot.files.iter().map(|file| renders.join(file));
+            ShotState {
+                files: files.collect(),
+                name: shot.name,
+                is_placement: shot.is_placement,
+                is,
+            }
+        });
+        let blend = build.join(self.renderer.blend(&contents.slug));
+        let last = last.of(self.renderer);
+        Ok(Overview {
+            shots: shots.collect(),
+            blend: blend.is_file().then_some(blend),
+            colour: last.and_then(|last| last.colour.clone()),
+            warnings: last.map(|last| last.warnings.clone()).unwrap_or_default(),
+            trouble,
+        })
+    }
+
     /// Take pictures. The project is exported and built first if that is out of date.
     ///
     /// The listener hears what goes on in the meantime.
@@ -187,7 +290,7 @@ impl Backend<'_> {
         let mut run = Run::new(self, listener)?;
         let fingerprint = manifest::fingerprint(&run.project, Target::All, self.underside);
         if let Some(contents) = run.unchanged(&fingerprint) {
-            let shots = contents.shots(pictures, quality, &run.program)?;
+            let shots = contents.shots(pictures, quality)?;
             if run.missing(shots).is_empty() {
                 run.recall_blend();
                 return Ok(run.done);
@@ -195,7 +298,7 @@ impl Backend<'_> {
         }
         let export = run.export(fingerprint)?;
         let contents = Contents::of(&export)?;
-        let shots = contents.shots(pictures, quality, &run.program)?;
+        let shots = contents.shots(pictures, quality)?;
         let _lock = run.begin(&export, &contents)?;
         let missing = run.missing(shots);
         if self.force {
@@ -213,6 +316,17 @@ impl Backend<'_> {
     }
 }
 
+/// What was exported last, if neither the project, nor Fusio, nor a file of it has changed since.
+fn known<'a>(
+    last: &'a BuildRecord,
+    build: &Path,
+    fingerprint: &Result<String, FusioError>,
+) -> Option<&'a Contents> {
+    let export = last.export.as_ref()?;
+    let same = export.is_of(fingerprint.as_ref().ok()?) && export.files.are_in(build);
+    same.then_some(&export.contents)
+}
+
 /// One call, with what is there and what it did.
 struct Run<'a> {
     project: PathBuf,
@@ -222,6 +336,7 @@ struct Run<'a> {
     renderer: Renderer,
     underside: Underside,
     program: Program,
+    cancel: Option<&'a Cancel>,
     built: BuildRecord,
     taken: RenderRecord,
     done: Done,
@@ -229,7 +344,8 @@ struct Run<'a> {
 }
 
 impl<'a> Run<'a> {
-    fn new(backend: &Backend, listener: &'a mut dyn FnMut(&Event)) -> Result<Self, FusioError> {
+    fn new(backend: &Backend<'a>, listener: &'a mut dyn FnMut(&Event)) -> Result<Self, FusioError> {
+        backend.cancel.map_or(Ok(()), Cancel::check)?;
         let project = folder_of(backend.project);
         let (build, renders) = (project.join("build"), project.join("renders"));
         Ok(Self {
@@ -237,7 +353,8 @@ impl<'a> Run<'a> {
             force: backend.force,
             renderer: backend.renderer,
             underside: backend.underside,
-            program: Program::find(backend.renderer, backend.script)?,
+            program: Program::find(backend.renderer, backend.script, backend.blender)?,
+            cancel: backend.cancel,
             built: record::read(&build),
             taken: record::read(&renders),
             done: Done::default(),
@@ -250,15 +367,16 @@ impl<'a> Run<'a> {
     /// What there is to render, if that is known without an export: neither the project, nor
     /// Fusio, nor a file of the last export has changed.
     fn unchanged(&self, fingerprint: &Result<String, FusioError>) -> Option<Contents> {
-        let fingerprint = fingerprint.as_ref().ok().filter(|_| !self.force)?;
-        let export = self.built.export.as_ref()?;
-        let same = export.is_of(fingerprint) && export.files.are_in(&self.build);
-        same.then(|| export.contents.clone())
+        let known = known(&self.built, &self.build, fingerprint);
+        known.filter(|_| !self.force).cloned()
     }
 
     fn export(&self, fingerprint: Result<String, FusioError>) -> Result<Export, FusioError> {
         let keyset = Keyset::load(&self.project)?;
-        Export::new(&keyset, Target::All, self.underside, fingerprint?)
+        let export = Export::new(&keyset, Target::All, self.underside, fingerprint?)?;
+        // That can take seconds.
+        self.cancel.map_or(Ok(()), Cancel::check)?;
+        Ok(export)
     }
 
     /// Have the project to itself, as long as the lock is held, and write the export.
@@ -286,7 +404,22 @@ impl<'a> Run<'a> {
             File::create(&path)
         };
         let file = open().map_err(|error| FusioError::io(&path, error))?;
-        lock(file, &path, || (self.listener)(&Event::Waiting))
+        let Some(cancel) = self.cancel else {
+            return lock(file, &path, || (self.listener)(&Event::Waiting));
+        };
+        // Waiting for a lock cannot be stopped, so look again and again.
+        let mut is_told = false;
+        while let Err(error) = file.try_lock() {
+            if let TryLockError::Error(error) = error {
+                return Err(FusioError::io(&path, error));
+            }
+            if !std::mem::replace(&mut is_told, true) {
+                (self.listener)(&Event::Waiting);
+            }
+            cancel.check()?;
+            thread::sleep(Duration::from_millis(50));
+        }
+        Ok(file)
     }
 
     /// Whether the `.blend` file is up to date, and as true as it has to be.
@@ -334,7 +467,7 @@ impl<'a> Run<'a> {
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let mut is_built = false;
         listener(&Event::Building);
-        let last_lines = self.program.run(&arguments, |line| {
+        let last_lines = self.program.run(&arguments, self.cancel, |line| {
             let event = match line {
                 Line::Built { seconds } => {
                     is_built = true;
@@ -385,7 +518,8 @@ impl<'a> Run<'a> {
     /// The shots that have to be taken. The others are up to date.
     fn missing(&mut self, shots: Vec<Shot>) -> Vec<Shot> {
         let is_there = |shot: &Shot| {
-            let has = |file: &String| self.taken.has(file, &shot.key, &self.renders);
+            let key = self.program.key(&shot.shows);
+            let has = |file: &String| self.taken.has(file, &key, &self.renders);
             !self.force && shot.files.iter().all(has)
         };
         let (current, missing): (Vec<_>, Vec<_>) = shots.into_iter().partition(is_there);
@@ -410,10 +544,12 @@ impl<'a> Run<'a> {
         shots: &[Shot],
         quality: Quality,
     ) -> Result<(), FusioError> {
-        let files = shots
-            .iter()
-            .flat_map(|shot| shot.files.iter().map(|file| (file.as_str(), &shot.key)));
-        let mut left: BTreeMap<&str, &String> = files.collect();
+        let files = shots.iter().flat_map(|shot| {
+            let key = self.program.key(&shot.shows);
+            let files = shot.files.iter();
+            files.map(move |file| (file.as_str(), key.clone()))
+        });
+        let mut left: BTreeMap<&str, String> = files.collect();
         let blend = self.build.join(self.renderer.blend(&contents.slug));
         let unfinished = self.renders.join(UNFINISHED);
         remove(&unfinished)?; // of a run that was stopped
@@ -427,7 +563,7 @@ impl<'a> Run<'a> {
         let (done, listener) = (&mut self.done, &mut *self.listener);
         let pictures = left.len();
         listener(&Event::Rendering { pictures });
-        let ended = self.program.run(&arguments, |line| {
+        let ended = self.program.run(&arguments, self.cancel, |line| {
             let Line::Rendered { file, seconds } = line else {
                 other_event(line, done).iter().for_each(&mut *listener);
                 return Ok(());
@@ -441,7 +577,7 @@ impl<'a> Run<'a> {
             let file = renders.join(name);
             let moved = fs::rename(unfinished.join(name), &file);
             moved.map_err(|error| FusioError::io(&file, error))?;
-            taken.add(name, Picture::now(key, &file)?);
+            taken.add(name, Picture::now(&key, &file)?);
             record::write(renders, taken)?;
             done.written.push(file.clone());
             listener(&Event::Rendered { file, seconds });

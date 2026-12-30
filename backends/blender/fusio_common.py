@@ -122,7 +122,9 @@ def read_manifest(folder):
     cameras = (manifest.get("kit_sheet") or {"cameras": []})["cameras"]
     if not cameras and not manifest["placements"]:
         raise Failure("nothing-to-show", f"{file} has neither a kit sheet nor a placement")
-    for name in (manifest.get("slug"), *(e.get("name") for e in cameras + manifest["placements"])):
+    of_keyboards = [entry for placed in manifest["placements"] for entry in placed.get("cameras", [])]
+    named = cameras + manifest["placements"] + of_keyboards
+    for name in (manifest.get("slug"), *(entry.get("name") for entry in named)):
         check_name(name, file)
     cases = (placed["case"] for placed in manifest["placements"] if placed.get("case"))
     for entry in (*manifest["meshes"].values(), *cases):
@@ -210,6 +212,15 @@ def to_light(azimuth, elevation):
     level = cos(radians(elevation))
     turn = radians(azimuth)
     return Vector((sin(turn) * level, cos(turn) * level, sin(radians(elevation))))
+
+
+def keyboard_cameras(placed):
+    """The cameras of a placement by the names of their pictures: its own name, or, if there are
+    several, with the camera's after it."""
+    several = placed.get("cameras")
+    if not several:
+        return {placed["name"]: placed["camera"]}
+    return {f"{placed['name']}_{entry['name']}": entry["camera"] for entry in several}
 
 
 def cameras_of(scene):
@@ -403,7 +414,12 @@ def write_colour_report(file, name, scale, results, label="", emit_fn=emit):
         line = f"{cap:{width}}  {wanted}  {shown}  {difference:5.2f}"
         lines.append(line + (f"  {glinting:11.2f}" if glinting is not None else ""))
     file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    emit_fn("colour", mean=round(mean, 3), max=round(worst, 3), worst=results[0][0], file=str(file))
+    probes = []
+    for cap, wanted, got, difference, glinting in results:
+        probe = {"cap": cap, "wanted": wanted, "rendered": format_hex(got), "delta_e": round(difference, 3)}
+        probes.append(probe if glinting is None else {**probe, "with_glints": round(glinting, 3)})
+    summary = {"mean": round(mean, 3), "max": round(worst, 3), "worst": results[0][0]}
+    emit_fn("colour", **summary, rig_scale=round(float(scale), 6), probes=probes, file=str(file))
     if mean > MEAN_LIMIT or worst > MAX_LIMIT:
         message = f"the limits are a mean of {MEAN_LIMIT} and a maximum of {MAX_LIMIT}"
         emit_fn("warning", code="colours-off", message=message)
@@ -453,10 +469,13 @@ def run_render_pictures(blend, folder, cameras, placements, preset, samples, hoo
     found = [camera for scene in bpy.data.scenes for camera in cameras_of(scene)]
     for camera in found:
         # Anybody may have changed them since `build`.
-        for name in (camera.users_scene[0].get("slug"), camera.get("name")):
+        placement = camera.get("placement", camera.get("name"))
+        for name in (camera.users_scene[0].get("slug"), camera.get("name"), placement):
             check_name(name, blend)
     of_kits = {camera["name"]: camera for camera in found if "kits" in camera}
-    of_keyboards = {camera["name"]: camera for camera in found if "kits" not in camera}
+    of_keyboards = {}
+    for camera in (camera for camera in found if "kits" not in camera):
+        of_keyboards.setdefault(camera.get("placement", camera["name"]), []).append(camera)
     if not cameras and not placements:
         cameras, placements = of_kits, of_keyboards
     of_kits = choose("camera", cameras, of_kits)
@@ -465,7 +484,7 @@ def run_render_pictures(blend, folder, cameras, placements, preset, samples, hoo
         hooks.before_render()
     for camera in of_kits:
         take(camera, "beauty", camera["name"], samples)
-    for camera in of_keyboards:
+    for camera in (camera for cameras in of_keyboards for camera in cameras):
         take(camera, "keyboard", f"layout_{camera['name']}", samples)
     if of_kits:
         hooks.prepare_shadows({camera.users_scene[0] for camera in of_kits})

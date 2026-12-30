@@ -10,18 +10,19 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{self, Child, Command, Stdio};
+use std::process::{self, Child, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use flate2::read::GzDecoder;
 
+use crate::process::quiet;
 use crate::{Diagnostic, FusioError};
 
 /// Where GitHub makes an archive of the newest state.
 const ADDRESS: &str = "https://codeload.github.com/qmk/qmk_firmware/tar.gz/refs/heads/master";
-/// About how large it is. GitHub does not say so before it sends it.
-const MEGABYTES: u32 = 15;
+/// About how large it is, in megabytes. GitHub does not say so before it sends it.
+pub const MEGABYTES: u32 = 15;
 /// Its name in the cache folder.
 const FILE: &str = "qmk_firmware.tar.gz";
 
@@ -313,7 +314,7 @@ fn download(curl: &Path, file: &Path, most: u64) -> Result<(), FusioError> {
     let mut kept = File::create(file).map_err(cannot_write)?;
     let (answer, output) = io::pipe().map_err(cannot_run)?;
     let (errors, error_output) = io::pipe().map_err(cannot_run)?;
-    let child = Command::new(curl)
+    let child = quiet(curl)
         .args(["--silent", "--show-error", "--fail", "--location"])
         .args(["--proto", "=https", "--max-filesize", &most.to_string()])
         .args(["--connect-timeout", "15", "--max-time", "300", ADDRESS])
@@ -450,6 +451,8 @@ mod tests {
     /// server does not say how much it sends.
     #[cfg(unix)]
     mod curl {
+        use std::process::Command;
+
         use tempfile::TempDir;
 
         use super::*;

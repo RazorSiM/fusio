@@ -412,6 +412,16 @@
       "required": ["flakes", "marbling", "weld_lines"],
       "type": "object"
     },
+    "NamedCamera": {
+      "additionalProperties": false,
+      "description": "One of several cameras of a keyboard.",
+      "properties": {
+        "camera": {"$ref": "#/$defs/PlacedCamera"},
+        "name": {"description": "Its name in the placement: `front`.", "type": "string"}
+      },
+      "required": ["name", "camera"],
+      "type": "object"
+    },
     "PlacedCamera": {
       "additionalProperties": false,
       "description": "A perspective camera that has the whole keyboard in its picture.",
@@ -449,7 +459,12 @@
       "properties": {
         "camera": {
           "$ref": "#/$defs/PlacedCamera",
-          "description": "The camera that takes its picture."
+          "description": "The camera that takes its picture. If there are several, the first of them."
+        },
+        "cameras": {
+          "description": "All of its cameras, if there are several. A picture from one is called after the placement and the camera, `desk_front`.",
+          "items": {"$ref": "#/$defs/NamedCamera"},
+          "type": "array"
         },
         "caps": {"items": {"$ref": "#/$defs/CapInstance"}, "type": "array"},
         "case": {"$ref": "#/$defs/CaseMesh", "description": "The keyboard's case, if it has one."},

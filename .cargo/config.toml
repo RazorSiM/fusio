@@ -1,0 +1,4 @@
+# The tests of the Studio's window draw without a graphics card: not every machine has one, and
+# several at once can crash its driver.
+[env]
+ICED_TEST_BACKEND = "tiny-skia"

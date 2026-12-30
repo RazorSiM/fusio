@@ -66,6 +66,9 @@ MATERIALS = {
 # Where a manifest has names of files, and names that become part of one.
 PATHS = [("meshes", "cap", "file"), ("placements", 0, "case", "file"), ("atlas", "image")]
 NAMES = [("slug",), ("kit_sheet", "cameras", 0, "name"), ("placements", 0, "name")]
+NAMES += [("placements", 1, "cameras", 1, "name")]
+# How far the second camera of a keyboard stands to the right of its first, in mm.
+ASIDE = 12
 GOOD_NAMES = ["Base (v2)", "Größe", "かな", "v1.2", "Console", "COM10"]
 BAD_NAMES = ["../up", "/up", "in\\up", "C:up", "..", ".", "", "end.", " up", "a\nb", "a?"]
 BAD_NAMES += ["nul.txt", "Com1", "lpt²", 7]
@@ -291,7 +294,24 @@ def make_export(folder, extra_cameras=None, metallic_kit="kit", extra_styles=Non
                 "caps": [cap("placed", "solid", (0, 0, 4))],
                 "case": {"file": "case_desk.glb", "node": "case", "matrix": matrix(0, 0, 0)},
                 "camera": {**lens, "size_px": size, "grain_filter": grain},
-            }
+            },
+            {
+                "name": "pair",
+                "caps": [cap("paired", "solid", (0, 0, 4))],
+                "camera": {**lens, "size_px": size, "grain_filter": grain},
+                "cameras": [
+                    {
+                        "name": name,
+                        "camera": {
+                            **lens,
+                            "matrix": matrix(x, 0, 500),
+                            "size_px": size,
+                            "grain_filter": grain,
+                        },
+                    }
+                    for name, x in (("over", 0), ("aside", ASIDE))
+                ],
+            },
         ],
     }
     (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -458,6 +478,16 @@ def check_standard_pictures(sheet, shadow, keyboard, backdrop_tolerance):
     )
     message = "the caps show in the picture of their shadows"
     expect(cap < 0.05, f"{message}, with an opacity of {cap:.2f}")
+
+
+def check_keyboard_cameras(folder):
+    """A keyboard with several cameras has a picture from each, and none without a camera's name."""
+    names = sorted(file.name for file in folder.glob("check_layout_pair*"))
+    wanted = [f"check_layout_pair_{name}_preview.png" for name in ("aside", "over")]
+    expect(names == wanted, f"a keyboard with two cameras has the pictures {names}, not {wanted}")
+    aside, over = (Picture(folder / name) for name in wanted)
+    over.expect_colour("a cap from the first camera", ORANGE, 5, BARE)
+    aside.expect_colour("a cap from the second camera", ORANGE, 5, BARE, (-ASIDE, 0))
 
 
 def check_light_linking(scene, paper_material, render_fn, folder):

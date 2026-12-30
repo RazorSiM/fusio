@@ -29,15 +29,15 @@ use crate::registry::registry;
 pub use common::{NameMap, SCHEMA_VERSION, SchemaVersion};
 pub use json::{read, write};
 pub use keyset::{
-    ColourRef, Colourway, FontFace, Fonts, Glyph, IconShape, KeyboardCamera, KeysetFile, KitEntry,
-    LegendContent, LegendEntry, LegendItem, PaletteColour, Placement, Style,
+    ColourRef, Colourway, FontFace, Fonts, Glyph, IconShape, KeyboardCamera, KeyboardCameras,
+    KeysetFile, KitEntry, LegendContent, LegendEntry, LegendItem, PaletteColour, Placement, Style,
 };
 pub use kit::{Art, KeyEntry, KeyHoming, KitFile, LegendOptions};
 pub use layout::{CaseEntry, CaseOptions, LayoutFile, LayoutRef, SeatEntry};
 pub use manifest::{
     Atlas, CapInstance, CapMesh, CaseMesh, Inks, KitCamera, KitSheet, LegendUv, Manifest,
-    MaterialSlot, PlacedCamera, PlacedLayout, Probe, ResolvedColour, ResolvedInk, ResolvedStyle,
-    Tool,
+    MaterialSlot, NamedCamera, PlacedCamera, PlacedLayout, Probe, ResolvedColour, ResolvedInk,
+    ResolvedStyle, Tool,
 };
 
 registry! {

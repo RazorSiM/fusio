@@ -10,9 +10,9 @@ use fusio_core::material::Finish;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{Art, ColourRef, NameMap, PaletteColour};
 use fusio_core::surface::legends::context::LegendContext;
-use fusio_core::surface::novelties::{BundledNovelty, Ink, Novelty};
-use fusio_core::surface::{Anchor, InkChannel};
-use kurbo::{Rect, Size};
+use fusio_core::surface::novelties::{BundledNovelty, Ink, Novelty, printed_edge};
+use fusio_core::surface::{Anchor, Edge, InkChannel};
+use kurbo::{Rect, Shape as _, Size};
 use resvg::{tiny_skia, usvg};
 use serde_json::json;
 
@@ -427,6 +427,37 @@ fn block() -> Novelty {
     let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10mm" height="8mm" viewBox="0 0 10 8">
         <g id="legend"><path d="M2.5 3.5h1v2h-1z" stroke="black" stroke-width="1"/></g></svg>"#;
     parse(svg).unwrap()
+}
+
+#[test]
+fn what_is_off_the_printed_top_is_told_in_millimetres() {
+    let at = |offset| block().overflow(&cap("cherry R3 1u"), &on_key(Anchor::TopLeft, offset));
+    assert_eq!(at([0.0, 0.0]), []);
+    let past = at([-2.5, 0.0]);
+    let [(InkChannel::Legend, edges)] = &past[..] else {
+        panic!("{past:?}");
+    };
+    let [(Edge::Left, by)] = edges[..] else {
+        panic!("{edges:?}");
+    };
+    assert!((by - 0.5).abs() < 0.2, "{by}");
+}
+
+#[test]
+fn the_edge_of_a_printed_top_is_as_large_as_its_box() {
+    for spec in [
+        "cherry R1 1u",
+        "cherry R3 2.25u",
+        "sa R2 1u",
+        "cherry R3 1.5x2u iso",
+    ] {
+        let cap = cap(spec);
+        let (edge, top) = (printed_edge(&cap), cap.top_rect());
+        let edges = edge.bounding_box();
+        assert_box(edges, [0.0, 0.0, top.width(), top.height()], 0.15);
+        let is_l = edge.area().abs() < 0.9 * edges.area();
+        assert_eq!(is_l, spec.ends_with("iso"), "{spec}");
+    }
 }
 
 fn message(novelty: &Novelty, spec: &str, key: &Art) -> String {

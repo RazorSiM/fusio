@@ -8,11 +8,10 @@ use fusio_core::layout::coverage::Coverage;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::{place, placements_on};
 use fusio_core::layout::survey::Survey;
-use fusio_core::qmk::survey::{Keyboards, LEAST_KEYS};
+use fusio_core::qmk::survey::{Keyboards, LEAST_KEYS, Report};
 use fusio_core::schema::LayoutRef;
 use fusio_core::{Diagnostic, FusioError};
-use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::commands::qmk;
 use crate::output::{CommandResult, Context, Outcome};
@@ -81,14 +80,6 @@ fn outcome(reports: &[Coverage]) -> Result<Outcome, FusioError> {
     Ok(if ok { outcome } else { outcome.failing() })
 }
 
-/// A survey, and which state of QMK's repository it is of.
-#[derive(Serialize)]
-struct OfQmk<'a> {
-    source: Value,
-    #[serde(flatten)]
-    survey: &'a Survey,
-}
-
 fn on_qmk(project: &Path, refresh: bool) -> CommandResult {
     let keyset = Keyset::load(project)?;
     let archive = qmk::open(refresh)?;
@@ -104,16 +95,5 @@ fn on_qmk(project: &Path, refresh: bool) -> CommandResult {
         keyset.name,
         qmk::state(&archive),
     );
-    let source = json!({
-        "commit": qmk::commit(&archive),
-        "date": archive.date(),
-        "least_keys": LEAST_KEYS,
-    });
-    Outcome::new(
-        &OfQmk {
-            source,
-            survey: &survey,
-        },
-        text,
-    )
+    Outcome::new(&Report::new(&archive, &survey), text)
 }

@@ -6,12 +6,15 @@ use std::path::Path;
 
 use fusio_core::ValidationError;
 use fusio_core::colour::HexColour;
+use fusio_core::profile::ProfileId;
 use fusio_core::profile::spec::CapSpec;
-use fusio_core::schema::KeysetFile;
+use fusio_core::schema::{KeysetFile, LegendOptions};
 use fusio_core::surface::icons::BuiltinIcon;
+use fusio_core::surface::legends::Script;
 use fusio_core::surface::legends::context::LegendContext;
-use fusio_core::surface::legends::model::{Form, IconItem, Item, Text};
+use fusio_core::surface::legends::model::{Content, Form, IconItem, Item, Text};
 use fusio_core::surface::legends::shape::LegendArt;
+use fusio_core::surface::legends::standard::{standard, usual_face, usual_script_face};
 use fusio_core::surface::{Anchor, InkChannel};
 use kurbo::{Rect, Size};
 use serde_json::{Value, json};
@@ -308,6 +311,56 @@ fn fonts_of_the_keyset_s_own_are_legends_faces() {
             "keyset.json: fonts.scripts.greek [unknown-font]",
         ]
     );
+}
+
+/// The faces that the letters of Q's sublegend are set in, for caps of a profile.
+fn faces_of_sub(context: &LegendContext, profile: ProfileId, script: Script) -> Vec<String> {
+    let options = LegendOptions {
+        script: Some(script),
+        ..LegendOptions::default()
+    };
+    let set = standard(&options, profile, context, "").unwrap();
+    let items = set["Q"].forms().next().unwrap().items.iter();
+    let subs = items.filter(|item| item.ink == InkChannel::Sub);
+    let faces = subs.map(|item| {
+        let face = match &item.content {
+            Content::Text(text) => &text.face,
+            Content::CondensedGlyph(glyph) => &glyph.face,
+            other => panic!("{other:?}"),
+        };
+        context.face(face.as_ref()).unwrap().family().to_owned()
+    });
+    faces.collect()
+}
+
+#[test]
+fn every_script_has_its_face_and_takes_another() {
+    let font = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/fonts/NotoSansJP/NotoSansJP[wght].ttf"
+    );
+    for &profile in ProfileId::ALL {
+        for &script in Script::ALL {
+            let latin = usual_face(profile).family;
+            let bundled = usual_script_face(profile, script);
+            let expected = bundled.map_or(latin.to_string(), |font| font.to_string());
+            let keyset = json!({ "profile": profile });
+            let faces = faces_of_sub(&load(&keyset, &[]).unwrap(), profile, script);
+            assert!(
+                !faces.is_empty() && faces.iter().all(|face| *face == expected),
+                "{faces:?}"
+            );
+
+            let own = json!({"profile": profile, "fonts": {
+                "faces": {"Mine": {"file": font}}, "scripts": {script.as_str(): "Mine"},
+            }});
+            let faces = faces_of_sub(&load(&own, &[]).unwrap(), profile, script);
+            assert!(
+                faces.iter().all(|face| face == "Mine"),
+                "{profile} {script}: {faces:?}"
+            );
+        }
+    }
 }
 
 /// The atlas draws legends on many threads from one context.

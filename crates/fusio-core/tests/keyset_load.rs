@@ -276,8 +276,8 @@ fn cameras_and_placements_name_kits_by_where_they_are() {
     assert_eq!(desk.kits, [1, 0]);
     assert_eq!(desk.fill.as_ref().unwrap().name, "mod");
     assert_eq!(desk.swap.get("A"), Some(&0));
-    assert_eq!(desk.camera, KeyboardCamera::Left);
-    assert_eq!(mine.camera, KeyboardCamera::Right);
+    assert_eq!(desk.camera, KeyboardCamera::Left.into());
+    assert_eq!(mine.camera, KeyboardCamera::Right.into());
     assert!(
         matches!(&mine.layout, PlacementLayout::File { file, layout }
         if file == "boards/mine.json" && layout.seats.len() == 1)
@@ -932,4 +932,87 @@ fn default_brings_a_keyset_back_from_another_colourway() {
         let again = back.with_colourway("default").unwrap();
         assert!(matches!(again, std::borrow::Cow::Borrowed(_)));
     }
+}
+
+#[test]
+fn a_keyboard_can_have_several_cameras() {
+    let desk = |camera: Value| json!({"layout": "example:hhkb-7u", "kits": ["base"], "fill": "mod", "camera": camera});
+    let with = |placements: Value| {
+        let keys = json!([key(0.0, "A")]);
+        [
+            ("keyset.json", keyset(json!({"placements": placements}))),
+            ("kits/base.json", kit("Base", &keys)),
+        ]
+    };
+    let one = load(&with(json!({"desk": desk(json!(["front"]))}))).unwrap();
+    assert_eq!(one.placements[0].camera, KeyboardCamera::Front.into());
+    let several = load(&with(
+        json!({"desk": desk(json!(["front", "left"])), "other": desk(json!("high"))}),
+    ))
+    .unwrap();
+    let pictures = |n: usize| -> Vec<String> {
+        let placement = &several.placements[n];
+        placement.camera.pictures_of(&placement.name).collect()
+    };
+    assert_eq!(pictures(0), ["desk_front", "desk_left"]);
+    assert_eq!(pictures(1), ["other"]);
+
+    for (camera, path) in [
+        (json!([]), "placements.desk.camera"),
+        (json!(["front", "front"]), "placements.desk.camera"),
+        (json!(["front", "back"]), "placements.desk.camera[1]"),
+        (json!("back"), "placements.desk.camera"),
+    ] {
+        let found = found(&with(json!({"desk": desk(camera)})));
+        is(&found, &[("keyset.json", path, "invalid-value")]);
+    }
+    // Two pictures cannot have one name.
+    let both = json!({"desk": desk(json!(["front", "left"])), "desk_Left": desk(json!("right"))});
+    is(
+        &found(&with(both)),
+        &[("keyset.json", "placements.desk_Left", "bad-name")],
+    );
+}
+
+/// A file says no more than it has to.
+#[test]
+fn a_colour_can_name_its_swatch() {
+    let palette = |colour: Value| -> Value {
+        let files = [
+            (
+                "keyset.json",
+                keyset(
+                    json!({"palette": {"Chalk": colour, "Slate": "#333A40", "Rust": "#B5522E"}}),
+                ),
+            ),
+            ("kits/base.json", kit("Base", &json!([key(0.0, "A")]))),
+        ];
+        let folder = project(&files);
+        let keyset = Keyset::load(folder.path()).unwrap();
+        serde_json::to_value(keyset.palette.get("Chalk").unwrap()).unwrap()
+    };
+    for written in [
+        json!("#EEEEEE"),
+        json!({"hex": "#EEEEEE", "finish": "metallic"}),
+        json!({"hex": "#EEEEEE", "ref": "RAL 9001"}),
+        json!({"hex": "#EEEEEE", "finish": "metallic", "ref": "RAL 9006"}),
+    ] {
+        assert_eq!(palette(written.clone()), written);
+    }
+    assert_eq!(
+        palette(json!({"hex": "#EEEEEE", "finish": "solid"})),
+        json!("#EEEEEE")
+    );
+
+    let colours = json!({
+        "Chalk": {"hex": "#EEEEEE", "ref": " "}, "Slate": "#333A40", "Rust": "#B5522E",
+    });
+    let files = [
+        ("keyset.json", keyset(json!({"palette": colours}))),
+        ("kits/base.json", kit("Base", &json!([key(0.0, "A")]))),
+    ];
+    is(
+        &found(&files),
+        &[("keyset.json", "palette.Chalk.ref", "invalid-value")],
+    );
 }

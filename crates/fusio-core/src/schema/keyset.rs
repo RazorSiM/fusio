@@ -5,8 +5,9 @@ use std::fmt;
 use std::str::FromStr;
 
 use schemars::JsonSchema;
-use serde::de::Error;
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::de::value::StrDeserializer;
+use serde::de::{Error, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Value, json};
 
 use super::common::{
@@ -140,11 +141,13 @@ fn not_negative<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Er
 // ------------------------------------------------------------------------------------ colours
 
 /// A palette colour: `"#RRGGBB"`, or with its plastic, `{"hex": "#RRGGBB", "finish": "metallic"}`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(from = "PaletteColourForm", into = "PaletteColourForm")]
 pub struct PaletteColour {
     pub hex: HexColour,
     pub finish: Finish,
+    /// What the colour is called on a physical swatch, such as `RAL 9001`.
+    pub swatch: Option<String>,
 }
 
 impl From<HexColour> for PaletteColour {
@@ -152,6 +155,7 @@ impl From<HexColour> for PaletteColour {
         Self {
             hex,
             finish: Finish::Solid,
+            swatch: None,
         }
     }
 }
@@ -169,8 +173,29 @@ enum PaletteColourForm {
 struct FullPaletteColour {
     hex: HexColour,
     /// The plastic a cap or a doubleshot ink of this colour is moulded from.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = Finish::default()))]
     finish: Finish,
+    /// The physical swatch to compare it with, as its maker calls it: `RAL 9001`, `Pantone 432 C`.
+    /// Nothing is calculated from it.
+    #[serde(
+        rename = "ref",
+        default,
+        deserialize_with = "swatch_name",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(length(min = 1))]
+    swatch: Option<String>,
+}
+
+fn swatch_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<String>, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    if name.trim().is_empty() {
+        return Err(D::Error::custom(
+            "it is empty: leave it out if there is no swatch",
+        ));
+    }
+    Ok(Some(name))
 }
 
 impl From<HexColour> for PaletteColourForm {
@@ -195,17 +220,36 @@ impl From<PaletteColourForm> for PaletteColour {
     fn from(form: PaletteColourForm) -> Self {
         match form {
             PaletteColourForm::Hex(hex) => hex.into(),
-            PaletteColourForm::Full(FullPaletteColour { hex, finish }) => Self { hex, finish },
+            PaletteColourForm::Full(FullPaletteColour {
+                hex,
+                finish,
+                swatch,
+            }) => Self {
+                hex,
+                finish,
+                swatch,
+            },
         }
     }
 }
 
 impl From<PaletteColour> for PaletteColourForm {
-    fn from(PaletteColour { hex, finish }: PaletteColour) -> Self {
-        match finish {
-            Finish::Solid => Self::Hex(hex),
-            Finish::Metallic => Self::Full(FullPaletteColour { hex, finish }),
+    fn from(colour: PaletteColour) -> Self {
+        let PaletteColour {
+            hex,
+            finish,
+            swatch,
+        } = colour;
+        // A file with an empty one could not be read again.
+        let swatch = swatch.filter(|name| !name.trim().is_empty());
+        if finish == Finish::Solid && swatch.is_none() {
+            return Self::Hex(hex);
         }
+        Self::Full(FullPaletteColour {
+            hex,
+            finish,
+            swatch,
+        })
     }
 }
 
@@ -823,10 +867,113 @@ pub struct Placement {
     /// Legend id to the kit (by file name) that seats of that legend try before the others.
     #[serde(default, skip_serializing_if = "NameMap::is_empty")]
     pub swap: NameMap<String>,
-    /// Where the camera stands that takes the keyboard's picture.
+    /// Where the camera stands that takes the keyboard's picture, or a list for a picture from each.
     #[serde(default, skip_serializing_if = "is_default")]
     #[schemars(extend("default" = KeyboardCamera::default()))]
-    pub camera: KeyboardCamera,
+    pub camera: KeyboardCameras,
+}
+
+/// The cameras that take a keyboard's pictures, each once. There is at least one.
+#[derive(Debug, Clone, PartialEq, Eq, JsonSchema)]
+#[schemars(inline, with = "KeyboardCamerasForm")]
+pub struct KeyboardCameras(Vec<KeyboardCamera>);
+
+/// One camera by its name, or several.
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+#[expect(dead_code, reason = "it only describes what a file can say")]
+enum KeyboardCamerasForm {
+    One(KeyboardCamera),
+    Several(#[schemars(length(min = 1), extend("uniqueItems" = true))] Vec<KeyboardCamera>),
+}
+
+impl KeyboardCameras {
+    /// These cameras. `None` if there is none, or one of them twice.
+    #[must_use]
+    pub fn new(cameras: Vec<KeyboardCamera>) -> Option<Self> {
+        let is_twice = |(n, camera): (usize, &KeyboardCamera)| cameras[..n].contains(camera);
+        let any_twice = cameras.iter().enumerate().any(is_twice);
+        (!cameras.is_empty() && !any_twice).then_some(Self(cameras))
+    }
+
+    /// In the file's order.
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = KeyboardCamera> {
+        self.0.iter().copied()
+    }
+
+    #[must_use]
+    pub fn has_several(&self) -> bool {
+        self.0.len() > 1
+    }
+
+    /// What the keyboard's pictures are called: after its placement, and if there are several, after
+    /// the camera too. `desk`, or `desk_right` and `desk_front`.
+    pub fn pictures_of(&self, placement: &str) -> impl Iterator<Item = String> {
+        let several = self.has_several();
+        self.iter().map(move |camera| {
+            if several {
+                format!("{placement}_{camera}")
+            } else {
+                placement.to_owned()
+            }
+        })
+    }
+}
+
+impl Default for KeyboardCameras {
+    fn default() -> Self {
+        KeyboardCamera::default().into()
+    }
+}
+
+impl From<KeyboardCamera> for KeyboardCameras {
+    fn from(camera: KeyboardCamera) -> Self {
+        Self(vec![camera])
+    }
+}
+
+impl Serialize for KeyboardCameras {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match &self.0[..] {
+            [one] => one.serialize(serializer),
+            several => several.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for KeyboardCameras {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Forms;
+
+        impl<'de> Visitor<'de> for Forms {
+            type Value = KeyboardCameras;
+
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("the name of a camera, or a list of them")
+            }
+
+            fn visit_str<E: Error>(self, name: &str) -> Result<KeyboardCameras, E> {
+                KeyboardCamera::deserialize(StrDeserializer::new(name)).map(Into::into)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut list: A,
+            ) -> Result<KeyboardCameras, A::Error> {
+                let mut cameras = Vec::new();
+                while let Some(camera) = list.next_element::<KeyboardCamera>()? {
+                    if cameras.contains(&camera) {
+                        return Err(A::Error::custom(format!("'{camera}' is there twice")));
+                    }
+                    cameras.push(camera);
+                }
+                let cameras = KeyboardCameras::new(cameras);
+                cameras.ok_or_else(|| A::Error::custom("the list is empty: it needs at least one"))
+            }
+        }
+
+        deserializer.deserialize_any(Forms)
+    }
 }
 
 registry! {
