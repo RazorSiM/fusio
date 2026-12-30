@@ -13,9 +13,9 @@ use fusio_studio::draft::ProjectDraft;
 use fusio_studio::edit::{Edit, KeyChange, KeyRef};
 use fusio_studio::specimen::{self, Atlas, Specimen};
 use fusio_studio::typography::{
-    From, Use, add_font, can_be_glyph, faces, free_face, items, keys_with, make_default,
-    new_legend, rules, scooped, take_out, turn_script, with_base, with_rule, with_script,
-    without_rule,
+    From, Use, add_font, can_be_glyph, faces, free_face, items, keys_with, make_default, new_item,
+    new_legend, rules, scooped, take_out, takes_form, turn_script, with_base, with_rule,
+    with_script, without_rule,
 };
 use tempfile::TempDir;
 
@@ -358,6 +358,41 @@ fn rules_are_of_the_kit_or_of_keys() {
         Some(ModifierForm::Text),
     );
     assert_eq!(none, LegendOptions::default());
+}
+
+#[test]
+fn a_form_is_for_legends_with_an_icon() {
+    let mut open = Open::new();
+    let added = |base: &str| LegendEntry::Extended {
+        base: base.to_owned(),
+        add: vec![new_item(LegendContent::Text("L".to_owned()))],
+    };
+    for (id, legend) in [
+        ("Left Ctrl", added("Ctrl")),
+        ("Own Ctrl", added("Left Ctrl")),
+        ("Wide Space", added("Space")),
+        ("Win", new_legend(LegendContent::Text("W".to_owned()))),
+    ] {
+        open.make(&Edit::SetLegend {
+            id: id.to_owned(),
+            legend,
+        });
+    }
+    let of = |legend: &str| {
+        let mut key = open.draft.kits["base"].keys[0].clone();
+        key.legend = legend.to_owned();
+        key
+    };
+    let keyset = open.draft.keyset.as_ref().unwrap();
+    for legend in ["Ctrl", "Shift", "Enter", "Left Ctrl", "Own Ctrl"] {
+        assert!(takes_form(keyset, &of(legend)), "{legend}");
+    }
+    for legend in ["Space", "Fn", "Home", "A", "text:Hi", "Wide Space", "Win"] {
+        assert!(!takes_form(keyset, &of(legend)), "{legend}");
+    }
+    let mut art = of("Ctrl");
+    art.art = Some("fusio/pour".to_owned().into());
+    assert!(!takes_form(keyset, &art), "a novelty has none");
 }
 
 #[test]
