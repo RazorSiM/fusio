@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.2](https://github.com/RazorSiM/fusio/compare/v0.9.1...v0.9.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* give a form only to keys that can have one ([#30](https://github.com/RazorSiM/fusio/issues/30)) ([f24ea76](https://github.com/RazorSiM/fusio/commit/f24ea766a5fbd1054aa3b86479bbdf4df96734c3))
+* give every layout of a QMK board its Enter and its Backspace ([#29](https://github.com/RazorSiM/fusio/issues/29)) ([5d382ff](https://github.com/RazorSiM/fusio/commit/5d382ff1c166822b4097099cf815d79557be19e5))
+* give the kits of a new keyset room for their words ([#31](https://github.com/RazorSiM/fusio/issues/31)) ([8438aff](https://github.com/RazorSiM/fusio/commit/8438aff9895a401ae55341d55dbab7a980778215))
+* import Lower and Raise from QMK as legends of their own ([#28](https://github.com/RazorSiM/fusio/issues/28)) ([6c876f8](https://github.com/RazorSiM/fusio/commit/6c876f85078d0a6ea2bd345e97983d1dcf7796d9))
+* measure no colours where a round dish is steep ([#32](https://github.com/RazorSiM/fusio/issues/32)) ([d8eaeed](https://github.com/RazorSiM/fusio/commit/d8eaeed434edfcb0d153f09010d0fc2aecbaaec8))
+
 ## [0.9.1](https://github.com/RazorSiM/fusio/compare/v0.9.0...v0.9.1) (2026-12-30)
 
 
