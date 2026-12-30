@@ -19,6 +19,7 @@ use fusio_core::{Diagnostic, FusioError};
 use fusio_studio::catalogue::Catalogue;
 use fusio_studio::colourways::Seen;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
+use fusio_studio::draft::kit_path;
 use fusio_studio::edit::{Edit, KeyRef, free_name};
 use fusio_studio::project::{Project, Reloaded};
 use fusio_studio::session::{Selected, Session, View};
@@ -1079,6 +1080,11 @@ impl Studio {
         if reloaded.is_empty() {
             return;
         }
+        // The keys of a kit may be others now, or have lost their form to somebody else.
+        if let Some(typing) = &mut self.typing {
+            let is_new = |kit: &str| reloaded.files.contains(&kit_path(kit));
+            typing.forms.retain(|(at, _)| !is_new(&at.kit));
+        }
         self.assets += u64::from(reloaded.assets);
         if reloaded.assets {
             self.find_novelties();
@@ -1850,6 +1856,106 @@ mod tests {
         assert!(!is_offered(&studio));
         studio.change(Message::Select(vec![ctrl]));
         assert!(is_offered(&studio));
+    }
+
+    /// Two keys with forms of their own, and what they are now.
+    fn two_with_forms(
+        studio: &mut Studio,
+    ) -> impl Fn(&Studio) -> [(String, Option<ModifierForm>); 2] + use<> {
+        let keys = ["Ctrl", "Alt"].map(|legend| named(studio, legend));
+        for (at, words) in keys.into_iter().zip(["Icon", "Both"]) {
+            studio.change(Message::Select(vec![at]));
+            click(studio, words);
+        }
+        studio.change(Message::Select(keys.to_vec()));
+        move |studio| {
+            keys.map(|at| {
+                let entry = studio.entry(at).unwrap();
+                (entry.legend.clone(), entry.form)
+            })
+        }
+    }
+
+    const FORMS: [Option<ModifierForm>; 2] = [Some(ModifierForm::Icon), Some(ModifierForm::Both)];
+
+    /// Letter by letter, as somebody types. On the way from Ctrl to Shift is S, which has no icon.
+    #[test]
+    fn a_key_whose_legend_is_typed_has_its_form_wherever_it_can() {
+        let mut studio = opened(&DARK);
+        let own = two_with_forms(&mut studio);
+        let before = own(&studio);
+        let is_told = |studio: &Studio| {
+            let mut errors = studio.compiled.errors.iter();
+            errors.any(|error| error.code == "no-icon-form")
+        };
+        for has_pauses in [false, true] {
+            for (legend, forms) in [("Space", [None; 2]), ("Shift", FORMS)] {
+                for end in 1..=legend.len() {
+                    type_into(&mut studio, Field::Legend, &[&legend[..end]]);
+                    assert!(!is_told(&studio), "{}", &legend[..end]);
+                    if has_pauses {
+                        studio.change(Message::Rest(studio.typed));
+                    }
+                }
+                studio.change(Message::Submit);
+                assert_eq!(own(&studio), forms.map(|form| (legend.to_owned(), form)));
+                assert_eq!(studio.compiled.errors, []);
+                // A pause makes a step.
+                for _ in 0..if has_pauses { legend.len() } else { 1 } {
+                    assert_ne!(own(&studio), before);
+                    studio.change(Message::Undo);
+                    assert!(!is_told(&studio));
+                }
+                assert_eq!(own(&studio), before, "{legend}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_form_that_somebody_takes_out_of_a_file_does_not_come_back() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let own = two_with_forms(&mut studio);
+        studio.change(Message::Save(studio.changes));
+        let file = folder.path().join("kits/base.json");
+        type_into(&mut studio, Field::Legend, &["S"]);
+        studio.change(Message::Rest(studio.typed));
+        studio.change(Message::Save(studio.changes));
+        let theirs = std::fs::read_to_string(&file).unwrap();
+        assert!(!theirs.contains("\"form\""));
+        std::fs::write(&file, theirs.replace("\"Base\"", "\"Theirs\"")).unwrap();
+        let change = Change::Files(vec!["kits/base.json".to_owned()]);
+        studio.change(Message::Follow(change));
+        type_into(&mut studio, Field::Legend, &["Shift"]);
+        assert_eq!(own(&studio), [(); 2].map(|()| ("Shift".to_owned(), None)));
+    }
+
+    #[test]
+    fn a_form_comes_back_after_a_change_to_another_file() {
+        for (path, before, after) in [
+            ("keyset.json", "First Pour", "Second Pour"),
+            ("kits/forty.json", "\"40\"", "\"Forty\""),
+        ] {
+            let folder = copy();
+            let mut studio = opened_in(folder.path(), &DARK);
+            let own = two_with_forms(&mut studio);
+            type_into(&mut studio, Field::Legend, &["S"]);
+            studio.change(Message::Rest(studio.typed));
+            studio.change(Message::Save(studio.changes));
+            let file = folder.path().join(path);
+            let theirs = std::fs::read_to_string(&file).unwrap();
+            assert!(theirs.contains(before));
+            std::fs::write(&file, theirs.replace(before, after)).unwrap();
+            let change = Change::Files(vec![path.to_owned()]);
+            studio.change(Message::Follow(change));
+            assert!(studio.news.as_ref().is_some_and(|news| news.contains(path)));
+            type_into(&mut studio, Field::Legend, &["Shift"]);
+            assert_eq!(
+                own(&studio),
+                FORMS.map(|form| ("Shift".to_owned(), form)),
+                "{path}"
+            );
+        }
     }
 
     #[test]

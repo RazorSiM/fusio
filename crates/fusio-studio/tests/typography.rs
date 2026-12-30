@@ -395,6 +395,111 @@ fn a_form_is_for_legends_with_an_icon() {
     assert!(!takes_form(keyset, &art), "a novelty has none");
 }
 
+const FORMS: [Option<ModifierForm>; 2] = [Some(ModifierForm::Icon), Some(ModifierForm::Both)];
+
+/// A project with a legend of its own, and two keys that print another one in forms of their own.
+fn with_forms_of_keys(own: Option<(&str, LegendEntry)>, printed: &str) -> (Open, Vec<KeyRef>) {
+    let mut open = Open::new();
+    if let Some((id, legend)) = own {
+        let id = id.to_owned();
+        open.make(&Edit::SetLegend { id, legend });
+    }
+    let keys = keys_with("Alt", &open.draft)[..2].to_vec();
+    for (at, form) in keys.iter().zip(FORMS) {
+        open.make(&Edit::ChangeKeys {
+            keys: vec![at.clone()],
+            change: KeyChange {
+                legend: Some(printed.to_owned()),
+                form: Some(form),
+                ..KeyChange::default()
+            },
+        });
+    }
+    assert_eq!((open.forms_of(&keys), open.keyset().1), (FORMS, vec![]));
+    (open, keys)
+}
+
+impl Open {
+    fn forms_of(&self, keys: &[KeyRef]) -> [Option<ModifierForm>; 2] {
+        [0, 1].map(|n| self.draft.kits[&keys[n].kit].keys[keys[n].key].form)
+    }
+}
+
+#[test]
+fn a_key_keeps_its_form_with_another_legend_that_has_an_icon() {
+    for (legend, forms) in [
+        ("Shift", FORMS),
+        ("text:Enter", FORMS),
+        ("Space", [None; 2]),
+        ("S", [None; 2]),
+        ("text:Hi", [None; 2]),
+    ] {
+        let (mut open, keys) = with_forms_of_keys(None, "Ctrl");
+        open.make(&Edit::ChangeKeys {
+            keys: keys.clone(),
+            change: KeyChange {
+                legend: Some(legend.to_owned()),
+                ..KeyChange::default()
+            },
+        });
+        assert_eq!(open.forms_of(&keys), forms, "{legend}");
+        assert_eq!(open.keyset().1, [], "{legend}");
+    }
+}
+
+#[test]
+fn keys_lose_their_form_with_the_icon_of_their_legend() {
+    let drawn = || new_legend(LegendContent::Text("L".to_owned()));
+    let over = |base: &str| with_base(&drawn(), Some(base.to_owned()));
+    let set = |legend| Edit::SetLegend {
+        id: "Own".to_owned(),
+        legend,
+    };
+    let rename = |id: &str, new: &str| Edit::RenameLegend {
+        id: id.to_owned(),
+        new: new.to_owned(),
+    };
+    let delete = Edit::DeleteLegend("Space".to_owned());
+    // The keyset's own legend, the one that the keys print, and what happens.
+    let cases = [
+        (("Own", over("Ctrl")), "Own", set(over("Shift")), FORMS),
+        (("Own", over("Ctrl")), "Own", set(over("Space")), [None; 2]),
+        (("Own", over("Ctrl")), "Own", set(drawn()), [None; 2]),
+        (("Own", over("Ctrl")), "Own", rename("Own", "New"), FORMS),
+        (("Ctrl", over("Ctrl")), "Ctrl", rename("Ctrl", "New"), FORMS),
+        // It takes the place of the standard one.
+        (("Own", drawn()), "Ctrl", rename("Own", "Ctrl"), [None; 2]),
+        // The standard one takes its place.
+        (("Space", over("Ctrl")), "Space", delete, [None; 2]),
+    ];
+    for (own, printed, edit, forms) in cases {
+        let (mut open, keys) = with_forms_of_keys(Some(own), printed);
+        open.make(&edit);
+        assert_eq!(open.forms_of(&keys), forms, "{edit:?}");
+        assert_eq!(open.keyset().1, [], "{edit:?}");
+    }
+}
+
+/// What is wrong in a file already is for whoever wrote it to mend.
+#[test]
+fn a_form_that_was_wrong_before_stays() {
+    let mut open = Open::new();
+    let at = keys_with("Space", &open.draft)[0].clone();
+    open.make(&Edit::ChangeKeys {
+        keys: vec![at.clone()],
+        change: KeyChange {
+            form: Some(FORMS[0]),
+            ..KeyChange::default()
+        },
+    });
+    let before = open.draft.kits.clone();
+    open.make(&Edit::SetLegend {
+        id: "Own".to_owned(),
+        legend: new_legend(LegendContent::Text("L".to_owned())),
+    });
+    assert_eq!(open.draft.kits, before);
+}
+
 #[test]
 fn glyphs_are_for_characters_and_built_in_icons() {
     for name in ["0", "か", "super", "caps-lock"] {

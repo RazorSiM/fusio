@@ -11,6 +11,7 @@ use fusio_core::schema::{PaletteColour, Style};
 use fusio_studio::compiled::{MissingCap, key_for};
 use fusio_studio::edit::{Edit, free_name};
 use fusio_studio::spatial::{self, KeyAt, free_place};
+use fusio_studio::typography::{own_forms, with_forms};
 
 use crate::app::Studio;
 use crate::canvas::camera::Camera;
@@ -25,7 +26,11 @@ impl Studio {
     /// Take in what a field says now, and show it if it can be.
     pub fn type_in(&mut self, field: Field, text: String) {
         self.typed();
+        let goes_on = self.typing.take().filter(|typing| typing.field == field);
+        let forms = goes_on.map_or_else(|| own_forms(self.project.now()), |typing| typing.forms);
         let edit = self.typed_edit(field, &text);
+        let before = self.project.history().before();
+        let edit = edit.map(|edit| with_forms(edit, before, &forms));
         let mut is_good = edit.is_some();
         if let Some(edit) = edit.filter(|_| field.is_live()) {
             is_good = self.edited(true, |_| edit);
@@ -38,6 +43,7 @@ impl Studio {
             field,
             text,
             is_good,
+            forms,
         });
     }
 

@@ -20,7 +20,9 @@ use fusio_core::{Diagnostic, JsonPath};
 
 use crate::artwork::{Added, CopyError, copy_in, read};
 use crate::draft::ProjectDraft;
-use crate::edit::{self, Done, Edit, EditError, KeyRef, check_not_empty, free_name, swap_name};
+use crate::edit::{
+    self, Done, Edit, EditError, KeyChange, KeyRef, check_not_empty, free_name, swap_name,
+};
 
 /// The folder that fonts are copied to.
 const FONTS: &str = "fonts";
@@ -373,6 +375,68 @@ pub fn rules(id: &str, kit: &KitFile) -> Vec<Rule> {
 #[must_use]
 pub fn takes_form(keyset: &KeysetFile, key: &KeyEntry) -> bool {
     key.art.is_none() && resolve::takes_form(&keyset.legends, &key.legend)
+}
+
+/// Take the form from the keys that could have one `before`, and whose legend has no icon now.
+pub(crate) fn drop_forms(before: &ProjectDraft, draft: &mut ProjectDraft) {
+    let (Some(then), Some(now)) = (&before.keyset, &draft.keyset) else {
+        return;
+    };
+    for (id, kit) in &mut draft.kits {
+        let Some(own) = before.kits.get(id) else {
+            continue;
+        };
+        let keys = own.keys.iter().zip(&kit.keys).enumerate();
+        let lost = keys.filter(|(_, (own, key))| {
+            key.form.is_some() && takes_form(then, own) && !takes_form(now, key)
+        });
+        let lost: Vec<usize> = lost.map(|(place, _)| place).collect();
+        for place in lost {
+            Arc::make_mut(kit).keys[place].form = None;
+        }
+    }
+}
+
+/// The keys that have a form of their own, with it.
+#[must_use]
+pub fn own_forms(draft: &ProjectDraft) -> Vec<(KeyRef, ModifierForm)> {
+    let keys = draft.kits.iter().flat_map(|(kit, file)| {
+        let keys = file.keys.iter().enumerate();
+        keys.filter_map(|(key, entry)| {
+            let kit = kit.clone();
+            Some((KeyRef { kit, key }, entry.form?))
+        })
+    });
+    keys.collect()
+}
+
+/// This edit, and with it those of these forms that keys have lost and can have again after it.
+/// Whoever types a legend may stop on the way at one without an icon.
+#[must_use]
+pub fn with_forms(edit: Edit, before: &ProjectDraft, forms: &[(KeyRef, ModifierForm)]) -> Edit {
+    let mut after = before.clone();
+    if edit.apply(&mut after).is_err() {
+        return edit;
+    }
+    let can = |at: &KeyRef| {
+        let keyset = after.keyset.as_ref()?;
+        let key = after.kits.get(&at.kit)?.keys.get(at.key)?;
+        Some(key.form.is_none() && takes_form(keyset, key))
+    };
+    let back = forms.iter().filter(|(at, _)| can(at) == Some(true));
+    let back = back.map(|(at, form)| Edit::ChangeKeys {
+        keys: vec![at.clone()],
+        change: KeyChange {
+            form: Some(Some(*form)),
+            ..KeyChange::default()
+        },
+    });
+    let mut edits: Vec<Edit> = back.collect();
+    if edits.is_empty() {
+        return edit;
+    }
+    edits.insert(0, edit);
+    Edit::Several(edits)
 }
 
 /// The modifiers of a kit that can print as an icon and have no rule of the kit yet.

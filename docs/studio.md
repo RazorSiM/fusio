@@ -66,7 +66,8 @@ chosen kit as it prints now.
   *+ .ttf/.otf* copies one of yours into the project. If a font lacks a character, the caps that need
   it stay blank, and the line below the pictures says so.
 - *+ Rule* lets one modifier print [otherwise than the rest](surface.md#words-icons-or-a-mix). Keys
-  that say it themselves are in the same list.
+  that say it themselves are in the same list. A key that gets a legend without an icon says it no
+  more.
 - *+ SVG* gives a character or a built-in icon [another shape](surface.md#icons-and-glyphs).
 - On the right are the script of the kit and [legends of your own](surface.md#your-own-legends), with
   a cap that shows the one you are working on.
