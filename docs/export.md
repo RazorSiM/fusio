@@ -69,7 +69,8 @@ A cap looks like this:
    lens and a sensor width, and looks along its own -z. `size_px` is the size of the final picture.
    If the placement has `cameras`, take a picture from each; `camera` is then the first of them.
 7. To check the colours, render the kit sheet and compare it with `kit_sheet.probes`: each is a
-   point on a cap and the colour that a calibrated render shows there.
+   point on a cap and the colour that a calibrated render shows there. A slope is lit differently, so
+   a cap whose legends leave only steep places has none, as long as another one shows its plastic.
 
 If you name the pictures like [those of Fusio](pictures.md#files-in-renders) and keep the manifest
 in the project's `build/`, `fusio sheet` and `fusio web` work with them.

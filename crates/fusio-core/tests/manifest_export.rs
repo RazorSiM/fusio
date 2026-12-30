@@ -531,3 +531,40 @@ fn probes_are_on_plain_plastic() {
         assert_eq!(probed, open.map(|cap| &cap.name).collect::<Vec<_>>());
     }
 }
+
+/// The names of the caps that have a probe on a sheet of keys of R1 with kana: `(legend, style)`.
+fn probed(profile: &str, keys: &[(&str, &str)]) -> Vec<String> {
+    let keys = keys.iter().enumerate();
+    let keys: Vec<Value> = keys
+        .map(|(x, (legend, style))| key_with(legend, json!({"x": x, "row": "R1", "style": style})))
+        .collect();
+    let base = json!({
+        "schema_version": 1,
+        "name": "Base",
+        "legends": {"script": "katakana"},
+        "keys": keys,
+    });
+    let folder = project(&[
+        ("keyset.json", keyset(json!({"profile": profile}))),
+        ("kits/base.json", base.to_string()),
+    ]);
+    let (_, export) = export(folder.path());
+    let probes = sheet(&export).probes.iter();
+    probes.map(|probe| probe.cap.clone()).collect()
+}
+
+#[test]
+fn a_cap_with_room_only_on_a_steep_part_has_no_probe() {
+    let keys = [("6", "alpha"), ("Esc", "alpha"), ("8", "alpha")];
+    // SA's digits and kana leave the middle, where R1 leans by 13 degrees.
+    assert_eq!(probed("sa", &keys), ["base.Esc"]);
+    // Cherry's R1 is level all along its middle line.
+    assert_eq!(probed("cherry", &keys), ["base.6", "base.Esc", "base.8"]);
+}
+
+#[test]
+fn a_plastic_that_no_level_cap_shows_is_measured_once() {
+    let keys = [("6", "mod"), ("Esc", "alpha"), ("3", "mod"), ("8", "mod")];
+    let least_steep = ["base.Esc", "base.3"];
+    assert_eq!(probed("sa", &keys), least_steep);
+}
