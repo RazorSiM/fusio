@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.10.1](https://github.com/RazorSiM/fusio/compare/v0.10.0...v0.10.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* give the 2.25u Enter its legend in every layout of a QMK board ([2467ae2](https://github.com/RazorSiM/fusio/commit/2467ae207ae77ea5ad55e98c994c56c5472c4d2c))
+* give the keys of ISO layouts from QMK their own legends ([2467ae2](https://github.com/RazorSiM/fusio/commit/2467ae207ae77ea5ad55e98c994c56c5472c4d2c))
+* keep a project whole when a key gets a legend without an icon ([#37](https://github.com/RazorSiM/fusio/issues/37)) ([2467ae2](https://github.com/RazorSiM/fusio/commit/2467ae207ae77ea5ad55e98c994c56c5472c4d2c))
+* keep the switches of a new keyset in sight in a narrow window ([2467ae2](https://github.com/RazorSiM/fusio/commit/2467ae207ae77ea5ad55e98c994c56c5472c4d2c))
+
 ## [0.10.0](https://github.com/RazorSiM/fusio/compare/v0.9.2...v0.10.0) (2026-12-30)
 
 
