@@ -117,7 +117,7 @@ two Shifts need two keys.
 | `missing` | no kit has one that fits. The exit code is 2 |
 
 Where there is a choice, as many seats as possible have a cap that fits. Then Fusio follows `swap`,
-then takes the keyboard's own legends, then the first kits, and then the closest legends.
+then takes the keyboard's own legends, then the closest others, and then the first kits.
 
 ### Which legends could fit
 

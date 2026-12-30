@@ -10,7 +10,12 @@ use serde_json::json;
 
 /// A seat that accepts these legends.
 fn seat(legends: &[&str], row: &str, width: f64) -> Seat {
-    let seat = json!({"x": 0, "y": 0, "row": row, "w": width, "accepted_legends": legends});
+    sized(legends, row, [width, 1.0])
+}
+
+fn sized(legends: &[&str], row: &str, [width, height]: [f64; 2]) -> Seat {
+    let seat = json!({"x": 0, "y": 0, "row": row, "w": width, "h": height,
+        "accepted_legends": legends});
     let file = json!({"schema_version": 1, "name": "Test", "seats": [seat]});
     let file = serde_json::from_value(file).unwrap();
     let mut layout = Layout::new(&file, "test.json", ProfileId::Cherry).unwrap();
@@ -130,6 +135,35 @@ fn what_is_literal_only_goes_where_the_keyboard_has_it() {
         assert_eq!(legend_fit(&own, "text:M1"), None);
         // It does not go anywhere else either.
         assert_eq!(legend_fit(&seat(&["Fn"], "R4", 1.0), literal), None);
+    }
+}
+
+#[test]
+fn a_text_is_literal_if_it_is_what_a_key_types() {
+    let delete = seat(&["Delete"], "R1", 1.0);
+    for text in [
+        "text:A",
+        "text:F5",
+        "text:/\n7",
+        "text:£\n3",
+        "text:! \n 1",
+        "text:Ж",
+        "text:§",
+        "text:€",
+    ] {
+        assert_eq!(legend_fit(&delete, text), None, "{text:?}");
+        assert_eq!(could_fit(&seat(&[text], "R1", 1.0)), [""; 0], "{text:?}");
+    }
+    for text in ["text:M1", "text:⌘", "text:♥", "text:Caps\nLock", "text:F25"] {
+        assert_eq!(legend_fit(&delete, text), Some(CouldFit(Other)), "{text:?}");
+    }
+}
+
+#[test]
+fn a_tall_key_only_takes_its_own() {
+    for legend in ["Enter", "Num +", "Shift", "Caps Lock"] {
+        let seat = sized(&[legend], "R3", [1.0, 2.0]);
+        assert_eq!(could_fit(&seat), [""; 0], "{legend}");
     }
 }
 

@@ -104,10 +104,23 @@ fn with_stand_ins(kits: &[(&str, Value)], layout: &Layout) -> Vec<String> {
 
 /// What seats take in a placement with these fields.
 fn from_placement(kits: &[(&str, Value)], placement: Value, layout: &Layout) -> Vec<String> {
-    let mut placement = placement;
-    placement["layout"] = json!("example:hhkb-7u");
-    let keyset = load(kits, json!({"placements": {"desk": placement}}));
+    let keyset = with_placement(kits, placement);
     worn(&place(&keyset, layout, keyset.placements.first()))
+}
+
+/// The same if other legends can stand in for theirs.
+fn with_stand_ins_from(kits: &[(&str, Value)], placement: Value, layout: &Layout) -> Vec<String> {
+    let keyset = with_placement(kits, placement);
+    worn(&place_with_stand_ins(
+        &keyset,
+        layout,
+        keyset.placements.first(),
+    ))
+}
+
+fn with_placement(kits: &[(&str, Value)], mut placement: Value) -> Keyset {
+    placement["layout"] = json!("example:hhkb-7u");
+    load(kits, json!({"placements": {"desk": placement}}))
 }
 
 // --------------------------------------------------------------------------------- one by one
@@ -384,6 +397,85 @@ fn the_closest_stand_in_is_taken() {
         let kits = [("base", keys("mod", &all[..count]))];
         assert_eq!(with_stand_ins(&kits, &layout), [expected]);
     }
+}
+
+#[test]
+fn the_closest_stand_in_goes_before_the_first_kit() {
+    let kits = [
+        ("blanks", keys("mod", &["Blank R4", "Blank R4 1.25"])),
+        ("base", keys("mod", &["Raise R4", "Alt R4 1.25"])),
+    ];
+    let layout = seats(&["Lower R4", "AltGr/Alt R4 1.25"]);
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[0] Raise", "base[1] Alt"]
+    );
+    // Among equally close ones the first kit is taken.
+    let kits = [
+        ("one", keys("mod", &["Ctrl R4"])),
+        ("two", keys("mod", &["Win R4"])),
+    ];
+    assert_eq!(with_stand_ins(&kits, &seats(&["Alt R4"])), ["one[0] Ctrl"]);
+}
+
+#[test]
+fn how_many_legends_a_seat_accepts_makes_no_difference_to_stand_ins() {
+    let kits = [("base", keys("mod", &["Raise R4"]))];
+    for lower in ["Lower R4", "Lower/Fn/Alt/Win/Menu/Ctrl R4"] {
+        let layout = seats(&["Shift R4", lower]);
+        assert_eq!(with_stand_ins(&kits, &layout), ["none", "base[0] Raise"]);
+    }
+}
+
+#[test]
+fn a_swap_is_not_about_stand_ins() {
+    let kits = [
+        ("base", keys("mod", &["Enter R3", "Esc R1", "Esc R1"])),
+        (
+            "accents",
+            keys("alpha", &["Fn R3", "Esc R1", "text:Star R1"]),
+        ),
+    ];
+    let layout = seats(&["Enter R3", "Esc R1", "Esc R1"]);
+    let swap = json!({"Enter": "accents", "Esc": "accents"});
+    for listed in [json!(["base"]), json!(["base", "accents"])] {
+        assert_eq!(
+            with_stand_ins_from(&kits, json!({"kits": listed, "swap": swap}), &layout),
+            ["base[0] Enter", "accents[1] Esc", "base[1] Esc"]
+        );
+    }
+    // A kit that only a swap names gives nothing else, whatever could fit.
+    let layout = seats(&["Shift R3", "Enter R3", "Enter R3"]);
+    let placement = json!({"kits": ["base"], "swap": {"Enter": "accents"}});
+    assert_eq!(
+        with_stand_ins_from(&kits, placement, &layout),
+        ["none", "base[0] Enter", "none"]
+    );
+}
+
+#[test]
+fn only_what_nothing_could_fit_is_made_up() {
+    let kits = [("base", keys("mod", &["Fn R4", "Esc R2"]))];
+    let layout = seats(&["Lower R4", "Raise R4", "Esc R1"]);
+    let placement = json!({"kits": ["base"], "fill": "alpha"});
+    assert_eq!(
+        with_stand_ins_from(&kits, placement.clone(), &layout),
+        ["base[0] Fn", "fill Raise", "base[1] Esc!"]
+    );
+    assert_eq!(
+        from_placement(&kits, placement, &layout),
+        ["fill Lower", "fill Raise", "base[1] Esc!"]
+    );
+}
+
+#[test]
+fn a_cap_is_not_as_designed_in_a_wrong_row() {
+    let kits = [("base", keys("mod", &["Delete R1", "Insert R1"]))];
+    let layout = seats(&["Delete/Insert R2", "Delete/Insert R1"]);
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[1] Insert!", "base[0] Delete"]
+    );
 }
 
 #[test]

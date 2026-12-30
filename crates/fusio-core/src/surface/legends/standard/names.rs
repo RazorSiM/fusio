@@ -103,7 +103,8 @@ pub fn own_name(id: &str) -> &str {
 
 /// Whether a legend, by its [own name](own_name), is a sign that its key types, a function key, an
 /// arrow or a key of a numpad. The others are words for what a key does, or a keyset's own. A
-/// numpad's Enter is one of the words.
+/// numpad's Enter is one of the words. A text is a sign too if it has one character on each line, such
+/// as `/` over `7`.
 #[must_use]
 pub fn is_literal(id: &str) -> bool {
     const TABLES: [&[Key]; 6] = [
@@ -114,9 +115,13 @@ pub fn is_literal(id: &str) -> bool {
         latin::JIS_NUMBER_ROW,
         latin::JIS_PUNCTUATION_KEYS,
     ];
-    let mut characters = id.chars();
-    if let (Some(only), None) = (characters.next(), characters.next()) {
-        return only.is_alphanumeric() || only.is_ascii_punctuation();
+    let is_typed = |sign: char| {
+        let is_latin = matches!(sign, '\u{a1}'..='\u{bf}' | '€');
+        sign.is_alphanumeric() || sign.is_ascii_punctuation() || is_latin
+    };
+    let lines = || id.lines().map(str::trim);
+    if !id.is_empty() && lines().all(|line| line.chars().count() == 1) {
+        return lines().flat_map(str::chars).any(is_typed);
     }
     let is_on_numpad = |key: &str| {
         let mut signs = SIGNS.iter();
@@ -125,7 +130,7 @@ pub fn is_literal(id: &str) -> bool {
     TABLES.iter().copied().flatten().any(|key| key.id == id)
         || latin::ALTGR_LETTERS.iter().any(|(name, ..)| *name == id)
         || ARROWS.iter().any(|(name, ..)| *name == id)
-        || function_keys().any(|name| name == id)
+        || (id.starts_with('F') && function_keys().any(|name| name == id))
         || id.strip_prefix("Num ").is_some_and(is_on_numpad)
 }
 

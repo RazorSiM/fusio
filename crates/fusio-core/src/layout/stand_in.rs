@@ -54,6 +54,9 @@ pub enum Closeness {
 
 /// How a legend goes with a seat, on a cap of the seat's size and row. `None` if it cannot go there.
 ///
+/// This goes by the names of legends. What they print is up to a kit: see
+/// [`Worn::fit`](super::place::Worn::fit) for a cap of one.
+///
 /// ```
 /// use fusio_core::layout::model::Layout;
 /// use fusio_core::layout::stand_in::{Closeness, LegendFit, legend_fit};
@@ -86,6 +89,25 @@ impl LegendFit {
         match place {
             0 => Self::AsDesigned,
             place => Self::CouldFit(Closeness::Accepted(place)),
+        }
+    }
+
+    /// Whether the seat accepts it, and it does not only stand in.
+    pub(super) fn is_accepted(self) -> bool {
+        matches!(
+            self,
+            Self::AsDesigned | Self::CouldFit(Closeness::Accepted(_))
+        )
+    }
+
+    /// How far a stand-in is from the seat's legend. One that the seat accepts is not.
+    pub(super) fn distance(self) -> isize {
+        match self {
+            Self::AsDesigned | Self::CouldFit(Closeness::Accepted(_)) => 0,
+            Self::CouldFit(Closeness::Akin) => 1,
+            Self::CouldFit(Closeness::SameKind) => 2,
+            Self::CouldFit(Closeness::Other) => 3,
+            Self::CouldFit(Closeness::Blank) => 4,
         }
     }
 }

@@ -23,8 +23,8 @@
 //!
 //! That is for pictures: they only have what the layout asks for. [`place_with_stand_ins`] is for the
 //! question whether the kits fit. A seat also takes a cap of its row whose legend can
-//! [stand in](super::stand_in) for its own, and before all else the most seats have a cap that fits, in
-//! the right row.
+//! [stand in](super::stand_in) for its own. Before all else the most seats have a cap that fits, in the
+//! right row, and the closest stand-ins are taken before the earliest kits.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -36,7 +36,7 @@ use super::assign::{Choice, Cost, assign};
 use super::coverage::SeatStatus;
 use super::model::{Layout, Seat};
 use super::names::Names;
-use super::stand_in::{Closeness, LegendFit, Named, Wants};
+use super::stand_in::{LegendFit, Named, Wants};
 use crate::kit::keyset::{Keyset, Placement, PlacementLayout};
 use crate::kit::kit::{Key, KeyArt, Kit, Style};
 use crate::profile::spec::CapSpec;
@@ -70,7 +70,8 @@ pub struct Worn<'a> {
     pub cap: CapSpec,
     /// The id of its legend.
     pub legend: &'a str,
-    /// How that goes with the seat.
+    /// How that goes with the seat. A legend that prints the same as one that the seat accepts goes as
+    /// well as that.
     pub fit: LegendFit,
     pub style: &'a Arc<Style>,
     /// What it prints. One that a key of the keyset prints as well is the same `Arc`.
@@ -222,9 +223,10 @@ fn give_out<'a>(
 }
 
 /// The parts of what it costs to put a cap on a seat, the weightiest first: whether it does not fit,
-/// if there are stand-ins, and the eight that the [module](self) lists. Then come the places of the
-/// key and of the seat, and last how much the seat likes it.
-const PARTS: usize = 12;
+/// if there are stand-ins, and the eight that the [module](self) lists, with how far a stand-in is from
+/// the seat's legend after the fourth. Then come the places of the key and of the seat, and last how
+/// much the seat likes it.
+const PARTS: usize = 13;
 
 /// Where two of them are that say how a seat fares with a cap.
 const WRONG_ROW: usize = 3;
@@ -278,7 +280,7 @@ struct Offered<'a> {
 /// What the legends of a seat print in a kit, `None` for nothing, see [`printed`].
 type Prints<'a> = Vec<Option<Cow<'a, Legend>>>;
 
-/// How the legend of a cap goes with a seat, and the cost of that among legends that go equally well.
+/// How the legend of a cap goes with a seat, and the cost of that among those that the seat accepts.
 type Liked = (LegendFit, usize);
 
 impl<'a> Offer<'a> {
@@ -381,15 +383,7 @@ impl<'a> Offer<'a> {
         if accepted.is_some() || !self.has_stand_ins || cap.cap.row() != seat.cap.row() {
             return accepted;
         }
-        let closeness = wants.stand_in(cap.named)?;
-        let further = match closeness {
-            Closeness::Accepted(_) | Closeness::Akin => 0,
-            Closeness::SameKind => 1,
-            Closeness::Other => 2,
-            Closeness::Blank => 3,
-        };
-        let cost = WAYS * seat.legends.len() + further;
-        Some((LegendFit::CouldFit(closeness), cost))
+        Some((LegendFit::CouldFit(wants.stand_in(cap.named)?), 0))
     }
 
     /// How the legend of the cap at a place goes with a seat.
@@ -415,19 +409,27 @@ impl<'a> Offer<'a> {
         let caps = self.caps.iter().enumerate();
         let choices = caps.filter_map(|(item, offered)| {
             let Offered { rank, cap, .. } = *offered;
-            let is_first = first == Some(&rank);
-            if offered.cells != cells || (rank >= self.open && !is_first) {
+            if offered.cells != cells {
                 return None;
             }
             let (homing, prints) = &kits[rank];
             let (fit, legend) = self.liked(seat, &wants, prints, offered)?;
+            // A swap is about the legends that a seat accepts. What else could fit is no better than one
+            // of these from another kit, or it would take the cap from the seat that wants it.
+            let is_first = first == Some(&rank) && fit.is_accepted();
+            let is_not_first = first.is_some() || !fit.is_accepted();
+            if rank >= self.open && !is_first {
+                return None;
+            }
             let is_wrong_row = cap.row() != seat.cap.row();
+            let is_unfit = self.has_stand_ins && is_wrong_row;
             let cost = Cost([
-                isize::from(self.has_stand_ins && is_wrong_row),
+                isize::from(is_unfit),
                 0,
-                isize::from(first.is_some() && !is_first),
+                isize::from(is_not_first && !is_first),
                 isize::from(is_wrong_row),
-                isize::from(fit != LegendFit::AsDesigned),
+                isize::from(is_unfit || fit != LegendFit::AsDesigned),
+                fit.distance(),
                 rank.cast_signed(),
                 legend.cast_signed(),
                 isize::from(cap.shape() != seat.cap.shape()),
