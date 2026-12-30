@@ -14,6 +14,7 @@ use crate::layout::model::Layout;
 use crate::layout::place::{Placed, Worn, place};
 use crate::layout::scene;
 use crate::layout::stand::rows;
+use crate::material::Grain;
 use crate::mesh::export::gltf::Document;
 use crate::mesh::{Detail, Underside};
 use crate::schema::{CapInstance, CaseMesh, NamedCamera, PlacedLayout};
@@ -116,8 +117,9 @@ impl<'a> Keyboard<'a> {
         }
     }
 
-    /// The keyboard as the manifest has it, with where each of its caps finds what it shows.
-    pub fn resolve(&self, meshes: &[Cap], uvs: &[CapUvs]) -> PlacedLayout {
+    /// The keyboard as the manifest has it, with where each of its caps finds what it shows. The
+    /// `grain` is that of the caps.
+    pub fn resolve(&self, meshes: &[Cap], uvs: &[CapUvs], grain: Grain) -> PlacedLayout {
         let case = self.case.iter().flat_map(|case| case.points());
         let mut points: Vec<DVec3> = case.map(|at| self.stand.transform_point3(at)).collect();
         let caps = self.placed.caps.iter().zip(uvs);
@@ -132,7 +134,7 @@ impl<'a> Keyboard<'a> {
         // They have to see all of the points that the caps have brought.
         let cameras = self.placement.camera.iter().map(|from| NamedCamera {
             name: from.to_string(),
-            camera: view::camera(from, &points),
+            camera: view::camera(from, &points, grain),
         });
         let mut cameras: Vec<NamedCamera> = cameras.collect();
         let first = cameras[0].camera.clone();

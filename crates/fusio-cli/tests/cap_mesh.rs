@@ -43,7 +43,10 @@ fn it_writes_the_mesh_of_the_library_and_reports_it() {
         let mesh = mesh::build(&cap.resolve(), density).unwrap();
         let written = fs::read(&file).unwrap();
         let expected = format.parse::<MeshFormat>().unwrap();
-        assert!(written == expected.encode(canonical, &mesh), "{format}");
+        assert!(
+            written == expected.encode(canonical, cap.profile(), &mesh),
+            "{format}"
+        );
         assert_eq!(
             stdout_json(&out),
             json!({
@@ -112,7 +115,7 @@ fn a_cap_can_have_its_underside() {
         assert_eq!(out.status.code(), Some(0), "{format}");
         assert_eq!(stdout_json(&out)["triangles"], mesh.triangles().len());
         let expected = format.parse::<MeshFormat>().unwrap();
-        let expected = expected.encode(name, &mesh);
+        let expected = expected.encode(name, cap.profile(), &mesh);
         assert!(fs::read(&file).unwrap() == expected, "{format}");
     }
     // As quads, which is what people who edit it want.

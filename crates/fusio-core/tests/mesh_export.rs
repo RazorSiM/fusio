@@ -377,7 +377,7 @@ fn every_cap_comes_back_from_every_format() {
         let cap: CapSpec = name.parse().unwrap();
         assert_eq!(slots.len() == 2, !cap.resolve().clear.is_empty());
 
-        let (json, parts) = read_glb(&glb(name, &mesh));
+        let (json, parts) = read_glb(&glb(name, cap.profile(), &mesh));
         assert_eq!(json["scenes"][0]["nodes"], json!([0]));
         assert_eq!(json["nodes"], json!([{ "name": name, "mesh": 0 }]));
         assert_eq!(parts.len(), slots.len());
@@ -476,7 +476,11 @@ fn a_glb_is_in_metres_with_y_up_and_v_down() {
 fn the_front_left_of_a_printed_top_is_the_bottom_left_of_its_texture() {
     let cap: CapSpec = "cherry R3 1u".parse().unwrap();
     let rect = cap.top_rect();
-    let (_, parts) = read_glb(&glb("cap", &mesh("cherry R3 1u", Detail::Normal)));
+    let (_, parts) = read_glb(&glb(
+        "cap",
+        ProfileId::Cherry,
+        &mesh("cherry R3 1u", Detail::Normal),
+    ));
     let mut printed = 0;
     for corner in parts[0]
         .faces
@@ -582,10 +586,22 @@ fn an_obj_keeps_the_quads() {
 }
 
 #[test]
+fn a_viewer_shows_the_gloss_of_the_profile() {
+    let roughness = |name: &str| {
+        let profile = name.parse::<CapSpec>().unwrap().profile();
+        let (json, _) = read_glb(&glb(name, profile, &mesh(name, Detail::Normal)));
+        let look = &json["materials"][0]["pbrMetallicRoughness"];
+        look["roughnessFactor"].as_f64().unwrap()
+    };
+    assert!(roughness("sa R3 1u") < roughness("cherry R3 1u") - 0.1);
+}
+
+#[test]
 fn the_same_cap_is_the_same_file() {
     for name in ["cherry R3 1.75u stepped window", "cherry R1 1u releg"] {
         for format in MeshFormat::ALL {
-            let write = || format.encode(name, &mesh(name, Detail::Normal));
+            let profile = name.parse::<CapSpec>().unwrap().profile();
+            let write = || format.encode(name, profile, &mesh(name, Detail::Normal));
             assert!(write() == write(), "{name} {format}");
         }
     }

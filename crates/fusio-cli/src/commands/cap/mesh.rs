@@ -39,7 +39,7 @@ pub fn run(args: &Args) -> CommandResult {
         Detail::Fine
     };
     let mesh = mesh::of(&cap, underside(args.underside), detail)?;
-    let bytes = format.encode(&cap.to_string(), &mesh);
+    let bytes = format.encode(&cap.to_string(), cap.profile(), &mesh);
     files::save(&args.out, &bytes)?;
 
     let file = args.out.display().to_string();

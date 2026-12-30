@@ -2,7 +2,8 @@
 //!
 //! A material here is a surface, not a colour: colours come from the keyset's palette. The
 //! numbers are physical (micrometres, slopes, refractive indices), so one [`KeycapMaterials`]
-//! holds from a whole kit sheet to a 1:1 macro, in any renderer. `Default` is the calibrated set.
+//! holds from a whole kit sheet to a 1:1 macro, in any renderer. [`KeycapMaterials::of`] has the
+//! calibrated set of each profile, as their moulds have textures of their own.
 //!
 //! The relief is meant to be rendered as a bump (it changes the normal, not the geometry). Where
 //! a pixel is too wide to show it, [`Grain::filter`] turns it into roughness.
@@ -11,6 +12,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::colour::HexColour;
+use crate::profile::ProfileId;
 use crate::registry::registry;
 
 registry! {
@@ -36,6 +38,8 @@ registry! {
 }
 
 /// Everything a renderer needs to shade a keycap besides its colours and legend coverage.
+///
+/// `Default` is the set of the Cherry profile.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct KeycapMaterials {
@@ -51,6 +55,21 @@ pub struct KeycapMaterials {
     pub uv_print: UvPrintInk,
     /// The clear second piece of a cap: an indicator window or a relegendable cap's lid.
     pub clear: ClearPlastic,
+}
+
+impl KeycapMaterials {
+    /// The materials of a profile's caps.
+    #[must_use]
+    pub fn of(profile: ProfileId) -> Self {
+        match profile {
+            ProfileId::Cherry => Self::default(),
+            ProfileId::Sa => Self {
+                textured_abs: TexturedAbs::SA,
+                doubleshot: DoubleshotInk::SA,
+                ..Self::default()
+            },
+        }
+    }
 }
 
 /// Textured ABS: a grain all over the cap, deeper and glossier on the top than on the walls.
@@ -78,6 +97,27 @@ pub struct TexturedAbs {
     /// it sooner: for a channel of a colour, multiply this by the channel's linear light. So a red
     /// legend looks smoother than the dark cap round it, though both have the same grain.
     pub subsurface_radius_mm: f64,
+}
+
+impl TexturedAbs {
+    /// The plastic of SA caps: glossier than that of Cherry caps, with a finer and shallower grain,
+    /// and walls that are nearly smooth. The top's gloss is measured in photographs, by how wide a
+    /// lamp's highlight is in the round dish. The size of the grain is measured as well, and its
+    /// depth and the walls are judged by eye.
+    const SA: Self = Self {
+        index_of_refraction: 1.54,
+        wall_max_normal_z: 0.45,
+        top_min_normal_z: 0.80,
+        top_roughness: 0.22,
+        wall_roughness: 0.28,
+        grain: Grain {
+            dome_spacing_um: [35.0, 70.0, 140.0],
+            dome_height_ratio: 0.045,
+            wall_share: 0.1,
+        },
+        subsurface_weight: 1.0,
+        subsurface_radius_mm: 1.0,
+    };
 }
 
 impl Default for TexturedAbs {
@@ -232,10 +272,19 @@ impl Default for InkEdge {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct DoubleshotInk {
-    /// Width of the groove, as the range of ink coverage (0 to 1) it spans, centred on 0.5.
+    /// Width of the groove, as the range of ink coverage (0 to 1) it spans, centred on 0.5. The
+    /// coverage goes from 0 to 1 over the ink edge's `blur_um`, so 1 is a groove of that width.
     pub seam_coverage_width: f64,
     /// Depth of the groove, in micrometres; 0 is flush, with no visible seam.
     pub seam_depth_um: f64,
+}
+
+impl DoubleshotInk {
+    /// The joint of SA caps: in a glare, legends of nearly the cap's colour show by it alone.
+    const SA: Self = Self {
+        seam_coverage_width: 1.0,
+        seam_depth_um: 4.0,
+    };
 }
 
 impl Default for DoubleshotInk {
@@ -391,6 +440,22 @@ mod tests {
         json["textured_abs"]["grain"]["shininess"] = 1.0.into();
         assert!(!validator.is_valid(&json));
         assert!(serde_json::from_value::<KeycapMaterials>(json).is_err());
+    }
+
+    #[test]
+    fn each_profile_has_plastic_of_its_own() {
+        assert_eq!(
+            KeycapMaterials::of(ProfileId::Cherry),
+            KeycapMaterials::default()
+        );
+        let afar = |profile| {
+            let plastic = KeycapMaterials::of(profile).textured_abs;
+            let filter = plastic.grain.filter(f64::INFINITY);
+            filter.fold_into(plastic.top_roughness)
+        };
+        assert_close(afar(ProfileId::Cherry), 0.467_764_946_049, 1e-9);
+        // A lamp's highlight in the dish of a cap like that is as wide as in the photographs.
+        assert_close(afar(ProfileId::Sa), 0.291_320_952_467, 1e-9);
     }
 
     #[test]

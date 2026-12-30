@@ -135,7 +135,7 @@
       "description": "The hairline groove where a doubleshot ink's plastic meets the cap's.",
       "properties": {
         "seam_coverage_width": {
-          "description": "Width of the groove, as the range of ink coverage (0 to 1) it spans, centred on 0.5.",
+          "description": "Width of the groove, as the range of ink coverage (0 to 1) it spans, centred on 0.5. The coverage goes from 0 to 1 over the ink edge's `blur_um`, so 1 is a groove of that width.",
           "type": "number"
         },
         "seam_depth_um": {
@@ -280,7 +280,7 @@
     },
     "KeycapMaterials": {
       "additionalProperties": false,
-      "description": "Everything a renderer needs to shade a keycap besides its colours and legend coverage.",
+      "description": "Everything a renderer needs to shade a keycap besides its colours and legend coverage.\n\n`Default` is the set of the Cherry profile.",
       "properties": {
         "clear": {
           "$ref": "#/$defs/ClearPlastic",

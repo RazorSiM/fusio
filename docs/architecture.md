@@ -99,7 +99,7 @@ messages, and the compiler points at the places that have to handle it. Afterwar
   `profile/rules.rs`. The numbers say what kind of dish it has, which rows, how the walls bulge, which
   row is in front of the lower letters, the usual homing, and whether legends are in the corner or in
   the middle. Both styles of legends have the sizes of the tops they were made for, so look at them on
-  the new ones. The tests go through all profiles by themselves and want golden values for the new
+  the new ones. What its caps are made of is an arm in `KeycapMaterials::of` in `material.rs`. The tests go through all profiles by themselves and want golden values for the new
   one. The KLE importer reads the profile's name, and has others for it in `kit/kle.rs`.
 - **A finish:** a variant of `Finish` and its numbers in `material.rs`, how it looks in 2D in
   `preview/render2d/light.rs` and in a `.glb` in `mesh/export/gltf.rs`, and its shaders in

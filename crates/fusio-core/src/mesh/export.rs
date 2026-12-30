@@ -33,6 +33,7 @@ use glam::DAffine3;
 use super::{CapMesh, Slot};
 use crate::Diagnostic;
 use crate::material::KeycapMaterials;
+use crate::profile::ProfileId;
 use crate::registry::{UnknownName, registry};
 use crate::schema::MaterialSlot;
 
@@ -61,11 +62,11 @@ impl MeshFormat {
         })
     }
 
-    /// The bytes of a file with this mesh, which goes by `name` in it.
+    /// The bytes of a file with this mesh of a cap of `profile`, which goes by `name` in it.
     #[must_use]
-    pub fn encode(self, name: &str, mesh: &CapMesh) -> Vec<u8> {
+    pub fn encode(self, name: &str, profile: ProfileId, mesh: &CapMesh) -> Vec<u8> {
         match self {
-            Self::Glb => glb(name, mesh),
+            Self::Glb => glb(name, profile, mesh),
             Self::Obj => obj(name, mesh).into_bytes(),
             Self::Stl => stl(name, mesh),
         }
@@ -75,15 +76,15 @@ impl MeshFormat {
 /// A cap as a `.glb` file with one mesh, whose node is called `name`. It has a material for each
 /// [`MaterialSlot`] that the cap has, under the slot's name and in that order.
 ///
-/// The materials are for viewers: neutral plastic of about the right gloss, as the colours are a
+/// The materials are for viewers: neutral plastic of about the profile's gloss, as the colours are a
 /// keyset's business and one mesh serves caps of many styles. There is no legend either. The
 /// legend atlas is a mask of three inks, which glTF has no material for.
 #[must_use]
-pub fn glb(name: &str, mesh: &CapMesh) -> Vec<u8> {
+pub fn glb(name: &str, profile: ProfileId, mesh: &CapMesh) -> Vec<u8> {
     let mut document = gltf::Document::default();
     let slots = gltf::cap_triangles(mesh).into_iter();
     let slots: Vec<_> = slots
-        .map(|(slot, triangles)| (document.geometry(&triangles), preview(slot)))
+        .map(|(slot, triangles)| (document.geometry(&triangles), preview(slot, profile)))
         .collect();
     let slots: Vec<_> = slots.iter().map(|(g, m)| (g, m)).collect();
     let shown = document.mesh(name, &slots);
@@ -103,15 +104,15 @@ impl From<Slot> for MaterialSlot {
     }
 }
 
-/// What a slot looks like in a viewer.
-fn preview(slot: Slot) -> gltf::Material {
+/// What a slot of a profile's caps looks like in a viewer.
+fn preview(slot: Slot, profile: ProfileId) -> gltf::Material {
     /// Light grey, on which the shape of the dish shows.
     const NEUTRAL: f64 = 0.6;
     /// How much of what is behind it clear plastic hides. Real transmission is an extension that
     /// not all viewers have, and in those that do not a clear lid would be opaque.
     const CLEAR_ALPHA: f64 = 0.25;
 
-    let plastics = KeycapMaterials::default();
+    let plastics = KeycapMaterials::of(profile);
     let (base_colour, roughness) = match slot {
         Slot::Cap => {
             // From where its texture is too fine to see.

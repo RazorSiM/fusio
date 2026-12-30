@@ -79,7 +79,8 @@ pub fn glb(caps: &[Cap]) -> Vec<u8> {
     let mut document = Document::default();
     for cap in caps {
         let slots = cap.slots.iter().map(|(slot, triangles)| {
-            let material = cap_material(*slot, MaterialSlot::from(*slot).as_str(), &plastic);
+            let name = MaterialSlot::from(*slot).as_str();
+            let material = cap_material(*slot, name, cap.spec.profile(), &plastic);
             (document.geometry(triangles), material)
         });
         let slots: Vec<_> = slots.collect();
