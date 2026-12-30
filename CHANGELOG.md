@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.9.0](https://github.com/RazorSiM/fusio/compare/v0.8.0...v0.9.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* in the Rust library, `PaletteColour` has a new field and is no longer `Copy`, `PlacedLayout`, `Backend` and `ColourCheck` have new fields, and the camera of a placement is a `KeyboardCameras`.
+
+### Features
+
+* add Fusio Studio, a window on a keyset project ([#25](https://github.com/RazorSiM/fusio/issues/25)) ([64cce15](https://github.com/RazorSiM/fusio/commit/64cce157ed8833aee2e64305a09aeb2f8c95cc52))
+* load unfinished projects, draw previews as pixels, and stop ([64cce15](https://github.com/RazorSiM/fusio/commit/64cce157ed8833aee2e64305a09aeb2f8c95cc52))
+* name the physical swatch of a palette colour ([64cce15](https://github.com/RazorSiM/fusio/commit/64cce157ed8833aee2e64305a09aeb2f8c95cc52))
+* take a keyboard from several cameras ([64cce15](https://github.com/RazorSiM/fusio/commit/64cce157ed8833aee2e64305a09aeb2f8c95cc52))
+
+
+### Bug Fixes
+
+* set Cyrillic and Greek in the font that `fonts.scripts` gives them ([64cce15](https://github.com/RazorSiM/fusio/commit/64cce157ed8833aee2e64305a09aeb2f8c95cc52))
+
 ## [0.8.0](https://github.com/RazorSiM/fusio/compare/v0.7.0...v0.8.0) (2026-12-28)
 
 
