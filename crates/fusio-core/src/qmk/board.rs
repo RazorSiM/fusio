@@ -158,6 +158,40 @@ impl Board {
 }
 
 impl BoardLayout {
+    /// The standard layout with this name, such as `60_ansi`.
+    pub(super) fn of_standard(archive: &Archive, name: &str) -> Option<Self> {
+        let path = format!("{STANDARD}/{name}/{}", FILES[0]);
+        let data = data::read(archive.file(&path)?, &path).ok()?;
+        let mut layouts = data.layouts.into_iter();
+        let (full_name, keys) = layouts.find(|(full_name, _)| loosened(&full_name.0) == name)?;
+        Some(Self {
+            name: full_name.0,
+            aliases: Vec::new(),
+            keys: keys.layout,
+        })
+    }
+
+    /// Which key of another layout each of its keys is, by their places and sizes. `None` if one is
+    /// not there. The gaps between the parts of a keyboard can differ a little.
+    pub(super) fn keys_in(&self, other: &Self) -> Option<Vec<usize>> {
+        /// Two keys cannot both be nearer to a place than this, in units.
+        const NEAR: f64 = 0.5;
+        let corner = |keys: &[BoardKey]| {
+            let least =
+                |at: fn(&BoardKey) -> f64| keys.iter().map(at).fold(f64::INFINITY, f64::min);
+            [least(|key| key.x), least(|key| key.y)]
+        };
+        let [own, others] = [corner(&self.keys), corner(&other.keys)];
+        let is_at = |key: &BoardKey, there: &BoardKey| {
+            let size = |key: &BoardKey| ([key.w, key.h], key.iso_enter);
+            let x = (key.x - own[0]) - (there.x - others[0]);
+            let y = (key.y - own[1]) - (there.y - others[1]);
+            size(key) == size(there) && x.abs() < NEAR && y.abs() < NEAR
+        };
+        let index = |key| other.keys.iter().position(|there| is_at(key, there));
+        self.keys.iter().map(index).collect()
+    }
+
     /// `LAYOUT_60_ansi (61 keys)`, for a message.
     fn described(&self) -> String {
         let keys = self.keys.len();

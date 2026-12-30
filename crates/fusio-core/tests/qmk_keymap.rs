@@ -385,6 +385,48 @@ fn a_standard_layout_has_a_keymap_of_its_own() {
     );
 }
 
+/// The standard layout lists the ISO Enter with the row of its front half, and this board with that
+/// of its back half.
+#[test]
+fn a_layout_named_after_a_standard_one_can_list_its_keys_in_another_order() {
+    let text = layers("[0] = LAYOUT_iso(KC_F1, KC_P, KC_CAPS, KC_A, KC_ENT, KC_LSFT)");
+    let info = r#"{"layouts": {"LAYOUT_iso": {"layout": [
+        {"x": 0, "y": 0}, {"x": 1, "y": 1.25},
+        {"x": 0, "y": 2.25}, {"x": 1, "y": 2.25}, {"x": 2.25, "y": 1.25, "w": 1.25, "h": 2},
+        {"x": 0, "y": 3.25}
+    ]}}}"#;
+    let archive = archive(&[
+        ("layouts/default/iso/default_iso/keymap.c", &text),
+        ("layouts/default/iso/info.json", info),
+    ]);
+    // Further right on its page, with this gap below its first row.
+    let read_with = |gap: f64, shift_width: f64| {
+        let mut iso = layout("LAYOUT_iso", &[""; 6]);
+        let front = 2.0 + gap;
+        let places = [
+            (5.0, 0.0),
+            (6.0, 1.0 + gap),
+            (7.0, 1.0 + gap),
+            (5.0, front),
+            (6.0, front),
+            (5.0, front + 1.0),
+        ];
+        for (key, (x, y)) in iso.keys.iter_mut().zip(places) {
+            (key.x, key.y) = (x, y);
+        }
+        let enter = &mut iso.keys[2];
+        (enter.w, enter.h, enter.iso_enter) = (1.5, 2.0, true);
+        iso.keys[5].w = shift_width;
+        read(&archive, &board("maker/board", vec![iso]), 0)
+    };
+    let expected = ["F1", "P", "Enter", "Caps Lock", "A", "Shift"];
+    assert_eq!(read_with(0.25, 1.0), expected);
+    assert_eq!(read_with(0.5, 1.0), expected);
+    // With a key that the standard layout does not have, only the order is left to go by.
+    let in_order = ["F1", "P", "Caps Lock", "A", "Enter", "Shift"];
+    assert_eq!(read_with(0.25, 1.25), in_order);
+}
+
 #[test]
 fn a_keymap_with_the_same_letters_in_every_row_says_nothing() {
     let path = "layouts/default/ortho_4x2/default_ortho_4x2/keymap.c";

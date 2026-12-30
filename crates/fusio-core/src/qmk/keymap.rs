@@ -163,8 +163,9 @@ fn number_row(layout: &BoardLayout, legends: &[Option<String>]) -> Option<f64> {
 /// `None` is a key that neither a keymap nor its label says a standard legend for.
 ///
 /// The board's keymap is for one of its layouts. Another one has the keymap of the standard layout
-/// that it is called after. If it is called after none, the board's keymap still says what its keys
-/// do that are the same in both layouts: those with the same switch and the same size.
+/// that it is called after, whose keys it can have in another order. If it is called after none, the
+/// board's keymap still says what its keys do that are the same in both layouts: those with the same
+/// switch and the same size.
 pub fn legends(
     archive: &Archive,
     board: &Board,
@@ -193,11 +194,19 @@ fn by_keymap(archive: &Archive, board: &Board, layout: &BoardLayout) -> Vec<Opti
         Some((own, legends)) if own == layout => return legends,
         other => other,
     };
-    // A layout with the name of a standard one has its keys in the same order.
-    if let Some(standard) = Keymap::of_standard(archive, &loosened(&layout.name))
+    // A layout with the name of a standard one has the same keys. Some boards list them in another
+    // order, above all with the ISO Enter in the row of its back half.
+    let name = loosened(&layout.name);
+    if let Some(standard) = Keymap::of_standard(archive, &name)
         && standard.codes.len() == layout.keys.len()
     {
-        return standard.legends_on(layout);
+        let by_place = || -> Option<Vec<Option<String>>> {
+            let drawn = BoardLayout::of_standard(archive, &name)?;
+            let legends = standard.legends_on(&drawn);
+            let keys = layout.keys_in(&drawn)?.into_iter();
+            keys.map(|key| legends.get(key).cloned()).collect()
+        };
+        return by_place().unwrap_or_else(|| standard.legends_on(layout));
     }
     let mut known: HashMap<SwitchKey, Option<String>> = HashMap::new();
     for (key, legend) in keymap
