@@ -1705,6 +1705,46 @@ mod tests {
         assert!(new(&shell).drawn().unwrap().sheet.is_some());
     }
 
+    /// The name of a kit and how many keys it has do not lie over each other.
+    #[test]
+    fn kits_have_room_for_their_words_in_every_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        let width_of = |size, words: &str| {
+            let mut ui = window_of(&shell, size);
+            let found = ui
+                .find(words)
+                .unwrap_or_else(|_| panic!("{words} at {size:?}"));
+            found.bounds()
+        };
+        let all = [
+            ("TKL base", "87 keys"),
+            ("TKL ISO", "88 keys"),
+            ("65%", "71 keys"),
+            ("HHKB 60%", "60 keys"),
+            ("40% 12x4", "47 keys"),
+            ("40% staggered", "43 keys"),
+            ("Numpad", "17 keys"),
+            ("Tsangan bottom row", "7 keys"),
+        ];
+        let widest = all.map(|(name, keys)| {
+            [name, keys].map(|words| width_of(Size::new(1440.0, 1600.0), words).width)
+        });
+        for width in [
+            360, 420, 480, 560, 640, 700, 900, 1007, 1008, 1100, 1300_u16,
+        ] {
+            let size = Size::new(width.into(), 1600.0);
+            for ((name, keys), whole) in all.into_iter().zip(widest) {
+                let [name_at, keys_at] = [name, keys].map(|words| width_of(size, words));
+                let widths = [name_at.width, keys_at.width];
+                assert_eq!(widths, whole, "{name} is cut off at {width}");
+                let between = keys_at.x - (name_at.x + name_at.width);
+                assert!(between >= 6.0, "{between} after {name} at {width}");
+            }
+        }
+    }
+
     /// Half of a small screen, and a large one at 130%.
     #[test]
     fn what_is_over_everything_fits_into_every_window() {
