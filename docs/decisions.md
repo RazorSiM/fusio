@@ -150,11 +150,31 @@ everything resolved. The Blender backends (`fusio_cycles.py` and `fusio_octane.p
 copies each cap's mesh only to attach its UV layers). There is no Blender add-on, because those
 break with every new version of its interface.
 
-Octane's metallic flake layer is energy-conserving and attenuates the diffuse plastic beneath it.
-To keep calibrated cap colours within `[0, 1]`, the layer's opacity is capped at `1 - max(rgb)`
-(with a floor of `0.02`), while the key-light glint lobe stays uncapped. Dark and mid-tone
-metallics are unaffected; very light metallic caps reflect less scene light in Octane than in
-Cycles, which adds its glossy flake lobe on top.
+## Metallic plastic has a light of its own
+
+Metal shows what it mirrors. The suns of Fusio's normal light cannot be seen in any plastic, because
+colours are measured without gloss, so metal would have nothing to mirror and look like grey stone.
+More lamps would wash out the solid caps beside it. So the shader of metallic plastic works out the
+image of an arch of light on its left, which only that plastic mirrors. No front wall mirrors the
+arch, so front walls go dark, as they do in photographs.
+
+What the arch does in a top is divided by what it does in a level one seen from the same side. So tops
+are as bright from every camera of a keyboard, and the palette's colour is that of the top with its
+sheen. The colour check measures metallic caps without their sheen first, like solid ones, and then
+with it.
+
+The numbers of the plastic were found by rebuilding photographs of grey and of gold caps: their
+cameras from the corners of the caps, and their light from what the caps show. The photographs do not
+settle how much of the light is sheen, as anything from three quarters up fits.
+
+Flow lines come from the core and not from the shader, because they depend on the legend: the melt
+parts round it. A cap's name decides for the chance in them, so a cap looks the same on the kit sheet
+and on a keyboard.
+
+Octane has no properties of objects, so its script writes the marks of all caps of a style into the
+code of their shader. Its sheen needs a constant more to be as bright as in Cycles. There, a cap's
+neighbours shade the arch and mirror its sheen, and in Octane they do not: seen from the left, side
+walls are brighter in it.
 
 ## Bring your own keyboard
 

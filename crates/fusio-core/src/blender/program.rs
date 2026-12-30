@@ -91,8 +91,8 @@ pub struct ProbeResult {
     pub rendered: HexColour,
     /// How far they are apart, as a CIEDE2000 difference.
     pub delta_e: f64,
-    /// The same with the glints of the flakes, for a metallic one: pictures show those, and they are
-    /// left out otherwise.
+    /// The same with the sheen and the glints of the flakes, for a metallic one: pictures show those,
+    /// and they are left out otherwise.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub with_glints: Option<f64>,
 }

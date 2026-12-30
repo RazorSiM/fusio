@@ -70,12 +70,15 @@ def _load_common():
 _load_common()
 from fusio_common import (
     CAMERA_HEIGHT_MM,
+    FLAKE_GLINT_WIDTH,
     FLAKE_LIGHT,
+    FLOW_LINES,
     INKS,
     INSIDE_FROM_U,
-    KEY_LIGHT,
     PRESETS,
     RIG,
+    SHEEN_ARCH,
+    SHEEN_ARCH_WIDTH,
     SHEET_SIZE,
     Failure,
     RenderHooks,
@@ -84,6 +87,7 @@ from fusio_common import (
     cameras_of,
     emit,
     existing,
+    flow_properties,
     import_meshes as _import_meshes,
     keyboard_cameras,
     linear,
@@ -107,6 +111,7 @@ CLIP_UV_OFFSET = 10.0
 SEED_STRIDE = 256  # per-cap seed packed into (floor(u), floor(v)) in [0, 255]^2
 SEED_MOD = 65521  # largest prime < SEED_STRIDE**2 (avoids low-bit crc32 collisions)
 RIG_SCALE = 0.29  # near what Octane calibration finds for directional lights
+SHEEN_GAIN = 1.23  # so that a level metallic top is as bright as in Cycles, measured on six colours
 SUN_LIGHT_PASS_ID = 2
 PROBE_SAMPLES = 128
 COLOUR_REPORT_FILE = "colour-report-octane.txt"
@@ -413,120 +418,123 @@ shader fusio_roughness(
 }
 """
 
-# Shared metallic ABS helpers: object-space evaluation, per-cap seed from floor(u),
-# 2-pass exact Voronoi DISTANCE_TO_EDGE weld lines, flake cells, and marbling flow.
+# Metallic ABS as in fusio_cycles.py: what the melt left (`melt_flow`), the flake that a point is in,
+# and the share of the light that goes to the sheen. Octane has no properties of objects, so the
+# numbers of the plastic and the flow marks of each cap are in the code (see `metallic_osl`), and a
+# cap finds its own by the seed in its GrainUV.
 _OSL_METALLIC_COMMON = _OSL_COMMON + r"""
-float voronoi_edge_distance(point q) {
-    point cell = floor(q);
-    float d1 = 1e9;
-    point p1 = cell;
-    int i1 = 0, j1 = 0, k1 = 0;
-    for (int i = -1; i <= 1; i++) {
-        for (int j = -1; j <= 1; j++) {
-            for (int k = -1; k <= 1; k++) {
-                point c = cell + vector(i, j, k);
-                vector jitter = noise("cell", c);
-                point pt = c + jitter;
-                vector diff = pt - q;
-                float dist = dot(diff, diff);
-                if (dist < d1) {
-                    d1 = dist;
-                    p1 = pt;
-                    i1 = i; j1 = j; k1 = k;
-                }
-            }
-        }
+void cap_marks(float id, output vector from[4], output vector to[4], output vector arc[2]) {
+    for (int i = 0; i < 4; i++) {
+        from[i] = vector(0.0);
+        to[i] = vector(0.0);
     }
-    float best = 1e9;
-    for (int i = -1; i <= 1; i++) {
-        for (int j = -1; j <= 1; j++) {
-            for (int k = -1; k <= 1; k++) {
-                if (i == i1 && j == j1 && k == k1) {
-                    continue;
-                }
-                point c = cell + vector(i, j, k);
-                vector jitter = noise("cell", c);
-                point pt = c + jitter;
-                vector sep = pt - p1;
-                float sep_len = length(sep);
-                if (sep_len > 1e-12) {
-                    best = min(best, dot(0.5 * (p1 + pt) - q, sep / sep_len));
-                }
-            }
-        }
-    }
-    return best;
+    arc[0] = vector(0.0);
+    arc[1] = vector(0.0);
+__CAP_MARKS__
 }
 
-void eval_metallic(
-    color coverage,
-    color cap_col,
-    color leg_col,
-    color sub_col,
-    color sub2_col,
-    float cap_metallic,
-    vector inks_metallic,
-    float spacing_um,
-    float visible_share,
-    float max_tilt_slope,
-    float reflectance,
-    float marble_patch_um,
-    float marble_tilt_slope,
-    float weld_cell_um,
-    float weld_width_um,
-    float weld_darkening,
-    output color body_col,
-    output float layer_share,
-    output float glint_strength,
-    output vector lean_obj
-)
-{
-    vector k = ink_masks(coverage);
-    float metal = cap_metallic;
-    metal = mix(metal, inks_metallic[0], k[0]);
-    metal = mix(metal, inks_metallic[1], k[1]);
-    metal = mix(metal, inks_metallic[2], k[2]);
+float noise_along(float x, float seed) {
+    return 0.5 + 0.5 * noise("snoise", x, seed);
+}
 
-    color base_c = cap_col;
-    base_c = mix(base_c, leg_col, k[0]);
-    base_c = mix(base_c, sub_col, k[1]);
-    base_c = mix(base_c, sub2_col, k[2]);
+// A saw with an edge on one side, which fades to the other, and where on the cap there is one.
+float folded(float at, float edge) {
+    float saw = at - floor(at);
+    return smoothstep(0.0, edge, saw) * (1.0 - saw);
+}
 
-    if (metal <= 0.0) {
-        body_col = base_c;
-        layer_share = 0.0;
-        glint_strength = 0.0;
-        lean_obj = vector(0, 0, 0);
-        return;
+float here_of(vector where) {
+    return smoothstep(0.45, 0.70, fbm3(where * 0.8 + vector(31.7), 2));
+}
+
+void melt_flow(
+    vector p, normal n, float id, float shown,
+    output float even, output float dark, output vector lean, output float on_side
+) {
+    float seed = fmod(id * 0.618034, 100.0);
+    on_side = smoothstep(0.5, 0.8, abs(n[0]));
+    float on_front = smoothstep(0.5, 0.8, -n[1]);
+    float on_wall = 1.0 - smoothstep(0.45, 0.8, n[2]);
+    float along = -p[1] - p[2];
+
+    // Folds, on all of the cap.
+    float slant = __side_wall_slant__;
+    float upright = sqrt(1.0 - slant * slant);
+    float across = mix(p[0], p[1] * upright - p[2] * slant, on_side);
+    float down = mix(along, -p[1] * slant - p[2] * upright, on_side);
+    vector where = vector(across / __folds_patch_width_mm__, down / __folds_patch_length_mm__, seed);
+    float saw = across / __folds_spacing_mm__ + fbm3(where, 2) * __folds_wander__ + seed;
+    float fold = (folded(saw, 0.1) * 2.0 - 0.9) * here_of(where) * shown;
+    float contrast = mix(__top_contrast__, __front_wall_contrast__, on_wall);
+    even = 1.0 + fold * mix(contrast, __side_wall_contrast__, on_side);
+    float tilt = fold * mix(__top_lean_slope__, __side_wall_lean_slope__, on_side);
+
+    // Lines and arcs: a dark core, and flakes that lean away from it on either side.
+    vector from[4];
+    vector to[4];
+    vector arc[2];
+    cap_marks(id, from, to, arc);
+    dark = 0.0;
+    float beside = 0.0;
+    float wake = 0.0;
+    for (int i = 0; i < 4; i++) {
+        float strength = from[i][2] * shown * (1.0 - on_side);
+        if (strength <= 0.0) {
+            continue;
+        }
+        float way = mix(from[i][0], to[i][0], smoothstep(-from[i][1], -to[i][1], -p[1]));
+        way += noise_along(along / __wander_length_mm__, from[i][0] * 7.7 + seed) * __wander_mm__;
+        way -= 0.5 * __wander_mm__;
+        // The melt is stirred on either side of where it met.
+        float reach = (p[0] - way) / __wake_width_mm__;
+        wake = max(wake, exp(-reach * reach) * smoothstep(-1.0, 1.0, from[i][1] - p[1]));
+        if (p[1] >= from[i][1] || p[1] <= to[i][2]) {
+            continue;
+        }
+        strength *= smoothstep(0.25, 0.5, noise_along(along * 0.35, from[i][0] * 3.1 + seed));
+        float away = p[0] - way;
+        float core = away / (__line_width_um__ / 1000.0);
+        float soft = away / __fold_width_mm__;
+        dark = max(dark, exp(-core * core) * strength);
+        beside += soft * exp(-soft * soft) * strength;
     }
-
-    float seed_id = cap_seed_id(u, v);
-    point at = transform("object", P) * 1000.0 + cap_seed_offset(u, v);
-
-    // Weld lines: borders of warped large Voronoi cells, varying in strength per cap.
-    float weld = 0.0;
-    if (weld_cell_um > 0.0 && weld_width_um > 0.0) {
-        vector warp = vector(
-            fbm3(at * 0.4, 2),
-            fbm3(at * 0.4 + vector(31.7), 2),
-            fbm3(at * 0.4 + vector(71.3), 2)
-        ) * 1.5;
-        float border = voronoi_edge_distance((at + warp) * (1000.0 / weld_cell_um));
-        float line = 1.0 - smoothstep(0.0, weld_width_um / weld_cell_um, border);
-        float chance = noise("hash", seed_id + 19.37);
-        weld = line * chance * chance * chance * metal;
+    for (int i = 0; i < 2; i++) {
+        float outwards = arc[i][1] < 0.0 ? -1.0 : 1.0;
+        float out = (p[0] - arc[i][0]) * outwards;
+        float top = __arc_height_mm__;
+        float strength = arc[i][2] * shown * on_front * __arc_share__;
+        strength *= 1.0 - smoothstep(top * 0.4, top, p[2]);
+        if (strength <= 0.0 || out <= -1.0) {
+            continue;
+        }
+        float bend = (noise_along(p[2] * 0.5, arc[i][0] * 5.3 + seed) - 0.5) * 1.2;
+        float away = (out - p[2] * abs(arc[i][1]) - p[2] * p[2] * 0.06 - bend) * 0.7;
+        float core = away / (__arc_width_um__ / 1000.0);
+        float soft = away / __fold_width_mm__;
+        dark = max(dark, exp(-core * core) * strength);
+        beside += soft * exp(-soft * soft) * strength * outwards;
     }
-    body_col = base_c * (1.0 - weld * weld_darkening);
+    // Swirls, most of them in front of the legend.
+    where = vector(p[0] / __swirls_patch_width_mm__, along / __swirls_patch_length_mm__, seed + 50.0);
+    saw = p[0] / __swirls_spacing_mm__ + fbm3(where, 2) * __swirls_wander__ + seed;
+    float swirl = folded(saw, 0.3) * here_of(where) * mix(__elsewhere_share__, 1.0, wake);
+    swirl *= (1.0 - on_wall) * shown;
+    even *= 1.0 - swirl * __contrast__;
+    tilt += beside * __fold_lean_slope__;
+    lean = vector(tilt * (1.0 - on_side), tilt * on_side, 0.0);
+}
 
-    // Voronoi flake cells in object space.
-    point g = at * (1000.0 / spacing_um);
+// The flake that a point is in: which way it leans, from -1 to 1 on each axis, and how brightly it
+// glints, which is 0 for one that lies flat.
+void flake_of(point at, output vector own, output float bright) {
+    point g = at * (1000.0 / __flake_spacing_um__);
     point cell = floor(g);
     float best = 1e9;
     point mine = cell;
     for (int i = -1; i <= 1; i++) {
         for (int j = -1; j <= 1; j++) {
-            for (int l = -1; l <= 1; l++) {
-                point c = cell + vector(i, j, l);
+            for (int k = -1; k <= 1; k++) {
+                point c = cell + vector(i, j, k);
                 vector jitter = noise("cell", c);
                 float d = distance(g, c + jitter);
                 if (d < best) {
@@ -537,31 +545,39 @@ void eval_metallic(
         }
     }
     vector dice = noise("cell", mine + vector(0.5, 57.5, 3.5));
-    vector own = noise("cell", mine + vector(91.5, 0.5, 11.5));
+    own = noise("cell", mine + vector(91.5, 0.5, 11.5));
+    own = own * 2.0 - vector(1.0);
+    bright = dice[0] < __tilted_share__ ? pow(dice[1], __rarity__) : 0.0;
+}
 
-    // Marbling flow tilt (warped FBM, matching Cycles distortion).
-    point mp = at * (1000.0 / marble_patch_um);
-    mp += 1.5 * vector(
-        noise("snoise", mp + vector(13.5)),
-        noise("snoise", mp + vector(7.1)),
-        noise("snoise", mp + vector(91.3))
-    );
-    vector flow = vector(
-        fbm3(mp, 4),
-        fbm3(mp + vector(31.7), 4),
-        fbm3(mp + vector(77.7), 4)
-    );
-    lean_obj = (own * 2.0 - vector(1.0)) * max_tilt_slope + (flow * 2.0 - vector(1.0)) * marble_tilt_slope;
+float luminance_of(color c) {
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+}
 
-    float glints = dice[0] < visible_share ? 1.0 : 0.0;
-    float brightness = dice[1] * 0.7 + 0.3;
-    glint_strength = glints * brightness * metal * (1.0 - weld) * reflectance;
-    // Energy-conserving OctaneMetallicLayer attenuates the diffuse base by (1 - layer_share).
-    // Keeping the compensated base diffuse within [0, 1] caps layer_share at max(1 - max_chan, 0.02);
-    // very bright metallics therefore reflect less scene light than Cycles' additive glossy lobe
-    // while preserving calibrated palette colours and uncapped key-light glint emission.
-    float max_chan = max(body_col[0], max(body_col[1], body_col[2]));
-    layer_share = clamp(min(glint_strength, max(1.0 - max_chan, 0.02)), 0.0, 0.98);
+// The two lobes of the sheen: the tight one is paler than the palette and the broad one deeper, by
+// as much in all. And the colour of the flakes.
+void sheen_colours(color c, output color pale, output color deep, output color glint) {
+    color grey = color(luminance_of(c));
+    float tight = __tight_share__;
+    float tint = __tight_tint__;
+    pale = grey + (c - grey) * tint;
+    deep = max(grey + (c - grey) * ((1.0 - tight * tint) / (1.0 - tight)), color(0.0));
+    float brightest = max(max(c[0], c[1]), max(c[2], 1e-4));
+    // A dark pigment dims a flake, as light has to pass it twice.
+    glint = mix(color(1.0), c / brightest, __flake_tint__) * sqrt(grey[0]) * __reflectance__;
+}
+
+void plastic_of(
+    color coverage, color cap_col, color leg_col, color sub_col, color sub2_col,
+    float cap_metallic, vector inks_metallic, output color base, output float metal
+) {
+    vector k = ink_masks(coverage);
+    metal = mix(cap_metallic, inks_metallic[0], k[0]);
+    metal = mix(metal, inks_metallic[1], k[1]);
+    metal = mix(metal, inks_metallic[2], k[2]);
+    base = mix(cap_col, leg_col, k[0]);
+    base = mix(base, sub_col, k[1]);
+    base = mix(base, sub2_col, k[2]);
 }
 """
 
@@ -572,119 +588,208 @@ _OSL_METALLIC_PARAMS = """    color coverage = color(0, 0, 0),
     color sub2_col = color(0.1, 0.1, 0.1),
     float cap_metallic = 0.0,
     vector inks_metallic = vector(0, 0, 0),
-    float spacing_um = 45.0,
-    float visible_share = 0.8,
-    float max_tilt_slope = 0.25,
-    float reflectance = 1.0,
-    float marble_patch_um = 2000.0,
-    float marble_tilt_slope = 0.34,
-    float weld_cell_um = 9000.0,
-    float weld_width_um = 25.0,
-    float weld_darkening = 0.3,"""
+    float flow_marks = 1.0,
+    float flake_light = 1.0,"""
 
-_OSL_EVAL_CALL = """    color body_col;
-    float layer_share;
-    float glint_strength;
-    vector lean_obj;
-    eval_metallic(
-        coverage, cap_col, leg_col, sub_col, sub2_col,
-        cap_metallic, inks_metallic,
-        spacing_um, visible_share, max_tilt_slope, reflectance,
-        marble_patch_um, marble_tilt_slope,
-        weld_cell_um, weld_width_um, weld_darkening,
-        body_col, layer_share, glint_strength, lean_obj
-    );"""
+_OSL_METALLIC_START = """    color base;
+    float metal;
+    plastic_of(
+        coverage, cap_col, leg_col, sub_col, sub2_col, cap_metallic, inks_metallic, base, metal
+    );
+    // Without its light, metallic plastic is as solid as any: so its colour is measured.
+    metal = flake_light > 0.0 ? metal : 0.0;
+    float even = 1.0;
+    float dark = 0.0;
+    float on_side = 0.0;
+    vector lean = vector(0.0);
+    vector own = vector(0.0);
+    float bright = 0.0;
+    vector p = transform("object", P) * 1000.0;
+    normal n = normalize(transform("object", N));
+    if (metal > 0.0) {
+        melt_flow(p, n, cap_seed_id(u, v), flow_marks, even, dark, lean, on_side);
+        flake_of(p + cap_seed_offset(u, v), own, bright);
+    }
+    float kept = metal * (1.0 - dark * __sheen_loss__);
+    // OctaneMetallicLayer takes this share of the light from what is under it.
+    float share = clamp(even * kept * __sheen_share__, 0.0, 0.95);
+    color pale;
+    color deep;
+    color glint;
+    sheen_colours(base, pale, deep, glint);"""
 
 
-def _metallic_shader(name, output_decl, body, extra_params="", pre_guard=""):
+def _metallic_shader(name, output_decl, body, extra_params=""):
     params = _OSL_METALLIC_PARAMS + ("\n" + extra_params if extra_params else "")
-    return (
-        _OSL_METALLIC_COMMON
-        + f"\nshader {name}(\n{params}\n    {output_decl}\n)\n{{\n"
-        + pre_guard
-        + _OSL_EVAL_CALL
-        + "\n"
-        + body
-        + "\n}\n"
-    )
+    head = f"\nshader {name}(\n{params}\n    {output_decl}\n)\n{{\n"
+    return _OSL_METALLIC_COMMON + head + _OSL_METALLIC_START + "\n" + body + "\n}\n"
 
 
+# What the sheen and the flakes leave of the palette's colour, made up for what the layer takes.
 OSL_METALLIC_BODY = _metallic_shader(
     "fusio_metallic_body",
     "output color out_col = color(0.5, 0.5, 0.5)",
-    "    out_col = min(color(1.0, 1.0, 1.0), body_col / max(1.0 - layer_share, 0.02));",
+    """    color sheen = pale * __tight_share__ + deep * (1.0 - __tight_share__);
+    color taken = sheen * __sheen_share__ + glint * __mean_share__;
+    color body = max(base - taken * metal, color(0.0)) * (1.0 - dark * metal * __darkening__);
+    out_col = min(color(1.0), body / (1.0 - share));""",
 )
 
-OSL_FLAKE_SHARE = _metallic_shader(
-    "fusio_flake_share",
-    "output float out_share = 0.0",
-    "    out_share = layer_share;",
+OSL_SHEEN_SHARE = _metallic_shader(
+    "fusio_sheen_share", "output float out_share = 0.0", "    out_share = share;"
 )
 
-OSL_FLAKE_NORMAL = _metallic_shader(
-    "fusio_flake_normal",
-    "output color out_normal = color(0.5, 0.5, 1.0)",
-    """    normal n = normalize(transform("object", N));
+OSL_SHEEN_COLOUR = _metallic_shader(
+    "fusio_sheen_colour",
+    "output color out_col = color(0.5, 0.5, 0.5)",
+    "    out_col = pale * __tight_share__ + deep * (1.0 - __tight_share__);",
+)
+
+# The normals of the flat flakes and of a tilted one. In the layer, a flake that glints brightly is
+# tilted and all others are flat.
+_OSL_LEANING = """    // The sheen follows a share of the grain, which comes as a normal map.
     vector t, b;
     tangent_frame(n, transform("object", dPdu), t, b);
-    vector s = normalize(vector(dot(lean_obj, t), dot(lean_obj, b), 1.0));
-    out_normal = color(s) * 0.5 + color(0.5);""",
-)
-
-# Key-light glint emission lobe (the kit sheet's key light is off for glossy reflections so
-# palette colours stay unwashed, matching fusio_cycles.py's key-light glint emission).
-OSL_FLAKE_GLINT = _metallic_shader(
-    "fusio_flake_glint",
-    "output color out_col = color(0, 0, 0)",
-    """    if (glint_strength <= 0.0) {
-        out_col = color(0, 0, 0);
-        return;
-    }
-    vector n_w = normalize(N);
-    vector lean_w = transform("object", "world", lean_obj);
-    lean_w = lean_w - n_w * dot(lean_w, n_w);
-    vector fn = normalize(n_w + lean_w);
-
-    float brightest = max(max(body_col[0], body_col[1]), max(body_col[2], 1e-4));
-    color tint = mix(color(1.0, 1.0, 1.0), body_col / brightest, tint_amt) * glint_strength;
-
-    vector away = normalize(I);
-    vector refl = reflect(away, fn);
-    float aligned = max(dot(refl, normalize(key_dir)), 0.0);
-    float lobe = pow(aligned, 2.0 / max(flake_roughness * flake_roughness, 1e-4));
-    out_col = tint * lobe * flake_light / max(1.0 - layer_share, 0.02);""",
-    extra_params="""    float flake_roughness = 0.2,
-    float tint_amt = 0.8,
-    vector key_dir = vector(-0.2817, 0.3357, 0.8988),
-    float flake_light = 1.0,""",
-    pre_guard="""    if (flake_light <= 0.0) {
-        out_col = color(0, 0, 0);
-        return;
-    }
-""",
-)
-
-# Metallic layer specular tint.
-OSL_FLAKE_TINT = _OSL_COMMON + r"""
-shader fusio_flake_tint(
-    color coverage = color(0, 0, 0),
-    color cap_col = color(0.5, 0.5, 0.5),
-    color leg_col = color(0.1, 0.1, 0.1),
-    color sub_col = color(0.1, 0.1, 0.1),
-    color sub2_col = color(0.1, 0.1, 0.1),
-    float tint_amt = 0.8,
-    output color out_tint = color(1.0, 1.0, 1.0)
-)
-{
-    vector k = ink_masks(coverage);
-    color c = cap_col;
-    c = mix(c, leg_col, k[0]);
-    c = mix(c, sub_col, k[1]);
-    c = mix(c, sub2_col, k[2]);
-    float brightest = max(max(c[0], c[1]), max(c[2], 1e-4));
-    out_tint = mix(color(1.0, 1.0, 1.0), c / brightest, tint_amt);
-}
+    vector g = vector(grain[0], grain[1], grain[2]) * 2.0 - vector(1.0);
+    vector grained = normalize(t * g[0] + b * g[1] + n * g[2]);
+    vector around = normalize(mix(vector(n), grained, __grain_share__));
+    vector flat_lean = lean + own * __sheen_tilt_slope__;
+    vector tilted_lean = lean + own * __flake_tilt_slope__;
+    vector flat_n = normalize(around + flat_lean - around * dot(flat_lean, around));
+    vector tilted_n = normalize(around + tilted_lean - around * dot(tilted_lean, around));
 """
+
+OSL_SHEEN_NORMAL = _metallic_shader(
+    "fusio_sheen_normal",
+    "output color out_normal = color(0.5, 0.5, 1.0)",
+    _OSL_LEANING
+    + """    vector m = normalize(mix(flat_n, tilted_n, bright));
+    out_normal = color(dot(m, t), dot(m, b), dot(m, n)) * 0.5 + color(0.5);""",
+    extra_params="    color grain = color(0.5, 0.5, 1.0),",
+)
+
+# The image of `SHEEN_ARCH` in the sheen and in the flakes, over what a level top shows from the same
+# side, as fusio_cycles.py has it. Octane's world has y up.
+OSL_SHEEN_LIGHT = _metallic_shader(
+    "fusio_sheen_light",
+    "output color out_col = color(0, 0, 0)",
+    """    out_col = color(0.0);
+    if (metal > 0.0) {
+"""
+    + _OSL_LEANING
+    + """        vector view = -normalize(I);
+        vector up = vector(0.0, 1.0, 0.0);
+        vector flat_w = normalize(transform("object", "world", flat_n));
+        vector tilted_w = normalize(transform("object", "world", tilted_n));
+        vector arch[3] = {__ARCH__};
+        float level[2] = {0.0, 0.0};
+        float sheen[2] = {0.0, 0.0};
+        float flakes = 0.0;
+        for (int i = 0; i < 3; i++) {
+            vector light = arch[i];
+            vector middle = normalize(view + light);
+            level[0] += lobe(up, light, middle, __BROAD_SPREAD__);
+            level[1] += lobe(up, light, middle, __TIGHT_SPREAD__);
+            sheen[0] += lobe(flat_w, light, middle, __BROAD_SPREAD__);
+            sheen[1] += lobe(flat_w, light, middle, __TIGHT_SPREAD__);
+            flakes += lobe(tilted_w, light, middle, __FLAKE_SPREAD__);
+        }
+        float broad = min(sheen[0] / max(level[0], 1e-4), 3.0) * (1.0 - __tight_share__);
+        float tight = min(sheen[1] / max(level[1], 1e-4), 3.0) * __tight_share__;
+        float sparkle = min(flakes / max(level[1], 1e-4), 40.0) * bright;
+        sparkle *= kept * mix(1.0, __side_wall_share__, on_side);
+        color light = (deep * broad + pale * tight) * even * kept * __sheen_share__;
+        out_col = (light + glint * sparkle) * flake_light * __SHEEN_GAIN__;
+    }""",
+    extra_params="    color grain = color(0.5, 0.5, 1.0),",
+).replace(
+    "void plastic_of(",
+    """// What a lobe mirrors of a lamp (GGX): `spread` is the fourth power of its roughness and more, by how
+// wide the lamp is.
+float lobe(vector normal_w, vector light, vector middle, float spread) {
+    float aligned = max(dot(normal_w, middle), 0.0);
+    float below = (aligned * aligned * (spread - 1.0) + 1.0) * dot(middle, light);
+    return max(dot(normal_w, light), 0.0) * spread / (4.0 * M_PI * below * below);
+}
+
+void plastic_of(""",
+    1,
+)
+
+
+def _osl_number(value):
+    return f"{float(value):.6g}" if "e" in f"{float(value):.6g}" else f"{float(value):.6f}"
+
+
+def cap_marks_osl(marks):
+    """Sets the flow marks of the cap with some seed, by halves: a chain of all caps would have every
+    point ask for each of them."""
+    marks = sorted(marks.items())
+
+    def choose(low, high, indent):
+        pad = "    " * indent
+        if high - low == 1:
+            seed, numbers = marks[low]
+            lines = [f"{pad}if (id == {seed}.0) {{"]
+            for name, vector in numbers:
+                value = ", ".join(map(_osl_number, vector))
+                lines.append(f"{pad}    {name} = vector({value});")
+            return [*lines, f"{pad}}}"]
+        middle = (low + high) // 2
+        lines = [f"{pad}if (id < {marks[middle][0]}.0) {{", *choose(low, middle, indent + 1)]
+        return [*lines, f"{pad}}} else {{", *choose(middle, high, indent + 1), f"{pad}}}"]
+
+    return "\n".join(choose(0, len(marks), 1)) if marks else ""
+
+
+def flow_marks_by_seed(caps):
+    """What `cap_marks_osl` sets for each metallic cap, by its seed. Marks without strength are left
+    out, as they are set already."""
+    marks = {}
+    for cap in caps:
+        if not cap.get("flow_marks"):
+            continue
+        found = flow_properties(cap)
+        numbers = []
+        for i in range(FLOW_LINES):
+            if found[f"flow_line_{i}_from"][2] > 0.0:
+                numbers += [(f"{end}[{i}]", found[f"flow_line_{i}_{end}"]) for end in ("from", "to")]
+        numbers += [(f"arc[{i}]", found[f"flow_arc_{side}"]) for i, side in enumerate(("left", "right"))]
+        marks.setdefault(cap_seed_id(cap["name"]), numbers)
+    return marks
+
+
+def metallic_osl(code, numbers, marks):
+    """The code of a shader of metallic plastic with the plastic's numbers and the caps' marks in it."""
+    parts = ("sheen", "flakes", "folds", "swirls", "flow_lines")
+    sheen, flakes, folds, swirls, lines = (numbers[part] for part in parts)
+
+    def spread(roughness, degrees):
+        return roughness**4 + (radians(degrees) / 4) ** 2
+
+    values = {**folds, **swirls, **lines}
+    for part, own in (("folds", folds), ("swirls", swirls)):
+        values[f"{part}_patch_width_mm"], values[f"{part}_patch_length_mm"] = own["patch_mm"]
+        values |= {f"{part}_{k}": own[k] for k in ("spacing_mm", "wander")}
+    for name in ("patch_mm", "spacing_mm", "wander"):
+        del values[name]
+    values |= {k: sheen[k] for k in ("tight_share", "tight_tint", "grain_share")}
+    values |= {"sheen_share": sheen["share"], "sheen_tilt_slope": sheen["max_tilt_slope"]}
+    values |= {k: flakes[k] for k in ("tilted_share", "reflectance", "rarity", "side_wall_share", "mean_share")}
+    values |= {"flake_spacing_um": flakes["spacing_um"], "flake_tint": flakes["tint"]}
+    values |= {"flake_tilt_slope": flakes["max_tilt_slope"]}
+    values |= {
+        "SHEEN_GAIN": SHEEN_GAIN,
+        "BROAD_SPREAD": spread(sheen["roughness"], SHEEN_ARCH_WIDTH),
+        "TIGHT_SPREAD": spread(sheen["tight_roughness"], SHEEN_ARCH_WIDTH),
+        "FLAKE_SPREAD": spread(flakes["roughness"], FLAKE_GLINT_WIDTH),
+    }
+    for name, value in values.items():
+        code = code.replace(f"__{name}__", _osl_number(value))
+    # Octane's world is y-up: Blender's (x, y, z) is its (x, z, -y).
+    arch = [to_light(*lamp) for lamp in SHEEN_ARCH]
+    arch = ", ".join(f"vector({', '.join(map(_osl_number, (l.x, l.z, -l.y)))})" for l in arch)
+    return code.replace("__ARCH__", arch).replace("__CAP_MARKS__", cap_marks_osl(marks))
 
 
 # ----------------------------------------------------------------------------------- materials
@@ -706,12 +811,13 @@ def set_osl_input(node, prefix, value):
     get_osl_input(node, prefix).default_value = value
 
 
-def make_osl(tree, node_type, name, code, node_name=None):
+def make_osl(tree, node_type, name, code, node_name=None, text_name=None):
+    """A node with an OSL shader. Those of one name share its text, unless it has one of its own."""
     from octane.utils import consts
 
-    text = bpy.data.texts.get(name)
+    text = bpy.data.texts.get(text_name or name)
     if text is None:
-        text = bpy.data.texts.new(name)
+        text = bpy.data.texts.new(text_name or name)
         text.write(code)
     node = tree.nodes.new(node_type)
     node.name = node_name or name
@@ -794,6 +900,8 @@ def atlas_lookup(tree, name, atlas_image, uvs, ink_edge, atlas, blur=True, offse
 
 @dataclass
 class MetallicParams:
+    label: str
+    marks: dict
     coverage_out: object
     colour_nodes: dict
     cap_metallic: bool
@@ -812,22 +920,16 @@ def wire_metallic_colours(tree, node, coverage_out, colour_nodes):
         tree.links.new(colour_nodes[key].outputs[0], get_osl_input(node, sock))
 
 
-def configure_metallic_osl(tree, node, params):
-    flakes = params.metallic_abs["flakes"]
-    marbling = params.metallic_abs["marbling"]
-    welds = params.metallic_abs["weld_lines"]
+def metallic_node(tree, name, code, params):
+    """A node with a shader of metallic plastic, which has the marks of this material's caps in it."""
+    code = metallic_osl(code, params.metallic_abs, params.marks)
+    text_name = f"{name.removesuffix('.osl')}_{params.label}.osl"
+    node = make_osl(tree, "OctaneOSLTexture", name, code, text_name=text_name)
     wire_metallic_colours(tree, node, params.coverage_out, params.colour_nodes)
     set_osl_input(node, "cap_metallic", float(params.cap_metallic))
     set_osl_input(node, "inks_metallic", tuple(float(m) for m in params.metallic_inks))
-    set_osl_input(node, "spacing_um", float(flakes["spacing_um"]))
-    set_osl_input(node, "visible_share", float(flakes["visible_share"]))
-    set_osl_input(node, "max_tilt_slope", float(flakes["max_tilt_slope"]))
-    set_osl_input(node, "reflectance", float(flakes["reflectance"]))
-    set_osl_input(node, "marble_patch_um", float(marbling["patch_size_um"]))
-    set_osl_input(node, "marble_tilt_slope", float(marbling["max_tilt_slope"]))
-    set_osl_input(node, "weld_cell_um", float(welds["cell_size_um"]))
-    set_osl_input(node, "weld_width_um", float(welds["width_um"]))
-    set_osl_input(node, "weld_darkening", float(welds["darkening"]))
+    set_osl_input(node, "flake_light", FLAKE_LIGHT)
+    return node
 
 
 def wire_grain_controls(tree, node, cov_out, controls, plastic, grain, printed_vec):
@@ -864,11 +966,12 @@ def emissive_material(name, colour, power=1.0, visible_on_diffuse=True, visible_
     return mat
 
 
-def style_material(name, cap_colour, inks, manifest, atlas_image):
+def style_material(name, cap_colour, inks, manifest, atlas_image, marks=None):
     """One shared Octane material per unique (cap_colour, inks) combination.
 
     Exposes labelled input nodes for colours, roughness, grain strength, dome sizes/height, and
-    camera-adaptive fade toggle so users can adjust a style from one place in Blender.
+    camera-adaptive fade toggle so users can adjust a style from one place in Blender. `marks` are
+    the flow marks of the metallic caps that wear it, by their seeds.
     """
     materials = manifest["materials"]
     plastic = materials["textured_abs"]
@@ -914,10 +1017,15 @@ def style_material(name, cap_colour, inks, manifest, atlas_image):
     metallic_params = None
     if is_metallic:
         metallic_params = MetallicParams(
-            cov.outputs[0], colour_nodes, cap_metallic, metallic_inks, materials["metallic_abs"]
+            name,
+            marks or {},
+            cov.outputs[0],
+            colour_nodes,
+            cap_metallic,
+            metallic_inks,
+            materials["metallic_abs"],
         )
-        body_osl = make_osl(t, "OctaneOSLTexture", "fusio_metallic_body.osl", OSL_METALLIC_BODY)
-        configure_metallic_osl(t, body_osl, metallic_params)
+        body_osl = metallic_node(t, "fusio_metallic_body.osl", OSL_METALLIC_BODY, metallic_params)
         base_col_out = body_osl.outputs[0]
     else:
         cur_col = colour_nodes["cap"].outputs[0]
@@ -992,43 +1100,34 @@ def style_material(name, cap_colour, inks, manifest, atlas_image):
             t.links.new(img.outputs[0], get_osl_input(grain_osl, sock))
     t.links.new(grain_osl.outputs[0], surf.inputs["Normal"])
 
-    # Metallic flakes: glossy OctaneMetallicLayer (reflecting rim/scene/env lights) plus
-    # key-light glint emission lobe (matching fusio_cycles.py's key-light glint emission).
+    # The sheen: a metallic layer mirrors the scene, and an emission is the image of the light that is
+    # for metallic plastic alone.
     if metallic_params is not None:
-        flakes = metallic_params.metallic_abs["flakes"]
+        sheen = metallic_params.metallic_abs["sheen"]
+        share_osl = metallic_node(t, "fusio_sheen_share.osl", OSL_SHEEN_SHARE, metallic_params)
+        tint_osl = metallic_node(t, "fusio_sheen_colour.osl", OSL_SHEEN_COLOUR, metallic_params)
+        norm_osl = metallic_node(t, "fusio_sheen_normal.osl", OSL_SHEEN_NORMAL, metallic_params)
+        t.links.new(grain_osl.outputs[0], get_osl_input(norm_osl, "grain"))
 
-        share_osl = make_osl(t, "OctaneOSLTexture", "fusio_flake_share.osl", OSL_FLAKE_SHARE)
-        configure_metallic_osl(t, share_osl, metallic_params)
-
-        tint_osl = make_osl(t, "OctaneOSLTexture", "fusio_flake_tint.osl", OSL_FLAKE_TINT)
-        wire_metallic_colours(t, tint_osl, cov.outputs[0], colour_nodes)
-        set_osl_input(tint_osl, "tint_amt", float(flakes["tint"]))
-
-        norm_osl = make_osl(t, "OctaneOSLTexture", "fusio_flake_normal.osl", OSL_FLAKE_NORMAL)
-        configure_metallic_osl(t, norm_osl, metallic_params)
-
-        flake_rgh = t.nodes.new("OctaneGreyscaleColor")
-        flake_rgh.a_value = float(flakes["roughness"])
+        # One lobe as wide as the two together. The emission has both.
+        tight = sheen["tight_share"]
+        between = sheen["roughness"] * (1.0 - tight) + sheen["tight_roughness"] * tight
+        sheen_rgh = t.nodes.new("OctaneGreyscaleColor")
+        sheen_rgh.a_value = float(between)
         layer = t.nodes.new("OctaneMetallicLayer")
-        layer.name = "FlakeLayer"
+        layer.name = "SheenLayer"
         t.links.new(tint_osl.outputs[0], layer.inputs["Specular "])
-        t.links.new(flake_rgh.outputs[0], layer.inputs["Roughness"])
+        t.links.new(sheen_rgh.outputs[0], layer.inputs["Roughness"])
         t.links.new(norm_osl.outputs[0], layer.inputs["Normal"])
         t.links.new(share_osl.outputs[0], layer.inputs["Layer opacity"])
         t.links.new(layer.outputs[0], surf.inputs["Material layer"])
 
-        glint = make_osl(t, "OctaneOSLTexture", "fusio_flake_glint.osl", OSL_FLAKE_GLINT)
-        configure_metallic_osl(t, glint, metallic_params)
-        set_osl_input(glint, "flake_roughness", float(flakes["roughness"]))
-        set_osl_input(glint, "tint_amt", float(flakes["tint"]))
-        # Octane OSL world space is Y-up: Blender (x, y, z) maps to Octane (x, z, -y).
-        key_b = to_light(*KEY_LIGHT)
-        set_osl_input(glint, "key_dir", (key_b.x, key_b.z, -key_b.y))
-        set_osl_input(glint, "flake_light", FLAKE_LIGHT)
+        light = metallic_node(t, "fusio_sheen_light.osl", OSL_SHEEN_LIGHT, metallic_params)
+        t.links.new(grain_osl.outputs[0], get_osl_input(light, "grain"))
 
         em = t.nodes.new("OctaneTextureEmission")
-        em.name = "FlakeEmission"
-        t.links.new(glint.outputs[0], em.inputs["Texture"])
+        em.name = "SheenEmission"
+        t.links.new(light.outputs[0], em.inputs["Texture"])
         em.inputs["Power"].default_value = 1.0
         em.inputs["Surface brightness"].default_value = True
         em.inputs["Cast shadows"].default_value = False
@@ -1048,6 +1147,14 @@ class BuildContext:
     clear_mat: object
     material_cache: dict = field(default_factory=dict)
 
+    def __post_init__(self):
+        """The flow marks of all caps of each style, as its material has to know them all."""
+        placed = [cap for placement in self.manifest["placements"] for cap in placement["caps"]]
+        by_style = {}
+        for cap in (*(self.manifest.get("kit_sheet") or {"caps": []})["caps"], *placed):
+            by_style.setdefault(cap["style"], []).append(cap)
+        self.marks = {style: flow_marks_by_seed(caps) for style, caps in by_style.items()}
+
 
 def get_cap_material(cap, ctx):
     style = ctx.manifest["styles"][cap["style"]]
@@ -1062,7 +1169,7 @@ def get_cap_material(cap, ctx):
     if key not in ctx.material_cache:
         label = cap["style"] if not cap.get("inks") else f"{cap['style']}_{len(ctx.material_cache)}"
         ctx.material_cache[key] = style_material(
-            label, style["cap"], inks, ctx.manifest, ctx.atlas_image
+            label, style["cap"], inks, ctx.manifest, ctx.atlas_image, ctx.marks.get(cap["style"], {})
         )
     return ctx.material_cache[key], style["cap"]["finish"] == "metallic"
 
@@ -1431,7 +1538,12 @@ def add_keyboard(placed, case, ctx):
     return scene
 
 
+METALLIC_NODES = ("fusio_metallic_body.osl", "fusio_sheen_share.osl", "fusio_sheen_colour.osl")
+METALLIC_NODES += ("fusio_sheen_normal.osl", "fusio_sheen_light.osl")
+
+
 def set_flake_light(scenes, flake_light):
+    """The light that is for metallic plastic alone. Without it that is as solid as any."""
     seen = set()
     for scene in scenes:
         for item in scene.objects:
@@ -1442,9 +1554,10 @@ def set_flake_light(scenes, flake_light):
                 if mat is None or mat in seen or not mat.use_nodes:
                     continue
                 seen.add(mat)
-                glint = mat.node_tree.nodes.get("fusio_flake_glint.osl")
-                if glint is not None:
-                    set_osl_input(glint, "flake_light", float(flake_light))
+                for name in METALLIC_NODES:
+                    node = mat.node_tree.nodes.get(name)
+                    if node is not None:
+                        set_osl_input(node, "flake_light", float(flake_light))
 
 
 def look_through(scene, camera, percentage=100):

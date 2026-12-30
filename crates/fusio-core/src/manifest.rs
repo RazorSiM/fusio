@@ -29,6 +29,7 @@
 //! ```
 
 mod caps;
+mod flow;
 mod input;
 mod keyboard;
 mod kit_sheet;
@@ -163,7 +164,7 @@ impl Export {
         let placements = keyboards.iter().zip(&placed).map(|(keyboard, placed)| {
             let (own, others) = uvs.split_at(placed.caps.len());
             uvs = others;
-            keyboard.resolve(&meshes, own, materials.textured_abs.grain)
+            keyboard.resolve(&meshes, own, &atlas, materials.textured_abs.grain)
         });
         let placements: Vec<PlacedLayout> = placements.collect();
         let scenes = || -> Result<Vec<_>, FusioError> {

@@ -3,6 +3,7 @@
 use glam::{DAffine3, DVec3};
 use kurbo::{Point, Rect, Size};
 
+use super::flow::Moulded;
 use super::probe::probes;
 use super::{CapUvs, tidy};
 use crate::kit::keyset::{Camera, Keyset};
@@ -24,7 +25,7 @@ pub fn resolve(keyset: &Keyset, uvs: &[CapUvs], atlas: &LegendAtlas) -> KitSheet
     let caps: Vec<CapInstance> = caps
         .map(|((kit, key), uvs)| {
             let name = names.cap(Some(&kit.id), &key.legend);
-            instance(name, kit, key, *uvs)
+            instance(name, kit, key, *uvs, atlas)
         })
         .collect();
     let stands = keys.iter().map(|(kit, key)| stand(kit, key));
@@ -39,9 +40,17 @@ pub fn resolve(keyset: &Keyset, uvs: &[CapUvs], atlas: &LegendAtlas) -> KitSheet
     }
 }
 
-fn instance(name: String, kit: &Kit, key: &Key, uvs: CapUvs) -> CapInstance {
+fn instance(name: String, kit: &Kit, key: &Key, uvs: CapUvs, atlas: &LegendAtlas) -> CapInstance {
     let place = key.rect + kit.at.to_vec2();
     let art = key.art.as_ref();
+    let moulded = Moulded {
+        name: &name,
+        cap: key.cap,
+        plastic: &key.style.cap,
+        inks: art.map_or(&key.style.inks, |art| &art.inks),
+        legend: uvs.legend.as_ref(),
+    };
+    let flow_marks = moulded.flow_marks(atlas);
     CapInstance {
         name,
         kit: Some(kit.id.clone()),
@@ -53,6 +62,7 @@ fn instance(name: String, kit: &Kit, key: &Key, uvs: CapUvs) -> CapInstance {
         legend_uv: uvs.legend,
         underside_uv: uvs.underside,
         inks: art.map(|art| art.inks.clone()),
+        flow_marks,
         matrix: rows(stand(kit, key)),
         unit_rect: Some([place.x0, place.y0, place.width(), place.height()].map(tidy)),
     }

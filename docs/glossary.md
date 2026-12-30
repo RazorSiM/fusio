@@ -54,7 +54,8 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 - **Process:** How an ink is manufactured and shaded: `doubleshot` (moulded plastic, flush
   with the cap) or `uv-print` (surface ink, matte finish).
 - **Finish:** The plastic surface finish of a palette colour: `solid` (textured ABS) or `metallic`
-  (metallic flake + marbling ABS). Its grain and gloss are those of the keyset's profile.
+  (ABS with aluminium flakes: a satin sheen, glints and flow lines). Its grain and gloss are those
+  of the keyset's profile.
 - **Novelty:** Custom 1:1 mm artwork (`novelties/<name>.svg`) with up to three ink layers carrying
   their own hex colours or palette bindings (`data-colour`). *(Avoid: artisan)*
 - **Custom icon:** A single-colour vector icon (`icons/<name>.svg` or inline SVG path) tinted by

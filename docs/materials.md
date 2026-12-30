@@ -21,8 +21,21 @@ A keyset names colours, and Fusio knows what a plastic or an ink looks like. In 
 `finish` is the plastic of a palette colour.
 
 - `solid` is textured ABS, with a fine grain of round domes. It is what a plain `"#RRGGBB"` gets.
-- `metallic` is the same with aluminium flakes in it, which glint, swirl and leave faint lines where
-  the melt met. The palette colour stays the colour of the plastic between the glints.
+- `metallic` is the same with aluminium flakes in it. Most of them lie flat and make a satin sheen: a
+  top runs from bright to dark, pale where it is bright and deep in colour where it is dark, and
+  front walls go dark. A few are tilted, and glint. The palette colour is what a level top shows, its
+  sheen included.
+
+The melt leaves marks in metallic plastic, and no two caps have the same:
+
+- hairlines from a doubleshot legend to the front and down the wall, where the melt that parted round
+  it met again,
+- swirls on the top, most of them round those lines,
+- an arc on either side of the front wall's foot, also on a blank cap,
+- faint folds, mostly on the side walls.
+
+Fusio works out where the lines and arcs of each cap run. They are the same in every render, and
+cannot be turned off.
 
 Real caps of the two [profiles](profiles.md#profiles) do not have the same surface, and Fusio's do not
 either:
@@ -88,7 +101,7 @@ has every colour both as hex and in linear light.
 | `fusio preview` | exact in the middle of a top | yes | a stronger shine | shaded walls and dish |
 | `layout_<placement>.glb` | the caps' | no | metallic, glossier | one roughness |
 | `caps.glb`, `fusio cap mesh` | light grey | no | no | one roughness |
-| `fusio blender` | measured and corrected | yes | flakes | grain, light in the plastic, ink edges, clear plastic |
+| `fusio blender` | measured and corrected | yes | sheen, flakes, flow lines | grain, light in the plastic, ink edges, clear plastic |
 
 A `.glb` has no legends because glTF has no material that mixes three inks by a mask. A clear part
 is a quarter opaque there, not refracting, so that every viewer shows it.
