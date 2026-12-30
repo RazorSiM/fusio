@@ -118,7 +118,7 @@ impl PlacedKey {
 ///
 /// Legends go by the key's place where that says more: a digit on a numpad is the numpad's. They are
 /// what a key does, which is not always what is printed on it, so modifiers right of the spacebar
-/// [accept each other](accepted_right_of_space).
+/// [accept each other](accepted_right_of_space), and Lower and Raise accept what an Fn does there.
 ///
 /// A problem is a key that no cap fits, with the codes of
 /// [`SpecError`](crate::profile::spec::SpecError).
@@ -174,11 +174,18 @@ pub fn layout(
     note_overlaps(&caps, Spare::ON_KEYBOARD, &mut notes);
     let placed: Vec<(&Key, &str)> = caps.iter().map(|cap| (cap.key, cap.legend())).collect();
     let accepted = |index: usize| {
-        if place::is_right_of_space(&placed, index) {
-            accepted_right_of_space(placed[index].1)
+        let own = placed[index].1;
+        let is_layer = matches!(own, "Lower" | "Raise");
+        let legend = if is_layer { "Fn" } else { own };
+        let mut all = if place::is_right_of_space(&placed, index) {
+            accepted_right_of_space(legend)
         } else {
-            accepted(placed[index].1)
+            accepted(legend)
+        };
+        if is_layer {
+            all.insert(0, own.to_owned());
         }
+        all
     };
     Ok(seated(&caps, accepted, name, typing_angle_deg, notes))
 }

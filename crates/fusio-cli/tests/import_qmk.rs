@@ -295,3 +295,56 @@ fn a_split_has_a_case_round_each_half() {
         (&json!(false), &json!(true))
     );
 }
+
+/// The starter kit 40 has a cap for each of the two layers that boards of its shape have.
+#[test]
+fn lower_and_raise_are_not_two_fn() {
+    let rows = [
+        "KC_TAB KC_Q KC_W KC_E KC_R KC_T KC_Y KC_U KC_I KC_O KC_P KC_BSPC",
+        "KC_ESC KC_A KC_S KC_D KC_F KC_G KC_H KC_J KC_K KC_L KC_SCLN KC_QUOT",
+        "KC_LSFT KC_Z KC_X KC_C KC_V KC_B KC_N KC_M KC_COMM KC_DOT KC_SLSH KC_ENT",
+        "KC_MUTE KC_LCTL KC_LALT KC_LGUI LOWER KC_SPC KC_SPC RAISE KC_LEFT KC_DOWN KC_UP KC_RGHT",
+    ];
+    let grid = (0..48).map(|n| json!({"x": n % 12, "y": n / 12}));
+    let info = json!({"layouts": {"LAYOUT": {"layout": grid.collect::<Value>()}}});
+    let keymap = format!(
+        "#define LOWER MO(_LOWER)\n#define RAISE MO(_RAISE)\n\
+         const uint16_t PROGMEM keymaps[][4][12] = {{ [_BASE] = LAYOUT({}) }};",
+        rows.join(" ").replace(' ', ", ")
+    );
+    let folder = "keyboards/maker/grid";
+    let desk = Desk::with(&archive(
+        Some(COMMIT),
+        &[
+            (&format!("{folder}/keyboard.json"), info.to_string()),
+            (&format!("{folder}/keymaps/default/keymap.c"), keymap),
+        ],
+    ));
+    desk.report(&["maker/grid"]);
+    let run = |args: &str| {
+        let args: Vec<&str> = args.split(' ').collect();
+        desk.fusio(&args).output().expect("fusio runs")
+    };
+    assert!(run("init keys").status.success());
+    let kit = desk.path("keys/kits/base.json");
+    fs::remove_file(&kit).unwrap();
+    assert!(
+        run("kit scaffold 40 -o keys/kits/base.json")
+            .status
+            .success()
+    );
+    let out = run("coverage keys --layout board.json --json");
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let report = &report["reports"][0];
+    let missing = report["missing"].as_array().unwrap().iter();
+    let missing: Vec<_> = missing.map(|cap| (&cap["legend"], &cap["count"])).collect();
+    // The knob has no legend, and the kit has one spacebar of 2u.
+    assert_eq!(
+        missing,
+        [(&json!("Blank"), &json!(1)), (&json!("Space"), &json!(2))]
+    );
+    let seats = report["seats"].as_array().unwrap();
+    for (at, legend) in [(40, "Lower"), (43, "Raise")] {
+        assert_eq!(seats[at]["has"]["legend"], legend);
+    }
+}

@@ -93,12 +93,17 @@ const OTHERS: &[(&str, &str)] = &[
     ("Alt", "SC_LAPO SC_RAPC"),
     // The right Shift as long as it is held.
     ("Enter", "SC_SENT"),
-    (FN, "TL_LOWR QK_TRI_LAYER_LOWER TL_UPPR QK_TRI_LAYER_UPPER"),
+    (LOWER, "TL_LOWR QK_TRI_LAYER_LOWER"),
+    (RAISE, "TL_UPPR QK_TRI_LAYER_UPPER"),
     (FN, "FN_MO13 FN_MO23 QK_LLCK QK_LAYER_LOCK"),
 ];
 
-/// What a key for another layer prints.
+/// What a key for another layer prints, if the keymap does not call it one of the two below.
 const FN: &str = "Fn";
+
+/// What the keys for the two layers of small boards print.
+const LOWER: &str = "Lower";
+const RAISE: &str = "Raise";
 
 /// Functions that make a key for another layer.
 const LAYERS: &[&str] = &["MO", "TG", "TT", "TO", "OSL", "DF", "PDF", "LM"];
@@ -117,7 +122,10 @@ pub(super) fn legend(code: &str) -> Option<String> {
     }
     if let Some((function, arguments)) = call(code) {
         return match (function, arguments.as_slice()) {
-            (function, _) if LAYERS.contains(&function) => Some(FN.to_owned()),
+            (function, arguments) if LAYERS.contains(&function) => {
+                let layer = arguments.first().copied().unwrap_or_default();
+                Some(for_layer(layer).to_owned())
+            }
             // A modifier that is good for the next key.
             ("OSM", [modifier]) => key(modifier.strip_prefix("MOD_")?),
             _ => None,
@@ -126,10 +134,28 @@ pub(super) fn legend(code: &str) -> Option<String> {
     if let Some(legend) = find(OTHERS, code) {
         return Some(legend.to_owned());
     }
-    let words = name.unwrap_or(code).trim_start_matches('_');
-    let first = words.split('_').next().unwrap_or_default();
-    let first = first.trim_end_matches(|c: char| c.is_ascii_digit());
-    LAYER_NAMES.contains(&first).then(|| FN.to_owned())
+    let name = name.unwrap_or(code);
+    let first = words(name).next().unwrap_or_default();
+    LAYER_NAMES
+        .contains(&first)
+        .then(|| for_layer(name).to_owned())
+}
+
+/// The legend of the key for a layer with this name, or with this name for its own code: Lower for
+/// `_LOWER` and `LAYER_LOWER`, and Fn for `_NAV` and `1`.
+fn for_layer(name: &str) -> &'static str {
+    let legend = |word| match word {
+        "LOWER" | "LOWR" | "LWR" | "LW" => Some(LOWER),
+        "RAISE" | "RSE" | "RS" => Some(RAISE),
+        _ => None,
+    };
+    words(name).find_map(legend).unwrap_or(FN)
+}
+
+/// The words of a name without their numbers: `FN` for `_FN2`.
+fn words(name: &str) -> impl Iterator<Item = &str> {
+    let words = name.trim_start_matches('_').split('_');
+    words.map(|word| word.trim_end_matches(|c: char| c.is_ascii_digit()))
 }
 
 /// The id of the legend for one of the codes `KC_F1` to `KC_F12`, those of an F row.
@@ -232,7 +258,7 @@ mod tests {
     }
 
     #[test]
-    fn keys_for_another_layer_are_fn() {
+    fn a_key_for_another_layer_is_fn() {
         for code in [
             "MO(1)",
             "TG(_NAV)",
@@ -247,13 +273,64 @@ mod tests {
             "_FN",
             "FN_2",
             "KC_FN1",
-            "LOWER",
-            "KC_LOWER",
-            "RAISE",
             "ADJUST",
-            "TL_LOWR",
+            "FN_MO13",
+            "MO()",
+            // Only a whole word says it.
+            "MO(_FLOWER)",
+            "TG(_UPPER)",
         ] {
             assert_eq!(legend(code).as_deref(), Some(FN), "{code}");
+        }
+    }
+
+    #[test]
+    fn a_key_for_a_layer_that_is_called_lower_or_raise_says_so() {
+        for (id, codes) in [
+            (
+                LOWER,
+                [
+                    "LOWER",
+                    "KC_LOWER",
+                    "_LOWER",
+                    "LOWR",
+                    "LWR_1",
+                    "LAYER_LOWER",
+                    "MO(_LOWER)",
+                    "OSL(LOWER2)",
+                    "TT(LAYER_LOWER)",
+                    "MO(_LW)",
+                    "LM(_LOWER, MOD_LALT)",
+                    "TL_LOWR",
+                    "QK_TRI_LAYER_LOWER",
+                ],
+            ),
+            (
+                RAISE,
+                [
+                    "RAISE",
+                    "KC_RAISE",
+                    "_RAISE",
+                    "RSE",
+                    "RAISE_1",
+                    "LAYER_RAISE",
+                    "MO(_RAISE)",
+                    "TG(RAISE)",
+                    "TT(_RSE)",
+                    "MO(_RS)",
+                    "LM(_RAISE, MOD_LALT)",
+                    "TL_UPPR",
+                    "QK_TRI_LAYER_UPPER",
+                ],
+            ),
+        ] {
+            for code in codes {
+                assert_eq!(legend(code).as_deref(), Some(id), "{code}");
+            }
+        }
+        // Alone, the short names can be anything.
+        for code in ["LW", "RS", "RS_ON"] {
+            assert_eq!(legend(code), None, "{code}");
         }
     }
 
