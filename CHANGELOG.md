@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.10.0](https://github.com/RazorSiM/fusio/compare/v0.9.2...v0.10.0) (2026-12-30)
+
+
+### ⚠ BREAKING CHANGES
+
+* in `manifest.json`, `materials.metallic_abs` has the new parts `sheen`, `folds`, `swirls` and `flow_lines` and no longer `marbling` and `weld_lines`, and the fields of `flakes` are others. Metallic caps have `flow_marks`. In the Rust library, `MetallicAbs`, `Flakes` and `CapInstance` change with them.
+* in the Rust library, `MeshFormat::encode`, `mesh::export::glb` and `mesh::export::gltf::cap_material` also take the profile of the cap.
+
+### Features
+
+* give SA caps a plastic of their own ([#34](https://github.com/RazorSiM/fusio/issues/34)) ([15ecd23](https://github.com/RazorSiM/fusio/commit/15ecd23921298cd23dce3721c08a3bc7b700c06f))
+* make metallic plastic look like the real one ([#36](https://github.com/RazorSiM/fusio/issues/36)) ([26cea18](https://github.com/RazorSiM/fusio/commit/26cea189af4d2cb6031a14c4efe994b1c14e6fc5))
+
 ## [0.9.2](https://github.com/RazorSiM/fusio/compare/v0.9.1...v0.9.2) (2026-12-30)
 
 
