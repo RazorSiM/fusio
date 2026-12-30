@@ -10,6 +10,7 @@ use fusio_core::surface::novelties::BundledNovelty;
 use fusio_studio::colourways::Seen;
 use fusio_studio::edit::{Edit, KeyChange};
 use fusio_studio::spatial::KeyAt;
+use fusio_studio::typography::takes_form;
 use iced::widget::{Column, column, container, row, scrollable, space};
 use iced::{Element, Length, alignment};
 
@@ -291,26 +292,37 @@ impl<'a> Keys<'a> {
         )
     }
 
-    fn form(&self) -> Element<'a, Message> {
-        let forms = self.keys.iter().map(|(at, kit, _)| {
-            let own = self.studio.entry(*at).and_then(|entry| entry.form);
-            own.unwrap_or(kit.options.mods)
+    /// The form of those that can have one, if there are any: the others stay as they are.
+    fn form(&self) -> Option<Element<'a, Message>> {
+        let studio = self.studio;
+        let keyset = studio.project.now().keyset.as_deref()?;
+        let able = self.keys.iter().filter_map(|(at, kit, _)| {
+            let entry = studio.entry(*at)?;
+            let form = entry.form.unwrap_or(kit.options.mods);
+            takes_form(keyset, entry).then(|| (at.in_file(&studio.keyset), form))
         });
-        let own = common(forms);
-        let tokens = self.studio.tokens;
+        let (able, forms): (Vec<_>, Vec<_>) = able.unzip();
+        if able.is_empty() {
+            return None;
+        }
+        let own = common(forms.into_iter());
+        let tokens = studio.tokens;
         let forms = form_choices().map(|(name, form)| {
             let change = KeyChange {
                 form: Some(Some(form)),
                 ..KeyChange::default()
             };
-            (name, own == Some(form), Some(self.change(change)))
+            let edit = Edit::ChangeKeys {
+                keys: able.clone(),
+                change,
+            };
+            (name, own == Some(form), Some(Message::Edit(edit)))
         });
-        column![
+        let form = column![
             label("Modifier Form", SANS_MEDIUM, XS, tokens.muted),
             segments(tokens, forms, Length::Fill),
-        ]
-        .spacing(4)
-        .into()
+        ];
+        Some(form.spacing(4).into())
     }
 
     fn novelty(&self) -> Element<'a, Message> {

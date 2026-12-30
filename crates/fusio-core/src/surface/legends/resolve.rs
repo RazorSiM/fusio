@@ -7,6 +7,7 @@ use kurbo::Vec2;
 use super::context::LegendContext;
 use super::error::LegendError;
 use super::model::{DEFAULT_INSET, Form, IconItem, Item, Legend, LegendSet, Text, Typeface};
+use super::standard::{TEXT, has_icon};
 use crate::schema::{LegendContent, LegendEntry, LegendItem, NameMap};
 use crate::surface::fonts::FontError;
 use crate::{JsonPath, ValidationError};
@@ -38,6 +39,36 @@ pub fn resolve(
     let legends = resolver.done.into_iter();
     let legends = legends.filter_map(|(id, legend)| Some((id.to_owned(), legend?)));
     (legends.collect(), resolver.problems)
+}
+
+/// Whether a key with this legend can have a `form` of its own: only a standard legend with an icon
+/// has more than one, or an entry that is built on such a legend.
+#[must_use]
+pub fn takes_form(entries: &NameMap<LegendEntry>, id: &str) -> bool {
+    let named = id.strip_prefix(TEXT).unwrap_or(id);
+    root(entries, named).is_some_and(has_icon)
+}
+
+/// A legend, the one it is built on, the one that is built on, and so on.
+pub(crate) fn chain<'a>(entries: &'a NameMap<LegendEntry>, id: &'a str) -> Vec<&'a str> {
+    let mut chain = vec![id];
+    let mut last = id;
+    // There are no more steps than entries, unless they go in a circle.
+    while let Some(LegendEntry::Extended { base, .. }) = entries.get(last)
+        && base != last
+        && chain.len() <= entries.len()
+    {
+        chain.push(base);
+        last = base;
+    }
+    chain
+}
+
+/// The standard legend at the end of that, unless the last one is drawn from nothing.
+pub(crate) fn root<'a>(entries: &'a NameMap<LegendEntry>, id: &'a str) -> Option<&'a str> {
+    let last = *chain(entries, id).last()?;
+    let drawn = matches!(entries.get(last), Some(LegendEntry::Items { .. }));
+    (!drawn).then_some(last)
 }
 
 struct Resolver<'a> {

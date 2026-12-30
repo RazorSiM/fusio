@@ -13,6 +13,7 @@ use fusio_core::schema::{
 };
 use fusio_core::surface::fonts::{BundledFont, Face};
 use fusio_core::surface::icons::BuiltinIcon;
+use fusio_core::surface::legends::resolve;
 use fusio_core::surface::legends::standard::{self, TEXT, has_icon, usual_face, usual_script_face};
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::{Diagnostic, JsonPath};
@@ -365,6 +366,13 @@ pub fn rules(id: &str, kit: &KitFile) -> Vec<Rule> {
         }
     }
     rules
+}
+
+/// Whether a key can have a form of its own. Without an icon, a legend has only one, and a novelty
+/// prints instead of the legend.
+#[must_use]
+pub fn takes_form(keyset: &KeysetFile, key: &KeyEntry) -> bool {
+    key.art.is_none() && resolve::takes_form(&keyset.legends, &key.legend)
 }
 
 /// The modifiers of a kit that can print as an icon and have no rule of the kit yet.

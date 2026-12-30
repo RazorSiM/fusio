@@ -13,8 +13,8 @@ use crate::surface::legends::ModifierForm;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::error::LegendError;
 use crate::surface::legends::model::{Content, Form, IconName, Legend, LegendSet};
-use crate::surface::legends::resolve::resolve;
-use crate::surface::legends::standard::{TEXT, find, has_icon, names, standard};
+use crate::surface::legends::resolve::{chain, resolve, root, takes_form};
+use crate::surface::legends::standard::{find, names, standard};
 use crate::{JsonPath, ValidationError};
 
 /// Finds the legends of kits' keys. Sets of legends are made once for each way to print them.
@@ -142,7 +142,7 @@ impl<'a> Printer<'a> {
         options_known: bool,
     ) -> Result<Option<Cow<'s, Legend>>, Problem> {
         let unread = |id: &&str| self.sources.unread.contains(*id);
-        if self.chain(id).iter().any(unread) {
+        if chain(&self.sources.entries, id).iter().any(unread) {
             return Ok(None);
         }
         let set = &legends.set;
@@ -151,7 +151,7 @@ impl<'a> Printer<'a> {
             Err(error) => error,
         };
         let entries = &self.sources.entries;
-        if let Some(base) = self.root(id)
+        if let Some(base) = root(entries, id)
             && base != id
             && !set.contains_key(base)
             && is_standard(base)
@@ -171,32 +171,6 @@ impl<'a> Printer<'a> {
         Err((error.code().into(), format!("{error}{near}")))
     }
 
-    /// A legend, the one it is built on, the one that is built on, and so on.
-    fn chain<'b>(&'b self, id: &'b str) -> Vec<&'b str> {
-        let entries = &self.sources.entries;
-        let mut chain = vec![id];
-        let mut last = id;
-        // There are no more steps than entries, unless they go in a circle.
-        while let Some(LegendEntry::Extended { base, .. }) = entries.get(last)
-            && base != last
-            && chain.len() <= entries.len()
-        {
-            chain.push(base);
-            last = base;
-        }
-        chain
-    }
-
-    /// The standard legend at the end of that, unless the last one is drawn from nothing.
-    fn root<'b>(&'b self, id: &'b str) -> Option<&'b str> {
-        let last = *self.chain(id).last()?;
-        let drawn = matches!(
-            self.sources.entries.get(last),
-            Some(LegendEntry::Items { .. })
-        );
-        (!drawn).then_some(last)
-    }
-
     /// The legends in which a key's own has a form that is not its kit's.
     pub fn in_form(
         &mut self,
@@ -204,8 +178,7 @@ impl<'a> Printer<'a> {
         form: ModifierForm,
         legends: &KitLegends,
     ) -> Result<KitLegends, LegendError> {
-        let named = id.strip_prefix(TEXT).unwrap_or(id);
-        if !self.root(named).is_some_and(has_icon) {
+        if !takes_form(&self.sources.entries, id) {
             let name = id.to_owned();
             return Err(LegendError::NoIcon { name });
         }

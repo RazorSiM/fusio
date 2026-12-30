@@ -1548,6 +1548,7 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
 
 #[cfg(test)]
 mod tests {
+    use fusio_core::surface::legends::ModifierForm;
     use iced::widget::canvas::Program as _;
     use iced::{Vector, mouse, window as windows};
     use kurbo::Point;
@@ -1813,6 +1814,42 @@ mod tests {
             }
             studio.change(Message::Undo);
         }
+    }
+
+    #[test]
+    fn a_form_goes_only_to_keys_that_can_have_one() {
+        let mut studio = opened(&DARK);
+        let [ctrl, shift, space, home] =
+            ["Ctrl", "Shift", "Space", "Home"].map(|legend| named(&studio, legend));
+        let form = |studio: &Studio, at| studio.entry(at).unwrap().form;
+        let is_offered = |studio: &Studio| window(studio).find("Modifier Form").is_ok();
+
+        studio.change(Message::Select(vec![space, ctrl, home, shift]));
+        for (words, own) in [
+            ("Text", ModifierForm::Text),
+            ("Icon", ModifierForm::Icon),
+            ("Both", ModifierForm::Both),
+        ] {
+            click(&mut studio, words);
+            for at in [ctrl, shift] {
+                assert_eq!(form(&studio, at), Some(own));
+            }
+            for at in [space, home] {
+                assert_eq!(form(&studio, at), None);
+            }
+            assert_eq!(studio.compiled.errors, []);
+            studio.change(Message::Undo);
+            assert!(!studio.is_changed(), "one step takes {words} back");
+        }
+
+        for at in [space, home] {
+            studio.change(Message::Select(vec![at]));
+            assert!(!is_offered(&studio));
+        }
+        studio.change(Message::Select(vec![space, home]));
+        assert!(!is_offered(&studio));
+        studio.change(Message::Select(vec![ctrl]));
+        assert!(is_offered(&studio));
     }
 
     #[test]
