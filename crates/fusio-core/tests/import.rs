@@ -163,6 +163,60 @@ fn legends_that_are_not_known_go_by_place() {
     assert_eq!(codes(&layout(&letters())), ["rows-inferred"]);
 }
 
+/// The first legends of keys below three rows of letters.
+fn first(keys: impl IntoIterator<Item = PlacedKey>) -> Vec<String> {
+    let seats = below_letters(keys).into_iter();
+    seats.map(|seat| seat.accepted_legends[0].clone()).collect()
+}
+
+#[test]
+fn an_enter_and_a_backspace_are_known_by_their_forms() {
+    let iso = |legend: Option<&str>| PlacedKey {
+        shape: CapShape::Iso,
+        ..PlacedKey::new(Rect::new(14.0, 0.0, 15.5, 2.0), legend)
+    };
+    let digits = |y: f64| row(4.0, y, "9 0 - =");
+    let found = first(digits(-1.0).chain([key(8.0, -1.0, 2.0, None), iso(None)]));
+    assert_eq!(found[4..], ["Backspace", "Enter"]);
+    // Turned with the keys beside it, as on an Alice.
+    let turned = digits(-1.0).chain([key(8.0, -1.0, 2.0, None)]);
+    let turned = turned.map(|key| PlacedKey {
+        rotation_deg: -12.0,
+        pivot: Point::new(4.0, 0.0),
+        ..key
+    });
+    assert_eq!(first(turned)[4], "Backspace");
+
+    // What is known stays, also a key that is known to print nothing.
+    let known = [key(8.0, -1.0, 2.0, "Delete"), iso(Some("Blank"))];
+    assert_eq!(first(digits(-1.0).chain(known))[4..], ["Delete", "Blank"]);
+    // Other sizes and other places can be anything.
+    for other in [
+        key(8.0, -1.0, 1.0, None),
+        key(8.0, -1.0, 1.5, None),
+        key(8.25, -1.0, 2.0, None),
+        key(8.0, -2.0, 2.0, None),
+        key(2.0, -1.0, 2.0, None),
+    ] {
+        let place = other.rect;
+        assert_eq!(first(digits(-1.0).chain([other]))[4], "Blank", "{place}");
+    }
+}
+
+#[test]
+fn tall_keys_beside_the_digits_of_a_numpad_are_known() {
+    let tall = |x: f64, y: f64| PlacedKey::new(Rect::new(x, y, x + 1.0, y + 2.0), None);
+    let digits = || {
+        let rows = ["7 8 9", "4 5 6", "1 2 3"].into_iter().enumerate();
+        rows.flat_map(|(y, legends)| row(5.0, y as f64, legends))
+    };
+    let found = first(digits().chain([tall(8.0, 0.0), tall(8.0, 2.0)]));
+    assert_eq!(found[9..], ["Num +", "Num Enter"]);
+    // One that is a row lower, one column further, and one without digits beside it.
+    let found = first(digits().chain([tall(8.0, 1.0), tall(9.0, 0.0), tall(12.0, 2.0)]));
+    assert_eq!(found[9..], ["Blank"; 3]);
+}
+
 #[test]
 fn digits_on_a_numpad_are_the_numpads() {
     let mut keys = letters();

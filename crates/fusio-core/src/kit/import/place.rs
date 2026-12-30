@@ -1,9 +1,10 @@
-//! What the place of a key says about it: its sculpt row, and whether it is on a numpad, beside an
-//! ISO Shift, a spacebar or right of one.
+//! What the place of a key says about it: its sculpt row, its legend if that is not known, and
+//! whether it is on a numpad, beside an ISO Shift, a spacebar or right of one.
 
-use kurbo::{Point, Rect};
+use kurbo::{Point, Rect, Size};
 
 use super::{Key, Turn};
+use crate::profile::CapShape;
 use crate::profile::SculptRow::{self, R1, R2, R3, R4};
 
 /// How far places can be apart that are in line, in units.
@@ -155,16 +156,27 @@ fn count_from_bottom(keys: &[(&Key, &str)]) -> Vec<SculptRow> {
 
 // ------------------------------------------------------------------------------------- legends
 
-/// Where a numpad is: how it is turned, and the box round it.
-struct Numpad(Turn, Rect);
+/// Where a numpad is: how it is turned, and the middle of its 5.
+struct Numpad {
+    turn: Turn,
+    five: Point,
+}
+
+impl Numpad {
+    /// Whether a place is on it. It has three columns of digits and one of signs, a row above the
+    /// digits, which can have a gap under it, and one below them.
+    fn has(&self, turn: Turn, at: Point) -> bool {
+        let Point { x, y } = self.five;
+        turn == self.turn && Rect::new(x - 1.6, y - 2.4, x + 2.6, y + 2.4).contains(at)
+    }
+}
 
 /// The legends of these keys, by where the keys are: digits, signs and Enter are the numpad's on a
 /// numpad.
 pub fn on_numpads(keys: &[(&Key, &str)]) -> Vec<Option<String>> {
     let numpads = numpads(keys);
     let on_one = |(key, legend): &(&Key, &str)| {
-        let at = middle(key);
-        let is_on = |pad: &Numpad| pad.0 == key.turn && pad.1.contains(at);
+        let is_on = |pad: &Numpad| pad.has(key.turn, middle(key));
         let has = matches!(
             legend.as_bytes(),
             [b'0'..=b'9' | b'.' | b',' | b'/' | b'-' | b'=']
@@ -196,13 +208,48 @@ fn numpads(keys: &[(&Key, &str)]) -> Vec<Numpad> {
                 (beside(0.0, -1.0), beside(0.0, 1.0)),
                 ("8", "2") | ("2", "8")
             );
-        // Three columns of digits and one of signs. A row above the digits, which can have a gap
-        // under it, and one below them.
-        let Point { x, y } = middle(five);
-        let around = Rect::new(x - 1.6, y - 2.4, x + 2.6, y + 2.4);
-        is_one.then_some(Numpad(five.turn, around))
+        is_one.then(|| Numpad {
+            turn: five.turn,
+            five: middle(five),
+        })
     };
     fives.filter_map(numpad).collect()
+}
+
+/// What the keys print whose form and place leave no doubt about it, whatever their legends are: an
+/// ISO Enter, a 2u Backspace right after the `=`, and the two tall keys right of a numpad's digits.
+pub fn without_doubt(keys: &[(&Key, &str)]) -> Vec<Option<&'static str>> {
+    let numpads = numpads(keys);
+    let is_after_equals = |key: &Key| {
+        let start = Point::new(key.rect.x0, middle(key).y);
+        keys.iter().any(|(other, legend)| {
+            let end = Point::new(other.rect.x1, middle(other).y);
+            *legend == "=" && other.turn == key.turn && (end - start).hypot() < IN_LINE
+        })
+    };
+    let legend = |(key, _): &(&Key, &str)| {
+        let is_size =
+            |w: f64, h: f64| (key.rect.size() - Size::new(w, h)).to_vec2().hypot() < IN_LINE;
+        if key.shape == CapShape::Iso {
+            Some("Enter")
+        } else if is_size(2.0, 1.0) && is_after_equals(key) {
+            Some("Backspace")
+        } else if is_size(1.0, 2.0) {
+            numpads.iter().find_map(|pad| {
+                let is_at = |x: f64, y: f64| {
+                    pad.turn == key.turn && (middle(key) - (pad.five + (x, y))).hypot() < IN_LINE
+                };
+                match () {
+                    () if is_at(2.0, 0.0) => Some("Num +"),
+                    () if is_at(2.0, 2.0) => Some("Num Enter"),
+                    () => None,
+                }
+            })
+        } else {
+            None
+        }
+    };
+    keys.iter().map(legend).collect()
 }
 
 /// Whether the key at `index` is right before a letter in its row. Only ISO's extra key is that has
