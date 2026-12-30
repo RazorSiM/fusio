@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.1](https://github.com/RazorSiM/fusio/compare/v0.9.0...v0.9.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* raise the version of Fusio Studio with every release ([6d2e829](https://github.com/RazorSiM/fusio/commit/6d2e829c526ec018cdaa153354ff82fb9921895e))
+
 ## [0.9.0](https://github.com/RazorSiM/fusio/compare/v0.8.0...v0.9.0) (2026-12-30)
 
 
