@@ -338,11 +338,8 @@ fn lower_and_raise_are_not_two_fn() {
     let report = &report["reports"][0];
     let missing = report["missing"].as_array().unwrap().iter();
     let missing: Vec<_> = missing.map(|cap| (&cap["legend"], &cap["count"])).collect();
-    // The knob has no legend, and the kit has one spacebar of 2u.
-    assert_eq!(
-        missing,
-        [(&json!("Blank"), &json!(1)), (&json!("Space"), &json!(2))]
-    );
+    // The kit has one spacebar of 2u. Its Fn, which no key here has, is on the knob.
+    assert_eq!(missing, [(&json!("Space"), &json!(2))]);
     let seats = report["seats"].as_array().unwrap();
     for (at, legend) in [(40, "Lower"), (43, "Raise")] {
         assert_eq!(seats[at]["has"]["legend"], legend);

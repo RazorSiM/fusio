@@ -17,8 +17,11 @@ Canonical terms used across code, JSON schemas, CLI flags, and documentation.
 - **Inverted kit:** A kit repeating one style's caps in another style's cap colour (e.g. inverted
   mods or inverted alphas), legends unchanged. *(Avoid: alt kit, reverse kit)*
 - **Accent:** A cap in a highlight colour (e.g. Esc, Enter), shared across colourways.
-- **Coverage:** Whether a keyset's kits supply every physical cap required by a target keyboard
-  layout.
+- **Coverage:** Whether a keyset's kits supply a cap that fits every seat of a target keyboard layout,
+  in the seat's row. A seat is *as designed* with the keyboard's own legend. With another legend, a cap
+  *could fit*.
+- **Stand-in:** A cap that could fit: another legend goes there than the keyboard has, such as an Fn in
+  place of Lower.
 
 ## Cap Geometry & Profiles
 

@@ -33,6 +33,7 @@ use std::sync::Arc;
 use kurbo::Rect;
 
 use super::assign::{Choice, Cost, assign};
+use super::coverage::SeatStatus;
 use super::model::{Layout, Seat};
 use super::names::Names;
 use super::stand_in::{Closeness, LegendFit, Named, Wants};
@@ -225,8 +226,22 @@ fn give_out<'a>(
 /// key and of the seat, and last how much the seat likes it.
 const PARTS: usize = 12;
 
+/// Where two of them are that say how a seat fares with a cap.
+const WRONG_ROW: usize = 3;
+const NOT_AS_DESIGNED: usize = 4;
+
 /// A cap that a seat can have, by its place in the offer.
 pub(super) type SeatChoice = Choice<PARTS>;
+
+/// How a seat fares with one of its choices.
+pub(super) fn status(choice: &SeatChoice) -> SeatStatus {
+    let is = |part: usize| choice.cost.0[part] > 0;
+    match () {
+        () if is(WRONG_ROW) => SeatStatus::WrongRow,
+        () if is(NOT_AS_DESIGNED) => SeatStatus::CouldFit,
+        () => SeatStatus::AsDesigned,
+    }
+}
 
 /// A cap that no kit has: what it is, and its legend.
 pub(super) type Added = (CapSpec, String);
@@ -333,11 +348,6 @@ impl<'a> Offer<'a> {
         let mut missing = [0; PARTS];
         missing[..2].copy_from_slice(&[isize::from(self.has_stand_ins), 1]);
         assign(choices, self.caps.len(), Cost(missing))
-    }
-
-    /// The cap at a place in the offer.
-    pub(super) fn cap(&self, place: usize) -> CapSpec {
-        self.caps[place].cap
     }
 
     /// The kit and the key that the cap at a place is from. An added one has none.

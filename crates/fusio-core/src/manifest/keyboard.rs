@@ -1,5 +1,6 @@
 //! The keyboards of a keyset's placements, on a desk and wearing the kits' caps.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use glam::{DAffine3, DVec3};
@@ -10,9 +11,9 @@ use super::flow::Moulded;
 use super::{CapUvs, ExportFile, view};
 use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
 use crate::layout::body::Body;
-use crate::layout::coverage::{Coverage, Lacking};
+use crate::layout::coverage::{Coverage, Lacking, SeatStatus};
 use crate::layout::model::Layout;
-use crate::layout::place::{Placed, Worn, place};
+use crate::layout::place::{Placed, Worn, place, place_with_stand_ins};
 use crate::layout::scene;
 use crate::layout::stand::rows;
 use crate::material::Grain;
@@ -47,10 +48,14 @@ pub fn wearing<'a>(
     let mut problems = ValidationError::new();
     let placed = layouts.iter().map(|(placement, layout)| {
         let placed = place(keyset, layout, Some(placement));
-        for lacking in Coverage::new(&placed).missing {
-            let path = path_of(placement);
-            let message = no_cap(&lacking);
-            problems.push(Diagnostic::new(KEYSET_FILE, path, "missing-cap", message));
+        if !placed.missing.is_empty() {
+            let fitting = place_with_stand_ins(keyset, layout, Some(placement));
+            let fitting = Coverage::new(&fitting);
+            for lacking in Coverage::new(&placed).missing {
+                let path = path_of(placement);
+                let message = no_cap(&lacking, &fitting);
+                problems.push(Diagnostic::new(KEYSET_FILE, path, "missing-cap", message));
+            }
         }
         placed
     });
@@ -63,7 +68,8 @@ pub fn path_of(placement: &Placement) -> JsonPath {
     JsonPath::root().key("placements").key(&placement.name)
 }
 
-fn no_cap(lacking: &Lacking) -> String {
+/// What to do about seats without a cap. `fitting` is the report with caps that could fit.
+fn no_cap(lacking: &Lacking, fitting: &Coverage) -> String {
     let Lacking { legend, cap, .. } = lacking;
     let seats = match lacking.seats.as_slice() {
         [seat] => format!("the seat '{seat}'"),
@@ -73,7 +79,23 @@ fn no_cap(lacking: &Lacking) -> String {
         || "add one to a kit, or name the style of made-up caps as `fill`".to_owned(),
         |why| format!("it cannot be made up: {why}"),
     );
-    format!("its kits have no '{legend}' ({cap}) for {seats}: {help}")
+    let others = fitting
+        .seats
+        .iter()
+        .filter(|seat| seat.status == SeatStatus::CouldFit && lacking.seats.contains(&seat.seat));
+    let others: BTreeSet<&str> = others
+        .filter_map(|seat| seat.has.as_ref())
+        .map(|has| &*has.legend)
+        .collect();
+    let others = others.into_iter().collect::<Vec<_>>().join("', '");
+    let other = match &*others {
+        "" => String::new(),
+        others => format!(
+            ". A '{others}' that is left over could go there, if the seat has it in its \
+             `accepted_legends`"
+        ),
+    };
+    format!("its kits have no '{legend}' ({cap}) for {seats}: {help}{other}")
 }
 
 /// The body round the keys of each keyboard, if it has one. Those on the same layout share it.

@@ -344,7 +344,7 @@ fn keyboard(studio: &Studio) -> Element<'_, Message> {
         title = title.push(badge(
             tokens,
             tone,
-            format!("{has}/{} covered", totals.seats),
+            format!("{has}/{} have a cap", totals.seats),
         ));
     }
     let title = title.spacing(8).align_y(alignment::Vertical::Center);

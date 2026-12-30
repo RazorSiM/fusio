@@ -104,6 +104,51 @@ fn every_problem_is_in_one_report() {
 }
 
 #[test]
+fn a_seat_that_another_cap_could_fit_is_empty_and_a_wrong_row_is_no_problem() {
+    let folder = tempfile::tempdir().unwrap();
+    let fusio = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fusio"));
+        command.current_dir(folder.path()).args(args);
+        command.output().expect("fusio runs")
+    };
+    assert!(
+        fusio(&["init", "keys", "--template", "minimal"])
+            .status
+            .success()
+    );
+    let edit = |file: &str, change: &dyn Fn(&mut Value)| {
+        let file = folder.path().join("keys").join(file);
+        let mut json = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        change(&mut json);
+        std::fs::write(file, json.to_string()).unwrap();
+    };
+    let key = |json: &mut Value, legend: &str, field: &str, value: &str| {
+        let mut keys = json["keys"].as_array_mut().unwrap().iter_mut();
+        keys.find(|key| key["legend"] == legend).unwrap()[field] = json!(value);
+    };
+    edit("keyset.json", &|keyset| {
+        keyset["placements"] = json!({"desk": {"layout": "example:hhkb-7u", "kits": ["base"]}});
+    });
+    edit("kits/base.json", &|kit| key(kit, "Esc", "row", "R2"));
+    let out = fusio(&["validate", "keys", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "a picture can have it");
+
+    edit("kits/base.json", &|kit| key(kit, "Fn", "legend", "Lower"));
+    let out = fusio(&["validate", "keys", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    let report = json(&out);
+    let [error] = &report["errors"].as_array().unwrap()[..] else {
+        panic!("{report:#}")
+    };
+    assert_eq!(error["code"], "missing-cap");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("A 'Lower' that is left over could go there"),
+        "{message}"
+    );
+}
+
+#[test]
 fn empty_seats_are_the_problems_that_coverage_lists() {
     let keys = json!([key(0.0, "A"), key(1.0, "B")]);
     let placements = json!({"desk": {"layout": "example:hhkb-7u", "kits": ["base"]}});

@@ -479,7 +479,7 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
     let mut lines: Vec<Piece> = Vec::new();
     lines.extend(same(studio, found).map(|same| line_of(tokens, "twice", Tone::Warn, same)));
     if let Some(totals) = seen.and_then(|seen| seen.totals) {
-        let (code, tone, words) = covered(totals, studio.import.is_placed);
+        let (code, tone, words) = fitting(totals, studio.import.is_placed);
         lines.push(line_of(tokens, code, tone, words));
     }
     lines.extend(notes.iter().map(|told| of_note(tokens, told)));
@@ -504,25 +504,32 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
 const NOTES: f32 = 138.0;
 
 /// Whether the keyset's kits have the caps for it.
-fn covered(totals: Totals, is_placed: bool) -> (&'static str, Tone, String) {
+fn fitting(totals: Totals, is_placed: bool) -> (&'static str, Tone, String) {
     let Totals {
         seats,
+        could_fit,
         missing,
         wrong_row,
         ..
     } = totals;
-    match (missing, wrong_row) {
-        (0, 0) => {
+    match (missing, wrong_row, could_fit) {
+        (0, 0, 0) => {
             let words = format!("The kits have the right cap for each of its {seats} keys.");
-            ("covered", Tone::Ok, words)
+            ("as-designed", Tone::Ok, words)
         }
-        (0, wrong) => {
+        (0, 0, others) => {
+            let words = format!(
+                "The kits have a cap that fits each of its {seats} keys, {others} of them with another legend than the keyboard has."
+            );
+            ("could-fit", Tone::Ok, words)
+        }
+        (0, wrong, _) => {
             let words = format!(
                 "The kits have a cap for each of its {seats} keys, but {wrong} of these are made for another row."
             );
-            ("covered", Tone::Warn, words)
+            ("wrong-row", Tone::Warn, words)
         }
-        (missing, _) => {
+        (missing, ..) => {
             let more = if is_placed {
                 " Until they have, that is on the list of problems."
             } else {

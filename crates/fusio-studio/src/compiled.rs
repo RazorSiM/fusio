@@ -125,7 +125,7 @@ pub struct MissingCap {
     pub seats: Vec<String>,
 }
 
-/// A cap that covers a seat, but is sculpted for another row.
+/// A cap on a seat that is sculpted for another row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Advisory {
     /// The name of the placement.

@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use fusio_core::kit::templates::KitPreset;
+use fusio_core::layout::coverage::SeatStatus;
 use fusio_core::profile::SculptRow;
 use fusio_studio::watch::Change;
 use iced::{Point, mouse};
@@ -90,7 +91,7 @@ fn point_at(studio: &mut Studio, seat: usize, clicks: bool) {
     let own = &studio.boards.seats.as_ref().unwrap().0[seat];
     let at = on_screen.to_screen(own.area.center());
     let mut ui = window(studio);
-    let below = ui.find("Covered").unwrap().bounds();
+    let below = ui.find("As designed").unwrap().bounds();
     // The picture is in the middle between the two sides, and this line is below its card.
     let middle = (288.0 + 1.0 + 1440.0 - 312.0 - 1.0) / 2.0;
     let under = below.center_y() - 19.0 - 18.0 - 8.0;
@@ -229,7 +230,7 @@ fn a_seat_says_what_it_is_and_gets_its_cap() {
     send(&mut studio, Message::AddExample(ExampleBoard::Alice));
     let missing = seats(&studio, SeatStatus::Missing);
     assert!(missing.len() > 1);
-    let covered = seats(&studio, SeatStatus::Covered)[20];
+    let covered = seats(&studio, SeatStatus::AsDesigned)[20];
     point_at(&mut studio, covered, false);
     assert_eq!(studio.boards.over, Some(covered));
     window(&studio).find("Needs").unwrap();
@@ -270,7 +271,7 @@ fn a_seat_says_what_it_is_and_gets_its_cap() {
 fn a_covered_seat_leads_to_its_key() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    let seat = seats(&studio, SeatStatus::Covered)[17];
+    let seat = seats(&studio, SeatStatus::AsDesigned)[17];
     let legend = {
         let seat = &studio.boards.seats.as_ref().unwrap().0[seat];
         seat.report.has.clone().unwrap().legend

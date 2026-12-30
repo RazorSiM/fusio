@@ -70,7 +70,8 @@ pub fn hint<'a>(
     let tokens = studio.tokens;
     let needs = cap_words(&seat.report.needs, legend(seat));
     let (state, ink) = match seat.status() {
-        SeatStatus::Covered => ("Covered", tokens.ok),
+        SeatStatus::AsDesigned => ("As designed", tokens.ok),
+        SeatStatus::CouldFit => ("Could fit", tokens.muted),
         SeatStatus::WrongRow => ("Wrong row", tokens.warn),
         SeatStatus::Filled => ("Made up", tokens.brand),
         SeatStatus::Missing => ("Missing", tokens.error),
@@ -136,7 +137,7 @@ pub fn view<'a>(
         SeatStatus::Missing => ("MISSING CAP", tokens.error),
         SeatStatus::WrongRow => ("WRONG ROW", tokens.warn),
         SeatStatus::Filled => ("MADE UP", tokens.brand),
-        SeatStatus::Covered => return None,
+        SeatStatus::AsDesigned | SeatStatus::CouldFit => return None,
     };
     let needs = &seat.report.needs;
     let title = format!("{state} · {} {}", needs.row(), legend(seat));

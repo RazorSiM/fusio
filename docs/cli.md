@@ -105,19 +105,21 @@ fusio coverage my-keyset --layout example:hhkb-7u
 fusio coverage my-keyset --qmk
 ```
 
-Says which seats of a keyboard have no cap in the kits, or which of QMK's keyboards the kits cover.
+Says how the kits fit a keyboard, seat by seat, or which of QMK's keyboards the kits cover.
 One of these has to be there:
 
 - `--layout` is a layout file, from the working folder, or a built-in example. Placements on that
   layout are checked one by one, as they are. If there are none, all kits are used in their order.
-  The exit code is 2 if a seat has no cap.
+  The exit code is 2 if a seat has no cap, or only one of a wrong row.
 - `--qmk` looks at [all keyboards of QMK](layouts.md#all-keyboards-of-qmk) with 30 keys or more,
   with all kits. The exit code is 0, however few the kits cover.
 
 With `--qmk`, `--refresh` fetches QMK's repository again, to have its newest boards.
 
 `--json` with `--layout`: `ok`, and `reports` with `ok`, `layout`, `placement`, `totals`, `missing`,
-`filled`, `kits` and `seats` each. [Coverage](layouts.md#coverage) explains the words.
+`wrong_row`, `could_fit`, `filled`, `kits` and `seats` each. In `wrong_row` and `could_fit`, `legend` and
+`cap` are what the keyboard has, and `has` is the cap from a kit. [Coverage](layouts.md#coverage)
+explains the words.
 
 `--json` with `--qmk`:
 

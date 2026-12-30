@@ -109,7 +109,7 @@ impl canvas::Program<app::Message> for SeatsCanvas<'_> {
             let ink = match seat.status() {
                 SeatStatus::Missing => self.tokens.error,
                 SeatStatus::WrongRow => self.tokens.warn,
-                SeatStatus::Covered | SeatStatus::Filled => continue,
+                SeatStatus::AsDesigned | SeatStatus::CouldFit | SeatStatus::Filled => continue,
             };
             frame.stroke(&ring(seat), line(ink.scale_alpha(0.75), 1.5));
         }

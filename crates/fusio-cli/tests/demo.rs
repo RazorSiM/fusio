@@ -33,7 +33,7 @@ fn it_covers_the_example_board_with_caps_of_the_right_rows() {
     let report = &reports[0];
     assert_eq!(
         report["totals"],
-        json!({"seats": 60, "covered": 60, "wrong_row": 0, "filled": 0, "missing": 0})
+        json!({"seats": 60, "as_designed": 60, "could_fit": 0, "wrong_row": 0, "filled": 0, "missing": 0})
     );
     // Its Esc is the novelty.
     let seats = report["seats"].as_array().unwrap();

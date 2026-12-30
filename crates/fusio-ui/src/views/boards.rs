@@ -86,16 +86,18 @@ pub fn cap_words(cap: &CapSpec, legend: &str) -> String {
 /// What a keyboard lacks in a few words, or that it lacks nothing.
 fn state_of(totals: Totals) -> (Tone, String) {
     let Totals {
+        could_fit,
         wrong_row,
         filled,
         missing,
         ..
     } = totals;
-    match (missing, wrong_row, filled) {
-        (0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
-        (0, 0, filled) => (Tone::Neutral, format!("{filled} made up")),
-        (0, 1, _) => (Tone::Warn, "1 wrong row".to_owned()),
-        (0, wrong, _) => (Tone::Warn, format!("{wrong} wrong rows")),
+    match (missing, wrong_row, filled, could_fit) {
+        (0, 0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
+        (0, 0, 0, others) => (Tone::Neutral, format!("{others} could fit")),
+        (0, 0, filled, _) => (Tone::Neutral, format!("{filled} made up")),
+        (0, 1, ..) => (Tone::Warn, "1 wrong row".to_owned()),
+        (0, wrong, ..) => (Tone::Warn, format!("{wrong} wrong rows")),
         (missing, ..) => (Tone::Error, format!("{missing} missing")),
     }
 }
@@ -345,7 +347,7 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (Some(_), None) => Some(badge(tokens, Tone::Error, "Has a problem")),
         (Some(_), Some(board)) => {
             let (tone, words) = match (board.totals.missing, state_of(board.totals)) {
-                (0, (Tone::Ok, _)) => (Tone::Ok, "All covered".to_owned()),
+                (0, (Tone::Ok, _)) => (Tone::Ok, "All as designed".to_owned()),
                 (0, state) => state,
                 (missing, (tone, _)) => (tone, count(missing, "missing cap")),
             };
@@ -513,6 +515,7 @@ fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
         ];
         part.spacing(6).align_y(alignment::Vertical::Center)
     };
+    let others = (totals.could_fit > 0).then(|| part(tokens.muted, totals.could_fit, "Could fit"));
     let made_up = (totals.filled > 0).then(|| part(tokens.brand, totals.filled, "Made up"));
     let kits = studio.own_board().map(|(_, own)| own.kits.join(" → "));
     let kits = kits.map(|kits| {
@@ -521,7 +524,8 @@ fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
         kits.align_x(alignment::Horizontal::Right)
     });
     let content = row![
-        part(tokens.ok, totals.covered, "Covered"),
+        part(tokens.ok, totals.as_designed, "As designed"),
+        others,
         part(tokens.warn, totals.wrong_row, "Wrong row"),
         made_up,
         part(tokens.error, totals.missing, "Missing"),

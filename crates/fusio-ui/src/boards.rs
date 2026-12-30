@@ -9,7 +9,6 @@ use std::sync::Arc;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::ANGLES;
-use fusio_core::layout::coverage::SeatStatus;
 use fusio_core::layout::model::TYPING_ANGLES;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::{
@@ -444,12 +443,12 @@ impl Studio {
 
     // ----------------------------------------------------------------------------- its seats
 
-    /// A covered seat leads to its key. Beside any other there is what can be done about it.
+    /// A seat with a cap that fits leads to its key. Beside any other there is what can be done about it.
     fn press(&mut self, seat: usize) {
         let own = self.boards.seats.as_ref().and_then(|all| all.0.get(seat));
         let Some(own) = own else { return };
         let key = own.key(&self.keyset);
-        if own.status() == SeatStatus::Covered
+        if own.status().fits()
             && let Some(key) = key
         {
             self.change(app::Message::ShowKey(key));
@@ -607,7 +606,7 @@ impl Studio {
             Seats::of(&self.keyset, placement).map(Arc::new)
         });
         let status = |seat: usize| Some(seats.as_ref()?.0.get(seat)?.status());
-        let is_open = |seat: &usize| status(*seat).is_some_and(|own| own != SeatStatus::Covered);
+        let is_open = |seat: &usize| status(*seat).is_some_and(|own| !own.fits());
         boards.open = boards.open.filter(is_open);
         boards.over = boards.over.filter(|seat| status(*seat).is_some());
         boards.seats = seats;

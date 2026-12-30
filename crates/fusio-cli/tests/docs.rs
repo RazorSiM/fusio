@@ -437,7 +437,8 @@ fn every_example_board_is_described_with_kits_that_cover_it() {
         let out = fusio(&format!("coverage keys --layout example:{board} --json"));
         let report: Value = serde_json::from_slice(&out.stdout).unwrap();
         let all = json!({
-            "seats": seats, "covered": seats, "wrong_row": 0, "filled": 0, "missing": 0,
+            "seats": seats, "as_designed": seats, "could_fit": 0, "wrong_row": 0, "filled": 0,
+            "missing": 0,
         });
         assert_eq!(report["reports"][0]["totals"], all, "{board} with {kits:?}");
     }

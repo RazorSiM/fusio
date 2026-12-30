@@ -10,7 +10,7 @@ use rayon::prelude::*;
 use crate::kit::keyset::Keyset;
 use crate::layout::coverage::SeatStatus;
 use crate::layout::model::{Layout, Seat};
-use crate::layout::place::{Added, Offer, choices_at};
+use crate::layout::place::{Added, Offer, choices_at, status};
 use crate::profile::spec::CapSpec;
 
 /// The legend of a seat whose key has none that anybody knows.
@@ -81,10 +81,10 @@ impl<'a> Patterns<'a> {
             let taken = offer.take(&choices.collect::<Vec<_>>());
             let seats = kinds.iter().zip(taken).map(|(kind, taken)| match taken {
                 None => SeatStatus::Missing,
-                Some(cap) if offer.cap(cap).row() == self.kinds[kind.0].cap.row() => {
-                    SeatStatus::Covered
+                Some(cap) => {
+                    let choice = of_kinds[kind.0].iter().find(|choice| choice.item == cap);
+                    choice.map_or(SeatStatus::Missing, status)
                 }
-                Some(_) => SeatStatus::WrongRow,
             });
             self.fit(kinds, seats.collect())
         };

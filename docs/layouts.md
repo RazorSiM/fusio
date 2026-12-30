@@ -34,7 +34,7 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 | --- | --- | --- |
 | `x`, `y` | its left and back edge in units, from any origin | required |
 | `row` | the [row](profiles.md#rows) of the cap that belongs there. In [the bottom row](profiles.md#the-bottom-row), that of the keyset counts instead | required |
-| `accepted_legends` | the legends it takes, the first choice first | required |
+| `accepted_legends` | first the legend that the keyboard has there, then others that [could fit](#which-legends-could-fit) and that pictures can show | required |
 | `w`, `h` | the size of its cap in units | 1 |
 | `shape` | the [shape](profiles.md#shapes) of its cap | `convex` for a Space, else `plain` |
 | `homing` | the homing it prefers, if there is a choice | none |
@@ -105,21 +105,40 @@ fusio preview my-keyset --layout example:hhkb-7u -o previews
 
 ![A keyboard with letters and a few modifiers. The empty seats name the legend and the cap they need](images/coverage.webp)
 
-A cap can go on a seat if its foot has the same size and outline, and its legend is accepted, prints
-the same as one that is, or is another name of the same key: Win, Super and Command are one key, and
-so are Alt and Option, and Enter and Num Enter. Every key of a kit is one cap, so two Shifts need two
-keys.
+A cap can go on a seat if its foot has the same size and outline. Every key of a kit is one cap, so
+two Shifts need two keys.
 
 | Status | Meaning |
 | --- | --- |
-| `covered` | a kit has the cap |
-| `wrong-row` | a kit has one that fits but is sculpted for another row. It counts as covered |
+| `as-designed` | a kit has a cap in the right row with the keyboard's own legend |
+| `could-fit` | a kit has a cap in the right row with another legend. The report names both: `Fn, the board has Lower` |
+| `wrong-row` | a kit has one with a legend that the seat accepts, but sculpted for another row. It does not count, and the exit code is 2 |
 | `filled` | the placement made it up, see `fill` below |
-| `missing` | no kit has one. The exit code is 2 |
+| `missing` | no kit has one that fits. The exit code is 2 |
 
-Where there is a choice, Fusio covers as many seats as possible, then follows `swap`, then takes
-caps of the right row, then those with the first legend that the seat accepts, and then the first
-kits.
+Where there is a choice, as many seats as possible have a cap that fits. Then Fusio follows `swap`,
+then takes the keyboard's own legends, then the first kits, and then the closest legends.
+
+### Which legends could fit
+
+The keyboard's own legend is the first in `accepted_legends`, also under another name of the same key:
+Win, Super and Command are one key, and so are Alt and Option, and Enter and Num Enter. The others in
+the list could fit. So could these, whatever the list says:
+
+| The keyboard has | What could go there |
+| --- | --- |
+| a modifier | any other modifier of its size: Ctrl, Win, Alt, AltGr, Fn, Menu, Lower, Raise and so on |
+| a key left of A, over 1u and up to 1.75u | Caps Lock, Ctrl, Fn, Tab, Esc or Backspace |
+| a Space over 1u and under 2u | a modifier, Backspace, Enter or Shift |
+| any other 1u key with a word on it, or a 1u Space | any 1u cap with a word on it, also with a legend of your own |
+
+A blank cap could go to all of these, as the last choice. Letters, digits, signs, function keys, arrows
+and a numpad's keys only go where the keyboard has them, and so do larger keys, such as a Shift of
+2.25u.
+
+Pictures are stricter. Previews, exports and renders only take the legends in `accepted_legends`, and
+they do show a cap of a wrong row. A seat that only another cap could fit stays empty there, and
+`fusio validate` says which cap that is. To have it on the picture, add its legend to the list.
 
 ### All keyboards of QMK
 

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use fusio_core::kit::keyset::{Keyset, Placement};
 use fusio_core::kit::templates::ProjectTemplate;
-use fusio_core::layout::coverage::SeatStatus::{Covered, Filled, Missing};
+use fusio_core::layout::coverage::SeatStatus::{AsDesigned, CouldFit, Filled, Missing, WrongRow};
 use fusio_core::layout::coverage::{Coverage, SeatStatus, Totals};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::{Placed, place, place_with_stand_ins, placements_on};
@@ -495,7 +495,10 @@ fn fill_makes_up_what_no_kit_has() {
 
     let report = Coverage::new(&placed);
     let statuses: Vec<SeatStatus> = report.seats.iter().map(|seat| seat.status).collect();
-    assert_eq!(statuses, [Covered, Filled, Filled, Filled, Filled, Missing]);
+    assert_eq!(
+        statuses,
+        [AsDesigned, Filled, Filled, Filled, Filled, Missing]
+    );
     assert!(!report.ok);
     assert!(
         report.missing[0]
@@ -557,7 +560,7 @@ fn the_minimal_project_covers_the_example() {
     let report = Coverage::new(&place(&keyset, &layout, None));
     let totals = Totals {
         seats: 60,
-        covered: 60,
+        as_designed: 60,
         ..Totals::default()
     };
     assert_eq!((report.ok, report.totals), (true, totals));
@@ -591,7 +594,7 @@ fn a_tenkeyless_kit_lacks_exactly_the_examples_own_sizes() {
     );
     let totals = Totals {
         seats: 60,
-        covered: 50,
+        as_designed: 50,
         missing: 10,
         ..Totals::default()
     };
@@ -631,7 +634,7 @@ fn a_kit_with_holes_lacks_what_was_taken_out() {
     );
     assert_eq!(report.missing[2].or, ["Super"]);
     assert_eq!(report.missing[2].seats, ["Win", "Win.2"]);
-    assert_eq!(report.totals.covered, 56);
+    assert_eq!(report.totals.as_designed, 56);
 }
 
 /// One of everything: a wrong row, another shape, a cap that is missing and one that is left over.
@@ -675,15 +678,18 @@ fn the_text_starts_with_what_is_missing() {
     assert_eq!(
         text(None),
         "\
-Test: 4 of 8 seats have a cap.
+Test: 2 of 8 seats as designed, 2 in a wrong row, 4 missing.
 
 Missing:
   1 x Win or Super  cherry R4 1.25u
   1 x Entr          cherry R3 2.25u
   2 x Alt           cherry R4 1.25u
 
-Caps that fit, but with the sculpt or shape of another seat:
-  R2 on R1, from base: Delete, Home
+Wrong row, so not covered:
+  1 x Delete  cherry R1 1u, but sculpted for R2
+  1 x Home    cherry R1 1u, but sculpted for R2
+
+Caps that fit, but with the shape of another seat:
   stepped on plain, from base: Caps Lock
 
 Caps left over: 1 of 5 in base."
@@ -691,13 +697,16 @@ Caps left over: 1 of 5 in base."
     assert_eq!(
         text(filled(&keyset)),
         "\
-Test as placed by 'filled': 7 of 8 seats have a cap.
+Test as placed by 'filled': 2 of 8 seats as designed, 2 in a wrong row, 3 made up, 1 missing.
 
 Missing:
   1 x Entr  cherry R3 2.25u, which cannot be made up: there is no legend 'Entr' (see `fusio list legends`; any text prints as 'text:Entr')
 
-Caps that fit, but with the sculpt or shape of another seat:
-  R2 on R1, from base: Delete, Home
+Wrong row, so not covered:
+  1 x Delete  cherry R1 1u, but sculpted for R2
+  1 x Home    cherry R1 1u, but sculpted for R2
+
+Caps that fit, but with the shape of another seat:
   stepped on plain, from base: Caps Lock
 
 In no kit, and made up by the placement:
@@ -715,7 +724,7 @@ fn the_json_has_every_seat() {
     let json = serde_json::to_value(Coverage::new(&placed)).unwrap();
     assert_eq!(
         json["totals"],
-        json!({"seats": 8, "covered": 2, "wrong_row": 2, "filled": 3, "missing": 1})
+        json!({"seats": 8, "as_designed": 2, "could_fit": 0, "wrong_row": 2, "filled": 3, "missing": 1})
     );
     assert_eq!(
         (&json["ok"], &json["placement"]),
@@ -725,6 +734,10 @@ fn the_json_has_every_seat() {
     let filled =
         json!({"legend": "Alt", "cap": "cherry R4 1.25u", "count": 2, "seats": ["Alt", "Alt.2"]});
     assert_eq!(json["filled"][1], filled);
+    let wrong = json!({"legend": "Delete", "cap": "cherry R1 1u", "count": 1, "seats": ["Delete"],
+        "has": {"legend": "Delete", "cap": "cherry R2 1u"}});
+    assert_eq!(json["wrong_row"][0], wrong);
+    assert_eq!(json["could_fit"], json!([]));
     let left = json!([{"key": 4, "legend": "F5", "cap": "cherry R1 1u"}]);
     assert_eq!(json["kits"][0]["unused_keys"], left);
     let seats = json["seats"].as_array().unwrap();
@@ -798,4 +811,65 @@ fn a_keyset_checks_the_seats_of_its_placements() {
         (&*problem.file, &*problem.path, &*problem.code),
         ("boards/own.json", "seats[0]", "cap-size-not-allowed")
     );
+}
+
+#[test]
+fn the_report_names_both_legends_of_a_cap_that_could_fit() {
+    let base = keys(
+        "mod",
+        &["Fn R4", "Fn R4", "Lower R3", "Alt R4 1.25", "Esc R2"],
+    );
+    let keyset = load(&[("base", base)], json!({}));
+    let layout = seats(&[
+        "Lower R4",
+        "Lower R4",
+        "Win/Alt R4 1.25",
+        "Esc R1",
+        "Tab R1",
+        "A R3",
+    ]);
+    let report = Coverage::new(&place_with_stand_ins(&keyset, &layout, None));
+    let statuses: Vec<SeatStatus> = report.seats.iter().map(|seat| seat.status).collect();
+    assert_eq!(
+        statuses,
+        [CouldFit, CouldFit, CouldFit, WrongRow, Missing, Missing]
+    );
+    assert!(!report.ok);
+    assert_eq!(
+        report.to_string(),
+        "\
+Test: 0 of 6 seats as designed, 3 could fit, 1 in a wrong row, 2 missing.
+
+Missing:
+  1 x Tab  cherry R1 1u
+  1 x A    cherry R3 1u
+
+Wrong row, so not covered:
+  1 x Esc  cherry R1 1u, but sculpted for R2
+
+Could fit:
+  2 x Fn, the board has Lower  cherry R4 1u
+  1 x Alt, the board has Win   cherry R4 1.25u
+
+Caps left over: 1 of 5 in base."
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        json["could_fit"][0],
+        json!({"legend": "Lower", "cap": "cherry R4 1u", "has": {"legend": "Fn", "cap": "cherry R4 1u"},
+            "count": 2, "seats": ["Lower", "Lower.2"]})
+    );
+    assert_eq!(json["seats"][0]["status"], "could-fit");
+}
+
+#[test]
+fn only_a_missing_cap_or_a_wrong_row_is_not_ok() {
+    let ok = |caps: &[&str]| {
+        let keyset = load(&[("base", keys("mod", caps))], json!({}));
+        Coverage::new(&place_with_stand_ins(&keyset, &seats(&["Lower R4"]), None)).ok
+    };
+    assert!(ok(&["Lower R4"]));
+    assert!(ok(&["Fn R4"]));
+    assert!(!ok(&["Lower R3"]));
+    assert!(!ok(&["A R4"]));
 }

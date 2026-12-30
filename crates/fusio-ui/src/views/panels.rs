@@ -2,6 +2,7 @@
 //! kits that can be added.
 
 use fusio_core::kit::templates::KitPreset;
+use fusio_core::layout::coverage::{SeatStatus, Totals};
 use fusio_core::material::{Finish, InkProcess};
 use fusio_core::schema::{PaletteColour, Style};
 use fusio_core::surface::InkChannel;
@@ -669,17 +670,7 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
                 vec![secondary(tokens, "Jump to Seat", see)],
             )
         }
-        Entry::Covered(board, seats) => {
-            let words = format!("Every one of its {seats} seats has the right cap.");
-            item(
-                tokens,
-                tokens.ok,
-                "covered".into(),
-                format!("placements.{board}"),
-                words,
-                Vec::new(),
-            )
-        }
+        Entry::Fitting(board, totals) => fitting(tokens, board, *totals),
         Entry::Valid => {
             let keyset = &studio.keyset;
             let caps: usize = keyset.kits.iter().map(|kit| kit.keys.len()).sum();
@@ -695,6 +686,34 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
             )
         }
     }
+}
+
+/// A keyboard with a cap that fits on every seat.
+fn fitting<'a>(tokens: &'static Tokens, board: &str, totals: Totals) -> Element<'a, Message> {
+    let Totals {
+        seats, could_fit, ..
+    } = totals;
+    let (code, words) = match could_fit {
+        0 => (
+            SeatStatus::AsDesigned,
+            format!("Every one of its {seats} seats has the right cap."),
+        ),
+        others => (
+            SeatStatus::CouldFit,
+            format!(
+                "Every one of its {seats} seats has a cap that fits, {others} of them with \
+                 another legend than the keyboard has."
+            ),
+        ),
+    };
+    item(
+        tokens,
+        tokens.ok,
+        code.to_string(),
+        format!("placements.{board}"),
+        words,
+        Vec::new(),
+    )
 }
 
 /// What is so, where, and what can be done.
