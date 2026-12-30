@@ -194,8 +194,12 @@ impl Studio {
 }
 
 fn wait_for(file: &Path) {
+    wait_until(file, || file.exists());
+}
+
+fn wait_until(file: &Path, is_so: impl Fn() -> bool) {
     let start = Instant::now();
-    while !file.exists() {
+    while !is_so() {
         assert!(
             start.elapsed() < Duration::from_secs(20),
             "{}",
@@ -707,7 +711,10 @@ fn a_stopped_run_does_not_have_to_take_finished_pictures_again() {
     let args = ["blender", "render", "--placement", "desk"];
     let mut stopped = studio.command(&args).spawn().unwrap();
     wait_for(&studio.path("bin/stuck"));
-    wait_for(&studio.path("demo/renders").join(DESK[0]));
+    // A picture is there a moment before it is noted as done.
+    let record = studio.path("demo/renders/.fusio.json");
+    let is_noted = || fs::read_to_string(&record).is_ok_and(|text| text.contains(DESK[0]));
+    wait_until(&record, is_noted);
     stopped.kill().unwrap();
     stopped.wait().unwrap();
     wait_for(&studio.path("bin/ended"));

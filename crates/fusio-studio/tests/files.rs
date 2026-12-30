@@ -735,23 +735,31 @@ fn the_watcher_tells_of_others_and_saving_goes_round_in_no_circle() {
             .expect("to be told")
     };
 
-    // Windows tells of the folder too, and now and then not in the same moment.
-    let is_folder = |change: &Change| cfg!(windows) && *change == Change::Files(paths(&["kits"]));
-
     project.edit(&move_key("base", 0.25)).unwrap();
     assert_eq!(project.save().written, ["kits/base.json"]);
-    let mut change = next();
-    while is_folder(&change) {
-        assert_eq!(project.follow(change).files, [""; 0]);
-        change = next();
-    }
+    // It may be told of twice, and Windows tells of its folder too.
     let own = Change::Files(paths(&["kits/base.json"]));
-    assert_eq!(change, own, "not of the file on its way");
-    assert!(project.follow(change).is_empty());
-    assert_eq!(project.unsaved(), [""; 0]);
-    if let Ok(change) = told.recv_timeout(Duration::from_millis(300)) {
-        assert!(is_folder(&change), "that was all, but {change:?}");
+    let is_folder = |change: &Change| cfg!(windows) && *change == Change::Files(paths(&["kits"]));
+    let mut told_of = Vec::new();
+    let mut change = next();
+    loop {
+        let is_own = change == own;
+        assert!(
+            is_own || is_folder(&change),
+            "not of the file on its way, but {change:?}"
+        );
+        told_of.push(change.clone());
+        assert!(told_of.len() < 10, "round in a circle: {told_of:?}");
+        let reloaded = project.follow(change);
+        assert_eq!(reloaded.files, [""; 0]);
+        assert!(!is_own || reloaded.is_empty(), "{reloaded:?}");
+        assert_eq!(project.unsaved(), [""; 0]);
+        match told.recv_timeout(Duration::from_millis(300)) {
+            Ok(another) => change = another,
+            Err(_) => break,
+        }
     }
+    assert!(told_of.contains(&own), "{told_of:?}");
 
     replace(&folder, "keyset.json", "First Pour", "Theirs");
     fs::create_dir(folder.path().join("novelties")).unwrap();
