@@ -171,7 +171,7 @@ These come with a finished import, as `notes`. They say what to look at:
 | Code | What was done |
 | --- | --- |
 | `rows-inferred` | QMK has no sculpt rows, so they go by where the keys are |
-| `legend-by-place` | Neither the default keymap nor a label has a legend for these keys. Their form and place are enough for an ISO Enter, a 2u Backspace after the `=`, and a numpad's tall `+` and Enter. A wide key in the last row became a Space, and all others blanks. Write the right ones into `accepted_legends` |
+| `legend-by-place` | Neither the default keymap nor a label has a legend for these keys. Their form and place are enough for an ISO Enter, a 2.25u Enter after the `'`, a 2u Backspace after the `=`, and a numpad's tall `+` and Enter. A wide key in the last row became a Space, and all others blanks. Write the right ones into `accepted_legends` |
 | `guessed-space` | One of those Spaces is short, so it may be another key |
 | `angles-lost` | The board is an Alice, or has its rows or its thumb keys drawn in steps, so these keys are probably turned. QMK draws them straight, and so has the layout. For an Alice, take one of those among the [example boards](layouts.md#the-example-boards). For any other board, set `rotation_deg` yourself, or see whether KLE has it |
 | `halves-moved` | QMK draws the halves of a split close to each other. The right one has moved, so that there is room for a case round each |
