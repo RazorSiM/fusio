@@ -34,6 +34,12 @@ const WIDEST: f32 = 1160.0;
 const PICTURE: f32 = 460.0;
 /// In a window that is narrower, there is no picture.
 const NARROW: f32 = 960.0;
+/// What is free at either side of the form.
+const SIDE: f32 = 24.0;
+/// How wide a card is at the least, for the longest name of a kit and its number of keys, and what is
+/// between two.
+const CARD: f32 = 184.0;
+const GAP: f32 = 8.0;
 
 /// What the field for the name is called, to begin there.
 pub const NAME: &str = "new-keyset-name";
@@ -44,17 +50,22 @@ pub fn view<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Elem
     let page = responsive(move |window| {
         let room = room(window, WIDEST);
         let has_picture = room.width >= NARROW;
-        let form = container(form(tokens, wizard, has_picture));
-        let form = form.padding(Padding::from([18, 24]));
+        // In a narrow window, the names on the left need the room.
+        let beside = if has_picture {
+            PICTURE.min(room.width * 0.38)
+        } else {
+            0.0
+        };
+        let columns = columns(room.width - beside - 2.0 * SIDE);
+        let form = container(form(tokens, wizard, has_picture, columns));
+        let form = form.padding(Padding::from([18.0, SIDE]));
         let form = scrollable(form).width(Length::Fill);
         let form = thin_scrollbar(tokens, form);
         let content: Piece = if has_picture {
             let line = container(space().width(1).height(Length::Fill));
             let line = line.style(|_| tokens.divider.into());
             let height = room.height.min(FORM);
-            // In a narrow window, the names on the left need the room.
-            let picture = container(picture(tokens, wizard, scale));
-            let picture = picture.width(PICTURE.min(room.width * 0.38));
+            let picture = container(picture(tokens, wizard, scale)).width(beside);
             row![form, line, picture].height(height).into()
         } else {
             container(form).max_height(room.height).into()
@@ -81,7 +92,12 @@ pub fn view<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Elem
 /// How high all of the form is.
 const FORM: f32 = 646.0;
 
-fn form<'a>(tokens: &'static Tokens, wizard: &'a Wizard, has_picture: bool) -> Piece<'a> {
+fn form<'a>(
+    tokens: &'static Tokens,
+    wizard: &'a Wizard,
+    has_picture: bool,
+    columns: usize,
+) -> Piece<'a> {
     let start = &wizard.start;
     let chosen = format!(
         "{} selected · {}",
@@ -97,14 +113,17 @@ fn form<'a>(tokens: &'static Tokens, wizard: &'a Wizard, has_picture: bool) -> P
             section_header(tokens, "Cap Profile", None),
             profiles(tokens, start.profile),
         ],
-        column![titled(tokens, "Starter Kits", chosen), kits(tokens, start),],
+        column![
+            titled(tokens, "Starter Kits", chosen),
+            kits(tokens, start, columns),
+        ],
         // Without a picture, what is beside it has its place here.
         failed(tokens, wizard).filter(|_| !has_picture),
         options(tokens, start),
         (!has_picture).then(|| without_picture(tokens, wizard)),
         column![
             section_header(tokens, "Starter Palette", None),
-            palettes(tokens, start.palette),
+            palettes(tokens, start.palette, columns),
         ],
         summary(tokens, wizard),
     ]
@@ -260,7 +279,7 @@ const KITS: [KitPreset; 10] = [
     KitPreset::Split,
 ];
 
-fn kits<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
+fn kits<'a>(tokens: &'static Tokens, start: &Start, columns: usize) -> Piece<'a> {
     let cards = KITS.map(|preset| {
         let is_chosen = start.kits.contains(&preset);
         let (name, _) = about_preset(preset);
@@ -289,7 +308,16 @@ fn kits<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
             is_chosen,
         )
     });
-    grid(cards, 3)
+    grid(cards, columns)
+}
+
+/// How many cards go beside each other in this width: three, or as many as keep their words.
+fn columns(width: f32) -> usize {
+    match width {
+        width if width >= 3.0 * CARD + 2.0 * GAP => 3,
+        width if width >= 2.0 * CARD + GAP => 2,
+        _ => 1,
+    }
 }
 
 /// So many beside each other.
@@ -299,9 +327,9 @@ fn grid<'a>(cards: impl IntoIterator<Item = Piece<'a>>, columns: usize) -> Piece
     while cards.peek().is_some() {
         let mut few: Vec<Piece> = cards.by_ref().take(columns).collect();
         few.resize_with(columns, || space::horizontal().into());
-        rows.push(Row::with_children(few).spacing(8).into());
+        rows.push(Row::with_children(few).spacing(GAP).into());
     }
-    Column::with_children(rows).spacing(8).into()
+    Column::with_children(rows).spacing(GAP).into()
 }
 
 fn options<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
@@ -362,7 +390,7 @@ fn script_name(script: Script) -> &'static str {
     }
 }
 
-fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette) -> Piece<'a> {
+fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette, columns: usize) -> Piece<'a> {
     let cards = PALETTES.iter().map(|palette| {
         let chips = palette.chips().into_iter().zip(["A", "Fn", "Esc"]);
         let chips = chips.map(|([cap, ink], word)| {
@@ -390,7 +418,7 @@ fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette) -> Piece<'a> {
             palette == chosen,
         )
     });
-    grid(cards, 3)
+    grid(cards, columns)
 }
 
 /// What will be written, and how many keyboards the kits are for.
