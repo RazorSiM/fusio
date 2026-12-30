@@ -232,6 +232,26 @@ fn modifiers_right_of_the_spacebar_accept_each_other() {
     assert_eq!(right_alt, ["Alt", "AltGr", "Win", "Fn", "Menu", "Ctrl"]);
 }
 
+/// A kit without caps for these two layers most often has an Fn.
+#[test]
+fn lower_and_raise_accept_what_an_fn_does() {
+    let keys = [
+        key(1.0, 3.0, 1.0, "Fn"),
+        key(2.0, 3.0, 1.0, "Lower"),
+        key(3.0, 3.0, 6.25, "Space"),
+        key(9.25, 3.0, 1.0, "Raise"),
+        key(10.25, 3.0, 1.0, "Fn"),
+    ];
+    let expected: [&[&str]; 5] = [
+        &["Fn"],
+        &["Lower", "Fn"],
+        &["Space"],
+        &["Raise", "Fn", "Alt", "Win", "Menu", "Ctrl"],
+        &["Fn", "Alt", "Win", "Menu", "Ctrl"],
+    ];
+    assert_eq!(accepted(&below_letters(keys)), expected);
+}
+
 #[test]
 fn a_spacebar_that_is_turned_has_a_right_side_too() {
     let turned = |x: f64, y: f64, w: f64, legend| PlacedKey {

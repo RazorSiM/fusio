@@ -138,11 +138,17 @@ fn as_key(seat: &SeatEntry) -> PlacedKey {
 fn is_as_imported(board: &LayoutFile) {
     let keys: Vec<PlacedKey> = board.seats.iter().map(as_key).collect();
     let import = import::layout(&keys, "board.json", &board.name, board.typing_angle_deg);
-    let import = LayoutFile {
+    let mut import = LayoutFile {
         // This is not for the keys to say.
         case: board.case,
         ..import.unwrap().layout
     };
+    for seat in &mut import.seats {
+        // An import only knows what a key does, and a board knows which cap it has.
+        if ["Lower", "Raise"].contains(&&*seat.accepted_legends[0]) {
+            seat.accepted_legends.truncate(1);
+        }
+    }
     assert_eq!(import, *board);
 }
 
