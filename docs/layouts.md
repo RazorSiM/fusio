@@ -105,8 +105,10 @@ fusio preview my-keyset --layout example:hhkb-7u -o previews
 
 ![A keyboard with letters and a few modifiers. The empty seats name the legend and the cap they need](images/coverage.webp)
 
-A cap can go on a seat if its foot has the same size and outline, and its legend is accepted or
-prints the same as one that is. Every key of a kit is one cap, so two Shifts need two keys.
+A cap can go on a seat if its foot has the same size and outline, and its legend is accepted, prints
+the same as one that is, or is another name of the same key: Win, Super and Command are one key, and
+so are Alt and Option, and Enter and Num Enter. Every key of a kit is one cap, so two Shifts need two
+keys.
 
 | Status | Meaning |
 | --- | --- |
@@ -116,7 +118,8 @@ prints the same as one that is. Every key of a kit is one cap, so two Shifts nee
 | `missing` | no kit has one. The exit code is 2 |
 
 Where there is a choice, Fusio covers as many seats as possible, then follows `swap`, then takes
-caps of the right row, and then the first kits.
+caps of the right row, then those with the first legend that the seat accepts, and then the first
+kits.
 
 ### All keyboards of QMK
 

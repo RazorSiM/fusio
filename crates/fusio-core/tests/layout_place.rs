@@ -7,7 +7,8 @@ use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::layout::coverage::SeatStatus::{Covered, Filled, Missing};
 use fusio_core::layout::coverage::{Coverage, SeatStatus, Totals};
 use fusio_core::layout::model::Layout;
-use fusio_core::layout::place::{Placed, place, placements_on};
+use fusio_core::layout::place::{Placed, place, place_with_stand_ins, placements_on};
+use fusio_core::layout::stand_in::{Closeness, LegendFit};
 use fusio_core::profile::ProfileId;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -94,6 +95,11 @@ fn worn(placed: &Placed) -> Vec<String> {
 /// What seats take from all kits.
 fn from_all(kits: &[(&str, Value)], layout: &Layout) -> Vec<String> {
     worn(&place(&load(kits, json!({})), layout, None))
+}
+
+/// What seats take from all kits if other legends can stand in for theirs.
+fn with_stand_ins(kits: &[(&str, Value)], layout: &Layout) -> Vec<String> {
+    worn(&place_with_stand_ins(&load(kits, json!({})), layout, None))
 }
 
 /// What seats take in a placement with these fields.
@@ -288,6 +294,121 @@ fn kits_come_in_the_order_of_the_placement() {
         from_placement(&kits, json!({"kits": ["extra"]}), &layout),
         ["extra[0] Esc", "none", "none"]
     );
+}
+
+#[test]
+fn a_seats_own_legend_goes_before_the_first_kit() {
+    let kits = [
+        ("base", keys("mod", &["Fn R4", "Lower R3"])),
+        ("forty", keys("alpha", &["Lower R4"])),
+    ];
+    let layout = seats(&["Lower/Fn R4"]);
+    assert_eq!(from_all(&kits, &layout), ["forty[0] Lower"]);
+    assert_eq!(with_stand_ins(&kits, &layout), ["forty[0] Lower"]);
+    // But the right row goes before it.
+    assert_eq!(from_all(&kits[..1], &layout), ["base[0] Fn"]);
+}
+
+#[test]
+fn a_key_can_have_another_name() {
+    let layout = seats(&["Alt R4 1.25", "Win R4 1.25"]);
+    let base = keys("mod", &["Command R4 1.25", "Option R4 1.25"]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        ["base[1] Option", "base[0] Command"]
+    );
+    // The name that the seat has goes first.
+    let base = keys("mod", &["Command R4 1.25", "Win R4 1.25"]);
+    assert_eq!(
+        from_all(&[("base", base)], &layout),
+        ["none", "base[1] Win"]
+    );
+    // As icons, the two Enters do not look the same.
+    let icons = json!({"schema_version": 1, "name": "Base", "legends": {"mods": "icon"},
+        "keys": keys("mod", &["Num_Enter R3"])});
+    let folder = project(&[
+        ("keyset.json", keyset(json!({}))),
+        ("kits/base.json", icons.to_string()),
+    ]);
+    let keyset = Keyset::load(folder.path()).unwrap();
+    let layout = seats(&["Enter R3"]);
+    assert_eq!(worn(&place(&keyset, &layout, None)), ["base[0] Num Enter"]);
+}
+
+// --------------------------------------------------------------------------------- stand-ins
+
+#[test]
+fn a_legend_stands_in_only_if_asked() {
+    let kits = [("base", keys("mod", &["Fn R4", "Ctrl R4 1.25", "A R3"]))];
+    let layout = seats(&["Space R4", "Win R4 1.25", "Shift R3"]);
+    assert_eq!(from_all(&kits, &layout), ["none"; 3]);
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[0] Fn", "base[1] Ctrl", "none"]
+    );
+    let keyset = load(&kits, json!({}));
+    let placed = place_with_stand_ins(&keyset, &layout, None);
+    let fits = placed.caps.iter().map(|worn| worn.fit);
+    assert_eq!(
+        fits.collect::<Vec<_>>(),
+        [Closeness::Other, Closeness::SameKind].map(LegendFit::CouldFit)
+    );
+}
+
+#[test]
+fn a_stand_in_leaves_a_cap_to_the_seat_that_has_its_legend() {
+    let layout = seats(&["Space R4", "Lower R4", "Raise R4"]);
+    let kits = [("base", keys("mod", &["Raise R4", "Lower R4", "Menu R4"]))];
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[2] Menu", "base[1] Lower", "base[0] Raise"]
+    );
+    // Also if there are not enough for all.
+    let kits = [("base", keys("mod", &["Raise R4", "Lower R4"]))];
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["none", "base[1] Lower", "base[0] Raise"]
+    );
+}
+
+#[test]
+fn the_closest_stand_in_is_taken() {
+    let all = ["Blank R4", "End R4", "Ctrl R4", "AltGr R4"];
+    let layout = seats(&["Alt R4"]);
+    for (count, expected) in [
+        (4, "base[3] AltGr"),
+        (3, "base[2] Ctrl"),
+        (2, "base[1] End"),
+        (1, "base[0] Blank"),
+    ] {
+        let kits = [("base", keys("mod", &all[..count]))];
+        assert_eq!(with_stand_ins(&kits, &layout), [expected]);
+    }
+}
+
+#[test]
+fn a_stand_in_goes_before_a_wrong_row() {
+    let kits = [("base", keys("mod", &["Delete R2", "Insert R1"]))];
+    let layout = seats(&["Delete R1"]);
+    assert_eq!(from_all(&kits, &layout), ["base[0] Delete!"]);
+    assert_eq!(with_stand_ins(&kits, &layout), ["base[1] Insert"]);
+    // One of a wrong row stands in for nothing.
+    let layout = seats(&["Delete R1", "Home R1"]);
+    assert_eq!(
+        with_stand_ins(&kits, &layout),
+        ["base[0] Delete!", "base[1] Insert"]
+    );
+    let only = [("base", keys("mod", &["Insert R2"]))];
+    assert_eq!(with_stand_ins(&only, &layout), ["none", "none"]);
+}
+
+#[test]
+fn with_stand_ins_a_cap_that_fits_counts_for_more_than_two_of_a_wrong_row() {
+    let kits = [("base", keys("mod", &["F R1", "G R2"]))];
+    let layout = seats(&["F/G R1", "F R2"]);
+    // A picture has the fewest holes.
+    assert_eq!(from_all(&kits, &layout), ["base[1] G!", "base[0] F!"]);
+    assert_eq!(with_stand_ins(&kits, &layout), ["base[0] F", "none"]);
 }
 
 #[test]

@@ -329,7 +329,7 @@ fn a_step_that_would_win_nothing_is_none() {
     // to the first seat, the Q to the last, and the blank to the one that nobody knows the legend
     // of. That is as good for them, and the third seat still has none. It takes two.
     let keyset = with("Blank, Q");
-    let boards = keyboards(&["E/Q R2, Blank R2, E R2, P/Blank/Q", "Q, T", "Q, E R2"]);
+    let boards = keyboards(&["E/Q R2, Blank R2, E R2, Blank/Q", "Q, T", "Q, E R2"]);
     let lacks = &Survey::new(&keyset, &boards, &[]).keyboards[0].lacks;
     assert_eq!(texts(lacks), "1 x 1u R2 E");
     let with_it = Survey::new(&with("Blank, Q, E R2"), &boards[..1], &[]);

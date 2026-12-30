@@ -1,17 +1,18 @@
 //! Which cap each seat of a keyboard takes.
 //!
 //! [`place`](fn@place) gives a layout's seats caps from a keyset's kits. A cap can go on a seat if
-//! its foot has the same size and outline, and its legend is one that the seat accepts, or prints
-//! the same as one of those. Each cap is there once. Of all ways to give them out, the best is the
-//! one that
+//! its foot has the same size and outline, and its legend is one that the seat accepts, is another
+//! name of the same key, or prints the same. Each cap is there once. Of all ways to give them out,
+//! the best is the one that
 //!
 //! 1. covers the most seats, then
 //! 2. takes the most caps from the kit that `swap` names for their legend, then
 //! 3. has the fewest caps in a wrong sculpt row, then
-//! 4. takes them from the earliest kits, then
-//! 5. has the legends that the seats would rather have,
-//! 6. the shapes, and
-//! 7. the homing.
+//! 4. has the most caps [as designed](LegendFit::AsDesigned), with the seat's first legend, then
+//! 5. takes them from the earliest kits, then
+//! 6. has the legends that the seats would rather have,
+//! 7. the shapes, and
+//! 8. the homing.
 //!
 //! Among equals the first keys of a kit are taken, and the first seats have the better choice. So a
 //! seat gets its favourite unless another seat, which can have no other cap, needs it.
@@ -19,6 +20,11 @@
 //! A cap in a wrong row **does cover** its seat: it fits the switch and has the right legend, and
 //! people do use such caps. But rows are sculpted, so it stands out from its neighbours. It is only
 //! taken where no kit has the right one, and [`Worn::has_wrong_row`] tells.
+//!
+//! That is for pictures: they only have what the layout asks for. [`place_with_stand_ins`] is for the
+//! question whether the kits fit. A seat also takes a cap of its row whose legend can
+//! [stand in](super::stand_in) for its own, and before all else the most seats have a cap that fits, in
+//! the right row.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -29,6 +35,7 @@ use kurbo::Rect;
 use super::assign::{Choice, Cost, assign};
 use super::model::{Layout, Seat};
 use super::names::Names;
+use super::stand_in::{Closeness, LegendFit, Named, Wants};
 use crate::kit::keyset::{Keyset, Placement, PlacementLayout};
 use crate::kit::kit::{Key, KeyArt, Kit, Style};
 use crate::profile::spec::CapSpec;
@@ -62,6 +69,8 @@ pub struct Worn<'a> {
     pub cap: CapSpec,
     /// The id of its legend.
     pub legend: &'a str,
+    /// How that goes with the seat.
+    pub fit: LegendFit,
     pub style: &'a Arc<Style>,
     /// What it prints. One that a key of the keyset prints as well is the same `Arc`.
     pub form: Arc<Form>,
@@ -88,13 +97,18 @@ pub struct Supply<'a> {
 }
 
 impl<'a> Worn<'a> {
-    fn of_key(names: &mut Names, seat: &'a Seat, kit: &'a Kit, key: &'a Key) -> Self {
+    fn of_key(
+        names: &mut Names,
+        (seat, fit): (&'a Seat, LegendFit),
+        (kit, key): (&'a Kit, &'a Key),
+    ) -> Self {
         Self {
             name: names.cap(Some(&kit.id), &key.legend),
             seat,
             from: Some((kit, key)),
             cap: key.cap,
             legend: &key.legend,
+            fit,
             style: &key.style,
             form: Arc::clone(&key.form),
             art: key.art.as_ref(),
@@ -140,7 +154,29 @@ pub fn place<'a>(
     layout: &'a Layout,
     placement: Option<&'a Placement>,
 ) -> Placed<'a> {
-    let offer = Offer::new(keyset, placement);
+    give_out(&Offer::new(keyset, placement), layout, placement)
+}
+
+/// The same, but seats also take caps whose legends can [stand in](super::stand_in) for theirs. The
+/// caps are not all what the layout asks for: [`Worn::fit`] tells.
+#[must_use]
+pub fn place_with_stand_ins<'a>(
+    keyset: &'a Keyset,
+    layout: &'a Layout,
+    placement: Option<&'a Placement>,
+) -> Placed<'a> {
+    let offer = Offer {
+        has_stand_ins: true,
+        ..Offer::new(keyset, placement)
+    };
+    give_out(&offer, layout, placement)
+}
+
+fn give_out<'a>(
+    offer: &Offer<'a>,
+    layout: &'a Layout,
+    placement: Option<&'a Placement>,
+) -> Placed<'a> {
     let seats = layout.seats.iter();
     let choices = seats.map(|seat| choices_at(seat.index, offer.choices(seat)));
     let taken = offer.take(&choices.collect::<Vec<_>>());
@@ -148,8 +184,9 @@ pub fn place<'a>(
     let mut names = Names::default();
     let (mut caps, mut missing) = (Vec::new(), Vec::new());
     for (seat, taken) in layout.seats.iter().zip(&taken) {
-        if let Some((kit, key)) = taken.and_then(|taken| offer.key(taken)) {
-            caps.push(Worn::of_key(&mut names, seat, kit, key));
+        let taken = taken.and_then(|taken| Some((offer.fit(seat, taken)?, offer.key(taken)?)));
+        if let Some((fit, key)) = taken {
+            caps.push(Worn::of_key(&mut names, (seat, fit), key));
             continue;
         }
         let made = placement.and_then(|placement| {
@@ -183,13 +220,10 @@ pub fn place<'a>(
     }
 }
 
-/// The parts of what it costs to put a cap on a seat, the weightiest first: the seven that the
-/// [module](self) lists, then the places of the key and of the seat, and last how much the seat
-/// likes it.
-const PARTS: usize = 10;
-
-/// What a seat without a cap costs.
-const MISSING: Cost<PARTS> = Cost([1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+/// The parts of what it costs to put a cap on a seat, the weightiest first: whether it does not fit,
+/// if there are stand-ins, and the eight that the [module](self) lists. Then come the places of the
+/// key and of the seat, and last how much the seat likes it.
+const PARTS: usize = 12;
 
 /// A cap that a seat can have, by its place in the offer.
 pub(super) type SeatChoice = Choice<PARTS>;
@@ -207,6 +241,8 @@ pub(super) struct Offer<'a> {
     /// Legend ids, each with the rank of the kit that its seats try first.
     swap: NameMap<usize>,
     caps: Vec<Offered<'a>>,
+    /// Whether seats take legends that can stand in for theirs.
+    has_stand_ins: bool,
 }
 
 struct Offered<'a> {
@@ -217,11 +253,18 @@ struct Offered<'a> {
     cap: CapSpec,
     /// The id of its legend.
     legend: &'a str,
+    named: Named<'a>,
     /// The outline of its foot.
     cells: Vec<Rect>,
     /// What its legend prints, see [`printed`].
     prints: Option<Cow<'a, Legend>>,
 }
+
+/// What the legends of a seat print in a kit, `None` for nothing, see [`printed`].
+type Prints<'a> = Vec<Option<Cow<'a, Legend>>>;
+
+/// How the legend of a cap goes with a seat, and the cost of that among legends that go equally well.
+type Liked = (LegendFit, usize);
 
 impl<'a> Offer<'a> {
     pub(super) fn new(keyset: &'a Keyset, placement: Option<&Placement>) -> Self {
@@ -247,6 +290,7 @@ impl<'a> Offer<'a> {
             open,
             swap,
             kits,
+            has_stand_ins: false,
         };
         for (rank, kit) in offer.kits.clone().into_iter().enumerate() {
             for key in &kit.keys {
@@ -276,6 +320,7 @@ impl<'a> Offer<'a> {
             key,
             cap,
             legend,
+            named: Named::new(legend),
             cells: cap.cells(),
             prints: printed(self.keyset, self.kits[rank], legend),
         });
@@ -284,7 +329,10 @@ impl<'a> Offer<'a> {
     /// The place in the offer of the cap that each seat takes, if these are what they can choose
     /// from.
     pub(super) fn take(&self, choices: &[Vec<SeatChoice>]) -> Vec<Option<usize>> {
-        assign(choices, self.caps.len(), MISSING)
+        // Without a cap, a seat has none that fits either.
+        let mut missing = [0; PARTS];
+        missing[..2].copy_from_slice(&[isize::from(self.has_stand_ins), 1]);
+        assign(choices, self.caps.len(), Cost(missing))
     }
 
     /// The cap at a place in the offer.
@@ -298,22 +346,62 @@ impl<'a> Offer<'a> {
         key.map(|key| (self.kits[rank], key))
     }
 
+    /// What a seat's legends print in the kit at a place in the offer.
+    fn prints(&self, seat: &Seat, rank: usize) -> Prints<'a> {
+        let legends = seat.legends.iter();
+        let legends = legends.map(|legend| printed(self.keyset, self.kits[rank], legend));
+        legends.collect()
+    }
+
+    /// How the legend of a cap goes with a seat that wants this and whose legends print that in the
+    /// cap's kit. `None` if it does not.
+    fn liked(&self, seat: &Seat, wants: &Wants, prints: &Prints, cap: &Offered) -> Option<Liked> {
+        // The name itself, then what looks like it, then the same key by another name.
+        const WAYS: usize = 3;
+        let mut accepted = seat.legends.iter().zip(prints).enumerate();
+        let accepted = accepted.find_map(|(place, (id, prints))| {
+            let way = match () {
+                () if id == cap.legend => 0,
+                () if prints.is_some() && *prints == cap.prints => 1,
+                () if wants.is_same_key(place, cap.named) => 2,
+                () => return None,
+            };
+            Some((LegendFit::accepted(place), WAYS * place + way))
+        });
+        if accepted.is_some() || !self.has_stand_ins || cap.cap.row() != seat.cap.row() {
+            return accepted;
+        }
+        let closeness = wants.stand_in(cap.named)?;
+        let further = match closeness {
+            Closeness::Accepted(_) | Closeness::Akin => 0,
+            Closeness::SameKind => 1,
+            Closeness::Other => 2,
+            Closeness::Blank => 3,
+        };
+        let cost = WAYS * seat.legends.len() + further;
+        Some((LegendFit::CouldFit(closeness), cost))
+    }
+
+    /// How the legend of the cap at a place goes with a seat.
+    fn fit(&self, seat: &Seat, place: usize) -> Option<LegendFit> {
+        let cap = &self.caps[place];
+        let prints = self.prints(seat, cap.rank);
+        let liked = self.liked(seat, &Wants::new(seat), &prints, cap);
+        liked.map(|(fit, _)| fit)
+    }
+
     /// The caps that can go on a seat, the best first. That depends on the cap that it is made for
     /// and the legends that it accepts, and not on where it is: [`choices_at`] adds that.
     pub(super) fn choices(&self, seat: &Seat) -> Vec<SeatChoice> {
         let cells = seat.cap.cells();
         let first = seat.legends.iter().find_map(|legend| self.swap.get(legend));
         // By kit: the homing that it would give the seat's cap, and what the seat's legends print.
-        let kits: Vec<_> = self
-            .kits
-            .iter()
-            .map(|kit| {
-                let legends = seat.legends.iter();
-                let legends = legends.map(|legend| printed(self.keyset, kit, legend));
-                let homing = seat.cap_from(&kit.options).homing();
-                (homing, legends.collect::<Vec<_>>())
-            })
-            .collect();
+        let kits = self.kits.iter().enumerate().map(|(rank, kit)| {
+            let homing = seat.cap_from(&kit.options).homing();
+            (homing, self.prints(seat, rank))
+        });
+        let kits: Vec<_> = kits.collect();
+        let wants = Wants::new(seat);
         let caps = self.caps.iter().enumerate();
         let choices = caps.filter_map(|(item, offered)| {
             let Offered { rank, cap, .. } = *offered;
@@ -321,18 +409,15 @@ impl<'a> Offer<'a> {
             if offered.cells != cells || (rank >= self.open && !is_first) {
                 return None;
             }
-            let (homing, legends) = &kits[rank];
-            let mut accepted = seat.legends.iter().zip(legends).enumerate();
-            let legend = accepted.find_map(|(n, (id, prints))| {
-                let same_print = || prints.is_some() && *prints == offered.prints;
-                (id == offered.legend)
-                    .then_some(2 * n)
-                    .or_else(|| same_print().then_some(2 * n + 1))
-            })?;
+            let (homing, prints) = &kits[rank];
+            let (fit, legend) = self.liked(seat, &wants, prints, offered)?;
+            let is_wrong_row = cap.row() != seat.cap.row();
             let cost = Cost([
+                isize::from(self.has_stand_ins && is_wrong_row),
                 0,
                 isize::from(first.is_some() && !is_first),
-                isize::from(cap.row() != seat.cap.row()),
+                isize::from(is_wrong_row),
+                isize::from(fit != LegendFit::AsDesigned),
                 rank.cast_signed(),
                 legend.cast_signed(),
                 isize::from(cap.shape() != seat.cap.shape()),
@@ -372,7 +457,7 @@ impl<'a> Offer<'a> {
             Ok(form.clone())
         };
         let mut wrong = None;
-        for legend in &seat.legends {
+        for (place, legend) in seat.legends.iter().enumerate() {
             match form(legend) {
                 Ok(form) => {
                     let mut known = self.keyset.keys().map(|(_, key)| &key.form);
@@ -383,6 +468,7 @@ impl<'a> Offer<'a> {
                         from: None,
                         cap,
                         legend,
+                        fit: LegendFit::accepted(place),
                         style,
                         form: known.unwrap_or_else(|| Arc::new(form)),
                         art: None,
