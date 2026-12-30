@@ -1,4 +1,4 @@
-//! How many of QMK's keyboards the kits cover, for people who watch the number while they work.
+//! How many of QMK's keyboards the kits fit, for people who watch the number while they work.
 //!
 //! The numbers are those of `fusio coverage --qmk`. Finding them takes about a second, of which most
 //! goes into reading the keyboards. These stay the same as long as the archive and the rows of the

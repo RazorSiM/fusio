@@ -5,8 +5,10 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::coverage::Coverage;
 use fusio_core::layout::model::{Layout, Seat};
-use fusio_core::layout::place::place;
-use fusio_core::layout::survey::{Candidate, Family, Keyboard, NeededCap, Survey};
+use fusio_core::layout::place::place_with_stand_ins;
+use fusio_core::layout::survey::{
+    BoardStatus, Candidate, Family, Keyboard, NeededCap, StandIn, Survey, Totals,
+};
 use fusio_core::profile::ProfileId;
 use serde_json::{Value, json};
 
@@ -89,7 +91,7 @@ fn texts(caps: &[NeededCap]) -> String {
 }
 
 #[test]
-fn a_keyboard_is_covered_if_one_of_its_layouts_is() {
+fn the_kits_fit_a_keyboard_if_they_fit_one_of_its_layouts() {
     let keyset = with("Q, W, Shift R4 2.25");
     let boards = [
         keyboard("first", &["Q, W", "Q, E"]),
@@ -107,24 +109,28 @@ fn a_keyboard_is_covered_if_one_of_its_layouts_is() {
             .find(|board| board.name == name)
             .unwrap();
         let lacks = texts(&report.lacks);
-        (
-            report.layout.as_str(),
-            report.covered,
-            report.wrong_row,
-            lacks,
-        )
+        (report.layout.as_str(), report.status, lacks)
     };
-    assert_eq!(of("first"), ("first a", true, 0, String::new()));
-    assert_eq!(of("second"), ("second b", true, 0, String::new()));
+    assert_eq!(
+        of("first"),
+        ("first a", BoardStatus::AsDesigned, String::new())
+    );
+    assert_eq!(
+        of("second"),
+        ("second b", BoardStatus::AsDesigned, String::new())
+    );
     // The layout that lacks the least, and of equals the first.
     let shift = "1 x 1.75u R4 Shift".to_owned();
-    assert_eq!(of("neither"), ("neither b", false, 0, shift));
-    assert_eq!(of("twice"), ("twice a", false, 0, "1 x 1u R3 Q".to_owned()));
-    assert_eq!(of("other row"), ("other row a", true, 1, String::new()));
+    assert_eq!(of("neither"), ("neither b", BoardStatus::Missing, shift));
+    let q = "1 x 1u R3 Q".to_owned();
+    assert_eq!(of("twice"), ("twice a", BoardStatus::Missing, q));
+    // One of another row does not count, so it still needs one.
+    let q = "1 x 1u R2 Q".to_owned();
+    assert_eq!(of("other row"), ("other row a", BoardStatus::WrongRow, q));
     let totals = survey.totals;
     assert_eq!(
-        (totals.keyboards, totals.covered, totals.wrong_row),
-        (5, 3, 1)
+        (totals.keyboards, totals.as_designed, totals.wrong_row),
+        (5, 2, 1)
     );
 }
 
@@ -135,7 +141,7 @@ fn what_a_keyboard_lacks_is_what_its_own_report_says() {
         "Q, Alt/Win/Ctrl R4 1.5, Win/Super/Alt R4 1.5, Win/Super/Alt R4 1.5, Ctrl R4 1.5, F";
     let boards = keyboards(&[seats]);
     let layout = boards[0].layouts[0].layout.as_ref().unwrap();
-    let report = Coverage::new(&place(&keyset, layout, None));
+    let report = Coverage::new(&place_with_stand_ins(&keyset, layout, None));
     let survey = Survey::new(&keyset, &boards, &[]);
     let lacks = &survey.keyboards[0].lacks;
     assert_eq!(lacks.len(), report.missing.len());
@@ -157,26 +163,123 @@ fn keys_without_a_known_legend_are_counted_apart() {
     let survey = Survey::new(&keyset, &boards, &[]);
     let totals = survey.totals;
     assert_eq!(
-        (totals.covered, totals.unknown_only, totals.guessed),
+        (totals.as_designed, totals.unknown_only, totals.guessed),
         (1, 1, 1)
     );
     let of = |board: usize| {
         let report = &survey.keyboards[board];
-        (report.covered, report.unknown, texts(&report.lacks))
+        (report.status, report.unknown, texts(&report.lacks))
     };
-    assert_eq!(of(0), (false, 1, String::new()));
-    assert_eq!(of(1), (false, 1, "1 x 1u R3 E".to_owned()));
+    assert_eq!(of(0), (BoardStatus::UnknownOnly, 1, String::new()));
+    let e = "1 x 1u R3 E".to_owned();
+    assert_eq!(of(1), (BoardStatus::Missing, 1, e));
+    assert_eq!(totals.unknown, 2);
     // Nobody is told to buy a blank for a knob.
     assert_eq!(survey.near_misses.len(), 1);
     assert_eq!(survey.advice.len(), 1);
     assert_eq!(texts(&survey.advice[0].add), "1 x 1u R3 E");
     assert_eq!(
-        (survey.advice[0].wins.len(), survey.advice[0].covered),
+        (survey.advice[0].wins.len(), survey.advice[0].fitting),
         (1, 3)
     );
     // A kit that has blanks covers them.
     let survey = Survey::new(&with("Q, Blank"), &boards[..1], &[]);
-    assert_eq!((survey.totals.covered, survey.totals.unknown_only), (1, 0));
+    assert_eq!(
+        (survey.totals.as_designed, survey.totals.unknown_only),
+        (1, 0)
+    );
+}
+
+#[test]
+fn a_key_of_unknown_legend_takes_what_no_other_needs() {
+    // The Fn is for the Shift, and only a second word for the key that nobody knows.
+    let boards = keyboards(&["Blank, Shift", "Q, Blank", "Q"]);
+    let status = |keys: &str| {
+        let survey = Survey::new(&with(keys), &boards, &[]);
+        assert_eq!(survey.totals.unknown, 2);
+        [0, 1].map(|board| survey.keyboards[board].status)
+    };
+    assert_eq!(
+        status("Q, Fn"),
+        [BoardStatus::UnknownOnly, BoardStatus::CouldFit]
+    );
+    assert_eq!(status("Q, Fn, End"), [BoardStatus::CouldFit; 2]);
+    assert_eq!(
+        status("Q"),
+        [BoardStatus::Missing, BoardStatus::UnknownOnly]
+    );
+}
+
+#[test]
+fn other_legends_are_named_and_the_own_ones_go_first() {
+    let keyset = with("Q, Fn, Fn, Win R4 1.25, Esc R1");
+    let boards = [
+        // The second lacks nothing with fewer other legends.
+        keyboard(
+            "both",
+            &["Lower, Raise, Alt R4 1.25", "Fn, Raise, Win R4 1.25"],
+        ),
+        keyboard("row", &["Fn, Esc R2"]),
+        // Nothing missing goes before the own legends.
+        keyboard("fits", &["Q, W", "Lower"]),
+    ];
+    let survey = Survey::new(&keyset, &boards, &[]);
+    let text = |caps: &[StandIn]| {
+        let caps = caps.iter();
+        let caps = caps.map(|own| {
+            let StandIn {
+                legend,
+                cap,
+                has,
+                count,
+            } = own;
+            format!(
+                "{count} x {} on {} for {legend} {}",
+                has.legend,
+                has.cap.row(),
+                cap.row()
+            )
+        });
+        caps.collect::<Vec<_>>().join(", ")
+    };
+    let of = |board: usize| {
+        let report = &survey.keyboards[board];
+        let (others, wrong_row) = (text(&report.could_fit), text(&report.wrong_row));
+        (report.layout.as_str(), report.status, others, wrong_row)
+    };
+    let none = String::new;
+    let raise = "1 x Fn on R3 for Raise R3".to_owned();
+    assert_eq!(of(0), ("both b", BoardStatus::CouldFit, raise, none()));
+    let esc = "1 x Esc on R1 for Esc R2".to_owned();
+    assert_eq!(of(1), ("row a", BoardStatus::WrongRow, none(), esc));
+    let lower = "1 x Fn on R3 for Lower R3".to_owned();
+    assert_eq!(of(2), ("fits b", BoardStatus::CouldFit, lower, none()));
+    assert_eq!(
+        survey.totals,
+        Totals {
+            keyboards: 3,
+            could_fit: 2,
+            wrong_row: 1,
+            ..Totals::default()
+        }
+    );
+    // What only has a cap of a wrong row is near, and can be won.
+    assert_eq!(texts(&survey.near_misses[0].lacks), "1 x 1u R2 Esc");
+    assert_eq!(advice(&survey), [("1 x 1u R2 Esc".to_owned(), 1, 3)]);
+}
+
+#[test]
+fn a_cap_to_add_has_the_right_row_and_can_stand_in() {
+    // One Fn does for all three, and none of R4 does for a key in R3.
+    let boards = keyboards(&["Q, Lower", "Q, Raise", "Q, Fn", "Q, Lower R4"]);
+    let survey = Survey::new(&with("Q"), &boards, &[]);
+    let steps = advice(&survey);
+    assert_eq!((steps[0].1, steps[0].2), (3, 3), "{steps:?}");
+    assert_eq!(steps[1], ("1 x 1u R4 Lower".to_owned(), 1, 4));
+    // A blank thumb key is the last to be asked for.
+    let boards = keyboards(&["Q, Space", "Q, Space", "Q, Shift"]);
+    let survey = Survey::new(&with("Q"), &boards, &[]);
+    assert_eq!(advice(&survey), [("1 x 1u R3 Shift".to_owned(), 3, 3)]);
 }
 
 #[test]
@@ -201,7 +304,7 @@ fn a_keyboard_that_cannot_be_checked_counts_nowhere() {
     let survey = Survey::new(&with("Q"), &[one_is_good, none, empty], &[]);
     let totals = survey.totals;
     assert_eq!(
-        (totals.keyboards, totals.covered, totals.unchecked),
+        (totals.keyboards, totals.as_designed, totals.unchecked),
         (1, 1, 2)
     );
     let reasons = survey
@@ -252,7 +355,7 @@ fn near_misses_are_grouped_by_what_is_missing() {
 fn advice(survey: &Survey) -> Vec<(String, usize, usize)> {
     let steps = survey.advice.iter();
     steps
-        .map(|step| (texts(&step.add), step.wins.len(), step.covered))
+        .map(|step| (texts(&step.add), step.wins.len(), step.fitting))
         .collect()
 }
 
@@ -305,35 +408,27 @@ fn caps_that_have_nothing_to_do_with_each_other_are_steps_of_their_own() {
 
 #[test]
 fn a_step_wins_what_the_rules_say() {
-    // The kit's Win is on the only seat that takes nothing else, and an added Alt frees none. But
-    // with an Alt, the first board's Win can go where only it fits.
-    let keyset = with("Q, Win R4 1.5");
-    let boards = keyboards(&["Q, Alt/Win R4 1.5, Win R4 1.5", "Q, Alt R4 1.5"]);
+    // The kit's W is on the only seat that takes nothing else, and an added A frees none. But with an
+    // A, the first board's W can go where only it fits.
+    let keyset = with("Q, W");
+    let boards = keyboards(&["Q, A/W, W", "Q, A"]);
     let survey = Survey::new(&keyset, &boards, &[]);
-    assert_eq!(advice(&survey), [("1 x 1.5u R4 Alt".to_owned(), 2, 2)]);
-    // Modifiers that stand for each other: two Alts would win all three as well, but most ask for
-    // these.
-    let boards = keyboards(&[
-        "Win/Alt R4 1.25, Ctrl/Alt R4 1.25",
-        "Win/Alt R4 1.25, Ctrl/Alt R4 1.25",
-        "Alt/Win R4 1.25, Alt/Ctrl R4 1.25",
-    ]);
+    assert_eq!(advice(&survey), [("1 x 1u R3 A".to_owned(), 2, 2)]);
+    // Two As would win all three as well, but most ask for these.
+    let boards = keyboards(&["W/A, C/A", "W/A, C/A", "A/W, A/C"]);
     let survey = Survey::new(&with("Q"), &boards, &[]);
-    let expected = "1 x 1.25u R4 Ctrl, 1 x 1.25u R4 Win".to_owned();
+    let expected = "1 x 1u R3 C, 1 x 1u R3 W".to_owned();
     assert_eq!(advice(&survey), [(expected, 3, 3)]);
 }
 
 #[test]
-fn a_step_that_would_win_nothing_is_none() {
-    // The first board lacks an E for its third seat. But as soon as there is one, the rules give it
-    // to the first seat, the Q to the last, and the blank to the one that nobody knows the legend
-    // of. That is as good for them, and the third seat still has none. It takes two.
+fn a_key_of_unknown_legend_hides_nothing_that_is_missing() {
+    // The first board lacks an E for its first and one for its third seat. A Q and a blank would do for
+    // two of its seats, but the one that nobody knows the legend of comes after the others.
     let keyset = with("Blank, Q");
     let boards = keyboards(&["E/Q R2, Blank R2, E R2, Blank/Q", "Q, T", "Q, E R2"]);
     let lacks = &Survey::new(&keyset, &boards, &[]).keyboards[0].lacks;
-    assert_eq!(texts(lacks), "1 x 1u R2 E");
-    let with_it = Survey::new(&with("Blank, Q, E R2"), &boards[..1], &[]);
-    assert_eq!(texts(&with_it.keyboards[0].lacks), "1 x 1u R2 E");
+    assert_eq!(texts(lacks), "1 x 1u R2 E, 1 x 1u R2 E");
 
     let step = |cap: &str, wins, covered| (cap.to_owned(), wins, covered);
     let survey = Survey::new(&keyset, &boards[..1], &[]);
@@ -346,8 +441,7 @@ fn a_step_that_would_win_nothing_is_none() {
     let survey = Survey::new(&keyset, &boards, &[]);
     let expected = [step("2 x 1u R2 E", 2, 2), step("1 x 1u R3 T", 1, 3)];
     assert_eq!(advice(&survey), expected);
-    // Without a kit nobody knows what a cap prints, so none ever helps. Looking for one ends all
-    // the same.
+    // Without a kit nobody knows what a cap would print, so none helps.
     let mut no_kits = keyset;
     no_kits.kits.clear();
     assert_eq!(advice(&Survey::new(&no_kits, &boards, &[])), []);
@@ -370,9 +464,9 @@ fn a_kit_with_the_added_caps_covers_what_was_promised() {
             keys += &key.repeat(cap.count);
         }
         let again = Survey::new(&with(&keys), &boards, &[]);
-        assert_eq!(again.totals.covered, step.covered, "{keys}");
+        assert_eq!(again.totals.fitting(), step.fitting, "{keys}");
     }
-    assert_eq!(survey.advice.last().unwrap().covered, 5);
+    assert_eq!(survey.advice.last().unwrap().fitting, 5);
 }
 
 #[test]
@@ -621,23 +715,29 @@ fn the_text_is_for_a_designer() {
     assert_eq!(
         survey.to_string(),
         "\
-The kits cover 2 of 5 keyboards (40 %).
-On 1 of these, some caps are sculpted for another row.
-They cover 1 more but for keys whose legend nobody knows, such as a knob.
+The kits fit 1 of 5 keyboards (20 %):
+      1  as designed (20 %)
+      0  with other legends on some keys (0 %)
+They do not fit 1 more, which only have caps of a wrong row on some keys.
+They fit 1 more but for keys whose legend nobody knows, such as a knob.
+Keyboards with keys whose legend nobody knows: 1
 
-Kind       Keyboards  Covered
-other              5        2       40 %
+Kind       Keyboards      As designed         Could fit
+other              5      1      20 %       0       0 %
 
-Of 2 standard layouts the kits cover 1:
-  one
+Of 2 standard layouts the kits fit 1:
+  1 as designed: one
 
-Keyboards that lack one to three caps: 1
+Keyboards that lack one to three caps: 2
+     1  1 x 1u R2 Q
      1  1 x 1.75u R4 Shift
 
 Caps that would win the most, each step added to those before:
-  1. 1 x 1.75u R4 Shift
+  1. 1 x 1u R2 Q
+     1 more, 3 in all (60 %)
+  2. 1 x 1.75u R4 Shift
      1 more, 4 in all (80 %)
-  2. 1 x 1u R3 E, 1 x 1u R3 R, 1 x 1u R3 T, 1 x 1u R3 Y
+  3. 1 x 1u R3 E, 1 x 1u R3 R, 1 x 1u R3 T, 1 x 1u R3 Y
      1 more, 5 in all (100 %)
 Keys whose legend nobody knows are left out of both.
 

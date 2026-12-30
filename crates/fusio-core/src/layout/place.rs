@@ -343,8 +343,12 @@ impl<'a> Offer<'a> {
     }
 
     /// All kits of a keyset, and after them one more with these caps, which prints as the first does.
+    /// Seats take stand-ins.
     pub(super) fn with(keyset: &'a Keyset, added: &'a [Added]) -> Self {
-        let mut offer = Self::new(keyset, None);
+        let mut offer = Self {
+            has_stand_ins: true,
+            ..Self::new(keyset, None)
+        };
         if let (Some(first), false) = (keyset.kits.first(), added.is_empty()) {
             let rank = offer.kits.len();
             offer.kits.push(first);
@@ -375,6 +379,12 @@ impl<'a> Offer<'a> {
         let mut missing = [0; PARTS];
         missing[..2].copy_from_slice(&[isize::from(self.has_stand_ins), 1]);
         assign(choices, self.caps.len(), Cost(missing))
+    }
+
+    /// The cap at a place in the offer, and the id of its legend.
+    pub(super) fn cap(&self, place: usize) -> (CapSpec, &'a str) {
+        let Offered { cap, legend, .. } = self.caps[place];
+        (cap, legend)
     }
 
     /// The kit and the key that the cap at a place is from. An added one has none.

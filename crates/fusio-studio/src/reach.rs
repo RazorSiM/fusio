@@ -35,7 +35,7 @@ fn threads() -> Option<&'static ThreadPool> {
 /// How many of them the kits fit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reach {
-    pub covered: usize,
+    pub fitting: usize,
     /// How many there are that could be tried.
     pub keyboards: usize,
     /// The day of what QMK had.
@@ -46,7 +46,7 @@ impl Reach {
     /// So many of a hundred.
     #[must_use]
     pub fn percent(&self) -> usize {
-        (self.covered * 100 + self.keyboards / 2)
+        (self.fitting * 100 + self.keyboards / 2)
             .checked_div(self.keyboards)
             .unwrap_or_default()
     }
@@ -87,7 +87,7 @@ impl Designs {
         Self::new(self.archive, rows)
     }
 
-    /// How many of them have every cap in the kits of a keyset.
+    /// How many of them the kits of a keyset fit, whatever the legends.
     #[must_use]
     pub fn reach(&self, keyset: &Keyset) -> Reach {
         let Keyboards {
@@ -97,7 +97,7 @@ impl Designs {
         let survey = || Survey::new(keyset, keyboards, standard);
         let survey = threads().map_or_else(survey, |threads| threads.install(survey));
         Reach {
-            covered: survey.totals.covered,
+            fitting: survey.totals.fitting(),
             keyboards: survey.totals.keyboards,
             date: self.archive.date().to_owned(),
         }

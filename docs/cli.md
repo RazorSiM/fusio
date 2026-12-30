@@ -105,14 +105,14 @@ fusio coverage my-keyset --layout example:hhkb-7u
 fusio coverage my-keyset --qmk
 ```
 
-Says how the kits fit a keyboard, seat by seat, or which of QMK's keyboards the kits cover.
+Says how the kits fit a keyboard, seat by seat, or which of QMK's keyboards they fit.
 One of these has to be there:
 
 - `--layout` is a layout file, from the working folder, or a built-in example. Placements on that
   layout are checked one by one, as they are. If there are none, all kits are used in their order.
   The exit code is 2 if a seat has no cap, or only one of a wrong row.
 - `--qmk` looks at [all keyboards of QMK](layouts.md#all-keyboards-of-qmk) with 30 keys or more,
-  with all kits. The exit code is 0, however few the kits cover.
+  with all kits. The exit code is 0, however few they fit.
 
 With `--qmk`, `--refresh` fetches QMK's repository again, to have its newest boards.
 
@@ -124,15 +124,19 @@ explains the words.
 `--json` with `--qmk`:
 
 - `source`: the `commit` and `date` of QMK's repository, and `least_keys`, the 30.
-- `totals`: how many `keyboards` were checked, are `covered`, and are covered with a cap of the
-  `wrong_row`. `unknown_only` are covered but for keys whose legend nobody knows, `guessed` have
-  legends by where the keys are, and `unchecked` count nowhere.
+- `totals`: how many `keyboards` were checked, and how many of these are `as_designed`, `could_fit`,
+  only have caps of a `wrong_row` on some keys, or fit but for keys whose legend nobody knows
+  (`unknown_only`). `unknown` have such keys at all, `guessed` have legends by where the keys are, and
+  `unchecked` count nowhere.
 - `families`: the same by kind of keyboard.
 - `near_misses`: what keyboards lack that lack one to three caps, with the names of the `keyboards`.
 - `advice`: the steps, each with the caps to `add`, the names of the keyboards that it `wins`, and
-  how many are `covered` then, those of `unknown_only` included.
-- `keyboards`: each with its `name`, its `family`, the `layout` that the kits fit best, what it
-  `lacks`, and how many seats are `unknown`. `standard` has QMK's standard layouts in the same way.
+  how many are `fitting` then, those of `unknown_only` included.
+- `keyboards`: each with its `name`, its `family`, the `layout` that the kits fit best, its `status`,
+  what it `lacks`, and how many seats are `unknown` and have no cap. The `status` is the worst of its
+  keys: `as-designed`, `could-fit`, `unknown-only`, `wrong-row` or `missing`. `could_fit` and `wrong_row`
+  are there if it has such caps, as with `--layout`. `standard` has QMK's standard layouts in the same
+  way.
 - `unchecked`: the names of the others, with the `reason`.
 
 ## `fusio preview`

@@ -29,9 +29,10 @@ accepts, so a seat that another cap could fit can be empty there.
 Exit code 0 says that every seat has a cap that fits, 2 that some have none or one of a wrong row. The \
 report is there either way.
 
-With --qmk it is a survey of all keyboards that QMK knows: how many the kits cover, which ones they \
-just miss, and which caps would win the most. All kits are used, in the keyset's order. A keyboard is \
-covered if one of its layouts is. The exit code is 0 then, however few are.";
+With --qmk it is a survey of all keyboards that QMK knows: how many the kits fit, with the keyboards' \
+own legends or with others, which ones they just miss, and which caps would win the most. All kits are \
+used, in the keyset's order. The kits fit a keyboard if they fit one of its layouts. The exit code is \
+0 then, however few they fit.";
 
 #[derive(Debug, ClapArgs)]
 #[command(after_help = ABOUT)]

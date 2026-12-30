@@ -162,16 +162,19 @@ fusio coverage my-keyset --qmk
 
 This checks all keyboards that [QMK](#importing-from-qmk) knows with 30 keys or more, by the same
 rules, in about a second. All kits are used, in the keyset's order. All revisions of a board are one
-keyboard, and it is covered if the kits cover one of its layouts. The report has
+keyboard, and the kits fit it if they fit one of its layouts. The report has
 
-- **how many are covered**, by kind of keyboard. The kind goes by the shape: how many rows there are
-  and how wide they are. A split is what QMK calls one, or has a layout for halves. The standard
-  layouts are listed apart.
+- **how many the kits fit**, and with which legends. A keyboard is as designed if every key has the
+  keyboard's own legend, and it could fit if some keys have another one. One that has a cap of a wrong
+  row somewhere is neither, and is counted apart.
+- **the same by kind of keyboard.** The kind goes by the shape: how many rows there are and how wide
+  they are. A split is what QMK calls one, or has a layout for halves. The standard layouts are listed
+  apart.
 - **which ones the kits just miss**: what keyboards lack that lack one to three caps, the most
-  frequent first.
-- **what to add**, in up to eight steps. A step has up to six caps, and is the one that wins the most
-  keyboards for its size, so that one cap that wins many goes before a whole row that wins a few more.
-  Caps that have nothing to do with each other are steps of their own. Each step adds to those
+  frequent first. A key with a cap of a wrong row lacks one of its own row.
+- **what to add**, in up to eight steps. A step has up to six caps, and is the one that makes the most
+  keyboards fit for its size, so that one cap that wins many goes before a whole row that wins a few
+  more. Caps that have nothing to do with each other are steps of their own. Each step adds to those
   before.
 
 Read the numbers with care:
@@ -179,12 +182,12 @@ Read the numbers with care:
 - They count designs and not units sold. A keyboard that many people have counts as much as one that
   was never made.
 - Legends and rows are worked out as for an import. A knob or a key for the volume has no legend, so
-  nobody knows which cap it needs, if any. Keyboards that are covered but for such keys are counted
-  apart, and the advice leaves the keys out.
+  nobody knows which cap it needs, if any. If no cap is left over for it, the keyboard is counted apart,
+  and the advice leaves the key out.
 - Some boards have layouts with keys on each other only. They cannot be checked and count nowhere.
 
-The report has the date of QMK's data. With `--json` it has every keyboard by name, and what it
-lacks.
+The report has the date of QMK's data. With `--json` it has every keyboard by name, with the caps that
+stand in for others and what it lacks.
 
 ## Placements
 

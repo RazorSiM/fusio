@@ -675,7 +675,10 @@ fn the_audit_counts_again_when_the_kits_change() {
     settle(&mut studio);
     picture(&studio, "audit.png");
     let totals = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.totals;
-    assert_eq!((totals(&studio).covered, totals(&studio).keyboards), (2, 4));
+    assert_eq!(
+        (totals(&studio).fitting(), totals(&studio).keyboards),
+        (2, 4)
+    );
     let steps = studio.boards.counting.audit().unwrap().survey.advice.len();
     assert_eq!(steps, 2);
 
@@ -695,18 +698,18 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_eq!(studio.compiled.errors, [], "they lie on nothing");
     settle(&mut studio);
     assert!(!studio.boards.counting.is_old());
-    assert_eq!(totals(&studio).covered, 3);
+    assert_eq!(totals(&studio).fitting(), 3);
     audit(&mut studio, audit::Message::Into("numpad".to_owned()));
     click(&mut studio, "+ Add to numpad");
     settle(&mut studio);
-    assert_eq!(totals(&studio).covered, 4);
+    assert_eq!(totals(&studio).fitting(), 4);
     window(&studio)
         .find("There is nothing to add that would win another keyboard.")
         .unwrap();
     picture(&studio, "audit-all.png");
     studio.change(app::Message::Undo);
     settle(&mut studio);
-    assert_eq!(totals(&studio).covered, 3);
+    assert_eq!(totals(&studio).fitting(), 3);
 
     // Another colour is no reason to count, and neither is another keyboard.
     let last = Arc::as_ptr(studio.boards.counting.audit().unwrap());
@@ -806,7 +809,7 @@ fn a_report_is_written_and_nothing_is_written_over_without_asking() {
     let text = std::fs::read_to_string(&report).unwrap();
     let json: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(json["source"]["date"], "2026-12-21");
-    assert_eq!(json["totals"]["covered"], 2);
+    assert_eq!(json["totals"]["as_designed"], 2);
     // The same again is no reason to ask.
     click(&mut studio, "Export JSON Report");
     settle(&mut studio);
@@ -907,7 +910,7 @@ fn without_kits_nothing_dresses_a_keyboard_and_nothing_breaks() {
     send(&mut studio, Message::See(View::Audit));
     audit(&mut studio, audit::Message::Add(0));
     let totals = studio.boards.counting.audit().unwrap().survey.totals;
-    assert_eq!((totals.covered, studio.failed.as_ref()), (0, None));
+    assert_eq!((totals.fitting(), studio.failed.as_ref()), (0, None));
 }
 
 /// While another part of the studio shows, nobody asks for a count of what the kits are by then.
@@ -919,7 +922,7 @@ fn a_count_is_of_the_kits_that_it_was_asked_for() {
     settle(&mut studio);
     let covered = |studio: &Studio| {
         let audit = studio.boards.counting.audit().unwrap();
-        audit.survey.totals.covered
+        audit.survey.totals.fitting()
     };
     let answers = |studio: &mut Studio| {
         let mut told = Vec::new();

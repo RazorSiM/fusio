@@ -77,12 +77,7 @@ pub enum Closeness {
 /// ```
 #[must_use]
 pub fn legend_fit(seat: &Seat, legend: &str) -> Option<LegendFit> {
-    let (wants, legend) = (Wants::new(seat), Named::new(legend));
-    let mut places = 0..seat.legends.len();
-    let accepted = places.find(|place| wants.is_same_key(*place, legend));
-    accepted
-        .map(LegendFit::accepted)
-        .or_else(|| wants.stand_in(legend).map(LegendFit::CouldFit))
+    Wants::new(seat).fit(Named::new(legend))
 }
 
 impl LegendFit {
@@ -211,6 +206,15 @@ impl<'a> Wants<'a> {
             cap: seat.cap,
             legends: legends.map(|legend| Named::new(legend)).collect(),
         }
+    }
+
+    /// How a legend goes with the seat.
+    pub fn fit(&self, legend: Named) -> Option<LegendFit> {
+        let mut places = 0..self.legends.len();
+        let accepted = places.find(|place| self.is_same_key(*place, legend));
+        accepted
+            .map(LegendFit::accepted)
+            .or_else(|| self.stand_in(legend).map(LegendFit::CouldFit))
     }
 
     /// Whether a legend is for the same key as the one at this place among the seat's.

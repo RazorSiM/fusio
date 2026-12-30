@@ -13,7 +13,9 @@ use rayon::prelude::*;
 
 use super::check::{KindId, PatternId, Patterns};
 use crate::kit::keyset::Keyset;
-use crate::layout::place::Added;
+use crate::layout::model::Seat;
+use crate::layout::place::{Added, Offer};
+use crate::layout::stand_in::{Named, Wants};
 
 /// How many steps there are.
 const STEPS: usize = 8;
@@ -31,10 +33,6 @@ pub struct KeyboardId(pub usize);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct CapId(usize);
 
-/// The number of a foot with a legend on it. Caps that share it can go on the same seats.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct FootAndLegend(usize);
-
 /// A step: the caps to add to all before, and the keyboards that this wins.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Step {
@@ -44,21 +42,26 @@ pub struct Step {
 
 /// What a layout lacks.
 struct Lacks {
-    /// The kinds of the seats without a cap, sorted.
+    /// The kinds of the seats without a cap that fits, sorted.
     kinds: Vec<KindId>,
     /// How many caps had been added when that was found out.
     after: usize,
 }
 
-/// The steps for keyboards that are not covered. They come with the patterns of their layouts, and `missing` has the kinds of seats that each pattern has no cap for.
+/// The steps for keyboards that the kits do not fit. They come with the patterns of their layouts, and
+/// `lacks` has the kinds of seats that each pattern has no cap for in their row, sorted.
 pub fn steps(
     keyset: &Keyset,
     patterns: &Patterns,
     keyboards: &[(KeyboardId, Vec<PatternId>)],
-    missing: Vec<Vec<KindId>>,
+    lacks: Vec<Vec<KindId>>,
 ) -> Vec<Step> {
+    // Without a kit nobody knows what a cap would print.
+    if keyset.kits.is_empty() {
+        return Vec::new();
+    }
     let wanted = Wanted::new(keyset, patterns);
-    let lacks = missing.into_iter();
+    let lacks = lacks.into_iter();
     let mut lacks: Vec<Lacks> = lacks.map(|kinds| Lacks { kinds, after: 0 }).collect();
     let mut open: Vec<&(KeyboardId, Vec<PatternId>)> = keyboards.iter().collect();
     let mut added: Vec<Added> = Vec::new();
@@ -83,30 +86,14 @@ pub fn steps(
             .filter(may_be_near)
             .collect();
         let near: Vec<PatternId> = near.into_iter().collect();
-        let fits = patterns.check(keyset, &added, &near);
+        let fits = patterns
+            .check(&Offer::with(keyset, &added), &near)
+            .into_iter();
+        let fits: Vec<Vec<KindId>> = fits.map(|fit| fit.lacks()).collect();
 
-        // To the rules, a key whose legend nobody knows is a seat like others. If its cap can go on
-        // a seat with a legend too, they may cover it now and leave a gap elsewhere. Then a layout
-        // lacks more than it seemed to, so look for the best caps again. This comes to an end: what
-        // lacks too many caps is in no step.
-        let given = wanted.feet_and_legends(&caps);
-        let mut is_wrong = false;
-        for (pattern, fit) in near.iter().zip(&fits) {
-            let kinds = &mut lacks[pattern.0].kinds;
-            if !fit.missing.is_empty() && wanted.serves(&given, kinds) {
-                kinds.extend(&fit.missing);
-                kinds.sort_unstable();
-                is_wrong = true;
-            }
-        }
-        if is_wrong {
-            added.truncate(before);
-            continue;
-        }
-
-        for (pattern, fit) in near.into_iter().zip(fits) {
+        for (pattern, kinds) in near.into_iter().zip(fits) {
             lacks[pattern.0] = Lacks {
-                kinds: fit.missing,
+                kinds,
                 after: added.len(),
             };
         }
@@ -145,10 +132,7 @@ fn best(
         *offers.entry(caps).or_default() += keyboards.len();
     }
     let propose = |caps: Vec<CapId>| {
-        let given = wanted.feet_and_legends(&caps);
-        let served = sets
-            .iter()
-            .filter(|(kinds, _)| wanted.serves(&given, kinds));
+        let served = sets.iter().filter(|(kinds, _)| wanted.serves(&caps, kinds));
         Proposal {
             wins: served
                 .flat_map(|(_, keyboards)| keyboards)
@@ -202,15 +186,24 @@ struct Proposal<'a> {
 }
 
 impl Proposal<'_> {
-    /// Which is better: keyboards won per square root of the caps, then the fewer caps. Modifiers
-    /// can stand for each other, so many sets win the same: then what is asked for most often, and
-    /// at last the first by name, so that there is always one best.
+    /// How many of them are spacebars of less than 2u.
+    fn short_spaces(&self) -> usize {
+        let names = self.names.iter();
+        let short = names.filter(|(cap, legend)| legend == "Space" && cap.width() < 2.0);
+        short.count()
+    }
+
+    /// Which is better: keyboards won per square root of the caps, then the fewer caps. Many legends can
+    /// stand in for each other, so many sets win the same. Then a set with fewer blank thumb keys is
+    /// better, as hardly any kit has these, then what is asked for most often, and at last the first by
+    /// name, so that there is always one best.
     fn compare(&self, other: &Self) -> Ordering {
         // Squared, both sides are whole numbers.
         let rate = |own: &Self, other: &Self| own.wins.len().pow(2) * other.caps.len();
         rate(self, other)
             .cmp(&rate(other, self))
             .then_with(|| other.caps.len().cmp(&self.caps.len()))
+            .then_with(|| other.short_spaces().cmp(&self.short_spaces()))
             .then_with(|| self.asked.cmp(&other.asked))
             .then_with(|| other.names.cmp(&self.names))
     }
@@ -219,72 +212,65 @@ impl Proposal<'_> {
 /// What the kinds of seats want.
 struct Wanted {
     /// By [`KindId`].
-    kinds: Vec<Wants>,
+    kinds: Vec<Wanting>,
     /// By [`CapId`]: every cap that some kind has as its first choice.
     caps: Vec<Added>,
-    /// By [`CapId`] as well.
-    foot_and_legend: Vec<FootAndLegend>,
 }
 
-struct Wants {
+struct Wanting {
     /// Its first choice.
     cap: CapId,
-    /// All that it takes.
-    takes: Vec<FootAndLegend>,
+    /// Whether it takes each cap, by [`CapId`].
+    takes: Vec<bool>,
 }
 
 impl Wanted {
     fn new(keyset: &Keyset, patterns: &Patterns) -> Self {
-        let mut feet: Vec<Vec<Rect>> = Vec::new();
-        let mut numbers: HashMap<(usize, &str), FootAndLegend> = HashMap::new();
         let mut caps: Vec<Added> = Vec::new();
-        let mut cap_numbers: HashMap<Added, CapId> = HashMap::new();
-        let mut foot_and_legend = Vec::new();
+        let mut numbers: HashMap<Added, CapId> = HashMap::new();
         let options = keyset.kits.first().map(|kit| &kit.options);
-        let kinds = patterns.kinds().iter().map(|seat| {
+        let firsts = patterns.kinds().iter().map(|seat| {
             let cap = options.map_or(seat.cap, |options| seat.cap_from(options));
-            let cells = cap.cells();
-            let known = feet.iter().position(|foot| *foot == cells);
-            let foot = known.unwrap_or_else(|| {
-                feet.push(cells);
-                feet.len() - 1
-            });
-            let mut number = |legend| {
-                let next = FootAndLegend(numbers.len());
-                *numbers.entry((foot, legend)).or_insert(next)
-            };
-            let takes: Vec<FootAndLegend> = seat.legends.iter().map(|l| number(l)).collect();
-            let next = CapId(caps.len());
             let added = (cap, seat.legend().to_owned());
-            let cap = *cap_numbers.entry(added.clone()).or_insert(next);
-            if cap == next {
+            let next = CapId(caps.len());
+            let number = *numbers.entry(added.clone()).or_insert(next);
+            if number == next {
                 caps.push(added);
-                foot_and_legend.push(takes[0]);
             }
-            Wants { cap, takes }
+            number
         });
+        let firsts: Vec<CapId> = firsts.collect();
+        let feet: Vec<Vec<Rect>> = caps.iter().map(|(cap, _)| cap.cells()).collect();
+        let named: Vec<Named> = caps.iter().map(|(_, legend)| Named::new(legend)).collect();
+        // The same rules as those by which caps are given out, but for what legends print.
+        let takes = |seat: &&Seat| {
+            let (foot, row) = (seat.cap.cells(), seat.cap.row());
+            let wants = Wants::new(seat);
+            let caps = caps.iter().zip(&feet).zip(&named);
+            let takes = caps.map(|(((cap, _), own), named)| {
+                cap.row() == row && *own == foot && wants.fit(*named).is_some()
+            });
+            takes.collect::<Vec<bool>>()
+        };
+        let takes: Vec<Vec<bool>> = patterns.kinds().par_iter().map(takes).collect();
+        let kinds = firsts.into_iter().zip(takes);
         Self {
-            kinds: kinds.collect(),
+            kinds: kinds.map(|(cap, takes)| Wanting { cap, takes }).collect(),
             caps,
-            foot_and_legend,
         }
     }
 
-    fn feet_and_legends(&self, caps: &[CapId]) -> Vec<FootAndLegend> {
-        caps.iter().map(|cap| self.foot_and_legend[cap.0]).collect()
-    }
-
-    /// Whether caps with these feet and legends are enough for these kinds of seats, a cap for each.
-    fn serves(&self, given: &[FootAndLegend], kinds: &[KindId]) -> bool {
-        fn give(wanted: &Wanted, given: &[FootAndLegend], used: u32, kinds: &[KindId]) -> bool {
+    /// Whether these caps are enough for these kinds of seats, a cap for each.
+    fn serves(&self, given: &[CapId], kinds: &[KindId]) -> bool {
+        fn give(wanted: &Wanted, given: &[CapId], used: u32, kinds: &[KindId]) -> bool {
             let Some((first, rest)) = kinds.split_first() else {
                 return true;
             };
             let takes = &wanted.kinds[first.0].takes;
             let mut each = given.iter().enumerate();
-            each.any(|(place, one)| {
+            each.any(|(place, cap)| {
                 let bit = 1 << place;
-                used & bit == 0 && takes.contains(one) && give(wanted, given, used | bit, rest)
+                used & bit == 0 && takes[cap.0] && give(wanted, given, used | bit, rest)
             })
         }
         kinds.len() <= given.len() && give(self, given, 0, kinds)

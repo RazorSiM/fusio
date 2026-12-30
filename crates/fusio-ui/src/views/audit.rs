@@ -1,4 +1,4 @@
-//! What the kits cover of QMK's keyboards: how many, of which kinds, and which caps would win the most.
+//! Which of QMK's keyboards the kits fit: how many, of which kinds, and which caps would win the most.
 
 use fusio_core::layout::survey::Step;
 use fusio_core::qmk::archive::MEGABYTES;
@@ -93,7 +93,7 @@ fn bar(studio: &Studio) -> Element<'_, app::Message> {
 fn nothing_yet(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let fetch = app::Message::InQmk(qmk::Message::Fetch);
-    let title = "How many keyboards do your kits cover?";
+    let title = "How many keyboards do your kits fit?";
     let (about, action) = match &studio.qmk {
         Qmk::Absent => (
             format!(
@@ -155,21 +155,18 @@ fn numbers<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Messa
     };
     let near = audit.near();
     let near_share = share(near, totals.keyboards);
-    let per_cap = totals.covered as f64 / audit.caps.max(1) as f64;
-    let ink = match percent(totals.covered, totals.keyboards) {
+    let fitting = totals.fitting();
+    let per_cap = fitting as f64 / audit.caps.max(1) as f64;
+    let ink = match percent(fitting, totals.keyboards) {
         60.0.. => tokens.ok,
         _ => tokens.warn,
     };
     let cards = [
         number_card(
             tokens,
-            "Keyboards Covered",
-            (share(totals.covered, totals.keyboards), ink),
-            format!(
-                "{} / {}",
-                thousands(totals.covered),
-                thousands(totals.keyboards)
-            ),
+            "Keyboards That Fit",
+            (share(fitting, totals.keyboards), ink),
+            format!("{} / {}", thousands(fitting), thousands(totals.keyboards)),
             kits,
         ),
         number_card(
@@ -181,17 +178,17 @@ fn numbers<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Messa
         ),
         number_card(
             tokens,
-            "Wrong-Row Substitutions",
-            (thousands(totals.wrong_row), tokens.warn),
-            "keyboards".to_owned(),
-            "Covered, with a cap sculpted for another row".to_owned(),
+            "As Designed",
+            (thousands(totals.as_designed), tokens.ok),
+            "of these keyboards".to_owned(),
+            "With their own legends on every key".to_owned(),
         ),
         number_card(
             tokens,
             "Your Kits",
             (thousands(audit.caps), tokens.ink),
             format!("caps · {}", count(audit.kits.len(), "kit")),
-            format!("{per_cap:.1} keyboards covered for each cap"),
+            format!("{per_cap:.1} keyboards for each cap"),
         ),
     ];
     iced::widget::Row::with_children(cards).spacing(14).into()
@@ -211,31 +208,37 @@ fn panel<'a>(
 fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Message> {
     let mut families = audit.survey.families.clone();
     let of =
-        |share: &fusio_core::layout::survey::FamilyShare| percent(share.covered, share.keyboards);
+        |share: &fusio_core::layout::survey::FamilyShare| percent(share.fitting(), share.keyboards);
     families.sort_by(|a, b| of(b).total_cmp(&of(a)));
     let number = families.len();
     let bars = families.iter().map(|own| {
         let says = format!(
             "{:.0}% · {}/{}",
             of(own).floor(),
-            thousands(own.covered),
+            thousands(own.fitting()),
             thousands(own.keyboards)
         );
         share_bar(tokens, family_name(own.family), of(own), says)
     });
     let standard = &audit.survey.standard;
-    let covered = standard.iter().filter(|layout| layout.covered).count();
+    let fitting = standard
+        .iter()
+        .filter(|layout| layout.status.fits())
+        .count();
     let totals = audit.survey.totals;
     let unknown = totals.unknown_only;
     let unknown = (unknown > 0).then(|| {
         let unknown = thousands(unknown);
-        format!(
-            "The kits cover {unknown} more but for keys whose legend nobody knows, like a knob."
-        )
+        format!("The kits fit {unknown} more but for keys whose legend nobody knows, like a knob.")
+    });
+    let wrong_row = totals.wrong_row;
+    let wrong_row = (wrong_row > 0).then(|| {
+        let wrong_row = thousands(wrong_row);
+        format!("{wrong_row} more do not count: some of their keys only have caps of a wrong row.")
     });
     let all = standard.len();
     let standard =
-        (all > 0).then(|| format!("They cover {covered} of QMK's {all} standard layouts."));
+        (all > 0).then(|| format!("They fit {fitting} of QMK's {all} standard layouts."));
     let unchecked = totals.unchecked;
     let unchecked = (unchecked > 0).then(|| {
         format!(
@@ -244,7 +247,13 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
         )
     });
     let first = "These are designs and not units sold, and all revisions of a keyboard are one.";
-    let words = [Some(first.to_owned()), unknown, standard, unchecked];
+    let words = [
+        Some(first.to_owned()),
+        wrong_row,
+        unknown,
+        standard,
+        unchecked,
+    ];
     let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
     let words = text(words).font(SANS).size(XS).color(tokens.subtle);
     let content = column![
@@ -330,7 +339,7 @@ fn of_step<'a>(
         ),
         label(format!("Wins {wins}"), SANS_SEMIBOLD, SM, tokens.ok),
         label(
-            format!("→ {} in all", share(step.covered, all)),
+            format!("→ {} in all", share(step.fitting, all)),
             MONO,
             MONO_SMALL,
             tokens.subtle

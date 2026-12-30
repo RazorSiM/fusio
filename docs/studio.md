@@ -53,7 +53,7 @@ fit](layouts.md#which-legends-could-fit).
 first, and caps that are from another kit first. The angle and the [case](layouts.md#cases) are in
 the layout's file. A built-in keyboard has none: *Copy to layouts/* makes one.
 
-**QMK Audit** says [how many of QMK's keyboards the kits cover](layouts.md#all-keyboards-of-qmk), by
+**QMK Audit** says [how many of QMK's keyboards the kits fit](layouts.md#all-keyboards-of-qmk), by
 kind of keyboard, and which few caps would win the most. *Add* puts all caps of a step into a kit, and
 it is counted again. The keyboards at the bottom lack next to nothing: click one to have it among
 yours. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to `coverage.json`.

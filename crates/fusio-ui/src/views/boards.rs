@@ -356,7 +356,7 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
     };
     let audit = studio.boards.counting.audit().map(|audit| {
         let totals = audit.survey.totals;
-        let share = share(totals.covered, totals.keyboards);
+        let share = share(totals.fitting(), totals.keyboards);
         let badge = badge_mono(tokens, Tone::Neutral, format!("{share} of QMK"));
         let badge = button(badge).padding(0);
         let badge = badge.on_press(tell(Message::See(View::Audit)));

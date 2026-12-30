@@ -401,7 +401,7 @@ fn an_audit_counts_what_the_kits_cover() {
     assert_eq!(before.kits.len(), 6);
     let totals = before.survey.totals;
     assert_eq!(
-        (totals.keyboards, totals.covered, totals.unchecked),
+        (totals.keyboards, totals.fitting(), totals.unchecked),
         (4, 2, 1)
     );
     assert_eq!(before.near(), 1, "one only lacks its spacebar");
@@ -435,7 +435,7 @@ fn an_audit_counts_what_the_kits_cover() {
     let keys = others.into_iter().flatten().chain([q]).collect();
     project.edit(&Edit::DeleteKeys(keys)).unwrap();
     let after = audit(&project);
-    assert_eq!((after.survey.totals.covered, after.near()), (0, 3));
+    assert_eq!((after.survey.totals.fitting(), after.near()), (0, 3));
     let nearest = after.nearest(5);
     let lacks: Vec<usize> = nearest.iter().map(|(_, lacks)| *lacks).collect();
     assert_eq!(lacks, [1, 2], "one for each of what they lack");
