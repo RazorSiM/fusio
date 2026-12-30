@@ -7,7 +7,9 @@ use fusio_core::kit::templates::ProjectTemplate;
 use fusio_core::layout::coverage::SeatStatus::{AsDesigned, CouldFit, Filled, Missing, WrongRow};
 use fusio_core::layout::coverage::{Coverage, SeatStatus, Totals};
 use fusio_core::layout::model::Layout;
-use fusio_core::layout::place::{Placed, place, place_with_stand_ins, placements_on};
+use fusio_core::layout::place::{
+    Placed, left_over_for, place, place_with_stand_ins, placements_on,
+};
 use fusio_core::layout::stand_in::{Closeness, LegendFit};
 use fusio_core::profile::ProfileId;
 use serde_json::{Value, json};
@@ -428,6 +430,29 @@ fn how_many_legends_a_seat_accepts_makes_no_difference_to_stand_ins() {
 }
 
 #[test]
+fn a_key_of_unknown_legend_gets_what_no_other_needs() {
+    let only = [("base", keys("mod", &["Fn R4"]))];
+    let two = [("base", keys("mod", &["Fn R4", "End R4"]))];
+    for (at, seats) in [
+        (0, seats(&["Blank R4", "Shift R4"])),
+        (1, seats(&["Shift/Alt/Win/Menu/Ctrl R4", "Blank R4"])),
+    ] {
+        let mut expected = ["none", "none"];
+        expected[1 - at] = "base[0] Fn";
+        assert_eq!(with_stand_ins(&only, &seats), expected);
+        assert!(with_stand_ins(&two, &seats).iter().all(|cap| cap != "none"));
+        // On a picture it only has a blank cap.
+        assert_eq!(from_all(&two, &seats), ["none"; 2]);
+    }
+    // Any other key goes before it, even if a blank cap is all that is left.
+    let blank = [("base", keys("mod", &["Blank R4"]))];
+    let layout = seats(&["Blank R4", "Shift R4"]);
+    assert_eq!(with_stand_ins(&blank, &layout), ["none", "base[0] Blank"]);
+    let letter = [("base", keys("mod", &["A R4"]))];
+    assert_eq!(with_stand_ins(&letter, &layout), ["none", "none"]);
+}
+
+#[test]
 fn a_swap_is_not_about_stand_ins() {
     let kits = [
         ("base", keys("mod", &["Enter R3", "Esc R1", "Esc R1"])),
@@ -778,8 +803,8 @@ Missing:
   2 x Alt           cherry R4 1.25u
 
 Wrong row, so not covered:
-  1 x Delete  cherry R1 1u, but sculpted for R2
-  1 x Home    cherry R1 1u, but sculpted for R2
+  1 x Delete  cherry R1 1u, has cherry R2 1u
+  1 x Home    cherry R1 1u, has cherry R2 1u
 
 Caps that fit, but with the shape of another seat:
   stepped on plain, from base: Caps Lock
@@ -795,8 +820,8 @@ Missing:
   1 x Entr  cherry R3 2.25u, which cannot be made up: there is no legend 'Entr' (see `fusio list legends`; any text prints as 'text:Entr')
 
 Wrong row, so not covered:
-  1 x Delete  cherry R1 1u, but sculpted for R2
-  1 x Home    cherry R1 1u, but sculpted for R2
+  1 x Delete  cherry R1 1u, has cherry R2 1u
+  1 x Home    cherry R1 1u, has cherry R2 1u
 
 Caps that fit, but with the shape of another seat:
   stepped on plain, from base: Caps Lock
@@ -937,7 +962,7 @@ Missing:
   1 x A    cherry R3 1u
 
 Wrong row, so not covered:
-  1 x Esc  cherry R1 1u, but sculpted for R2
+  1 x Esc  cherry R1 1u, has cherry R2 1u
 
 Could fit:
   2 x Fn, the board has Lower  cherry R4 1u
@@ -952,6 +977,72 @@ Caps left over: 1 of 5 in base."
             "count": 2, "seats": ["Lower", "Lower.2"]})
     );
     assert_eq!(json["seats"][0]["status"], "could-fit");
+}
+
+#[test]
+fn the_report_has_the_shape_of_the_cap_that_a_kit_has() {
+    let base = keys(
+        "mod",
+        &[
+            "Fn R4",
+            "Caps_Lock R3 1.75 stepped",
+            "Caps_Lock R4 1.75 stepped",
+        ],
+    );
+    let keyset = load(&[("base", base)], json!({}));
+    let layout = seats(&["Space R4", "Ctrl R3 1.75", "Caps_Lock R2 1.75"]);
+    let text = Coverage::new(&place_with_stand_ins(&keyset, &layout, None)).to_string();
+    for line in [
+        "  1 x Caps Lock  cherry R2 1.75u, has cherry R4 1.75u stepped\n",
+        "  1 x Fn, the board has Space        cherry R4 1u\n",
+        "  1 x Caps Lock, the board has Ctrl  cherry R3 1.75u stepped\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+}
+
+#[test]
+fn what_is_left_over_goes_to_the_empty_seats_only() {
+    let left_over = |caps: &[&str], layout: &Layout| {
+        let keyset = load(&[("base", keys("mod", caps))], json!({}));
+        let placed = place(&keyset, layout, None);
+        let keys = left_over_for(&keyset, &placed).into_iter();
+        let keys = keys.map(|(seat, key)| (placed.missing[seat].seat.index, key.index));
+        keys.collect::<Vec<_>>()
+    };
+    // The picture has the only cap on another seat.
+    let layout = seats(&["Raise R4", "Lower/Fn R4"]);
+    assert_eq!(left_over(&["Fn R4"], &layout), []);
+    let layout = seats(&["Fn R4", "Delete R3"]);
+    assert_eq!(left_over(&["Fn R3"], &layout), []);
+    // Each goes to one seat, and one of another row to none.
+    let layout = seats(&["Win R4 1.25", "Win R4 1.25", "Win R4 1.25"]);
+    let caps = ["Alt R4 1.25", "Menu R3 1.25", "Menu R4 1.25", "A R4"];
+    assert_eq!(left_over(&caps, &layout), [(0, 0), (1, 2)]);
+}
+
+#[test]
+fn the_report_says_that_nobody_knows_a_legend() {
+    let keyset = load(&[("base", keys("mod", &["Fn R4", "Blank R1"]))], json!({}));
+    let layout = seats(&["Blank R4", "Blank R3", "Blank R1"]);
+    let report = Coverage::new(&place_with_stand_ins(&keyset, &layout, None));
+    assert_eq!(
+        report.to_string(),
+        "\
+Test: 1 of 3 seats as designed, 1 could fit, 1 missing.
+
+Missing:
+  1 x Blank, as nobody knows the legend  cherry R3 1u
+
+Could fit:
+  1 x Fn, nobody knows what the board has  cherry R4 1u
+
+Caps left over: 0 of 2 in base."
+    );
+    let json = serde_json::to_value(&report).unwrap();
+    let unknown = |list: &str| json[list][0]["unknown"].clone();
+    assert_eq!([unknown("missing"), unknown("could_fit")], [true, true]);
+    assert_eq!(json["seats"][0]["unknown"], true);
 }
 
 #[test]

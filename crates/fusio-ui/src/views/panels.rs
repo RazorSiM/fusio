@@ -691,25 +691,31 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
 /// A keyboard with a cap that fits on every seat.
 fn fitting<'a>(tokens: &'static Tokens, board: &str, totals: Totals) -> Element<'a, Message> {
     let Totals {
-        seats, could_fit, ..
+        seats,
+        could_fit,
+        filled,
+        ..
     } = totals;
-    let (code, words) = match could_fit {
-        0 => (
-            SeatStatus::AsDesigned,
-            format!("Every one of its {seats} seats has the right cap."),
-        ),
-        others => (
-            SeatStatus::CouldFit,
-            format!(
-                "Every one of its {seats} seats has a cap that fits, {others} of them with \
-                 another legend than the keyboard has."
-            ),
+    let status = match (filled, could_fit) {
+        (0, 0) => SeatStatus::AsDesigned,
+        (0, _) => SeatStatus::CouldFit,
+        _ => SeatStatus::Filled,
+    };
+    let others = (could_fit > 0)
+        .then(|| format!("{could_fit} of them with another legend than the keyboard has"));
+    let made_up = (filled > 0).then(|| format!("{filled} of them made up"));
+    let more: Vec<String> = others.into_iter().chain(made_up).collect();
+    let words = match status {
+        SeatStatus::AsDesigned => format!("Every one of its {seats} seats has the right cap."),
+        _ => format!(
+            "Every one of its {seats} seats has a cap, {}.",
+            more.join(" and ")
         ),
     };
     item(
         tokens,
         tokens.ok,
-        code.to_string(),
+        status.to_string(),
         format!("placements.{board}"),
         words,
         Vec::new(),

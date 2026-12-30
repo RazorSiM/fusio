@@ -188,7 +188,8 @@ fn words(studio: &Studio, seat: &SeatAt, count_of: usize) -> String {
     };
     let others = seat.report.accepts.iter().skip(1);
     let others: Vec<&str> = others.map(String::as_str).collect();
-    let others = (!others.is_empty()).then(|| format!("{} would do as well.", others.join(" or ")));
+    let others =
+        (!others.is_empty()).then(|| format!("{} could go there too.", others.join(" or ")));
     let seats = (count_of > 1).then(|| format!("{count_of} seats need one."));
     let audit = studio.boards.counting.audit();
     let only = audit.map_or(0, |audit| audit.lack_only(&seat.report.needs, legend(seat)));

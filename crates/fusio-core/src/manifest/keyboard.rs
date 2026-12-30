@@ -9,11 +9,11 @@ use rayon::prelude::*;
 use super::caps::Cap;
 use super::flow::Moulded;
 use super::{CapUvs, ExportFile, view};
-use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
+use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement, PlacementLayout};
 use crate::layout::body::Body;
-use crate::layout::coverage::{Coverage, Lacking, SeatStatus};
-use crate::layout::model::Layout;
-use crate::layout::place::{Placed, Worn, place, place_with_stand_ins};
+use crate::layout::coverage::{Coverage, Lacking};
+use crate::layout::model::{Layout, Seat};
+use crate::layout::place::{Placed, Worn, left_over_for, place};
 use crate::layout::scene;
 use crate::layout::stand::rows;
 use crate::material::Grain;
@@ -49,11 +49,13 @@ pub fn wearing<'a>(
     let placed = layouts.iter().map(|(placement, layout)| {
         let placed = place(keyset, layout, Some(placement));
         if !placed.missing.is_empty() {
-            let fitting = place_with_stand_ins(keyset, layout, Some(placement));
-            let fitting = Coverage::new(&fitting);
+            let left_over = left_over_for(keyset, &placed).into_iter();
+            let left_over = left_over.map(|(seat, key)| (placed.missing[seat].seat, &*key.legend));
+            let left_over: Vec<(&Seat, &str)> = left_over.collect();
             for lacking in Coverage::new(&placed).missing {
                 let path = path_of(placement);
-                let message = no_cap(&lacking, &fitting);
+                let others = could_go_there(&lacking, &left_over, &placement.layout);
+                let message = no_cap(&lacking) + &others;
                 problems.push(Diagnostic::new(KEYSET_FILE, path, "missing-cap", message));
             }
         }
@@ -68,8 +70,7 @@ pub fn path_of(placement: &Placement) -> JsonPath {
     JsonPath::root().key("placements").key(&placement.name)
 }
 
-/// What to do about seats without a cap. `fitting` is the report with caps that could fit.
-fn no_cap(lacking: &Lacking, fitting: &Coverage) -> String {
+fn no_cap(lacking: &Lacking) -> String {
     let Lacking { legend, cap, .. } = lacking;
     let seats = match lacking.seats.as_slice() {
         [seat] => format!("the seat '{seat}'"),
@@ -79,23 +80,38 @@ fn no_cap(lacking: &Lacking, fitting: &Coverage) -> String {
         || "add one to a kit, or name the style of made-up caps as `fill`".to_owned(),
         |why| format!("it cannot be made up: {why}"),
     );
-    let others = fitting
-        .seats
-        .iter()
-        .filter(|seat| seat.status == SeatStatus::CouldFit && lacking.seats.contains(&seat.seat));
-    let others: BTreeSet<&str> = others
-        .filter_map(|seat| seat.has.as_ref())
-        .map(|has| &*has.legend)
-        .collect();
-    let others = others.into_iter().collect::<Vec<_>>().join("', '");
-    let other = match &*others {
-        "" => String::new(),
-        others => format!(
-            ". A '{others}' that is left over could go there, if the seat has it in its \
-             `accepted_legends`"
-        ),
+    format!("its kits have no '{legend}' ({cap}) for {seats}: {help}")
+}
+
+/// What else could go on these seats, of the caps that are left over: the legends of these, each with a
+/// seat. Nothing if there is none.
+fn could_go_there(
+    lacking: &Lacking,
+    left_over: &[(&Seat, &str)],
+    layout: &PlacementLayout,
+) -> String {
+    let left_over = left_over.iter();
+    let left_over = left_over.filter(|(seat, _)| lacking.seats.contains(&seat.id));
+    let legends: Vec<&str> = left_over.map(|(_, legend)| *legend).collect();
+    let seats = match (legends.len(), lacking.seats.len()) {
+        (0, _) => return String::new(),
+        (_, 1) => "there".to_owned(),
+        (count, all) if count == all => "on them".to_owned(),
+        (count, _) => format!("on {count} of them"),
     };
-    format!("its kits have no '{legend}' ({cap}) for {seats}: {help}{other}")
+    let different: BTreeSet<&str> = legends.into_iter().collect();
+    let different: Vec<String> = different
+        .iter()
+        .map(|legend| format!("'{legend}'"))
+        .collect();
+    let how = match layout {
+        PlacementLayout::File { .. } => "if it is in their `accepted_legends`",
+        PlacementLayout::Example(_) => "in a layout file of your own that accepts it",
+    };
+    format!(
+        ". What is left over could go {seats}, {how}: {}",
+        different.join(", ")
+    )
 }
 
 /// The body round the keys of each keyboard, if it has one. Those on the same layout share it.

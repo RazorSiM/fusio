@@ -29,6 +29,10 @@ pub const TYPING_ANGLES: RangeInclusive<f64> = -45.0..=45.0;
 /// How far a seat can be turned, in degrees.
 const ROTATIONS: RangeInclusive<f64> = -360.0..=360.0;
 
+/// The legend of a seat whose key has none that anybody knows. An import gives it to a key for the volume,
+/// and to a knob.
+const UNKNOWN: &str = "Blank";
+
 /// A keyboard: its seats, and how it leans. There is only one that has no problems.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Layout {
@@ -189,6 +193,13 @@ impl Seat {
     #[must_use]
     pub fn legend(&self) -> &str {
         self.legends.first().map_or("", String::as_str)
+    }
+
+    /// Whether nobody knows the legend of its key. In a file that somebody wrote, it can also want a
+    /// blank cap: that is the same to every cap.
+    #[must_use]
+    pub fn is_unknown(&self) -> bool {
+        self.legend() == UNKNOWN
     }
 
     /// What it covers of the keyboard.

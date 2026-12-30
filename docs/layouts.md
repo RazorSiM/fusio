@@ -131,14 +131,26 @@ the list could fit. So could these, whatever the list says:
 | a key left of A, over 1u and up to 1.75u | Caps Lock, Ctrl, Fn, Tab, Esc or Backspace |
 | a Space over 1u and under 2u | a modifier, Backspace, Enter or Shift |
 | any other 1u key with a word on it, or a 1u Space | any 1u cap with a word on it, also with a legend of your own |
+| a key whose legend nobody knows, of any size | any cap with a word on it that no other key needs |
+
+A key for the volume, a knob, or one that the keymap leaves out has no legend that anybody knows. An
+import writes `Blank` for it, and in the report it has `unknown`. A knob needs no cap at all, but QMK
+seldom says that it is one.
 
 A blank cap could go to all of these, as the last choice. Letters, digits, signs, function keys, arrows
 and a numpad's keys only go where the keyboard has them, and so do larger keys, such as a Shift of
 2.25u.
 
-Pictures are stricter. Previews, exports and renders only take the legends in `accepted_legends`, and
-they do show a cap of a wrong row. A seat that only another cap could fit stays empty there, and
-`fusio validate` says which cap that is. To have it on the picture, add its legend to the list.
+A legend of your own that prints the same as another counts as that one.
+
+### What pictures show
+
+Previews, exports and renders only take the legends in `accepted_legends`, and they do show a cap of a
+wrong row. So they have the fewest empty seats that this allows. Then they follow `swap`, then they take
+caps of the right row, then the keyboard's own legends, and then the first kits.
+
+A seat that only another cap could fit stays empty there, and `fusio validate` says which of the caps
+that are left over could go on it. To have one on the picture, add its legend to the list.
 
 ### All keyboards of QMK
 

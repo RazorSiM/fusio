@@ -25,7 +25,7 @@ terminal.
 | --- | --- |
 | 0 | it worked |
 | 1 | a failure at run time, such as a full disk or a missing program |
-| 2 | a problem of the input: a wrong file, a wrong argument, or seats without caps in `coverage` |
+| 2 | a problem of the input: a wrong file, a wrong argument, or seats without a cap that fits in `coverage` |
 
 Wrong usage, such as an unknown option, is exit code 2 with a message on stderr and nothing on
 stdout.

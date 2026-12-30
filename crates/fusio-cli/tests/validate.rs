@@ -142,10 +142,23 @@ fn a_seat_that_another_cap_could_fit_is_empty_and_a_wrong_row_is_no_problem() {
     };
     assert_eq!(error["code"], "missing-cap");
     let message = error["message"].as_str().unwrap();
-    assert!(
-        message.contains("A 'Lower' that is left over could go there"),
-        "{message}"
-    );
+    let expected =
+        ". What is left over could go there, in a layout file of your own that accepts it: 'Lower'";
+    assert!(message.ends_with(expected), "{message}");
+
+    // With one, that is where to write it.
+    let seat = |x: f64| json!({"x": x, "y": 0, "row": "R4", "accepted_legends": ["Win"]});
+    let seats: Vec<Value> = (0..3).map(|x| seat(f64::from(x))).collect();
+    let board = json!({"schema_version": 1, "name": "Own", "seats": seats});
+    std::fs::write(folder.path().join("keys/own.json"), board.to_string()).unwrap();
+    edit("keyset.json", &|keyset| {
+        keyset["placements"]["desk"]["layout"] = json!("own.json");
+    });
+    let out = json(&fusio(&["validate", "keys", "--json"]));
+    let message = out["errors"][0]["message"].as_str().unwrap();
+    let expected = ". What is left over could go on them, if it is in their `accepted_legends`: \
+                    'Alt', 'Lower'";
+    assert!(message.ends_with(expected), "{message}");
 }
 
 #[test]

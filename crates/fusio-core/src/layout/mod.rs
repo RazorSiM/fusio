@@ -19,14 +19,16 @@
 //! use fusio_core::kit::keyset::Keyset;
 //! use fusio_core::layout::coverage::Coverage;
 //! use fusio_core::layout::model::Layout;
-//! use fusio_core::layout::place::place;
+//! use fusio_core::layout::place::{place, place_with_stand_ins};
 //! use fusio_core::layout::scene;
 //! use fusio_core::mesh::Detail;
 //!
 //! let keyset = Keyset::load(Path::new("my-keyset"))?;
 //! let layout = Layout::load(&"example:hhkb-7u".parse()?, keyset.rows())?;
+//! // Do the kits fit the keyboard?
+//! println!("{}", Coverage::new(&place_with_stand_ins(&keyset, &layout, None)));
+//! // What does it look like?
 //! let placed = place(&keyset, &layout, None);
-//! println!("{}", Coverage::new(&placed));
 //! let stand = layout.stand(layout.pins());
 //! std::fs::write("caps.glb", scene::glb(&placed, stand, Detail::Normal)?)?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())

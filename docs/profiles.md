@@ -56,8 +56,8 @@ the right:
 | `R4` | lower letters and Shift | 13.79 mm |
 
 These are the usual rows. A key of a kit can have any row of its profile, wherever it is, so a kit with
-all caps in `R3` is fine. [Coverage](layouts.md#coverage) only tells which caps are sculpted for
-another row than their seat.
+all caps in `R3` is fine, and pictures show it. [Coverage](layouts.md#coverage) lists the caps that are
+sculpted for another row than their seat, and does not count them.
 
 ### The bottom row
 

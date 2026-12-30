@@ -24,7 +24,8 @@
 //! That is for pictures: they only have what the layout asks for. [`place_with_stand_ins`] is for the
 //! question whether the kits fit. A seat also takes a cap of its row whose legend can
 //! [stand in](super::stand_in) for its own. Before all else the most seats have a cap that fits, in the
-//! right row, and the closest stand-ins are taken before the earliest kits.
+//! right row, and the closest stand-ins are taken before the earliest kits. A seat [whose legend nobody
+//! knows](Seat::is_unknown) only gets what no other needs.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -222,15 +223,39 @@ fn give_out<'a>(
     }
 }
 
+/// The keys that are left over and could go on the seats without a cap, each with the place of its seat
+/// among [`Placed::missing`]. As many of these as possible have one.
+#[must_use]
+pub fn left_over_for<'a>(keyset: &'a Keyset, placed: &Placed<'a>) -> Vec<(usize, &'a Key)> {
+    let mut offer = Offer {
+        has_stand_ins: true,
+        ..Offer::new(keyset, placed.placement)
+    };
+    offer.caps.retain(|offered| {
+        let mut unused = placed.kits[offered.rank].unused.iter();
+        offered
+            .key
+            .is_some_and(|key| unused.any(|other| std::ptr::eq(*other, key)))
+    });
+    let seats = placed.missing.iter().enumerate();
+    let choices = seats.map(|(place, missing)| choices_at(place, offer.choices(missing.seat)));
+    let taken = offer.take(&choices.collect::<Vec<_>>()).into_iter();
+    let keys = taken.map(|taken| Some(offer.key(taken?)?.1));
+    keys.enumerate()
+        .filter_map(|(place, key)| Some((place, key?)))
+        .collect()
+}
+
 /// The parts of what it costs to put a cap on a seat, the weightiest first: whether it does not fit,
-/// if there are stand-ins, and the eight that the [module](self) lists, with how far a stand-in is from
-/// the seat's legend after the fourth. Then come the places of the key and of the seat, and last how
-/// much the seat likes it.
-const PARTS: usize = 13;
+/// if there are stand-ins, and the eight that the [module](self) lists. After the first of these comes
+/// whether a stand-in is on a seat whose legend nobody knows, and after the fourth how far it is from
+/// the seat's legend. Then come the places of the key and of the seat, and last how much the seat likes
+/// it.
+const PARTS: usize = 14;
 
 /// Where two of them are that say how a seat fares with a cap.
-const WRONG_ROW: usize = 3;
-const NOT_AS_DESIGNED: usize = 4;
+const WRONG_ROW: usize = 4;
+const NOT_AS_DESIGNED: usize = 5;
 
 /// A cap that a seat can have, by its place in the offer.
 pub(super) type SeatChoice = Choice<PARTS>;
@@ -426,6 +451,7 @@ impl<'a> Offer<'a> {
             let cost = Cost([
                 isize::from(is_unfit),
                 0,
+                isize::from(self.has_stand_ins && seat.is_unknown()),
                 isize::from(is_not_first && !is_first),
                 isize::from(is_wrong_row),
                 isize::from(is_unfit || fit != LegendFit::AsDesigned),

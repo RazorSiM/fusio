@@ -46,7 +46,7 @@
       "description": "A seat: a switch position, the size of its cap, and the legends it accepts.",
       "properties": {
         "accepted_legends": {
-          "description": "The legend ids it accepts, the first choice first: `[\"Win\", \"Super\"]`.",
+          "description": "The legend ids it accepts: first that of the keyboard, then others that pictures can show there, such as `[\"Lower\", \"Fn\"]`.",
           "items": {"type": "string"},
           "minItems": 1,
           "type": "array"

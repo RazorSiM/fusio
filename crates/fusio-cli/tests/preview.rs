@@ -161,6 +161,23 @@ fn every_placement_is_a_keyboard() {
 }
 
 #[test]
+fn a_cap_with_another_legend_is_counted() {
+    let folder = with_placements();
+    let seat = |x: u32, legends: &[&str]| json!({"x": x, "y": 0, "row": "R1", "accepted_legends": legends});
+    let seats = [seat(0, &["Esc"]), seat(1, &["Del", "F1"])];
+    let board = json!({"schema_version": 1, "name": "Own", "seats": seats});
+    std::fs::write(folder.path().join("own.json"), board.to_string()).unwrap();
+    let out = fusio(
+        folder.path(),
+        &["preview", "keys", "-o", "out", "--layout", "own.json"],
+    );
+    let text = String::from_utf8(out.stdout).unwrap();
+    let line =
+        "  Own: all 2 seats have a cap, 1 of them with another legend than the keyboard has\n";
+    assert!(text.contains(line), "{text}");
+}
+
+#[test]
 fn a_keyboard_alone_by_its_placement_or_its_layout() {
     let folder = with_placements();
     let named = |layout: &str| {

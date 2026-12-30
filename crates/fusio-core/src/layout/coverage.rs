@@ -98,6 +98,9 @@ pub struct Lacking {
     pub count: usize,
     /// The seats that want it.
     pub seats: Vec<String>,
+    /// Whether nobody knows the legend of their keys, see [`Seat::is_unknown`]. A knob needs no cap.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
     /// If the placement makes up caps, why not this one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub not_filled: Option<String>,
@@ -116,6 +119,9 @@ pub struct Instead {
     pub count: usize,
     /// The seats that have it.
     pub seats: Vec<String>,
+    /// Whether nobody knows the legend of their keys, see [`Seat::is_unknown`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
 }
 
 /// What seats have in place of the cap that they were designed with.
@@ -159,6 +165,9 @@ pub struct SeatReport {
     pub needs: CapSpec,
     /// The legends it accepts, the first choice first.
     pub accepts: Vec<String>,
+    /// Whether nobody knows the legend of its key, see [`Seat::is_unknown`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unknown: bool,
     /// The cap it has. Left out if it is missing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub has: Option<WornCap>,
@@ -196,6 +205,7 @@ impl Coverage {
             status,
             needs: options.map_or(seat.cap, |options| seat.cap_from(options)),
             accepts: seat.legends.clone(),
+            unknown: seat.is_unknown(),
             has,
         };
         let worn = placed.caps.iter().map(|worn| {
@@ -273,6 +283,7 @@ fn together<'a>(seats: impl Iterator<Item = (&'a SeatReport, Option<String>)>) -
                 cap: seat.needs,
                 count: 1,
                 seats: vec![seat.seat.clone()],
+                unknown: seat.unknown,
                 not_filled,
             });
         }
@@ -303,6 +314,7 @@ fn instead(seats: &[SeatReport], status: SeatStatus) -> Vec<Instead> {
                 has,
                 count: 1,
                 seats: vec![seat.seat.clone()],
+                unknown: seat.unknown,
             });
         }
     }
@@ -338,7 +350,8 @@ impl fmt::Display for Coverage {
         writeln!(f, ": {}.", self.totals)?;
         table(f, "Missing", self.missing.iter().map(Row::from))?;
         let wrong_row = self.wrong_row.iter().map(|instead| Row {
-            more: format!(", but sculpted for {}", instead.has.cap.row()),
+            cap: instead.cap,
+            more: format!(", has {}", instead.has.cap),
             ..Row::from(instead)
         });
         table(f, "Wrong row, so not covered", wrong_row)?;
@@ -427,9 +440,14 @@ impl From<&Lacking> for Row {
     fn from(lacking: &Lacking) -> Self {
         let or = lacking.or.iter().map(|legend| format!(" or {legend}"));
         let why = lacking.not_filled.as_ref();
+        let unknown = if lacking.unknown {
+            ", as nobody knows the legend"
+        } else {
+            ""
+        };
         Self {
             count: lacking.count,
-            legend: format!("{}{}", lacking.legend, or.collect::<String>()),
+            legend: format!("{}{}{unknown}", lacking.legend, or.collect::<String>()),
             cap: lacking.cap,
             more: why.map_or_else(String::new, |why| {
                 format!(", which cannot be made up: {why}")
@@ -443,12 +461,12 @@ impl From<&Instead> for Row {
         let Instead { legend, has, .. } = instead;
         Self {
             count: instead.count,
-            legend: if has.legend == *legend {
-                legend.clone()
-            } else {
-                format!("{}, the board has {legend}", has.legend)
+            legend: match &has.legend {
+                has if has == legend => legend.clone(),
+                has if instead.unknown => format!("{has}, nobody knows what the board has"),
+                has => format!("{has}, the board has {legend}"),
             },
-            cap: instead.cap,
+            cap: has.cap,
             more: String::new(),
         }
     }

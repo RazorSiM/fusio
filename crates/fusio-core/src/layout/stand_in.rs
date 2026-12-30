@@ -16,8 +16,10 @@
 //! | a key left of A, over 1u and up to 1.75u | Caps Lock, Ctrl, Fn, Tab, Esc and Backspace |
 //! | a Space over 1u and under 2u | a modifier, Backspace, Enter or Shift |
 //! | any 1u key that is not literal, also a Space | any legend that is not literal, also a keyset's own |
+//! | a key of any size [whose legend nobody knows](super::model::Seat::is_unknown) | the same |
 //!
-//! A blank cap can stand in at all of these places, as the last choice.
+//! A blank cap can stand in at all of these places, as the last choice. Where nobody knows the legend,
+//! it is as designed.
 //!
 //! **Literal** legends only go where the keyboard has them: letters, digits and signs, function keys,
 //! arrows and a numpad's keys, but for its Enter. All that is not in the table only takes its own
@@ -232,6 +234,10 @@ impl<'a> Wants<'a> {
             && LEFT_OF_A.contains(&own.key);
         let is_for_a_thumb = is_low && own.key == SPACE && (width > 1.0 && width < 2.0);
 
+        if own.key == BLANK {
+            // A blank cap is the same key, and no stand-in.
+            return Some(Closeness::Other);
+        }
         if legend.key == BLANK {
             let is_there =
                 is_small || is_left_of_a || is_for_a_thumb || MODIFIERS.contains(&own.key);

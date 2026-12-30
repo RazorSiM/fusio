@@ -160,6 +160,22 @@ fn a_text_is_literal_if_it_is_what_a_key_types() {
 }
 
 #[test]
+fn a_key_of_unknown_legend_takes_any_word() {
+    for size in [[1.0, 1.0], [2.25, 1.0], [6.25, 1.0], [1.0, 2.0]] {
+        let unknown = sized(&["Blank"], "R4", size);
+        assert_eq!(as_designed(&unknown), ["Blank"]);
+        let small = seat(&["Shift"], "R4", 1.0);
+        let words = could_fit(&small).into_iter().chain(as_designed(&small));
+        let mut words: Vec<String> = words.filter(|word| word != "Blank").collect();
+        words.sort_unstable();
+        let mut found = could_fit(&unknown);
+        found.sort_unstable();
+        assert_eq!(found, words, "{size:?}");
+        assert_eq!(legend_fit(&unknown, "A"), None);
+    }
+}
+
+#[test]
 fn a_tall_key_only_takes_its_own() {
     for legend in ["Enter", "Num +", "Shift", "Caps Lock"] {
         let seat = sized(&[legend], "R3", [1.0, 2.0]);

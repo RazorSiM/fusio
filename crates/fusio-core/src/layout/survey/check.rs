@@ -13,9 +13,6 @@ use crate::layout::model::{Layout, Seat};
 use crate::layout::place::{Added, Offer, choices_at, status};
 use crate::profile::spec::CapSpec;
 
-/// The legend of a seat whose key has none that anybody knows.
-const UNKNOWN: &str = "Blank";
-
 /// The number of a kind of seat: seats that are for the same cap and accept the same legends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct KindId(pub usize);
@@ -97,7 +94,7 @@ impl<'a> Patterns<'a> {
             seats.filter(move |(_, status)| **status == wanted)
         };
         let missing = of(SeatStatus::Missing).map(|(kind, _)| *kind);
-        let is_unknown = |kind: &KindId| self.kinds[kind.0].legend() == UNKNOWN;
+        let is_unknown = |kind: &KindId| self.kinds[kind.0].is_unknown();
         let (unknown, mut missing): (Vec<_>, Vec<_>) = missing.partition(is_unknown);
         missing.sort_unstable();
         Fit {

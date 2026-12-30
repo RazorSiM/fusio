@@ -286,6 +286,40 @@ fn a_covered_seat_leads_to_its_key() {
 }
 
 #[test]
+fn a_cap_with_another_legend_is_not_called_covered() {
+    let folder = copy();
+    // Right of the space, a seat for Menu also accepts an Fn.
+    for kit in ["base", "extras", "forty", "hhkb", "kana", "numpad"] {
+        let file = folder.path().join(format!("kits/{kit}.json"));
+        let mut json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        for key in json["keys"].as_array_mut().unwrap() {
+            if key["legend"] == "Menu" {
+                key["legend"] = json!("Fn");
+            }
+        }
+        std::fs::write(file, json.to_string()).unwrap();
+    }
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::SixtyAnsi));
+    let [seat] = seats(&studio, SeatStatus::CouldFit)[..] else {
+        panic!("one has another legend");
+    };
+    assert_eq!(seats(&studio, SeatStatus::AsDesigned).len(), 60);
+    window(&studio).find("1 could fit").unwrap();
+    window(&studio).find("Could fit").unwrap();
+    assert!(window(&studio).find("All as designed").is_err());
+    studio.change(app::Message::Open(Panel::Problems(Shelf::Passed)));
+    let words =
+        "Every one of its 61 seats has a cap, 1 of them with another legend than the keyboard has.";
+    window(&studio).find(words).unwrap();
+    studio.change(app::Message::ClosePanel);
+    // A click leads to its key.
+    point_at(&mut studio, seat, true);
+    assert_eq!((studio.tab, studio.boards.open), (Tab::Kits, None));
+}
+
+#[test]
 fn a_cap_of_another_row_can_be_replaced() {
     let folder = copy();
     let mut studio = at_boards(folder.path());

@@ -187,7 +187,7 @@ impl Start {
     /// What it comes to. This loads the keyset and tries every example board, which takes a moment.
     pub fn outlook(&self, name: &str) -> Result<Outlook, FusioError> {
         let (file, kits) = self.parts(name)?;
-        let (keyset, keyboards) = fitting(&file, &kits)?;
+        let (keyset, keyboards) = covered(&file, &kits)?;
         let keyboard = self.chosen(&keyboards);
         let keyset = match keyboard {
             Some(board) => load(&with_keyboard(file, board), &kits)?,
@@ -200,11 +200,11 @@ impl Start {
         })
     }
 
-    fn chosen(&self, fitting: &[ExampleBoard]) -> Option<ExampleBoard> {
-        let best = fitting.first().copied();
+    fn chosen(&self, covered: &[ExampleBoard]) -> Option<ExampleBoard> {
+        let best = covered.first().copied();
         match self.keyboard {
             FirstKeyboard::None => None,
-            FirstKeyboard::This(board) if fitting.contains(&board) => Some(board),
+            FirstKeyboard::This(board) if covered.contains(&board) => Some(board),
             FirstKeyboard::Best | FirstKeyboard::This(_) => best,
         }
     }
@@ -217,7 +217,7 @@ impl Start {
         has_schemas: bool,
     ) -> Result<Vec<(String, String)>, FusioError> {
         let (mut keyset, mut kits) = self.parts(name)?;
-        let (_, keyboards) = fitting(&keyset, &kits)?;
+        let (_, keyboards) = covered(&keyset, &kits)?;
         if let Some(board) = self.chosen(&keyboards) {
             keyset = with_keyboard(keyset, board);
         }
@@ -286,10 +286,9 @@ fn load(keyset: &KeysetFile, kits: &[(KitPreset, KitFile)]) -> Result<Keyset, Fu
     }
 }
 
-/// The keyset loaded, and the example boards that it has a cap for on every seat, in the right row:
-/// those first that have their own legends everywhere, then those that take caps from most of its kits,
-/// and of these the largest.
-fn fitting(
+/// The keyset loaded, and the example boards that it has the right cap for on every seat: those first
+/// that take caps from most of its kits, and of these the largest.
+fn covered(
     file: &KeysetFile,
     kits: &[(KitPreset, KitFile)],
 ) -> Result<(Keyset, Vec<ExampleBoard>), FusioError> {
@@ -299,17 +298,13 @@ fn fitting(
         let layout = Layout::load(&LayoutRef::Example(board), keyset.rows())?;
         let placed = place(&keyset, &layout, None);
         let totals = Coverage::new(&placed).totals;
-        if totals.missing == 0 && totals.wrong_row == 0 {
+        if totals.as_designed == totals.seats {
             let kits = placed.caps.iter().filter_map(|cap| cap.from);
             let kits: BTreeSet<&str> = kits.map(|(kit, _)| &*kit.id).collect();
-            found.push((
-                totals.could_fit > 0,
-                Reverse((kits.len(), totals.seats)),
-                board,
-            ));
+            found.push((kits.len(), totals.seats, board));
         }
     }
-    found.sort_by_key(|(has_others, size, _)| (*has_others, *size));
+    found.sort_by_key(|(kits, seats, _)| Reverse((*kits, *seats)));
     let boards = found.into_iter().map(|(_, _, board)| board).collect();
     Ok((keyset, boards))
 }
