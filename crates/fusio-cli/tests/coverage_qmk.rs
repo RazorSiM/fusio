@@ -177,7 +177,7 @@ Caps that would win the most, each step added to those before:
   1. 1 x 2.75u R4 Shift
      2 more, 4 in all (100 %)
 Keys whose legend nobody knows are left out of both.
-What is in all has the 1 that fit but for such keys.
+The numbers in all have the 1 that fit but for such keys.
 
 Keyboards on which some legends are a guess by where the keys are: 1
 

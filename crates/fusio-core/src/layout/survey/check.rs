@@ -86,6 +86,7 @@ impl<'a> Patterns<'a> {
                 fit.has_unknown |= is_unknown;
                 let status =
                     choice.map_or(SeatStatus::Missing, |choice| offer.status(seat, choice));
+                #[cfg(test)]
                 fit.seats.push(status);
                 match (status, choice) {
                     (SeatStatus::CouldFit, Some(choice)) => {
@@ -108,7 +109,8 @@ impl<'a> Patterns<'a> {
 /// How caps fit a layout.
 #[derive(Debug, Clone, Default)]
 pub struct Fit {
-    /// Its seats in their order.
+    /// Its seats in their order, to compare with a report.
+    #[cfg(test)]
     pub seats: Vec<SeatStatus>,
     /// The kinds of the seats that have no cap.
     pub missing: Vec<KindId>,

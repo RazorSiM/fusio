@@ -20,7 +20,7 @@ use crate::layout::stand_in::{Named, Wants};
 /// How many steps there are.
 const STEPS: usize = 8;
 /// The most caps of a step.
-const MOST_CAPS: usize = 6;
+pub const MOST_CAPS: usize = 6;
 /// How much of what some caps win their parts have to win by themselves, for the parts to have
 /// nothing to do with each other: nine of ten.
 const APART: [usize; 2] = [9, 10];
@@ -40,8 +40,8 @@ pub struct Step {
     pub wins: Vec<KeyboardId>,
 }
 
-/// On how many keyboards a cap would be as designed and is not there: at the first place at least once,
-/// at the second at least twice, and so on.
+/// On how many keyboards in reach a cap would be as designed and is not there: at the first place at
+/// least once, at the second at least twice, and so on.
 pub type Wishes = HashMap<Added, Vec<usize>>;
 
 /// What a layout lacks.

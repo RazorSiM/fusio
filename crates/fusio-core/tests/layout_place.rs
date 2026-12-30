@@ -534,6 +534,26 @@ fn only_what_nothing_could_fit_is_made_up() {
 }
 
 #[test]
+fn a_key_keeps_its_cap_from_the_first_kit() {
+    let kits = [
+        ("one", keys("mod", &["Enter R4"])),
+        ("two", keys("alpha", &["Enter R4"])),
+    ];
+    for other in ["Blank R4", "Delete R4"] {
+        let expected = ["two[0] Enter", "one[0] Enter"];
+        assert_eq!(
+            with_stand_ins(&kits, &seats(&[other, "Enter R4"])),
+            expected
+        );
+        let expected = ["one[0] Enter", "two[0] Enter"];
+        assert_eq!(
+            with_stand_ins(&kits, &seats(&["Enter R4", other])),
+            expected
+        );
+    }
+}
+
+#[test]
 fn a_cap_is_not_as_designed_in_a_wrong_row() {
     let kits = [("base", keys("mod", &["Delete R1", "Insert R1"]))];
     let layout = seats(&["Delete/Insert R2", "Delete/Insert R1"]);

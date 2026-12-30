@@ -32,7 +32,7 @@
 //! 5. has the most caps on seats [whose legend nobody knows](Seat::is_unknown). All before is about
 //!    the others: such a seat only gets what they do not need. Then it
 //! 6. has the closest stand-ins, and
-//! 7. goes on as above from the earliest kits.
+//! 7. goes on as above from the earliest kits, first for the caps as designed.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
@@ -260,10 +260,12 @@ pub fn left_over_for<'a>(keyset: &'a Keyset, placed: &Placed<'a>) -> Vec<(usize,
         .collect()
 }
 
-/// The parts of what it costs to put a cap on a seat, the weightiest first. Six are for what the
-/// [module](self) lists until the earliest kits, see [`Offer::weigh`]. Then come the kit, the legend, the
-/// shape, the homing, the places of the key and of the seat, and last how much the seat likes it.
-const PARTS: usize = 13;
+/// The first parts of what it costs to put a cap on a seat, the weightiest first: what the
+/// [module](self) lists until the kits, see [`Offer::weigh`].
+const WEIGHED: usize = 8;
+/// All parts. After those come the legend, the shape, the homing, the places of the key and of the seat,
+/// and last how much the seat likes it.
+const PARTS: usize = WEIGHED + 6;
 
 /// A cap that a seat can have, by its place in the offer, and how its legend goes with the seat.
 pub(super) type SeatChoice = Choice<PARTS, LegendFit>;
@@ -302,6 +304,18 @@ struct Offered<'a> {
 
 /// What the legends of a seat print in a kit, `None` for nothing, see [`printed`].
 type Prints<'a> = Vec<Option<Cow<'a, Legend>>>;
+
+/// A cap on a seat, as far as that is the same for all of its keys.
+#[derive(Clone, Copy)]
+struct Held {
+    fit: LegendFit,
+    /// Whether it is sculpted for another row.
+    is_wrong_row: bool,
+    /// Whether it is from the kit that `swap` names, if that names one for the seat.
+    is_swapped: Option<bool>,
+    /// The place in the offer of the kit that it is from.
+    rank: usize,
+}
 
 /// How the legend of a cap goes with a seat.
 struct Liked {
@@ -381,7 +395,7 @@ impl<'a> Offer<'a> {
     pub(super) fn take(&self, seats: &[&Seat], choices: &[Vec<SeatChoice>]) -> Vec<Option<usize>> {
         assign(choices, self.caps.len(), |place| {
             let mut cost = [0; PARTS];
-            cost[..6].copy_from_slice(&self.weigh(seats[place], None));
+            cost[..WEIGHED].copy_from_slice(&self.weigh(seats[place], None));
             Cost(cost)
         })
     }
@@ -392,32 +406,34 @@ impl<'a> Offer<'a> {
         SeatStatus::of(choice.about, row != seat.cap.row())
     }
 
-    /// The first parts of the cost of a cap on a seat, or of none: what is the same in all kits. A cap
-    /// comes with how its legend goes with the seat, whether it is sculpted for another row, and whether
-    /// it is from the kit that `swap` names, if that names one.
-    fn weigh(&self, seat: &Seat, cap: Option<(LegendFit, bool, Option<bool>)>) -> [isize; 6] {
-        let is_missing = cap.is_none();
-        let is_wrong_row = cap.is_some_and(|(_, is_wrong_row, _)| is_wrong_row);
-        let is_other = cap.is_some_and(|(fit, ..)| fit != LegendFit::AsDesigned);
-        let swap = cap.and_then(|(.., swap)| swap);
+    /// The first parts of the cost of a cap on a seat, or of none.
+    fn weigh(&self, seat: &Seat, held: Option<Held>) -> [isize; WEIGHED] {
+        let is_missing = held.is_none();
+        let is_wrong_row = held.is_some_and(|held| held.is_wrong_row);
+        let is_own = held.is_some_and(|held| held.fit == LegendFit::AsDesigned);
+        let swap = held.and_then(|held| held.is_swapped);
+        let rank = held.map_or(0, |held| held.rank.cast_signed());
         if !self.has_stand_ins {
-            let is_not_swapped = swap == Some(false);
-            let parts = [is_missing, is_not_swapped, is_wrong_row, is_other];
+            let is_other = !is_missing && !is_own;
+            let parts = [is_missing, swap == Some(false), is_wrong_row, is_other];
             let [missing, swap, row, legend] = parts.map(isize::from);
-            return [missing, swap, row, legend, 0, 0];
+            return [missing, swap, row, legend, rank, 0, 0, 0];
         }
         let swap = -isize::from(swap == Some(true));
         if seat.is_unknown() {
-            return [0, swap, 0, 0, isize::from(is_missing), 0];
+            return [0, swap, 0, 0, isize::from(is_missing), 0, 0, rank];
         }
         let is_unfit = is_missing || is_wrong_row;
-        let distance = match cap {
-            Some((LegendFit::CouldFit(closeness), ..)) => closeness as isize + 1,
+        let is_as_designed = is_own && !is_unfit;
+        let distance = match held.map(|held| held.fit) {
+            Some(LegendFit::CouldFit(closeness)) => closeness as isize + 1,
             _ => 0,
         };
-        let [unfit, not_own, missing] =
-            [is_unfit, is_unfit || is_other, is_missing].map(isize::from);
-        [unfit, swap, not_own, missing, 0, distance]
+        let parts = [is_unfit, !is_as_designed, is_missing];
+        let [unfit, other, missing] = parts.map(isize::from);
+        // A key gives its cap from the first kit to none that only could have it.
+        let [own_rank, rank] = if is_as_designed { [rank, 0] } else { [0, rank] };
+        [unfit, swap, other, missing, 0, distance, own_rank, rank]
     }
 
     /// The cap at a place in the offer, and the id of its legend.
@@ -504,11 +520,15 @@ impl<'a> Offer<'a> {
             if self.has_stand_ins && is_wrong_row && seat.is_unknown() {
                 return None;
             }
-            let swap = first.map(|_| is_first);
+            let held = Held {
+                fit,
+                is_wrong_row,
+                is_swapped: first.map(|_| is_first),
+                rank,
+            };
             let mut cost = [0; PARTS];
-            cost[..6].copy_from_slice(&self.weigh(seat, Some((fit, is_wrong_row, swap))));
-            cost[6..11].copy_from_slice(&[
-                rank.cast_signed(),
+            cost[..WEIGHED].copy_from_slice(&self.weigh(seat, Some(held)));
+            cost[WEIGHED..PARTS - 2].copy_from_slice(&[
                 order.cast_signed(),
                 isize::from(cap.shape() != seat.cap.shape()),
                 isize::from(cap.homing() != *homing),

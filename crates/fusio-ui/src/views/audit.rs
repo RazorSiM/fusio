@@ -286,8 +286,8 @@ fn advice<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message>
     let about = if steps.is_empty() {
         "There is nothing to add that would win another keyboard."
     } else {
-        "Each step adds to those before. Keys whose legend nobody knows are left out: keyboards that fit but \
-         for these are in all."
+        "Each step adds to those before. Keys whose legend nobody knows are left out, and the numbers in \
+         all have the keyboards that fit but for these."
     };
     let about = text(about).font(SANS).size(XS).color(tokens.subtle);
     let is_old = studio.boards.counting.is_old();

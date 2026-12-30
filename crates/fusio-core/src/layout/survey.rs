@@ -22,7 +22,7 @@ use serde::Serialize;
 
 pub use self::family::Family;
 
-use self::advice::{KeyboardId, Wishes};
+use self::advice::{KeyboardId, MOST_CAPS, Wishes};
 use self::check::{Fit, KindId, PatternId, Patterns};
 use super::coverage::OtherCap;
 use super::model::Layout;
@@ -479,10 +479,15 @@ fn together(needs: impl Iterator<Item = Need>) -> Vec<NeededCap> {
     caps.collect()
 }
 
-/// On how many keyboards each cap would be as designed and is not there.
+/// On how many keyboards each cap would be as designed and is not there. That is about those that fit,
+/// or could with one step: what others were designed with says nothing about a kit that is not for them.
 fn wishes(reports: &[KeyboardReport]) -> Wishes {
     let mut wishes = Wishes::new();
-    for report in reports {
+    let is_in_reach = |report: &&KeyboardReport| {
+        let lacks = report.lacks.iter().map(|own| own.count);
+        lacks.sum::<usize>() <= MOST_CAPS
+    };
+    for report in reports.iter().filter(is_in_reach) {
         let lacks = report.lacks.iter();
         let lacks = lacks.map(|own| ((own.cap, &*own.legend), own.count));
         let others = report.could_fit.iter().filter(|own| !own.unknown);
@@ -662,13 +667,13 @@ impl fmt::Display for Survey {
         if unknown_only > 0 && !self.advice.is_empty() {
             writeln!(
                 f,
-                "What is in all has the {unknown_only} that fit but for such keys."
+                "The numbers in all have the {unknown_only} that fit but for such keys."
             )?;
         }
         if !self.own_legends.is_empty() {
             writeln!(
                 f,
-                "\nCaps that would take the place of a stand-in, by on how many keyboards that fit:"
+                "\nCaps that others stand in for, and on how many of the keyboards that fit:"
             )?;
         }
         for own in &self.own_legends {

@@ -131,7 +131,7 @@ the list could fit. So could these, whatever the list says:
 | a modifier | any other modifier of its size: Ctrl, Win, Alt, AltGr, Fn, Menu, Lower, Raise and so on |
 | a key left of A, over 1u and up to 1.75u | Caps Lock, Ctrl, Fn, Tab, Esc or Backspace |
 | a Space over 1u and under 2u | a modifier, Backspace, Enter or Shift |
-| any other 1u key with a word on it, or a 1u Space | any 1u cap with a word on it, also with a legend of your own |
+| any 1u key with a word on it, a modifier too, or a 1u Space | any 1u cap with a word on it, also with a legend of your own |
 | a key whose legend nobody knows, of any size | any cap with a word on it that no other key needs |
 
 A blank cap could go to all of these but the last, if nothing else could. Letters, digits, signs,
@@ -141,8 +141,8 @@ such as a Shift of 2.25u.
 A key for the volume, a knob, or one that the keymap leaves out has no legend that anybody knows. An
 import writes `Blank` for it, and in the report it has `unknown`. If you know the legend, write it into
 the layout. A knob needs no cap at all, but QMK seldom says that it is one: take its seat out of the
-layout, or it is missing there. A blank cap is `as-designed` on such a key. Fusio cannot tell whether
-you want one there, so other keys go first.
+layout, or it is missing there. A blank cap of the right row is `as-designed` on such a key, and one of
+another row is no cap for it. Fusio cannot tell whether you want a blank there, so other keys go first.
 
 A legend of your own that prints the same as another counts as that one.
 
@@ -178,7 +178,8 @@ keyboard, and the kits fit it if they fit one of its layouts. The report has
 - **what to add**, in up to eight steps. A step has up to six caps, and is the one that makes the most
   keyboards fit for its size, so that one cap that wins many goes before a whole row that wins a few
   more. Caps that have nothing to do with each other are steps of their own. Each step adds to those
-  before. If several legends would do, it names the one that the most keyboards were designed with.
+  before. If several legends would do, it names the one that the most keyboards in reach were designed
+  with: those that fit, or lack no more than six caps.
 - **which legends others stand in for**, on the keyboards that fit: up to twelve caps that would make
   one more key as designed on the most of them. A kit without caps for 40% boards sees its Lower and
   Raise here, and not among what to add, as an Fn could go there.

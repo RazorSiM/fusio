@@ -291,6 +291,11 @@ fn a_cap_to_add_has_the_legend_that_most_keyboards_want() {
     let survey = Survey::new(&with("Fn"), &boards, &[]);
     assert_eq!(survey.totals.could_fit, 3);
     assert_eq!(advice(&survey), [("1 x 1u R3 Shift".to_owned(), 2, 5)]);
+    // What is far out of reach has no say.
+    let far = "End, 1, 2, 3, 4, 5, 6, 7, 8";
+    let boards = keyboards(&["Fn, Esc", "Fn, Esc", far, far, far]);
+    let survey = Survey::new(&with("Fn"), &boards, &[]);
+    assert_eq!(advice(&survey)[0], ("1 x 1u R3 Esc".to_owned(), 2, 2));
     // Nobody is told to get a blank, however many keys have no legend that anybody knows.
     let boards = keyboards(&["Fn, End", "Fn, Blank", "Fn, Blank", "Fn, Blank"]);
     let survey = Survey::new(&with("Fn"), &boards, &[]);
@@ -326,7 +331,7 @@ fn own_legends_are_those_that_others_stand_in_for() {
     );
     let text = survey.to_string();
     let expected = "
-Caps that would take the place of a stand-in, by on how many keyboards that fit:
+Caps that others stand in for, and on how many of the keyboards that fit:
      2  1u R3 Lower
      2  1u R3 Raise
 ";
@@ -857,9 +862,9 @@ Caps that would win the most, each step added to those before:
   3. 1 x 1u R3 E, 1 x 1u R3 R, 1 x 1u R3 T, 1 x 1u R3 Y
      1 more, 6 in all (100 %)
 Keys whose legend nobody knows are left out of both.
-What is in all has the 1 that fit but for such keys.
+The numbers in all have the 1 that fit but for such keys.
 
-Caps that would take the place of a stand-in, by on how many keyboards that fit:
+Caps that others stand in for, and on how many of the keyboards that fit:
      1  1u R4 Lower
 
 Keyboards on which some legends are a guess by where the keys are: 1
