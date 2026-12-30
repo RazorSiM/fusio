@@ -1745,6 +1745,127 @@ mod tests {
         }
     }
 
+    /// Neither the switches nor the buttons are cut off, or lie over each other.
+    #[test]
+    fn what_is_below_a_new_keyset_has_room_in_every_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        let places = |width: f32| {
+            let all = [
+                "Git repository",
+                "Without a first commit",
+                "JSON Schema links",
+                "Editors complete the files",
+                "Cancel",
+                "Create & Open Studio",
+            ];
+            all.map(|words| {
+                let mut ui = window_of(&shell, Size::new(width, 900.0));
+                ui.find(words).unwrap().bounds()
+            })
+        };
+        let end = |place: iced::Rectangle| place.x + place.width;
+        let foot = |place: iced::Rectangle| place.y + place.height;
+        let whole = places(1440.0).map(|place| place.width);
+        // The dialog has 24 free at either side.
+        let limit = crate::views::wizard::ONE_ROW + 48.0;
+        for width in [
+            360.0,
+            400.0,
+            480.0,
+            560.0,
+            640.0,
+            limit - 1.0,
+            limit,
+            limit + 1.0,
+            900.0,
+            1440.0,
+        ] {
+            let found = places(width);
+            assert_eq!(found.map(|place| place.width), whole, "at {width}");
+            let [git, git_hint, schemas, schemas_hint, cancel, create] = found;
+            assert!(end(cancel) + 20.0 <= create.x, "at {width}");
+            assert!(end(create) <= width - 49.0, "at {width}");
+            let ends = if width < limit {
+                assert!(foot(git_hint) <= schemas.y, "at {width}");
+                assert!(foot(schemas_hint) <= cancel.y, "at {width}");
+                [width - 49.0; 2]
+            } else {
+                assert_eq!(git.y, schemas.y, "at {width}");
+                [schemas.x, cancel.x - 9.0].map(|next| next - 28.0)
+            };
+            // The switch itself is at the right of its words, and 32 wide.
+            for ((words, hint), last) in [(git, git_hint), (schemas, schemas_hint)]
+                .into_iter()
+                .zip(ends)
+            {
+                let free = last - end(words).max(end(hint));
+                assert!(free >= 38.0, "{free} at {width}");
+            }
+        }
+    }
+
+    /// The words give way, as a repository can have any name.
+    #[test]
+    fn a_long_name_leaves_the_switch_beside_it_whole() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        let limit = crate::views::wizard::ONE_ROW + 48.0;
+        for name in [
+            "keyboard-projects",
+            "a-repository-with-a-name-that-is-longer-than-a-switch",
+        ] {
+            let parent = folder.path().join(name);
+            std::fs::create_dir_all(parent.join(".git")).unwrap();
+            put(
+                &mut shell,
+                wizard::Message::Parent(parent.display().to_string()),
+            );
+            let hint = format!("Already in that of {name}");
+            for width in [360.0, 400.0, limit - 1.0, limit, 1440.0] {
+                let size = Size::new(width, 900.0);
+                let place = |words: &str| window_of(&shell, size).find(words).unwrap().bounds();
+                let last = if width < limit {
+                    width - 49.0
+                } else {
+                    place("JSON Schema links").x - 28.0
+                };
+                let hint = place(&hint);
+                let free = last - hint.x - hint.width;
+                assert!(free >= 38.0, "{free} after {name} at {width}");
+                assert!(hint.height < 16.0, "it is in one line");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_keyset_can_be_made_in_a_narrow_window() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        let narrow = Size::new(400.0, 480.0);
+        for words in [
+            "Keyset Name",
+            "Git repository",
+            "JSON Schema links",
+            "Cancel",
+        ] {
+            assert!(is_inside(&shell, narrow, words), "{words}");
+        }
+        let before = (new(&shell).wants_git, new(&shell).has_schemas);
+        for words in ["Git repository", "JSON Schema links"] {
+            let mut ui = window_of(&shell, narrow);
+            ui.click(words).unwrap();
+            for message in ui.into_messages().collect::<Vec<_>>() {
+                drop(shell.act(message));
+            }
+        }
+        let after = (new(&shell).wants_git, new(&shell).has_schemas);
+        assert_eq!(after, (!before.0, !before.1));
+    }
+
     /// Half of a small screen, and a large one at 130%.
     #[test]
     fn what_is_over_everything_fits_into_every_window() {

@@ -2,8 +2,9 @@
 //!
 //! An [`Edit`] says what to do, and [`Edit::apply`] does it to a draft or tells why it cannot. What
 //! refers to a thing by its name follows when the name changes, and a thing that is still in use
-//! cannot be deleted. Whether the result makes sense, such as keys that lie on each other, is not
-//! for an edit to say: people have to get from one good state to the next.
+//! cannot be deleted. A key whose legend has no icon any more loses the form that it had. Whether the
+//! result makes sense, such as keys that lie on each other, is not for an edit to say: people have to
+//! get from one good state to the next.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -20,7 +21,7 @@ use fusio_core::surface::legends::{ModifierForm, Script};
 
 use crate::colourways;
 use crate::draft::{ProjectDraft, kit_path};
-use crate::typography;
+use crate::typography::{self, takes_form};
 
 /// A key by its kit's id and its place in the `keys` of the kit's file.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -352,6 +353,13 @@ impl Edit {
     }
 
     fn apply_to_legends(&self, draft: &mut ProjectDraft) -> Done {
+        let before = draft.clone();
+        self.change_legends(draft)?;
+        typography::drop_forms(&before, draft);
+        Ok(())
+    }
+
+    fn change_legends(&self, draft: &mut ProjectDraft) -> Done {
         match self {
             Self::RenameLegend { id, new } => return typography::rename(draft, id, new),
             Self::DeleteLegend(id) => typography::check_free(draft, id)?,
@@ -424,8 +432,16 @@ impl Edit {
         match self {
             Self::AddKeys { kit: id, keys } => kit(draft, id)?.keys.extend(keys.iter().cloned()),
             Self::ChangeKeys { keys, change } => {
+                let keyset = draft.keyset.clone();
                 for at in keys {
-                    change.apply(key(draft, at)?);
+                    let key = key(draft, at)?;
+                    change.apply(key);
+                    if change.legend.is_some()
+                        && let Some(keyset) = &keyset
+                        && !takes_form(keyset, key)
+                    {
+                        key.form = None;
+                    }
                 }
             }
             Self::MoveKeys { keys, by } => {

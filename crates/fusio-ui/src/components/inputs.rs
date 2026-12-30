@@ -232,11 +232,12 @@ pub fn toggle_row<'a, M: Clone + 'a>(
         label(name, SANS_MEDIUM, BASE, ink),
         label(hint, SANS, XS, tokens.subtle),
     ];
+    // A name in the hint can be of any length. The words give way, and the switch stays whole.
     let content = row![
-        copy.spacing(1),
-        space::horizontal(),
+        container(copy.spacing(1)).width(Length::Fill).clip(true),
         switch.align_x(side).style(filled(track)),
     ];
+    let content = content.spacing(8);
     button(content.align_y(alignment::Vertical::Center))
         .padding([4, 0])
         .on_press_maybe(turn)

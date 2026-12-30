@@ -423,6 +423,40 @@ fn a_legend_is_made_changed_renamed_and_deleted() {
     assert!(!studio.is_changed() && studio.own_legend().is_none());
 }
 
+/// On the way to Shift is S, which has no icon.
+#[test]
+fn keys_have_their_form_again_when_the_base_of_their_legend_is_typed() {
+    let (_folder, mut studio) = at_legends(&DARK);
+    let legend = typography::new_legend(LegendContent::Text("L".to_owned()));
+    studio.change(App::Edit(Edit::SetLegend {
+        id: "Own".to_owned(),
+        legend: typography::with_base(&legend, Some("Ctrl".to_owned())),
+    }));
+    let at = named(&studio, "Ctrl");
+    let own = Some(ModifierForm::Icon);
+    studio.change(App::Edit(Edit::ChangeKeys {
+        keys: vec![at.in_file(&studio.keyset)],
+        change: KeyChange {
+            legend: Some("Own".to_owned()),
+            form: Some(own),
+            ..KeyChange::default()
+        },
+    }));
+    for (text, form) in [
+        ("S", None),
+        ("Sh", None),
+        ("Shift", own),
+        ("", None),
+        ("Alt", own),
+    ] {
+        typed(&mut studio, Own::Base, &[text]);
+        // As a pause does.
+        studio.keep_going_on();
+        assert_eq!(studio.entry(at).unwrap().form, form, "{text}");
+        assert_eq!(studio.compiled.errors, [], "{text}");
+    }
+}
+
 #[test]
 fn a_new_legend_begins_with_what_it_is_made_of() {
     let (folder, mut studio) = at_legends(&DARK);

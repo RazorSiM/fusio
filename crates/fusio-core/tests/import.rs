@@ -204,6 +204,29 @@ fn an_enter_and_a_backspace_are_known_by_their_forms() {
 }
 
 #[test]
+fn an_ansi_enter_is_known_right_after_the_quote() {
+    let after = |legends: &'static str, key: PlacedKey| {
+        let found = first(row(4.0, 1.0, legends).chain([key]));
+        found.last().unwrap().clone()
+    };
+    assert_eq!(after("L ; '", key(7.0, 1.0, 2.25, None)), "Enter");
+    // What is known stays.
+    let known = key(7.0, 1.0, 2.25, "Backspace");
+    assert_eq!(after("L ; '", known), "Backspace");
+    // Another size, a gap, the row above, and another key before it.
+    for (legends, key) in [
+        ("L ; '", key(7.0, 1.0, 1.0, None)),
+        ("L ; '", key(7.0, 1.0, 2.0, None)),
+        ("L ; '", key(7.25, 1.0, 2.25, None)),
+        ("L ; '", key(7.0, 0.0, 2.25, None)),
+        ("K L ;", key(7.0, 1.0, 2.25, None)),
+    ] {
+        let place = key.rect;
+        assert_eq!(after(legends, key), "Blank", "{legends} {place}");
+    }
+}
+
+#[test]
 fn tall_keys_beside_the_digits_of_a_numpad_are_known() {
     let tall = |x: f64, y: f64| PlacedKey::new(Rect::new(x, y, x + 1.0, y + 2.0), None);
     let digits = || {

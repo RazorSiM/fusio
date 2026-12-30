@@ -95,7 +95,7 @@ pub struct PlacedKey {
     /// 1.5 x 2 units.
     pub shape: CapShape,
     /// The id of its standard legend. `None`: its form and where it is say whether it is a Space, an
-    /// ISO Enter, a 2u Backspace or one of a numpad's tall keys, and otherwise it is a Blank.
+    /// Enter, a 2u Backspace or one of a numpad's tall keys, and otherwise it is a Blank.
     pub legend: Option<String>,
 }
 

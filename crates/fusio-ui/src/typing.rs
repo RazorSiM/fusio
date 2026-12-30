@@ -2,7 +2,8 @@
 
 use fusio_core::colour::HexColour;
 use fusio_core::schema::PaletteColour;
-use fusio_studio::edit::{Edit, KeyChange};
+use fusio_core::surface::legends::ModifierForm;
+use fusio_studio::edit::{Edit, KeyChange, KeyRef};
 
 use crate::app::Studio;
 use crate::panel::Panel;
@@ -63,6 +64,8 @@ pub struct Typing {
     pub text: String,
     /// Whether that is something the field can be.
     pub is_good: bool,
+    /// The forms that keys had of their own when it began.
+    pub forms: Vec<(KeyRef, ModifierForm)>,
 }
 
 /// A number as people write it, with a point or a comma.

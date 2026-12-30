@@ -217,22 +217,24 @@ fn numpads(keys: &[(&Key, &str)]) -> Vec<Numpad> {
 }
 
 /// What the keys print whose form and place leave no doubt about it, whatever their legends are: an
-/// ISO Enter, a 2u Backspace right after the `=`, and the two tall keys right of a numpad's digits.
+/// ISO Enter, a 2.25u Enter right after the `'`, a 2u Backspace right after the `=`, and the two tall
+/// keys right of a numpad's digits.
 pub fn without_doubt(keys: &[(&Key, &str)]) -> Vec<Option<&'static str>> {
     let numpads = numpads(keys);
-    let is_after_equals = |key: &Key| {
+    let is_after = |key: &Key, sign: &str| {
         let start = Point::new(key.rect.x0, middle(key).y);
         keys.iter().any(|(other, legend)| {
             let end = Point::new(other.rect.x1, middle(other).y);
-            *legend == "=" && other.turn == key.turn && (end - start).hypot() < IN_LINE
+            *legend == sign && other.turn == key.turn && (end - start).hypot() < IN_LINE
         })
     };
     let legend = |(key, _): &(&Key, &str)| {
         let is_size =
             |w: f64, h: f64| (key.rect.size() - Size::new(w, h)).to_vec2().hypot() < IN_LINE;
-        if key.shape == CapShape::Iso {
+        let is_ansi_enter = is_size(2.25, 1.0) && is_after(key, "'");
+        if key.shape == CapShape::Iso || is_ansi_enter {
             Some("Enter")
-        } else if is_size(2.0, 1.0) && is_after_equals(key) {
+        } else if is_size(2.0, 1.0) && is_after(key, "=") {
             Some("Backspace")
         } else if is_size(1.0, 2.0) {
             numpads.iter().find_map(|pad| {

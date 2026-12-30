@@ -40,6 +40,14 @@ const SIDE: f32 = 24.0;
 /// between two.
 const CARD: f32 = 184.0;
 const GAP: f32 = 8.0;
+/// How wide a switch of the footer is with its words, and what is between the two.
+const SWITCH: f32 = 210.0;
+const APART: f32 = 28.0;
+/// How wide it is at the least with the switches beside the buttons: a switch, the other one with no
+/// more than its words (169), the buttons (214), and what is between these, at the sides and round it.
+pub const ONE_ROW: f32 = SWITCH + APART + 169.0 + APART + 214.0 + 2.0 * SIDE + 2.0;
+/// How much higher the footer is with the switches above the buttons.
+const HIGHER: f32 = 78.0;
 
 /// What the field for the name is called, to begin there.
 pub const NAME: &str = "new-keyset-name";
@@ -48,7 +56,9 @@ type Piece<'a> = Element<'a, Message>;
 
 pub fn view<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Element<'a, Outer> {
     let page = responsive(move |window| {
-        let room = room(window, WIDEST);
+        let in_one_row = room(window, WIDEST).width >= ONE_ROW;
+        let higher = if in_one_row { 0.0 } else { HIGHER };
+        let room = room(Size::new(window.width, window.height - higher), WIDEST);
         let has_picture = room.width >= NARROW;
         // In a narrow window, the names on the left need the room.
         let beside = if has_picture {
@@ -81,7 +91,7 @@ pub fn view<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Elem
             room.width,
             head,
             content.map(Some),
-            footer(tokens, wizard),
+            footer(tokens, wizard, in_one_row),
             None,
         );
         dialog.map(|message: Option<Message>| message.map_or(Outer::CloseNew, Outer::InNew))
@@ -621,7 +631,11 @@ fn chips<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
 
 // ------------------------------------------------------------------------------------ making it
 
-fn footer<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Element<'a, Option<Message>> {
+fn footer<'a>(
+    tokens: &'static Tokens,
+    wizard: &'a Wizard,
+    in_one_row: bool,
+) -> Element<'a, Option<Message>> {
     let (hint, can) = match wizard.git() {
         None => (String::new(), true),
         Some(Git::Ready) => ("Without a first commit".to_owned(), true),
@@ -650,24 +664,26 @@ fn footer<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Element<'a, Option
         Making::No => "Create & Open Studio",
         Making::Asked | Making::GoesOn => "Making It…",
     };
-    let switches = row![
-        container(git).width(210),
-        container(schemas).width(210),
-        space::horizontal(),
-    ];
-    let switches: Piece = switches.spacing(28).into();
     let create = primary(
         tokens,
         create,
         "",
         wizard.can_make().then_some(Message::Create),
     );
-    row![
-        switches.map(Some),
-        ghost(tokens, "Cancel", Some(None)),
-        create.map(Some),
-    ]
-    .spacing(8)
-    .align_y(alignment::Vertical::Center)
-    .into()
+    let cancel = ghost(tokens, "Cancel", Some(None));
+    if !in_one_row {
+        let buttons = row![space::horizontal(), cancel, create.map(Some)].spacing(8);
+        let switches: Piece = column![git, schemas].spacing(4).into();
+        return column![switches.map(Some), buttons].spacing(8).into();
+    }
+    let switches = row![
+        container(git).width(SWITCH),
+        container(schemas).width(SWITCH),
+        space::horizontal(),
+    ];
+    let switches: Piece = switches.spacing(APART).into();
+    row![switches.map(Some), cancel, create.map(Some)]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center)
+        .into()
 }
