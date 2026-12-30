@@ -37,7 +37,7 @@ use crate::{Diagnostic, JsonPath, ValidationError};
 /// | `label-dropped` | A label that the key's legend does not print. |
 /// | `script-dropped` | Sublegends that are not in one script. |
 /// | `no-label` | The key has no label, and prints nothing. |
-/// | `legend-by-place` | Keys whose legends are not known: they are a Space or blank, by where they are. |
+/// | `legend-by-place` | Keys whose legends are not known: they go by where they are, and most are blank. |
 /// | `guessed-space` | A short key without a label is taken to be a spacebar. |
 /// | `homing-dropped` | A homing key whose cap cannot have a homing feature. |
 /// | `unknown-colour` | A colour that is not `#rrggbb`. |
@@ -94,8 +94,8 @@ pub struct PlacedKey {
     /// The outline of its cap: `Plain`, also for a spacebar, or an L such as `Iso`, whose box is
     /// 1.5 x 2 units.
     pub shape: CapShape,
-    /// The id of its standard legend. `None`: where it is says whether it is a Space, and otherwise
-    /// it is a Blank.
+    /// The id of its standard legend. `None`: its form and where it is say whether it is a Space, an
+    /// ISO Enter, a 2u Backspace or one of a numpad's tall keys, and otherwise it is a Blank.
     pub legend: Option<String>,
 }
 
@@ -148,9 +148,6 @@ pub fn layout(
     typing_angle_deg: f64,
 ) -> Result<LayoutImport, ValidationError> {
     let mut notes = Vec::new();
-    let known = keys.iter().map(|key| key.legend.as_deref());
-    let printed = known.map(|legend| Printed::only(legend.unwrap_or("Blank")));
-    let printed = printed.collect();
     let seats = JsonPath::root().key("seats");
     let own: Vec<Key> = keys
         .iter()
@@ -164,6 +161,13 @@ pub fn layout(
             homing: false,
         })
         .collect();
+    let known = keys.iter().map(|key| key.legend.as_deref());
+    let placed = own.iter().zip(known.clone());
+    let placed = placed.map(|(own, legend)| (own, legend.unwrap_or("Blank")));
+    let by_place = place::without_doubt(&placed.collect::<Vec<_>>());
+    let printed = known.zip(by_place);
+    let printed = printed.map(|(known, by_place)| known.or(by_place).unwrap_or("Blank"));
+    let printed = printed.map(Printed::only).collect();
     let profile = ProfileId::default();
     let (caps, inferred) = caps(own.iter().collect(), printed, profile, file, &mut notes)?;
     if inferred > 0 {

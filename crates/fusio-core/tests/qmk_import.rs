@@ -122,6 +122,56 @@ fn a_layouts_name_is_there_if_the_board_has_several() {
     assert_eq!(import.layout.name, "maker/board LAYOUT_two");
 }
 
+/// The keymap is for the layout with 1u keys at the end of the number row and an ANSI Enter. The
+/// others have larger keys on the same switches.
+#[test]
+fn every_layout_of_a_board_has_its_enter_and_its_backspace() {
+    let row = |row: usize, columns: std::ops::Range<usize>| -> Vec<Value> {
+        let key = |x| json!({"x": x, "y": row, "matrix": [row, x]});
+        columns.map(key).collect()
+    };
+    let same = || [row(0, 0..4), row(1, 0..4), row(2, 0..3), row(3, 0..3)].concat();
+    let with = |ends: &[Value]| {
+        let keys = [same().as_slice(), ends].concat();
+        json!({"layout": keys})
+    };
+    let split = [
+        json!({"x": 4, "y": 0, "matrix": [0, 4]}),
+        json!({"x": 5, "y": 0, "matrix": [0, 5]}),
+        json!({"x": 4, "y": 1, "w": 1.5, "matrix": [1, 4]}),
+        json!({"x": 3, "y": 2, "w": 2.25, "matrix": [2, 4]}),
+    ];
+    let mut whole = split.clone();
+    whole[0]["w"] = json!(2);
+    let whole = [&whole[..1], &whole[2..]].concat();
+    let iso = [
+        whole[0].clone(),
+        json!({"x": 3, "y": 2, "matrix": [2, 3]}),
+        json!({"x": 4.25, "y": 1, "w": 1.25, "h": 2, "matrix": [2, 4]}),
+    ];
+    let info = json!({"layouts": {
+        "LAYOUT_split": with(&split), "LAYOUT_whole": with(&whole), "LAYOUT_iso": with(&iso),
+    }});
+    let codes_of_keys = "KC_9, KC_0, KC_MINS, KC_EQL, KC_Q, KC_W, KC_E, KC_RBRC, \
+        KC_A, KC_S, KC_D, KC_Z, KC_X, KC_C, KC_BSLS, KC_BSPC, KC_DEL, KC_ENT";
+    let of = |layout: &str| {
+        let keymap = format!("LAYOUT_split({codes_of_keys})");
+        import(&info, Some(layout), &keymap).unwrap()
+    };
+    let ends = |import: &LayoutImport| legends(import)[14..].join(" ");
+    let [split, whole, iso] = ["split", "whole", "iso"].map(of);
+    assert_eq!(ends(&split), "\\ Backspace Delete Enter");
+    assert_eq!(ends(&whole), "Backspace Delete Enter");
+    // What only the other layout has, the extra key of ISO, is still not known.
+    assert_eq!(ends(&iso), "Backspace Blank Enter");
+    assert_eq!(codes(&split), ["rows-inferred"]);
+    // They are guesses, and the note says so.
+    assert_eq!(codes(&whole), ["rows-inferred", "legend-by-place"]);
+    let message = &iso.notes[1].message;
+    assert!(message.contains("Backspace (1)") && message.contains("Enter (1)"));
+    assert!([split, whole, iso].iter().all(loads));
+}
+
 #[test]
 fn a_key_that_no_cap_fits_is_left_out() {
     let keys = json!([
