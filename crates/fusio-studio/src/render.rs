@@ -217,6 +217,20 @@ pub fn web_files(project: &Path) -> Vec<WebFile> {
     files.collect()
 }
 
+/// Whether at least one camera has a final 16-bit render on disk ready for WebP/AVIF packing.
+#[must_use]
+pub fn has_final_sheets(project: &Path) -> bool {
+    let Ok(sheets) = KitSheets::open(project) else {
+        return false;
+    };
+    let Ok(cameras) = sheets.cameras(&[]) else {
+        return false;
+    };
+    cameras
+        .iter()
+        .any(|camera| sheets.render(camera, Quality::Final).is_file())
+}
+
 /// Write the final kit sheets for the web. Those that have no final render are left out, and it is an
 /// error if that is all of them.
 pub fn pack_for_web(project: &Path) -> Result<Vec<WebFile>, FusioError> {

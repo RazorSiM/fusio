@@ -20,7 +20,7 @@ use crate::app::{Message as AppMessage, Studio};
 use crate::canvas::pan::Pan;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, Tone, badge, badge_mono, card, chip, danger, field, ghost, hairline, label, note,
+    Choice, Tone, badge, badge_mono, card, chip, danger, field, ghost, hairline, label, link, note,
     primary, secondary, section_header, section_header_with, segments, select, thin_scrollbar,
     toggle_row, wide_primary, wide_secondary,
 };
@@ -142,7 +142,7 @@ fn queue(studio: &Studio) -> Element<'_, AppMessage> {
     column![lists, container(about).padding(14)].into()
 }
 
-/// Concise per-board missing-cap cards (one per incomplete keyboard) or generic error note.
+/// Concise collapsed blocker cards in the 284px left queue (never dumping raw multi-line CLI walls).
 fn blind_banner(studio: &Studio) -> Option<Element<'_, AppMessage>> {
     let tokens = studio.tokens;
     let blind = studio.blind()?;
@@ -152,40 +152,37 @@ fn blind_banner(studio: &Studio) -> Option<Element<'_, AppMessage>> {
         .iter()
         .filter(|b| !b.missing.is_empty())
         .collect();
-    let has_other_errors = studio.compiled.mistakes().next().is_some();
-    if incomplete_boards.is_empty() || has_other_errors {
-        return Some(note(blind, tokens.error, tokens.error_soft));
-    }
-    let cards: Vec<Element<'_, AppMessage>> = incomplete_boards
+    let other_errors: Vec<_> = studio.compiled.mistakes().collect();
+
+    let mut cards: Vec<Element<'_, AppMessage>> = incomplete_boards
         .iter()
         .map(|board| {
             let total: usize = board.missing.iter().map(|c| c.count).sum();
-            let preview: Vec<String> = board
-                .missing
-                .iter()
-                .take(3)
-                .map(|c| format!("{} {} {}", c.cap.row(), c.cap.size(), c.legend))
-                .collect();
-            let more = board.missing.len().saturating_sub(3);
-            let caps_list = if more > 0 {
-                format!("{}, +{more} more", preview.join(", "))
-            } else {
-                preview.join(", ")
-            };
             let content = column![
-                row![
-                    label(&board.name, SANS_SEMIBOLD, SM, tokens.error),
-                    space::horizontal(),
-                    badge(tokens, Tone::Error, format!("{total} missing")),
-                ]
-                .align_y(alignment::Vertical::Center),
-                text(caps_list)
-                    .font(MONO)
-                    .size(MONO_SMALL)
-                    .color(tokens.ink),
+                label(
+                    format!(
+                        "BLOCKED · {total} MISSING CAP{}",
+                        if total == 1 { "" } else { "S" }
+                    ),
+                    MONO,
+                    XS,
+                    tokens.error
+                ),
+                text(format!(
+                    "Placement {} lacks {} in its kits.",
+                    board.name,
+                    if total == 1 {
+                        "1 cap".to_owned()
+                    } else {
+                        format!("{total} caps")
+                    }
+                ))
+                .font(SANS)
+                .size(XS)
+                .color(tokens.ink),
                 secondary(
                     tokens,
-                    "Resolve in Boards & Coverage",
+                    "Fix in Boards →",
                     AppMessage::OpenBoardQuestion(board.name.clone()),
                 ),
             ]
@@ -197,18 +194,38 @@ fn blind_banner(studio: &Studio) -> Option<Element<'_, AppMessage>> {
                 .into()
         })
         .collect();
-    let why = text(
-        "Blender builds one shared scene for the whole keyset, so every keyboard needs caps \
-         or a fill style before any picture can be rendered.",
-    )
-    .font(SANS)
-    .size(XS)
-    .color(tokens.muted);
-    Some(
-        column![Column::with_children(cards).spacing(6), why]
-            .spacing(6)
-            .into(),
-    )
+
+    if !other_errors.is_empty() || cards.is_empty() {
+        let count = other_errors.len();
+        let first_line = other_errors.first().map_or_else(
+            || blind.lines().next().unwrap_or(blind),
+            |e| e.message.as_str(),
+        );
+        let heading = if count > 1 {
+            format!("BLOCKED · {count} ERRORS")
+        } else {
+            "BLOCKED · VALIDATION ERROR".to_owned()
+        };
+        let content = column![
+            label(heading, MONO, XS, tokens.error),
+            text(first_line).font(SANS).size(XS).color(tokens.ink),
+            secondary(
+                tokens,
+                "Show Problems →",
+                AppMessage::Open(Panel::Problems(Shelf::Errors)),
+            ),
+        ]
+        .spacing(6);
+        cards.push(
+            container(content)
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(move |_| card(tokens.error_soft, tokens.error.scale_alpha(0.35)))
+                .into(),
+        );
+    }
+
+    Some(Column::with_children(cards).spacing(6).into())
 }
 
 fn shot_row<'a>(studio: &'a Studio, shot: &ShotState) -> Element<'a, AppMessage> {
@@ -509,6 +526,44 @@ fn nothing<'a>(studio: &'a Studio, unseen: Option<&'a str>) -> Element<'a, AppMe
             Stage::Rendering => "The picture is not done yet",
         };
         return words(about).into();
+    }
+    if let Some(problem) = render
+        .overview
+        .as_ref()
+        .and_then(|overview| overview.trouble.as_ref())
+    {
+        let why = inspector::capital(&problem.message);
+        let detail = format!(
+            "{}. Flat 2D previews in Kits & Export still work without Blender.",
+            why.trim_end_matches('.')
+        );
+        return column![
+            badge(tokens, Tone::Warn, "Blender not found"),
+            label(
+                "Connect Blender to render 3D scenes",
+                SANS_SEMIBOLD,
+                MD,
+                tokens.ink
+            ),
+            container(
+                text(detail)
+                    .font(SANS)
+                    .size(BASE)
+                    .color(tokens.muted)
+                    .center()
+            )
+            .max_width(440),
+            space().height(4),
+            row![
+                primary(tokens, "Locate Blender…", "", Some(AppMessage::Settings)),
+                secondary(tokens, "Export 2D Previews", tell(Message::OpenExport)),
+            ]
+            .spacing(8)
+            .align_y(alignment::Vertical::Center),
+        ]
+        .spacing(8)
+        .align_x(alignment::Horizontal::Center)
+        .into();
     }
     let take = tell(Message::Take(Some(chosen.clone())));
     let usual = match render.quality {
@@ -898,10 +953,19 @@ fn web(studio: &Studio) -> Element<'_, AppMessage> {
     for &format in WebFormat::ALL {
         there = there.push(of(format));
     }
-    let about = text("The final kit sheets, small enough for a page or a post.")
-        .font(SANS)
-        .size(XS)
-        .color(tokens.subtle);
+    let has_final = render.final_sheets.is_ready();
+    let header = row![
+        label("FOR THE WEB", SANS_SEMIBOLD, XS, tokens.muted),
+        space::horizontal(),
+        (!has_final).then(|| badge_mono(tokens, Tone::Neutral, "Needs Final 16-bit")),
+    ]
+    .align_y(alignment::Vertical::Center);
+    let about_text = if has_final {
+        "The final kit sheets, small enough for a page or a post."
+    } else {
+        "Switch quality to Final · 16-bit and render at least one kit sheet to build web packages."
+    };
+    let about = text(about_text).font(SANS).size(XS).color(tokens.subtle);
     let verb = if render.is_packing {
         "Writing…"
     } else {
@@ -909,19 +973,24 @@ fn web(studio: &Studio) -> Element<'_, AppMessage> {
     };
     let why = render.unpacked.as_ref();
     let why = why.map(|why| note(why, tokens.warn, tokens.warn_soft));
-    column![
-        section_header(tokens, "For the Web", None),
-        about,
-        there,
-        why,
-        wide_primary(
+    let can_pack = has_final && render.can_write(Target::Web);
+    let action: Element<'_, AppMessage> = if can_pack {
+        wide_primary(tokens, verb, Some(tell(Message::Pack)))
+    } else {
+        container(ghost(tokens, verb, None))
+            .width(Length::Fill)
+            .into()
+    };
+    let switch_final = (!has_final && render.quality != Quality::Final).then(|| {
+        link(
             tokens,
-            verb,
-            render.can_write(Target::Web).then_some(tell(Message::Pack))
-        ),
-    ]
-    .spacing(8)
-    .into()
+            "Switch to Final 16-bit →",
+            tell(Message::Quality(Quality::Final)),
+        )
+    });
+    column![header, about, there, why, action, switch_final]
+        .spacing(8)
+        .into()
 }
 
 /// `1.4 MB`, `420 KB`.

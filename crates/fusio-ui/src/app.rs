@@ -42,6 +42,7 @@ use crate::hsv::Hsv;
 use crate::import::{self, Import};
 use crate::jobs::{Board, Done, Job, Picture, Sheet};
 use crate::legends::{self, Legends};
+use crate::palette::{self, PaletteState};
 use crate::panel::Panel;
 use crate::qmk::{self, Qmk};
 use crate::render::{self, Render, Subject};
@@ -257,6 +258,16 @@ pub enum Message {
     /// What the files came to after so many moves of the pointer.
     Loaded(u64, Arc<Result<Compiled, String>>),
     /// So many pixels of the screen are one of the window.
+    /// Open the `Ctrl+K` command palette.
+    OpenPalette,
+    ClosePalette,
+    PaletteQuery(String),
+    PaletteChip(String),
+    PaletteMove(isize),
+    PaletteRun(usize),
+    PaletteRunCurrent,
+    /// Open a documentation URL in the system browser.
+    OpenUrl(&'static str),
     Scaled(f32),
 }
 
@@ -527,6 +538,12 @@ pub struct Studio {
     pub add_cap: Option<AddCapPopover>,
     /// Widget ID to focus on the next frame (such as the inline typing input).
     pub(crate) pending_focus: Option<&'static str>,
+    /// Relative scroll offset to snap the command palette list to on the next `update`.
+    pub(crate) pending_palette_scroll: Option<f32>,
+    /// Text queued to copy to the system clipboard on the next `update`.
+    pub(crate) pending_clipboard: Option<String>,
+    /// `Ctrl+K` command palette state.
+    pub palette: PaletteState,
     /// Active board-usage isolation filter on the kit sheet.
     pub isolation: Option<BoardIsolation>,
     /// Precomputed shared-core and per-board exclusive caps, refreshed only when `keyset` changes.
@@ -624,6 +641,9 @@ impl Studio {
             context_menu: None,
             add_cap: None,
             pending_focus: None,
+            pending_palette_scroll: None,
+            pending_clipboard: None,
+            palette: PaletteState::default(),
             isolation: None,
             board_usage,
             move_target: None,
@@ -670,9 +690,25 @@ impl Studio {
             .pending_focus
             .take()
             .map_or_else(Task::none, |id| operation::focus(iced::widget::Id::new(id)));
-        let rest = load
-            .into_iter()
-            .chain([seek, begin, dialog, focus, self.jobs()]);
+        let palette_scroll = self
+            .pending_palette_scroll
+            .take()
+            .map_or_else(Task::none, |y| {
+                operation::snap_to(palette::LIST_ID, RelativeOffset { x: 0.0, y })
+            });
+        let clipboard = self
+            .pending_clipboard
+            .take()
+            .map_or_else(Task::none, iced::clipboard::write);
+        let rest = load.into_iter().chain([
+            seek,
+            begin,
+            dialog,
+            focus,
+            palette_scroll,
+            clipboard,
+            self.jobs(),
+        ]);
         Task::batch(waits.chain(work).chain(rest))
     }
 
@@ -812,7 +848,7 @@ impl Studio {
 
     /// Whether something lies over all of the project that has to be done with first.
     pub fn is_covered(&self) -> bool {
-        self.import.is_open || self.render.export.is_open
+        self.import.is_open || self.render.export.is_open || self.palette.open
     }
 
     /// Show the window in other colours.
@@ -1059,6 +1095,63 @@ impl Studio {
                 }
                 self.draw_view();
             }
+            Message::OpenPalette => {
+                self.inline_type = None;
+                self.add_cap = None;
+                self.context_menu = None;
+                self.palette.open = true;
+                self.palette.query.clear();
+                self.palette.cursor = 0;
+                self.pending_focus = Some(palette::SEARCH_ID);
+                self.pending_palette_scroll = Some(0.0);
+            }
+            Message::ClosePalette => {
+                self.palette.open = false;
+            }
+            Message::PaletteQuery(query) => {
+                self.palette.query = query;
+                self.palette.cursor = 0;
+                self.pending_palette_scroll = Some(0.0);
+            }
+            Message::PaletteChip(query) => {
+                self.palette.query = query;
+                self.palette.cursor = 0;
+                self.pending_focus = Some(palette::SEARCH_ID);
+                self.pending_palette_scroll = Some(0.0);
+            }
+            Message::PaletteMove(delta) => {
+                let len = palette::items_for(self, &self.palette.query).len();
+                if len > 0 {
+                    let cur = self.palette.cursor.min(len - 1).cast_signed();
+                    let next = (cur + delta).rem_euclid(len.cast_signed()).cast_unsigned();
+                    self.palette.cursor = next;
+                    let y = if len <= 1 {
+                        0.0
+                    } else {
+                        next as f32 / (len - 1) as f32
+                    };
+                    self.pending_palette_scroll = Some(y);
+                }
+            }
+            Message::PaletteRun(idx) => {
+                let action = palette::items_for(self, &self.palette.query)
+                    .get(idx)
+                    .map(|item| item.action.clone());
+                self.palette.open = false;
+                if let Some(action) = action {
+                    self.run_palette_action(action);
+                }
+            }
+            Message::PaletteRunCurrent => {
+                let items = palette::items_for(self, &self.palette.query);
+                let idx = self.palette.cursor.min(items.len().saturating_sub(1));
+                let action = items.get(idx).map(|item| item.action.clone());
+                self.palette.open = false;
+                if let Some(action) = action {
+                    self.run_palette_action(action);
+                }
+            }
+            Message::OpenUrl(url) => open_url_nonblocking(url),
             _ => self.change_files(message),
         }
     }
@@ -1207,8 +1300,63 @@ impl Studio {
             .collect();
     }
 
+    fn run_palette_action(&mut self, action: Message) {
+        match &action {
+            Message::Show(_)
+            | Message::ShowBoard(_)
+            | Message::SelectCase
+            | Message::ToggleAddCap
+            | Message::SelectGroup(..)
+            | Message::SetSheetMode(_)
+            | Message::ShowKit(_)
+            | Message::AddEmptyKit
+            | Message::TryAnother
+            | Message::Open(Panel::Colour { .. }) => {
+                if self.tab != Tab::Kits {
+                    self.go(Tab::Kits);
+                }
+                match &action {
+                    Message::ToggleAddCap
+                    | Message::SetSheetMode(_)
+                    | Message::SelectGroup(..)
+                    | Message::ShowKit(_)
+                    | Message::AddEmptyKit
+                        if matches!(self.shown, Shown::Keyboard | Shown::Compare) =>
+                    {
+                        self.shown = if self.keyset.placements.is_empty() {
+                            Shown::Sheet
+                        } else {
+                            Shown::Split
+                        };
+                    }
+                    Message::SelectCase | Message::ShowBoard(_)
+                        if matches!(self.shown, Shown::Sheet | Shown::Compare) =>
+                    {
+                        self.shown = Shown::Split;
+                    }
+                    Message::Open(Panel::Colour { .. }) if self.shown == Shown::Compare => {
+                        self.shown = Shown::Split;
+                    }
+                    _ => {}
+                }
+            }
+            Message::InBoards(_) if self.tab != Tab::Boards => {
+                self.go(Tab::Boards);
+            }
+            Message::InLegends(_) if self.tab != Tab::Legends => {
+                self.go(Tab::Legends);
+            }
+            _ => {}
+        }
+        self.hear(action);
+    }
+
     fn leave(&mut self) {
         self.hovered_kit_drop = None;
+        if self.palette.open {
+            self.palette.open = false;
+            return;
+        }
         if crate::components::take_escape_closed_list() {
             return;
         }
@@ -2191,6 +2339,8 @@ pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> 
     // What is below a window that has to be done with first is not to be changed by keys.
     let keys = if is_covered {
         Subscription::none()
+    } else if studio.palette.open {
+        event::listen_with(event_in_palette)
     } else if studio.is_covered() {
         event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
     } else if studio.inline_type.is_some() {
@@ -2310,6 +2460,43 @@ fn event_in_add_cap(event: Event, _: iced::event::Status, _: iced::window::Id) -
     matches!(key.as_ref(), keyboard::Key::Named(Named::Escape)).then_some(Message::Leave)
 }
 
+/// Events handled while the `Ctrl+K` command palette is open (even with search input focused).
+fn event_in_palette(event: Event, _: iced::event::Status, _: iced::window::Id) -> Option<Message> {
+    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(Named::Escape) => Some(Message::ClosePalette),
+        keyboard::Key::Named(Named::Enter) => Some(Message::PaletteRunCurrent),
+        keyboard::Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
+        keyboard::Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
+        keyboard::Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("k") => {
+            Some(Message::ClosePalette)
+        }
+        _ => None,
+    }
+}
+
+/// Launch a documentation URL in the system browser without blocking the UI thread.
+fn open_url_nonblocking(url: &str) {
+    let mut program = if cfg!(windows) {
+        let mut cmd = fusio_core::process::quiet("cmd");
+        cmd.args(["/c", "start", ""]);
+        cmd
+    } else {
+        std::process::Command::new(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        })
+    };
+    let _ = program
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 /// The same without what is for the keys on the sheet.
 fn shortcut_in_panel(event: keyboard::Event) -> Option<Message> {
     shortcut(event).filter(|message| {
@@ -2342,6 +2529,7 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
         }
         keyboard::Key::Character(letter) if modifiers.command() => {
             match (&*letter.to_lowercase(), modifiers.shift()) {
+                ("k", false) => Some(Message::OpenPalette),
                 ("z", false) => Some(Message::Undo),
                 ("z", true) | ("y", false) => Some(Message::Redo),
                 ("0", _) => Some(Message::Fit),
@@ -4476,5 +4664,86 @@ mod tests {
         assert!(studio.add_cap.is_none());
         studio.change(Message::Undo);
         assert_eq!(studio.keyset.kits[0].keys.len(), before_keys);
+    }
+
+    #[test]
+    fn ctrl_k_palette_finds_by_synonyms_and_dispatches_undoable_actions() {
+        let mut studio = opened(&DARK);
+        let key_a = named(&studio, "A");
+        studio.change(Message::Select(vec![key_a]));
+
+        // Open palette, search by synonym "korean" -> finds Hangul actions & docs.
+        studio.change(Message::OpenPalette);
+        assert!(studio.palette.open);
+        assert!(studio.is_covered());
+        studio.change(Message::PaletteQuery("korean".to_owned()));
+        let items = crate::palette::items_for(&studio, &studio.palette.query);
+        assert!(
+            items.iter().any(
+                |i| i.title.contains("Hangul") && i.group == crate::palette::PaletteGroup::DoIt
+            )
+        );
+        assert!(
+            items
+                .iter()
+                .any(|i| i.group == crate::palette::PaletteGroup::ReadAboutIt)
+        );
+
+        // Execute first Hangul action -> prints Hangul on selected cap in 1 Undo step!
+        studio.change(Message::PaletteRun(0));
+        assert!(!studio.palette.open);
+        let entry = studio.entry(key_a).unwrap();
+        assert_eq!(
+            entry.prints.as_ref().and_then(|p| p.script),
+            Some(fusio_core::surface::legends::Script::Hangul)
+        );
+        studio.change(Message::Undo);
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // Synonym "body" finds Case Colour and selects Case Inspector.
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteQuery("body".to_owned()));
+        let body_items = crate::palette::items_for(&studio, "body");
+        let case_idx = body_items
+            .iter()
+            .position(|i| i.title.contains("case colour"))
+            .expect("body synonym finds case colour");
+        studio.change(Message::PaletteRun(case_idx));
+        assert_eq!(studio.selected_case, CaseFocus::Selected);
+
+        // Chip click re-focuses search input and PaletteRunCurrent executes from Compare mode,
+        // automatically switching out of Colourways so the Case Colour inspector is visible.
+        studio.change(Message::Show(Shown::Compare));
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteChip("case colour".to_owned()));
+        assert_eq!(studio.pending_focus, Some(crate::palette::SEARCH_ID));
+        studio.change(Message::PaletteRunCurrent);
+        assert!(!studio.palette.open);
+        assert_eq!(studio.shown, Shown::Split);
+        assert_eq!(studio.selected_case, CaseFocus::Selected);
+
+        // + Cap from Keyboard mode switches back to Split so the popover is visible (not trapped).
+        studio.change(Message::Show(Shown::Keyboard));
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteQuery("add a cap".to_owned()));
+        studio.change(Message::PaletteRunCurrent);
+        assert_eq!(studio.shown, Shown::Split);
+        assert!(studio.add_cap.is_some());
+        studio.change(Message::Leave);
+        assert!(studio.add_cap.is_none());
+
+        // Show board from Boards tab switches back to Kits & Split view.
+        studio.change(Message::Go(Tab::Boards));
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteQuery("show board".to_owned()));
+        studio.change(Message::PaletteRunCurrent);
+        assert_eq!(studio.tab, Tab::Kits);
+        assert_eq!(studio.shown, Shown::Split);
+
+        // Escape closes open palette cleanly.
+        studio.change(Message::OpenPalette);
+        assert!(studio.palette.open);
+        studio.change(Message::Leave);
+        assert!(!studio.palette.open);
     }
 }

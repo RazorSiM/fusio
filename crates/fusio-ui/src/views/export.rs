@@ -14,15 +14,15 @@ use crate::components::{
 };
 use crate::render::{Export, Message, Target};
 use crate::theme::{
-    MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL, XS,
+    MEDIUM, MONO, MONO_MEDIUM, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL, XS,
 };
 
 /// So many kits have a column of their own in the table.
 const COLUMNS: usize = 6;
 
 /// How wide it is at the most, and how high what is in it.
-const WIDEST: f32 = 1000.0;
-const HIGHEST: f32 = 552.0;
+const WIDEST: f32 = 1140.0;
+const HIGHEST: f32 = 572.0;
 /// In a window that is narrower, the files are below what there is to make.
 const NARROW: f32 = 900.0;
 
@@ -34,7 +34,10 @@ pub fn view(studio: &Studio) -> Option<Element<'_, AppMessage>> {
 
 fn open<'a>(studio: &'a Studio, export: &'a Export, room: Size) -> Element<'a, AppMessage> {
     let tokens = studio.tokens;
-    let (counts, targets) = (counts(tokens, &export.counts), targets(studio, export));
+    let (counts, targets) = (
+        counts(tokens, &export.counts, export.csv_status.as_ref()),
+        targets(studio, export),
+    );
     let scrolls = |content| {
         let content = container(content).padding(iced::padding::right(10));
         thin_scrollbar(tokens, scrollable(content).width(Length::Fill))
@@ -44,10 +47,10 @@ fn open<'a>(studio: &'a Studio, export: &'a Export, room: Size) -> Element<'a, A
     } else {
         // Each side scrolls by itself, so that neither takes the other out of sight.
         let sides = row![
-            container(scrolls(counts)).width(Length::FillPortion(11)),
-            container(scrolls(targets)).width(Length::FillPortion(10)),
+            container(scrolls(counts)).width(Length::FillPortion(14)),
+            container(scrolls(targets)).width(Length::FillPortion(9)),
         ];
-        sides.spacing(12).into()
+        sides.spacing(14).into()
     };
     let close = AppMessage::InRender(Message::CloseExport);
     let head = dialog_head(
@@ -71,7 +74,50 @@ fn open<'a>(studio: &'a Studio, export: &'a Export, room: Size) -> Element<'a, A
     )
 }
 
-fn counts<'a>(tokens: &'static Tokens, counts: &'a Counts) -> Element<'a, AppMessage> {
+/// Abbreviate long kit headers only when 5-6 kits share the table so columns stay well-spaced.
+fn short_kit_header(name: &str, count: usize) -> String {
+    if count <= 4 || name.chars().count() <= 5 {
+        return name.to_owned();
+    }
+    let short: String = name.chars().take(4).collect();
+    format!("{short}.")
+}
+
+fn counts_header<'a>(
+    tokens: &'static Tokens,
+    csv_status: Option<&'a Result<String, String>>,
+) -> Element<'a, AppMessage> {
+    let ok_badge = csv_status
+        .and_then(|res| res.as_ref().ok())
+        .map(|msg| badge_mono(tokens, Tone::Ok, msg.clone()));
+    let err_note = csv_status
+        .and_then(|res| res.as_ref().err())
+        .map(|why| note(why, tokens.error, tokens.error_soft));
+    let bar = row![
+        label("WHAT THERE IS TO MAKE", SANS_SEMIBOLD, XS, tokens.muted),
+        space::horizontal(),
+        ok_badge,
+        secondary(
+            tokens,
+            "Copy CSV",
+            AppMessage::InRender(Message::CopyBomCsv)
+        ),
+        secondary(
+            tokens,
+            "Save bom.csv",
+            AppMessage::InRender(Message::SaveBomCsv)
+        ),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
+    column![bar, err_note].spacing(8).into()
+}
+
+fn counts<'a>(
+    tokens: &'static Tokens,
+    counts: &'a Counts,
+    csv_status: Option<&'a Result<String, String>>,
+) -> Element<'a, AppMessage> {
     let number = |count: usize, what: &'a str| {
         let content = column![
             label(count.to_string(), SANS_SEMIBOLD, XL * 0.8, tokens.ink),
@@ -88,28 +134,40 @@ fn counts<'a>(tokens: &'static Tokens, counts: &'a Counts) -> Element<'a, AppMes
         number(counts.legends, "Different legends"),
         number(counts.plastics.len(), "Plastics"),
     ];
-    let cell = |words: String, ink| {
-        let cell = container(label(words, MONO, MONO_SMALL, ink));
+    let cell = |words: String, ink, bold: bool| {
+        let font = if bold { MONO_MEDIUM } else { MONO };
+        let cell = container(label(words, font, MONO_SMALL, ink));
         cell.width(Length::Fill)
             .align_x(alignment::Horizontal::Right)
             .clip(true)
     };
-    let line = |first: String, cells: Vec<String>, ink| {
+    let line = |first: String, cells: Vec<String>, ink, highlight_last: bool| {
         let first = container(label(first, MONO, MONO_SMALL, ink));
-        let cells = cells.into_iter().map(|words| cell(words, ink).into());
+        let last = cells.len().saturating_sub(1);
+        let cells = cells.into_iter().enumerate().map(|(idx, words)| {
+            let col_ink = if highlight_last && idx == last {
+                tokens.ink
+            } else {
+                ink
+            };
+            cell(words, col_ink, idx == last).into()
+        });
         let row = row![
-            first.width(160).clip(true),
-            Row::with_children(cells.collect::<Vec<_>>()).spacing(4),
+            first.width(168).clip(true),
+            Row::with_children(cells.collect::<Vec<_>>()).spacing(8),
         ];
-        container(row.spacing(6)).padding([6, 12])
+        container(row.spacing(10)).padding(iced::padding::vertical(6).left(12).right(16))
     };
-    // With many kits only the sum is of use, and there is no room for more.
     let has_columns = counts.kits.len() <= COLUMNS;
-    let named = |own: &[String]| {
-        let own = own.iter().filter(|_| has_columns).cloned();
-        own.chain(["All".to_owned()]).collect::<Vec<_>>()
-    };
-    let head = line("Cap".to_owned(), named(&counts.kits), tokens.subtle);
+    let kit_count = counts.kits.len();
+    let header_cols: Vec<String> = counts
+        .kits
+        .iter()
+        .filter(|_| has_columns)
+        .map(|name| short_kit_header(name, kit_count))
+        .chain(["All".to_owned()])
+        .collect();
+    let head = line("CapSpec".to_owned(), header_cols, tokens.subtle, true);
     let rows = counts.caps.iter().map(|(cap, kits)| {
         let some = |count: &usize| {
             if *count == 0 {
@@ -118,15 +176,11 @@ fn counts<'a>(tokens: &'static Tokens, counts: &'a Counts) -> Element<'a, AppMes
                 count.to_string()
             }
         };
-        let own: Vec<String> = kits.iter().map(some).collect();
-        let mut cells = named(&own);
-        if let Some(all) = cells.last_mut() {
-            *all = kits.iter().sum::<usize>().to_string();
-        }
-        // They are all of one profile, which the bar at the top has.
+        let mut cells: Vec<String> = kits.iter().filter(|_| has_columns).map(some).collect();
+        cells.push(kits.iter().sum::<usize>().to_string());
         let cap = cap.to_string();
         let cap = cap.split_once(' ').map_or(&*cap, |(_, cap)| cap).to_owned();
-        line(cap, cells, tokens.ink).into()
+        line(cap, cells, tokens.muted, true).into()
     });
     let rows = Column::with_children(rows.collect::<Vec<_>>());
     let table = column![
@@ -147,10 +201,10 @@ fn counts<'a>(tokens: &'static Tokens, counts: &'a Counts) -> Element<'a, AppMes
     });
     let plastics = Row::with_children(plastics.collect::<Vec<_>>()).spacing(6);
     column![
-        section_header(tokens, "What there is to make", None),
+        counts_header(tokens, csv_status),
         numbers.spacing(8),
         table,
-        plastics.wrap(),
+        plastics.wrap()
     ]
     .spacing(12)
     .into()
@@ -166,8 +220,11 @@ fn targets<'a>(studio: &'a Studio, export: &'a Export) -> Element<'a, AppMessage
             Err(why) => note(why, tokens.error, tokens.error_soft),
         });
         let press = AppMessage::InRender(Message::Export(target));
+        let web_locked = target == Target::Web && !studio.render.final_sheets.is_ready();
         let action: Element<_> = if is_at_work {
             label("Writing…", SANS_MEDIUM, SM, tokens.muted).into()
+        } else if web_locked {
+            ghost(tokens, "Render Final 16-bit first", None)
         } else if studio.render.can_write(target) {
             secondary(tokens, "Export", press)
         } else {

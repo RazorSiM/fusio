@@ -76,6 +76,12 @@ pub enum Message {
     CloseExport,
     Export(Target),
     Exported(Target, Result<Exported, String>),
+    /// Copy the BOM cap counts table to the clipboard as CSV.
+    CopyBomCsv,
+    /// Prompt for a destination path and write `bom.csv`.
+    SaveBomCsv,
+    WriteBomCsv(PathBuf),
+    BomSaved(Result<String, String>),
 }
 
 impl Message {
@@ -93,6 +99,7 @@ impl Message {
                 | Self::Drawn(..)
                 | Self::Packed(..)
                 | Self::Exported(..)
+                | Self::BomSaved(_)
         )
     }
 }
@@ -103,6 +110,8 @@ pub struct Looked {
     pub overview: Arc<Overview>,
     /// Those of which only a part is there.
     pub begun: Vec<Subject>,
+    /// Whether at least one camera already has a final 16-bit render on disk.
+    pub has_final_sheets: bool,
 }
 
 /// Files for other programs.
@@ -121,6 +130,8 @@ pub struct Export {
     pub at_work: Option<Target>,
     /// What came of it, until somebody has seen it.
     pub done: Vec<(Target, Result<Exported, String>)>,
+    /// Feedback for Copy CSV / Save bom.csv.
+    pub csv_status: Option<Result<String, String>>,
     /// Whether somebody who wanted to leave knows that files are being written.
     is_told: bool,
 }
@@ -220,6 +231,24 @@ enum Wish {
 /// What somebody can choose for pictures. Others are other pictures.
 type Options = (Renderer, Quality, bool);
 
+/// Whether at least one camera already has a final 16-bit render on disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FinalSheets {
+    #[default]
+    Absent,
+    Ready,
+}
+
+impl FinalSheets {
+    pub fn from_bool(ready: bool) -> Self {
+        if ready { Self::Ready } else { Self::Absent }
+    }
+
+    pub fn is_ready(self) -> bool {
+        self == Self::Ready
+    }
+}
+
 /// What this part knows besides the project.
 #[derive(Debug)]
 pub struct Render {
@@ -265,6 +294,7 @@ pub struct Render {
     drawing: Doing,
 
     pub web: Vec<WebFile>,
+    pub final_sheets: FinalSheets,
     pub is_packing: bool,
     pub unpacked: Option<String>,
     pub export: Export,
@@ -300,6 +330,7 @@ impl Default for Render {
             size: Size::ZERO,
             drawing: Doing::default(),
             web: Vec::new(),
+            final_sheets: FinalSheets::Absent,
             is_packing: false,
             unpacked: None,
             export: Export::default(),
@@ -491,7 +522,11 @@ impl Studio {
             Message::OpenExport
             | Message::CloseExport
             | Message::Export(_)
-            | Message::Exported(..) => self.export(message),
+            | Message::Exported(..)
+            | Message::CopyBomCsv
+            | Message::SaveBomCsv
+            | Message::WriteBomCsv(_)
+            | Message::BomSaved(_) => self.export(message),
             message => self.look_at_picture(message),
         }
     }
@@ -659,11 +694,51 @@ impl Studio {
         match message {
             Message::OpenExport => {
                 self.render.export.is_open = true;
+                self.render.export.csv_status = None;
+                self.render.final_sheets =
+                    FinalSheets::from_bool(engine::has_final_sheets(self.project.folder()));
                 self.count_caps();
             }
             Message::CloseExport => {
                 self.render.export.is_open = false;
                 self.render.export.done.clear();
+                self.render.export.csv_status = None;
+            }
+            Message::CopyBomCsv => {
+                let csv = self.render.export.counts.to_csv();
+                self.pending_clipboard = Some(csv);
+                self.render.export.csv_status = Some(Ok("Copied CSV".to_owned()));
+            }
+            Message::SaveBomCsv => {
+                let folder = self.project.folder().to_owned();
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Save BOM as CSV")
+                    .set_directory(folder)
+                    .set_file_name("bom.csv")
+                    .add_filter("CSV", &["csv"]);
+                self.ask(
+                    move || dialog.save_file(),
+                    |path| tell(Message::WriteBomCsv(path)),
+                );
+            }
+            Message::WriteBomCsv(path) => {
+                let csv = self.render.export.counts.to_csv();
+                self.later(move |send| {
+                    let saved = files::save(&path, csv.as_bytes())
+                        .map(|()| {
+                            let name = path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned();
+                            format!("Saved {name}")
+                        })
+                        .map_err(|err| err.to_string());
+                    send(tell(Message::BomSaved(saved)));
+                });
+            }
+            Message::BomSaved(result) => {
+                self.render.export.csv_status = Some(result);
             }
             Message::Exported(target, done) => {
                 self.render.export.at_work = None;
@@ -747,11 +822,13 @@ impl Studio {
         self.render.looking = Doing::Once;
         let order = self.order();
         self.later(move |send| {
+            let has_final_sheets = engine::has_final_sheets(&order.project);
             let looked = order.look().map(|overview| {
                 let begun = overview.shots.iter().filter(|shot| engine::is_begun(shot));
                 Looked {
                     begun: begun.map(Subject::of).collect(),
                     overview: Arc::new(overview),
+                    has_final_sheets,
                 }
             });
             let looked = looked.map_err(|error| plain(&error));
@@ -774,7 +851,11 @@ impl Studio {
             return;
         }
         match looked {
-            Ok(Looked { overview, begun }) => {
+            Ok(Looked {
+                overview,
+                begun,
+                has_final_sheets,
+            }) => {
                 let build = (overview.warnings.clone(), overview.colour.clone());
                 let render = &mut self.render;
                 if render.run.is_none()
@@ -784,10 +865,17 @@ impl Studio {
                 {
                     render.warnings.clear();
                 }
-                (render.overview, render.begun) = (Some(overview), begun);
+                (render.overview, render.begun, render.final_sheets) = (
+                    Some(overview),
+                    begun,
+                    FinalSheets::from_bool(has_final_sheets),
+                );
                 render.blind = None;
             }
-            Err(error) => self.render.blind = Some(error),
+            Err(error) => {
+                self.render.blind = Some(error);
+                self.render.final_sheets = FinalSheets::Absent;
+            }
         }
         if self.render.shot().is_none() && !self.is_new() {
             let first = self.render.overview.as_ref();
@@ -1812,6 +1900,7 @@ mod tests {
         let looked = Looked {
             overview: Arc::new(overview),
             begun: Vec::new(),
+            has_final_sheets: false,
         };
         studio.change(tell(Message::Looked(Ok(looked), Vec::new())));
         assert_eq!(words(&studio), ["in the build"]);
@@ -1859,6 +1948,7 @@ mod tests {
         let looked = Looked {
             overview: before,
             begun: Vec::new(),
+            has_final_sheets: false,
         };
         studio.change(tell(Message::Looked(Ok(looked), Vec::new())));
         assert_eq!(studio.render.chosen, Some(camera("Camera")));
@@ -1914,6 +2004,38 @@ mod tests {
         for name in ["base", "Overview", "Extras", "Camera"] {
             assert!(names.contains(&name), "{names:?}");
         }
+    }
+
+    #[test]
+    fn webp_gate_bom_csv_and_missing_blender_empty_state_work() {
+        let project = copy();
+        let mut studio = opened_in(project.path(), &DARK);
+        studio.render.blender = Some(PathBuf::from("/nonexistent/fusio-missing-blender"));
+        studio.change(App::Go(Tab::Render));
+        settle(&mut studio);
+        assert!(!studio.render.final_sheets.is_ready());
+        assert!(window(&studio).find("Needs Final 16-bit").is_ok());
+        assert!(window(&studio).find("Switch to Final 16-bit →").is_ok());
+        assert!(window(&studio).find("Locate Blender…").is_ok());
+        assert!(window(&studio).find("Export 2D Previews").is_ok());
+
+        // Export modal: BOM CSV copy/save and gated WebP target.
+        studio.change(tell(Message::OpenExport));
+        let csv = studio.render.export.counts.to_csv();
+        assert!(csv.starts_with("CapSpec,"));
+        assert!(csv.contains(",All\n"));
+        studio.change(tell(Message::CopyBomCsv));
+        assert!(studio.pending_clipboard.is_some());
+        assert!(matches!(
+            studio.render.export.csv_status,
+            Some(Ok(ref s)) if s == "Copied CSV"
+        ));
+        let out_csv = project.path().join("bom.csv");
+        studio.change(tell(Message::WriteBomCsv(out_csv.clone())));
+        settle(&mut studio);
+        assert!(out_csv.is_file());
+        assert_eq!(std::fs::read_to_string(&out_csv).unwrap(), csv);
+        assert!(window(&studio).find("Render Final 16-bit first").is_ok());
     }
 
     #[test]

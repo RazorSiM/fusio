@@ -14,11 +14,16 @@ that: `fusio-studio my-keyset`. To build it, you need Rust 1.92 or newer and the
 cargo run --release -p fusio-ui -- my-keyset
 ```
 
-Without a project it begins with those that you had open. `Ctrl N` begins a new one and `Ctrl O`
-opens another. `Ctrl Z` takes back the last step, `Ctrl 1` to `Ctrl 4` show the four parts, and the
-badge at the top lists all [problems](problems.md) and leads to them. A project opens as you left it,
-in the same part and at the same place. Fusio's cache folder has that, and your project does not. On
-a Mac, press `Cmd` wherever these pages say `Ctrl`.
+Without a project it begins with those that you had open. `Ctrl N` begins a new one, `Ctrl O`
+opens another, and `Ctrl K` inside any project opens the command palette to find actions on the
+current selection, views, keyboards, and docs (including everyday synonyms such as *korean*, *body*,
+or *fill*). `Ctrl Z` takes back the last step, `Ctrl 1` to `Ctrl 4` show the four parts, and the
+badge at the top lists all [problems](problems.md) and leads to them. Hovering *Undo* and *Redo*
+shows the exact step label. On the Projects Hub, the *Local Toolchain* card opens Settings, valid
+recent cards offer *Open folder* and *Forget ×*, and Settings includes a native *Browse…* picker and
+*Auto (PATH)* reset for Blender. A project opens as you left it, in the same part and at the same
+place. Fusio's cache folder has that, and your project does not. On a Mac, press `Cmd` wherever
+these pages say `Ctrl`.
 
 ## Kits and colours
 
@@ -181,11 +186,17 @@ files, and they show when you come back.
 - **Colour Check** says how far each plastic is from the colour that you wrote down, as a CIEDE2000
   difference. Below 1 nobody sees it.
 - **For the Web** writes the final kit sheets as WebP and AVIF, see
-  [pictures](pictures.md#for-the-web). It reads the renders, so it waits while Blender takes some, and
-  Blender waits for it.
+  [pictures](pictures.md#for-the-web). *Build WebP + AVIF Files* stays disabled until at least one
+  **Final · 16-bit** kit sheet has been rendered (with a quick link to switch to Final quality). It
+  reads the renders, so it waits while Blender takes some, and Blender waits for it.
+- **Missing Blender & blockers:** when Blender is not configured, the viewer offers *Locate Blender…*
+  (opening Settings) and *Export 2D Previews*. Missing caps and validation errors collapse into
+  compact cards in the left queue linking straight to Boards & Coverage or Problems.
 
-**Export** counts the caps of each kind and kit, and writes files for other programs: what [another
-renderer](export.md) needs into `export/`, and flat [previews](pictures.md#previews) into `previews/`.
+**Export** counts the caps of each kind and kit in a spaced BOM table with *Copy CSV* and *Save
+bom.csv*, and writes files for other programs: what [another renderer](export.md) needs into
+`export/`, flat [previews](pictures.md#previews) into `previews/`, and WebP/AVIF sheets once a Final
+16-bit render exists.
 
 ## New keysets and imports
 
@@ -208,14 +219,20 @@ The project gets a folder of its own, called after the keyset. With *Git reposit
 Git leaves `build/` and `renders/` alone. The first commit is yours. With *JSON Schema links*, the
 project has the [schemas](format.md#rules-for-all-files), so that editors complete its files.
 
-**+ Import** beside the kits, or `Ctrl I`, takes a keyboard or a kit into the project that is open:
+**Import from the first screen** (*Import KLE / KLE-NG* or *Import QMK Keyboard*) asks where the
+import goes first: **A new keyset** (selected by default), one of your recent projects, or *Another
+Folder…*. For KLE files, toggle *Its caps, as a kit*, *Its seats, as a keyboard*, or both together
+from one file. Cancelling leaves the first screen untouched and creates no files.
+
+**+ Import** beside the kits, or `Ctrl I`, takes a keyboard, a kit, or both into the project that is
+open:
 
 - **from QMK**, any of its keyboards and standard layouts. Type a part of the name. The first time,
   Studio offers to fetch them, about 15 MB, and does so only if you say it. See [Importing from
   QMK](layouts.md#importing-from-qmk) for what QMK says and what is guessed.
 - **from Keyboard Layout Editor**, a downloaded file or the text of its Raw data tab. It becomes a
-  keyboard or a kit. You can also drop the file on the window, but not on Wayland. See [Importing from
-  KLE](layouts.md#importing-from-kle).
+  keyboard, a kit, or both in one `Ctrl Z` step. You can also drop the file on the window, but not
+  on Wayland. See [Importing from KLE](layouts.md#importing-from-kle).
 
 Before anything changes, you see the keyboard with your caps on it, or the kit in its colours, and
 [notes](problems.md#qmk-import) say what was guessed or left out. A kit brings its colours and styles.

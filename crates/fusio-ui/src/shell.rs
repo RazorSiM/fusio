@@ -18,8 +18,8 @@ use iced::widget::operation;
 use iced::{Element, Size, Subscription, Task, window};
 
 use crate::app::{self, Studio, beside};
-use crate::hub::{Hub, Look, Seen, Toolchain};
-use crate::import::{self, Source};
+use crate::hub::{Hub, HubImport, HubImportMsg, ImportDest, Look, Seen, Toolchain};
+use crate::import::{self, Source, Target as ImportTarget};
 use crate::render;
 use crate::theme::{DARK, FONTS, LIGHT, SANS, Tokens};
 use crate::views;
@@ -55,7 +55,11 @@ pub enum Message {
     InNew(wizard::Message),
     CloseNew,
 
-    /// Open the project that was open last, and take something into it.
+    /// Open a recent project's folder in the OS file manager.
+    OpenFolder(PathBuf),
+    /// First-screen import target picker actions.
+    InHubImport(HubImportMsg),
+    /// Open the first-screen import target picker for this source.
     ImportInto(Source),
     Settings(bool),
     /// Close what is open over everything else.
@@ -65,6 +69,11 @@ pub enum Message {
     Snap(Option<f64>),
     /// The path of Blender is typed.
     Blender(String),
+    /// Open a native file picker to locate the Blender executable.
+    BrowseBlender,
+    PickedBlender(PathBuf),
+    /// Reset Blender path to Auto (PATH).
+    ResetBlender,
     /// Nothing was typed there for a while since this was counted.
     Rest(u64),
     Renderer(Renderer),
@@ -234,11 +243,16 @@ impl Shell {
     /// Whether something lies over all of the window that has to be done with first.
     fn is_covered(&self) -> bool {
         let studio = self.studio.as_ref();
-        self.settings || self.hub.new.is_some() || studio.is_some_and(|it| it.is_covered())
+        self.settings
+            || self.hub.new.is_some()
+            || self.hub.import.is_some()
+            || studio.is_some_and(|it| it.is_covered())
     }
 
     fn act(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Studio(app::Message::PaletteRun(idx)) => return self.run_palette(idx),
+            Message::Studio(app::Message::PaletteRunCurrent) => return self.run_palette_current(),
             Message::Studio(message) => return self.tell(message),
             Message::Came(opened, message) => {
                 if matches!(message, app::Message::Asked(_)) {
@@ -262,14 +276,10 @@ impl Shell {
             Message::Saw(Seen::Tools(tools)) if tools.asked != self.config.blender => {}
             Message::Saw(seen) => self.hub.saw(seen),
             Message::InNew(message) => return self.in_new(message),
+            Message::InHubImport(message) => return self.in_hub_import(message),
             Message::ImportInto(source) => return self.import_into(source),
-            Message::NewFromAnywhere => {
-                let closed = self.close_project();
-                if self.studio.is_none() {
-                    return Task::batch([closed, self.act(Message::New(Scaffold::Tkl))]);
-                }
-                return closed;
-            }
+            Message::OpenFolder(folder) => show(&folder.to_string_lossy()),
+            Message::NewFromAnywhere => return self.new_from_anywhere(),
             Message::New(scaffold) => {
                 self.hub.refused = None;
                 let parent = self.config.projects_folder();
@@ -287,19 +297,19 @@ impl Shell {
                     Message::Rest(typed)
                 });
             }
-            Message::Rest(typed) if typed == self.typed => return self.use_blender(),
-            Message::Settings(is_open) => {
-                self.settings = is_open;
-                // What is dragged is below them now.
-                let let_go = self.tell(app::Message::LetGo);
-                // Whoever opened a project at once has not seen the first screen, which looks.
-                let looks = if is_open && self.hub.tools.blender.is_none() {
-                    self.look_for_tools()
-                } else {
-                    self.use_blender()
-                };
-                return Task::batch([let_go, looks]);
+            Message::BrowseBlender => {
+                return self.pick_file("Locate Blender executable", &[], Message::PickedBlender);
             }
+            Message::PickedBlender(path) => {
+                self.blender = path.display().to_string();
+                return self.use_blender();
+            }
+            Message::ResetBlender => {
+                self.blender.clear();
+                return self.use_blender();
+            }
+            Message::Rest(typed) if typed == self.typed => return self.use_blender(),
+            Message::Settings(is_open) => return self.toggle_settings(is_open),
             Message::Leave if self.settings => {
                 if crate::components::take_escape_closed_list() {
                     return Task::none();
@@ -340,6 +350,53 @@ impl Shell {
         Task::none()
     }
 
+    fn new_from_anywhere(&mut self) -> Task<Message> {
+        let closed = self.close_project();
+        if self.studio.is_none() {
+            return Task::batch([closed, self.act(Message::New(Scaffold::Tkl))]);
+        }
+        closed
+    }
+
+    fn run_palette_current(&mut self) -> Task<Message> {
+        let idx = self.studio.as_ref().map_or(0, |studio| {
+            let len = crate::palette::items_for(studio, &studio.palette.query).len();
+            studio.palette.cursor.min(len.saturating_sub(1))
+        });
+        self.run_palette(idx)
+    }
+
+    fn run_palette(&mut self, idx: usize) -> Task<Message> {
+        let Some(studio) = &mut self.studio else {
+            return Task::none();
+        };
+        let action = crate::palette::items_for(studio, &studio.palette.query)
+            .get(idx)
+            .map(|item| item.action.clone());
+        match action {
+            Some(app::Message::Settings) => {
+                studio.palette.open = false;
+                self.act(Message::Settings(true))
+            }
+            Some(app::Message::Projects) => {
+                studio.palette.open = false;
+                self.act(Message::Projects)
+            }
+            _ => self.tell(app::Message::PaletteRun(idx)),
+        }
+    }
+
+    fn toggle_settings(&mut self, is_open: bool) -> Task<Message> {
+        self.settings = is_open;
+        let let_go = self.tell(app::Message::LetGo);
+        let looks = if is_open && self.hub.tools.blender.is_none() {
+            self.look_for_tools()
+        } else {
+            self.use_blender()
+        };
+        Task::batch([let_go, looks])
+    }
+
     /// A folder or its `keyset.json` is a project. Other files are for the one that is open.
     fn dropped(&mut self, path: PathBuf) -> Task<Message> {
         let is_project = path.is_dir() || path.file_name() == Some(KEYSET_FILE.as_ref());
@@ -364,7 +421,11 @@ impl Shell {
             }
             Message::Filter(filter) => self.hub.filter = filter,
             Message::Leave => {
-                if self.hub.new.is_some() {
+                if self.hub.import.is_some() {
+                    if !crate::components::take_escape_closed_list() {
+                        self.hub.import = None;
+                    }
+                } else if self.hub.new.is_some() {
                     if !crate::components::take_escape_closed_list() {
                         self.hub.new = None;
                     }
@@ -519,22 +580,123 @@ impl Shell {
         self.look()
     }
 
-    /// The project that was open last and is still there, and its name.
-    pub fn latest(&self) -> Option<(&Path, &str)> {
-        let mut projects = self.config.recent.iter();
-        projects.find_map(|recent| {
-            let card = self.hub.cards.get(&recent.folder)?.as_ref()?;
-            Some((&*recent.folder, &*card.name))
-        })
+    fn import_into(&mut self, source: Source) -> Task<Message> {
+        self.hub.import = Some(HubImport::new(source));
+        Task::none()
     }
 
-    fn import_into(&mut self, source: Source) -> Task<Message> {
-        let Some(folder) = self.latest().map(|(folder, _)| folder.to_owned()) else {
+    fn in_hub_import(&mut self, message: HubImportMsg) -> Task<Message> {
+        match message {
+            HubImportMsg::Cancel => {
+                self.hub.import = None;
+                Task::none()
+            }
+            HubImportMsg::SetDest(dest) => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.dest = dest;
+                    imp.refused = None;
+                }
+                Task::none()
+            }
+            HubImportMsg::NewName(name) => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.new_name = name;
+                    imp.refused = None;
+                }
+                Task::none()
+            }
+            HubImportMsg::ToggleKit => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.take_kit = !imp.take_kit;
+                }
+                Task::none()
+            }
+            HubImportMsg::ToggleLayout => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.take_layout = !imp.take_layout;
+                }
+                Task::none()
+            }
+            HubImportMsg::BrowseFolder => {
+                self.pick("Choose an existing keyset project", None, |p| {
+                    Message::InHubImport(HubImportMsg::SetDest(ImportDest::Existing(p)))
+                })
+            }
+            HubImportMsg::BrowseKleFile => self.pick_file(
+                "Choose a Keyboard Layout Editor file",
+                &import::KLE_FILES,
+                |p| Message::InHubImport(HubImportMsg::PickedKleFile(p)),
+            ),
+            HubImportMsg::PickedKleFile(path) => {
+                if let Some(imp) = &mut self.hub.import {
+                    if imp.new_name == "Imported Keyset"
+                        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                        && !stem.trim().is_empty()
+                    {
+                        imp.new_name = stem.replace(['_', '-'], " ");
+                    }
+                    imp.kle_file = Some(path);
+                    imp.refused = None;
+                }
+                Task::none()
+            }
+            HubImportMsg::Confirm => self.confirm_hub_import(),
+        }
+    }
+
+    fn confirm_hub_import(&mut self) -> Task<Message> {
+        let Some(imp) = self.hub.import.clone() else {
             return Task::none();
         };
+        let target = match imp.source {
+            Source::Qmk => ImportTarget::Layout,
+            Source::Kle => {
+                let Some(t) = imp.kle_target() else {
+                    return Task::none();
+                };
+                t
+            }
+        };
+        let folder = match imp.dest {
+            ImportDest::Existing(folder) => folder,
+            ImportDest::NewKeyset => {
+                let name = imp.new_name.trim();
+                if name.is_empty() {
+                    if let Some(cur) = &mut self.hub.import {
+                        cur.refused = Some("Name the new keyset first.".to_owned());
+                    }
+                    return Task::none();
+                }
+                let parent = self.config.projects_folder();
+                let order = fusio_studio::scaffold::Order {
+                    name: name.to_owned(),
+                    parent,
+                    start: Scaffold::Tkl.start(),
+                    has_git: false,
+                    has_schemas: false,
+                };
+                match order.make() {
+                    Ok(made) => made.folder,
+                    Err(why) => {
+                        if let Some(cur) = &mut self.hub.import {
+                            cur.refused = Some(why.to_string());
+                        }
+                        return Task::none();
+                    }
+                }
+            }
+        };
+        self.hub.import = None;
         let opened = self.open(&folder);
-        let import = app::Message::InImport(import::Message::OpenOn(source));
-        Task::batch([opened, self.tell(import)])
+        if self.studio.is_none() {
+            return opened;
+        }
+        let open_import = app::Message::InImport(import::Message::OpenWith {
+            source: imp.source,
+            target,
+            file: imp.kle_file,
+        });
+        Task::batch([opened, self.tell(open_import)])
     }
 
     /// Something happened to the new project that is put together.
@@ -575,6 +737,25 @@ impl Shell {
             ));
         }
         task
+    }
+
+    /// Let somebody choose a file, with the system's own dialog. There is one at a time.
+    fn pick_file(
+        &mut self,
+        title: &str,
+        extensions: &[&str],
+        chosen: impl Fn(PathBuf) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        if self.is_asking.replace(true) {
+            return Task::none();
+        }
+        let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+        if !extensions.is_empty() {
+            dialog = dialog.add_filter("Files", extensions);
+        }
+        Task::perform(app::shown(move || dialog.pick_file()), move |file| {
+            Message::Asked(file.map(|file| Box::new(chosen(file.path().to_owned()))))
+        })
     }
 
     /// Let somebody choose a folder, with the system's own dialog. There is one at a time.
@@ -822,22 +1003,85 @@ mod tests {
     }
 
     #[test]
-    fn an_import_from_the_first_screen_goes_into_the_latest_project() {
+    fn an_import_from_the_first_screen_asks_where_it_goes() {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         picture(&shell, "hub-without-projects.png");
+
+        // Clicking Import QMK on an empty Hub opens the target picker defaulting to A new keyset.
         click(&mut shell, "Import QMK Keyboard");
-        assert!(shell.studio.is_none(), "there is none");
+        let imp = shell.hub.import.as_ref().expect("target picker opened");
+        assert_eq!(imp.dest, ImportDest::NewKeyset);
+        assert_eq!(imp.source, Source::Qmk);
+        // Cancel changes nothing and leaves the user on the first screen.
+        click(&mut shell, "Cancel");
+        assert!(shell.hub.import.is_none());
+        assert!(shell.studio.is_none());
+
+        // Create a project, return to Hub, then import KLE into Harbour via the target picker.
         click(&mut shell, "New Keyset Project");
         put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
         put(&mut shell, wizard::Message::Create);
         send(&mut shell, Message::Projects);
         look(&mut shell);
-        click(&mut shell, "Into Harbour");
+        click(&mut shell, "Import KLE / KLE-NG");
+        let imp = shell.hub.import.as_ref().expect("KLE target picker opened");
+        assert_eq!(imp.dest, ImportDest::NewKeyset);
+        assert_eq!(imp.kle_target(), Some(ImportTarget::Both));
+        click(&mut shell, "1 kit · no issues");
+        click(&mut shell, "Continue in Harbour");
         let studio = shell.studio.as_ref().expect("it is open");
         assert_eq!(studio.keyset.name, "Harbour");
         assert!(studio.import.is_open);
         assert_eq!(studio.import.source, Source::Kle);
+        assert_eq!(studio.import.target, ImportTarget::Both);
+
+        // Return to Hub and import into a brand-new keyset.
+        send(&mut shell, Message::Projects);
+        look(&mut shell);
+        click(&mut shell, "Import QMK Keyboard");
+        send(
+            &mut shell,
+            Message::InHubImport(HubImportMsg::NewName("Fresh Board".to_owned())),
+        );
+        click(&mut shell, "Import as a New Keyset");
+        let studio = shell.studio.as_ref().expect("new keyset created & opened");
+        assert_eq!(studio.keyset.name, "Fresh Board");
+        assert!(studio.import.is_open);
+        assert_eq!(studio.import.source, Source::Qmk);
+    }
+
+    #[test]
+    fn settings_blender_picker_and_hub_polish_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Harbour");
+        shell.config.opened(&project);
+        look(&mut shell);
+
+        // Toolchain card opens Settings; PickedBlender sets path; ResetBlender returns to Auto.
+        click(&mut shell, "LOCAL TOOLCHAIN");
+        assert!(shell.settings);
+        send(
+            &mut shell,
+            Message::PickedBlender(PathBuf::from("/opt/blender/blender")),
+        );
+        assert_eq!(shell.blender, "/opt/blender/blender");
+        assert_eq!(
+            shell.config.blender,
+            Some(PathBuf::from("/opt/blender/blender"))
+        );
+        click(&mut shell, "Auto (PATH)");
+        assert_eq!(shell.blender, "");
+        assert_eq!(shell.config.blender, None);
+        send(&mut shell, Message::Settings(false));
+
+        // Filter clear button and Forget × on valid recent card work.
+        send(&mut shell, Message::Filter("Harb".to_owned()));
+        click(&mut shell, "×");
+        assert_eq!(shell.hub.filter, "");
+        click(&mut shell, "Forget ×");
+        assert_eq!(shell.config.recent.len(), 0);
     }
 
     #[test]

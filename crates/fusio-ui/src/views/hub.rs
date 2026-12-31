@@ -16,16 +16,17 @@ use iced::{Color, ContentFit, Element, Length, alignment};
 use super::project::count;
 use super::wizard;
 use crate::components::{
-    Tone, badge, badge_mono, card, ghost, input_style, label, list_row, note, section_header,
-    thin_scrollbar, wide_primary, wide_secondary,
+    Tone, badge, badge_mono, card as card_style, dialog, dialog_head, ghost, input_style, label,
+    list_row, note, primary, room, secondary, section_header, thin_scrollbar, toggle_row,
+    wide_primary, wide_secondary,
 };
-use crate::hub::{Card, ago};
+use crate::hub::{Card, HubImport, HubImportMsg, ImportDest, ago};
 use crate::icons::{self, colour};
 use crate::import::Source;
 use crate::shell::{Message, Shell};
 use crate::theme::{
-    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XL, XS,
-    line,
+    BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens,
+    XL, XS, line,
 };
 
 pub fn view(shell: &Shell) -> Element<'_, Message> {
@@ -35,7 +36,12 @@ pub fn view(shell: &Shell) -> Element<'_, Message> {
     let page = container(page).style(|_| tokens.chrome.into());
     let new = shell.hub.new.as_ref();
     let new = new.map(|wizard| wizard::view(shell.tokens, wizard, shell.scale()));
-    stack![page, new].into()
+    let import = shell
+        .hub
+        .import
+        .as_ref()
+        .map(|imp| hub_import_modal(shell, imp));
+    stack![page, new, import].into()
 }
 
 // ---------------------------------------------------------------------------------- the side
@@ -99,28 +105,299 @@ fn side(shell: &Shell) -> Element<'_, Message> {
         .into()
 }
 
-/// Take something into the project that was open last.
+/// Start an import from the first screen: always enabled and asks where it goes first.
 fn import_into<'a>(shell: &'a Shell, name: &'a str, source: Source) -> Element<'a, Message> {
     let tokens = shell.tokens;
-    let latest = shell.latest();
-    let hint = latest.map_or_else(
-        || "Needs a project first".to_owned(),
-        |(_, name)| format!("Into {name}"),
-    );
-    let ink = if latest.is_some() {
-        tokens.ink
-    } else {
-        tokens.muted
+    let hint = match source {
+        Source::Kle => "New keyset or existing project",
+        Source::Qmk => "Add QMK board to new or existing set",
     };
     let copy = column![
-        label(name, SANS_MEDIUM, BASE, ink),
+        label(name, SANS_MEDIUM, BASE, tokens.ink),
         container(label(hint, SANS, XS, tokens.subtle)).clip(true),
-    ];
-    let copy = copy.spacing(2);
-    match latest {
-        Some(_) => list_row(tokens, copy, [8, 12], false, Message::ImportInto(source)),
-        None => container(copy).padding([8, 12]).into(),
+    ]
+    .spacing(2);
+    list_row(tokens, copy, [8, 12], false, Message::ImportInto(source))
+}
+
+fn import_dest_radio<'a>(
+    tokens: &'static Tokens,
+    selected: bool,
+    heading: String,
+    detail: String,
+    dest: ImportDest,
+) -> Element<'a, Message> {
+    let mark = if selected { "●" } else { "○" };
+    let mark_ink = if selected {
+        tokens.brand
+    } else {
+        tokens.subtle
+    };
+    let top = row![
+        label(mark, SANS_SEMIBOLD, SM, mark_ink),
+        label(heading, SANS_SEMIBOLD, SM, tokens.ink),
+    ]
+    .spacing(7)
+    .align_y(alignment::Vertical::Center);
+    let copy = column![top, text(detail).font(SANS).size(XS).color(tokens.muted)].spacing(3);
+    button(copy)
+        .width(Length::Fill)
+        .padding([10, 12])
+        .on_press(Message::InHubImport(HubImportMsg::SetDest(dest)))
+        .style(move |_, status| {
+            let hot = status == button::Status::Hovered;
+            let ground = if selected {
+                tokens.brand_soft
+            } else if hot {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            button::Style {
+                background: Some(ground.into()),
+                border: line(
+                    if selected {
+                        tokens.brand
+                    } else {
+                        tokens.divider
+                    },
+                    SMALL,
+                ),
+                text_color: tokens.ink,
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+fn hub_import_dest_col<'a>(shell: &'a Shell, imp: &'a HubImport) -> Element<'a, Message> {
+    let tokens = shell.tokens;
+    let is_new = imp.dest == ImportDest::NewKeyset;
+    let mut dest_rows: Vec<Element<'a, Message>> = vec![import_dest_radio(
+        tokens,
+        is_new,
+        "A new keyset".to_owned(),
+        format!(
+            "Creates a clean new keyset folder named \"{}\".",
+            imp.new_name.trim()
+        ),
+        ImportDest::NewKeyset,
+    )];
+    if is_new {
+        let name_input = text_input("Keyset name", &imp.new_name)
+            .on_input(|s| Message::InHubImport(HubImportMsg::NewName(s)))
+            .font(SANS)
+            .size(BASE)
+            .padding([6, 9])
+            .style(move |_, status| input_style(tokens, status, !imp.new_name.trim().is_empty()));
+        dest_rows.push(
+            container(name_input)
+                .padding(iced::padding::left(20))
+                .into(),
+        );
     }
+    for recent in shell.config.recent.iter().take(4) {
+        let Some(Some(card)) = shell.hub.cards.get(&recent.folder) else {
+            continue;
+        };
+        let issues = card.errors + card.missing;
+        let issue_text = if issues == 0 {
+            "no issues".to_owned()
+        } else {
+            count(issues, "issue")
+        };
+        let detail = format!("{} · {issue_text}", count(card.kits, "kit"));
+        let selected = imp.dest == ImportDest::Existing(recent.folder.clone());
+        dest_rows.push(import_dest_radio(
+            tokens,
+            selected,
+            card.name.clone(),
+            detail,
+            ImportDest::Existing(recent.folder.clone()),
+        ));
+    }
+    if let ImportDest::Existing(folder) = &imp.dest
+        && !shell
+            .config
+            .recent
+            .iter()
+            .take(4)
+            .any(|r| &r.folder == folder)
+    {
+        dest_rows.push(import_dest_radio(
+            tokens,
+            true,
+            folder
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            folder.display().to_string(),
+            ImportDest::Existing(folder.clone()),
+        ));
+    }
+    let another = ghost(
+        tokens,
+        "Another Folder…",
+        Some(Message::InHubImport(HubImportMsg::BrowseFolder)),
+    );
+    column![
+        section_header(tokens, "Where It Goes", None),
+        Column::with_children(dest_rows).spacing(8),
+        container(another).center_x(Length::Fill),
+    ]
+    .spacing(10)
+    .width(Length::Fill)
+    .into()
+}
+
+fn hub_import_take_col<'a>(tokens: &'static Tokens, imp: &'a HubImport) -> Element<'a, Message> {
+    match imp.source {
+        Source::Kle => {
+            let file_btn = secondary(
+                tokens,
+                if imp.kle_file.is_some() {
+                    "Another File…"
+                } else {
+                    "Choose KLE File…"
+                },
+                Message::InHubImport(HubImportMsg::BrowseKleFile),
+            );
+            let file_note = imp.kle_file.as_ref().map_or_else(
+                || "Optional now — you can also paste raw KLE JSON in the next step.".to_owned(),
+                |p| format!("Selected: {}", p.display()),
+            );
+            column![
+                section_header(tokens, "What to Take", None),
+                toggle_row(
+                    tokens,
+                    "Its caps, as a kit",
+                    "Imports keys, colours, and styles as a kit",
+                    imp.take_kit,
+                    Message::InHubImport(HubImportMsg::ToggleKit),
+                ),
+                toggle_row(
+                    tokens,
+                    "Its seats, as a keyboard",
+                    "Imports the board layout for coverage & renders",
+                    imp.take_layout,
+                    Message::InHubImport(HubImportMsg::ToggleLayout),
+                ),
+                file_btn,
+                text(file_note).font(SANS).size(XS).color(tokens.subtle),
+            ]
+            .spacing(10)
+            .width(Length::Fill)
+            .into()
+        }
+        Source::Qmk => column![
+            section_header(tokens, "What to Take", None),
+            text(
+                "Browse 3,000+ QMK keyboards, preview your caps on any layout variant, and \
+                 import it as a keyboard in one undoable step."
+            )
+            .font(SANS)
+            .size(SM)
+            .color(tokens.muted),
+        ]
+        .spacing(10)
+        .width(Length::Fill)
+        .into(),
+    }
+}
+
+/// First-screen import target picker modal (`A new keyset` default, recent projects, or folder).
+fn hub_import_modal<'a>(shell: &'a Shell, imp: &'a HubImport) -> Element<'a, Message> {
+    responsive(move |window| {
+        let tokens = shell.tokens;
+        let room = room(window, 780.0);
+        let (title, subtitle, tag) = match imp.source {
+            Source::Kle => (
+                "Import KLE / KLE-NG",
+                "Choose where the imported kit and/or keyboard should go.",
+                "KLE",
+            ),
+            Source::Qmk => (
+                "Import QMK Keyboard",
+                "Choose whether to start a new keyset or add the board to an existing one.",
+                "QMK",
+            ),
+        };
+        let refused = imp
+            .refused
+            .as_ref()
+            .map(|why| note(why, tokens.error, tokens.error_soft));
+        let body = column![
+            refused,
+            row![
+                hub_import_dest_col(shell, imp),
+                hub_import_take_col(tokens, imp)
+            ]
+            .spacing(22),
+        ]
+        .spacing(12);
+        let can_confirm = match imp.dest {
+            ImportDest::NewKeyset => !imp.new_name.trim().is_empty(),
+            ImportDest::Existing(_) => true,
+        } && (imp.source == Source::Qmk || imp.kle_target().is_some());
+        let cta = match &imp.dest {
+            ImportDest::NewKeyset => "Import as a New Keyset".to_owned(),
+            ImportDest::Existing(folder) => {
+                let name = shell
+                    .hub
+                    .cards
+                    .get(folder)
+                    .and_then(|c| c.as_ref())
+                    .map_or_else(
+                        || {
+                            folder
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned()
+                        },
+                        |c| c.name.clone(),
+                    );
+                format!("Continue in {name}")
+            }
+        };
+        let head = dialog_head(
+            tokens,
+            title,
+            subtitle,
+            badge_mono(tokens, Tone::Brand, tag),
+        );
+        let footer = row![
+            space::horizontal(),
+            ghost(
+                tokens,
+                "Cancel",
+                Some(Message::InHubImport(HubImportMsg::Cancel))
+            ),
+            primary(
+                tokens,
+                cta,
+                "",
+                can_confirm.then_some(Message::InHubImport(HubImportMsg::Confirm))
+            ),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center);
+        let body = container(thin_scrollbar(
+            tokens,
+            scrollable(container(body).padding(20)),
+        ))
+        .max_height(room.height);
+        dialog(
+            tokens,
+            room.width,
+            head,
+            body.into(),
+            footer.into(),
+            Message::InHubImport(HubImportMsg::Cancel),
+        )
+    })
+    .into()
 }
 
 fn toolchain(shell: &Shell) -> Element<'_, Message> {
@@ -154,15 +431,42 @@ fn toolchain(shell: &Shell) -> Element<'_, Message> {
         space::horizontal(),
         state,
     ];
+    let missing_blender = matches!(tools.blender, Some(Err(_)));
+    let hint = missing_blender.then(|| {
+        label(
+            "Click to configure Blender in Settings →",
+            SANS_MEDIUM,
+            XS,
+            tokens.brand,
+        )
+    });
     let content = column![
         title.align_y(alignment::Vertical::Center),
         line_of("Blender", blender, ink),
         line_of("QMK Snapshot", qmk.to_owned(), tokens.ink),
         line_of("Format", "Git-native JSON".to_owned(), tokens.brand),
+        hint,
     ];
-    container(content.spacing(8))
+    button(content.spacing(8))
         .padding(12)
-        .style(|_| card(tokens.chrome, tokens.divider))
+        .width(Length::Fill)
+        .on_press(Message::Settings(true))
+        .style(move |_, status| {
+            let hovered = status == button::Status::Hovered;
+            button::Style {
+                background: Some(if hovered { tokens.hover } else { tokens.chrome }.into()),
+                border: line(
+                    if hovered {
+                        tokens.brand_line
+                    } else {
+                        tokens.divider
+                    },
+                    MEDIUM,
+                ),
+                text_color: tokens.ink,
+                ..button::Style::default()
+            }
+        })
         .into()
 }
 
@@ -232,6 +536,11 @@ fn head(shell: &Shell, is_narrow: bool) -> Element<'_, Message> {
         .size(BASE)
         .padding([6, 9])
         .style(move |_, status| input_style(tokens, status, true));
+    let clear = (!shell.hub.filter.is_empty())
+        .then(|| ghost(tokens, "×", Some(Message::Filter(String::new()))));
+    let filter_box = row![filter.width(Length::Fill), clear]
+        .spacing(4)
+        .align_y(alignment::Vertical::Center);
     let (name, other) = if tokens.is_dark() {
         ("Light", ThemeMode::Light)
     } else {
@@ -240,12 +549,12 @@ fn head(shell: &Shell, is_narrow: bool) -> Element<'_, Message> {
     let theme = ghost(tokens, name, Some(Message::Theme(other)));
     let intro = intro.spacing(6).width(Length::Fill);
     if is_narrow {
-        let tools = row![filter.width(Length::Fill), theme].spacing(12);
+        let tools = row![filter_box.width(Length::Fill), theme].spacing(12);
         return column![intro, tools.align_y(alignment::Vertical::Center)]
             .spacing(12)
             .into();
     }
-    let head = row![intro, filter.width(240), theme].spacing(12);
+    let head = row![intro, filter_box.width(260), theme].spacing(12);
     head.align_y(alignment::Vertical::Center).into()
 }
 
@@ -318,35 +627,57 @@ fn project_card<'a>(
         }
     };
     let path = folder.display().to_string();
-    let path = container(label(path, MONO, MONO_SMALL, tokens.subtle));
+    let path_label = container(label(path, MONO, MONO_SMALL, tokens.subtle))
+        .width(Length::Fill)
+        .clip(true);
     let title = container(label(title, SANS_SEMIBOLD, MD, tokens.ink));
-    let words = column![
-        title.width(Length::Fill).clip(true),
-        about,
-        path.width(Length::Fill).clip(true),
-    ];
-    let content = column![picture, container(words.spacing(6)).padding([10, 14])];
+    let words = column![title.width(Length::Fill).clip(true), about];
+    let upper = column![picture, container(words.spacing(6)).padding([10, 14])];
     let is_there = !matches!(card, Some(None));
-    button(content)
-        .padding(1)
-        .clip(true)
+    let open_btn = button(upper)
+        .padding(0)
         .width(Length::Fill)
         .on_press_maybe(is_there.then(|| Message::Open(folder.to_owned())))
         .style(move |_, status| {
             let hovered = status == button::Status::Hovered;
             button::Style {
-                background: Some(tokens.elevated.into()),
-                border: line(
+                background: Some(
                     if hovered {
-                        tokens.brand
+                        tokens.hover
                     } else {
-                        tokens.divider
-                    },
-                    MEDIUM,
+                        tokens.elevated
+                    }
+                    .into(),
                 ),
+                border: iced::Border::default(),
+                text_color: tokens.ink,
                 ..button::Style::default()
             }
-        })
+        });
+    let actions = is_there.then(|| {
+        row![
+            ghost(
+                tokens,
+                "Open folder",
+                Some(Message::OpenFolder(folder.to_owned()))
+            ),
+            ghost(tokens, "Forget ×", Some(Message::Forget(folder.to_owned()))),
+        ]
+        .spacing(4)
+        .align_y(alignment::Vertical::Center)
+    });
+    let foot = container(
+        row![path_label, actions]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center),
+    )
+    .padding(iced::padding::horizontal(14).bottom(10).top(4))
+    .width(Length::Fill);
+    container(column![open_btn, foot])
+        .padding(1)
+        .clip(true)
+        .width(Length::Fill)
+        .style(move |_| card_style(tokens.elevated, tokens.divider))
         .into()
 }
 

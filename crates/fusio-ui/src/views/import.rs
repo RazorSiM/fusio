@@ -252,14 +252,16 @@ fn editor(studio: &Studio) -> Piece<'_> {
         let is_on = import.target == target;
         (is_on, Some(put(Message::Target(target))))
     };
-    let ((layout, to_layout), (kit, to_kit)) = (of(Target::Layout), of(Target::Kit));
+    let ((layout, to_layout), (kit, to_kit), (both, to_both)) =
+        (of(Target::Layout), of(Target::Kit), of(Target::Both));
     let targets = segments(
         tokens,
         [
             ("Its Seats, as a Keyboard", layout, to_layout),
             ("Its Caps, as a Kit", kit, to_kit),
+            ("Both", both, to_both),
         ],
-        Length::Fill,
+        Length::Shrink,
     );
     let editor = text_editor(&import.text)
         .placeholder(if can_drop() {
@@ -314,16 +316,15 @@ fn editor(studio: &Studio) -> Piece<'_> {
 
 fn right(studio: &Studio) -> Piece<'_> {
     let import = &studio.import;
-    let is_kit = import.source == Source::Kle && import.target == Target::Kit;
     let seen = import.seen().map(|(seen, _)| seen);
     // Until something is chosen, there is nothing to say about it.
     let has_choice = import.has_choice();
-    let fields = has_choice.then(|| {
-        if is_kit {
-            kit_fields(studio)
-        } else {
-            layout_fields(studio)
-        }
+    let fields = has_choice.then(|| match (import.source, import.target) {
+        (Source::Kle, Target::Kit) => kit_fields(studio),
+        (Source::Kle, Target::Both) => column![kit_fields(studio), layout_fields(studio)]
+            .spacing(10)
+            .into(),
+        _ => layout_fields(studio),
     });
     let notes = has_choice.then(|| notes(studio, seen));
     let content = column![fields, picture(studio, seen), notes];
@@ -483,7 +484,7 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
         lines.push(line_of(tokens, code, tone, words));
     }
     lines.extend(notes.iter().map(|told| of_note(tokens, told)));
-    if let (Found::Layout(_), Some(angle)) = (found, studio.import.angle())
+    if let (Found::Layout(_) | Found::Both(..), Some(angle)) = (found, studio.import.angle())
         && !CASE_ANGLES.contains(&angle)
     {
         let words = "It has no case: one can lean by 0 to 15 degrees.".to_owned();
@@ -565,6 +566,12 @@ fn same(studio: &Studio, found: &Found) -> Option<String> {
             let id = same_kit(now, import)?;
             Some(format!("The keyset has a kit with the same keys, {id}."))
         }
+        Found::Both(kit, layout) => same_kit(now, kit)
+            .map(|id| format!("The keyset has a kit with the same keys, {id}."))
+            .or_else(|| {
+                same_layout(now, &layout.layout)
+                    .map(|path| format!("The project has the same keyboard in {path}."))
+            }),
     }
 }
 
@@ -604,14 +611,17 @@ fn footer(studio: &Studio) -> Piece<'_> {
             "Writes a file in kits/ · updates keyset.json".to_owned(),
             tokens.subtle,
         ),
+        (Some(Found::Both(..)), _) => (
+            format!("Writes kit + {} · updates keyset.json", import.file()),
+            tokens.subtle,
+        ),
         (None, _) => (String::new(), tokens.subtle),
     };
     let can = import.found().is_some() && unfit.is_none();
-    let is_kit = import.source == Source::Kle && import.target == Target::Kit;
-    let name = if is_kit {
-        "Import Kit"
-    } else {
-        "Import Keyboard"
+    let name = match (import.source, import.target) {
+        (Source::Kle, Target::Kit) => "Import Kit",
+        (Source::Kle, Target::Both) => "Import Kit & Keyboard",
+        _ => "Import Keyboard",
     };
     row![
         container(label(words, MONO, MONO_SMALL, ink))

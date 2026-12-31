@@ -14,7 +14,64 @@ use fusio_studio::overview::{Overview, look_at};
 use fusio_studio::reach::Designs;
 use iced::widget::image::Handle;
 
+use crate::import::{Source, Target as ImportTarget};
 use crate::wizard::Wizard;
+
+/// Where a first-screen import goes: a brand-new keyset (default), or an existing project folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportDest {
+    NewKeyset,
+    Existing(PathBuf),
+}
+
+/// First-screen import target picker modal state.
+#[derive(Debug, Clone)]
+pub struct HubImport {
+    pub source: Source,
+    pub dest: ImportDest,
+    pub new_name: String,
+    pub take_kit: bool,
+    pub take_layout: bool,
+    pub kle_file: Option<PathBuf>,
+    pub refused: Option<String>,
+}
+
+impl HubImport {
+    pub fn new(source: Source) -> Self {
+        Self {
+            source,
+            dest: ImportDest::NewKeyset,
+            new_name: "Imported Keyset".to_owned(),
+            take_kit: true,
+            take_layout: true,
+            kle_file: None,
+            refused: None,
+        }
+    }
+
+    /// KLE target implied by the `take_kit` and `take_layout` toggles.
+    pub fn kle_target(&self) -> Option<ImportTarget> {
+        match (self.take_kit, self.take_layout) {
+            (true, true) => Some(ImportTarget::Both),
+            (true, false) => Some(ImportTarget::Kit),
+            (false, true) => Some(ImportTarget::Layout),
+            (false, false) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum HubImportMsg {
+    SetDest(ImportDest),
+    NewName(String),
+    ToggleKit,
+    ToggleLayout,
+    BrowseFolder,
+    BrowseKleFile,
+    PickedKleFile(PathBuf),
+    Confirm,
+    Cancel,
+}
 
 /// How wide the picture of a project is, in pixels.
 const PICTURE: u32 = 900;
@@ -87,6 +144,8 @@ pub struct Hub {
     pub filter: String,
     /// A new project that is put together.
     pub new: Option<Wizard>,
+    /// First-screen import target picker modal.
+    pub import: Option<HubImport>,
     /// QMK's keyboards, once they were read for one. They are large, so only this screen keeps them.
     pub designs: Option<Designs>,
     /// What was not possible.
@@ -127,6 +186,7 @@ impl Hub {
     pub fn looks(&mut self, config: &Config) -> Vec<Look> {
         self.refused = None;
         self.new = None;
+        self.import = None;
         let projects = config
             .recent
             .iter()

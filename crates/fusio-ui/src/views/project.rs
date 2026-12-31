@@ -3,7 +3,7 @@
 use iced::widget::{button, column, container, responsive, space, stack, tooltip};
 use iced::{Element, Length};
 
-use super::{boards, export, import, inspector, kits, legends, panels, render};
+use super::{boards, export, import, inspector, kits, legends, palette, panels, render};
 use crate::app::{Message, Studio, Tab};
 use crate::components::app_top_bar::app_top_bar;
 use crate::components::{COMMAND, Tone, badge, card, ghost, hairline, label, primary};
@@ -24,7 +24,14 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     let panel = studio.panel.as_ref();
     let panel = panel.filter(|_| kits::docked_editor(studio).is_none());
     let panel = panel.map(|panel| panels::view(studio, panel));
-    stack![page, panel, export::view(studio), import::view(studio)].into()
+    stack![
+        page,
+        panel,
+        export::view(studio),
+        import::view(studio),
+        palette::view(studio),
+    ]
+    .into()
 }
 
 /// The bar at the top. Global controls stay at fixed positions across every tab; in a narrow

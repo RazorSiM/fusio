@@ -182,4 +182,37 @@ impl Counts {
                 .collect(),
         }
     }
+
+    /// Format the BOM cap counts table as RFC 4180 CSV (`CapSpec,<kit1>,...,All`).
+    #[must_use]
+    pub fn to_csv(&self) -> String {
+        fn escape(field: &str) -> String {
+            if field.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", field.replace('"', "\"\""))
+            } else {
+                field.to_owned()
+            }
+        }
+        let mut out = String::from("CapSpec");
+        for kit in &self.kits {
+            out.push(',');
+            out.push_str(&escape(kit));
+        }
+        out.push_str(",All\n");
+        for (cap, counts) in &self.caps {
+            let cap_str = cap.to_string();
+            let short = cap_str.split_once(' ').map_or(&*cap_str, |(_, s)| s);
+            out.push_str(&escape(short));
+            let mut total = 0usize;
+            for &n in counts {
+                total += n;
+                out.push(',');
+                out.push_str(&n.to_string());
+            }
+            out.push(',');
+            out.push_str(&total.to_string());
+            out.push('\n');
+        }
+        out
+    }
 }

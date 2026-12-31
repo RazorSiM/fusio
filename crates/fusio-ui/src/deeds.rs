@@ -1081,6 +1081,9 @@ impl Studio {
             self.add_cap = None;
             return;
         }
+        if self.keyset.kits.is_empty() {
+            return;
+        }
         let style = self
             .keyset
             .styles

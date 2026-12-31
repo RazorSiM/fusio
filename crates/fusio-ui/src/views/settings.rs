@@ -5,7 +5,8 @@ use iced::widget::{column, container, responsive, row, scrollable, space, text, 
 use iced::{Element, Length, Size, alignment};
 
 use crate::components::{
-    ALT, dialog, input_style, label, note, primary, room, segments, thin_scrollbar,
+    ALT, dialog, ghost, input_style, label, note, primary, room, secondary, segments,
+    thin_scrollbar,
 };
 use crate::shell::{Message, Shell};
 use crate::theme::{BASE, LG, SANS, SANS_MEDIUM, SANS_SEMIBOLD, XS};
@@ -59,17 +60,6 @@ fn open(shell: &Shell, room: Size) -> Element<'_, Message> {
             Some(Message::Renderer(renderer)),
         )
     });
-    let found = match &shell.hub.tools.blender {
-        Some(Ok(version)) => (format!("Found: Blender {version}"), tokens.ok),
-        Some(Err(why)) => (why.clone(), tokens.warn),
-        None => ("Looking…".to_owned(), tokens.subtle),
-    };
-    let blender = text_input("The one on the PATH", &shell.blender)
-        .on_input(Message::Blender)
-        .font(SANS)
-        .size(BASE)
-        .padding([6, 9])
-        .style(move |_, status| input_style(tokens, status, true));
     let content = column![
         unsaved,
         setting(
@@ -87,15 +77,7 @@ fn open(shell: &Shell, room: Size) -> Element<'_, Message> {
             format!("Where dragged keys stop. {ALT} lets them go anywhere."),
             segments(tokens, grids, Length::Shrink)
         ),
-        column![
-            row![
-                label("Blender", SANS_MEDIUM, BASE, tokens.ink),
-                space::horizontal(),
-                label(found.0, SANS, XS, found.1),
-            ],
-            blender,
-        ]
-        .spacing(6),
+        blender_setting(shell),
         setting(
             "Renderer",
             "What takes the pictures in the Render Studio.".to_owned(),
@@ -117,4 +99,42 @@ fn open(shell: &Shell, room: Size) -> Element<'_, Message> {
         footer.into(),
         Message::Settings(false),
     )
+}
+
+fn blender_setting(shell: &Shell) -> Element<'_, Message> {
+    let tokens = shell.tokens;
+    let found = match &shell.hub.tools.blender {
+        Some(Ok(version)) => (format!("Found: Blender {version}"), tokens.ok),
+        Some(Err(why)) => (why.clone(), tokens.warn),
+        None => ("Looking…".to_owned(), tokens.subtle),
+    };
+    let blender = text_input("The one on the PATH", &shell.blender)
+        .on_input(Message::Blender)
+        .font(SANS)
+        .size(BASE)
+        .padding([6, 9])
+        .width(Length::Fill)
+        .style(move |_, status| input_style(tokens, status, true));
+    let has_custom_blender = !shell.blender.trim().is_empty();
+    let blender_row = row![
+        blender,
+        secondary(tokens, "Browse…", Message::BrowseBlender),
+        ghost(
+            tokens,
+            "Auto (PATH)",
+            has_custom_blender.then_some(Message::ResetBlender),
+        ),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
+    column![
+        row![
+            label("Blender", SANS_MEDIUM, BASE, tokens.ink),
+            space::horizontal(),
+            label(found.0, SANS, XS, found.1),
+        ],
+        blender_row,
+    ]
+    .spacing(6)
+    .into()
 }

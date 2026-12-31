@@ -560,3 +560,30 @@ fn a_keyboard_has_no_layouts_of_another_one() {
     settle(&mut studio);
     assert_eq!(studio.import.variants().0.len(), 1);
 }
+
+#[test]
+fn kle_both_evaluates_coverage_with_incoming_kit_and_keeps_kit_notes() {
+    let folder = copy();
+    let mut studio = started(folder.path());
+    send(&mut studio, Message::OpenOn(Source::Kle));
+    send(&mut studio, Message::Target(Target::Both));
+    paste(&mut studio, KLE);
+    let (seen, _) = studio.import.seen().unwrap();
+    assert!(seen.picture.is_some());
+    assert_eq!(
+        seen.empty, 0,
+        "incoming Macro cap from the same KLE file covers its own seat"
+    );
+    assert!(
+        seen.notes.iter().any(|told| told.code == "literal-label"),
+        "kit notes are preserved alongside layout notes"
+    );
+    let before = studio.project.now().clone();
+    send(&mut studio, Message::Import);
+    assert!(!studio.import.is_open, "{:?}", studio.refused);
+    assert_eq!(studio.keyset.kits.len(), 7);
+    assert_eq!(studio.keyset.placements.len(), 2);
+    assert_eq!(studio.compiled.errors, []);
+    studio.change(app::Message::Undo);
+    assert_eq!(*studio.project.now(), before);
+}
