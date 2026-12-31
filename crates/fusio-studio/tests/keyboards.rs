@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
-use fusio_core::layout::coverage::SeatStatus;
+use fusio_core::layout::coverage::{Coverage, SeatStatus};
+use fusio_core::layout::model::Layout;
+use fusio_core::layout::place::place_with_stand_ins;
 use fusio_core::layout::survey::Family;
 use fusio_core::profile::ProfileId;
 use fusio_core::qmk::survey::Keyboards;
@@ -17,7 +19,7 @@ use fusio_studio::catalogue::Catalogue;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, EditError, KeyChange, KeyRef};
 use fusio_studio::keyboards::{
-    Matches, New, adding, copying, examples, harm, origin, search, take,
+    Matches, New, accepting, adding, copying, examples, harm, origin, search, take,
 };
 use fusio_studio::project::Project;
 use fusio_studio::seats::Seats;
@@ -336,6 +338,79 @@ fn a_seat_says_what_it_needs_and_leads_to_its_key() {
         (seat.status(), seat.key(&keyset)),
         (SeatStatus::Filled, None)
     );
+}
+
+/// The seats of a keyboard are told as `fusio coverage` does, and what pictures have there beside it.
+#[test]
+fn a_seat_tells_what_could_fit_and_what_pictures_have() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+    project.edit(&edit).unwrap();
+    let state = compiled(&project);
+    let keyset = state.keyset.as_ref().unwrap();
+    let board = &state.boards[1];
+    let layout = Layout::load(
+        &LayoutRef::Example(ExampleBoard::SixtyFiveAnsi),
+        keyset.rows(),
+    )
+    .unwrap();
+    let placement = Some(&keyset.placements[1]);
+    let told = Coverage::new(&place_with_stand_ins(keyset, &layout, placement));
+    assert_eq!(board.fit, told.totals);
+    assert_eq!((board.totals.missing, board.totals.wrong_row), (0, 4));
+    assert_eq!((board.fit.could_fit, board.fit.wrong_row), (5, 0));
+    let all = seats(&project, &name);
+    let count = |status, is_shown| {
+        let mut all = all.0.iter();
+        all.by_ref()
+            .filter(|seat| seat.status() == status && seat.is_shown() == is_shown)
+            .count()
+    };
+    assert_eq!(count(SeatStatus::CouldFit, true), 1);
+    assert_eq!(count(SeatStatus::CouldFit, false), 4);
+    for (n, seat) in all.0.iter().enumerate() {
+        let left_over = all.left_over(n);
+        if seat.is_shown() {
+            assert_eq!(left_over, None, "{}", seat.report.seat);
+        }
+        // A click leads to the key that shows.
+        let key = seat.key(keyset).unwrap();
+        let shown = seat.shown.as_ref().unwrap();
+        assert_eq!(keyset.kits[key.kit].keys[key.key].legend, shown.legend);
+    }
+    assert_eq!(all.left_over(1000), None);
+}
+
+#[test]
+fn a_seat_accepts_one_more_legend() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    for _ in 0..2 {
+        let (_, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+        project.edit(&edit).unwrap();
+    }
+    assert_eq!(accepting(&project, "nothing", 0, "End"), None);
+    assert_eq!(accepting(&project, "65-ansi", 1000, "End"), None);
+    // A built-in keyboard becomes a file, and other placements of it stay as they are.
+    let edit = accepting(&project, "65-ansi", 14, "End").unwrap();
+    project.edit(&edit).unwrap();
+    let mut expected = ExampleBoard::SixtyFiveAnsi.layout();
+    expected.seats[14].accepted_legends.push("End".to_owned());
+    let path = "layouts/65-ansi.json";
+    assert_eq!(*project.now().layouts[path], expected);
+    let layout = |project: &Project, name: &str| {
+        let keyset = project.now().keyset.as_deref().unwrap();
+        keyset.placements.get(name).unwrap().layout.to_string()
+    };
+    assert_eq!(layout(&project, "65-ansi"), path);
+    assert_eq!(layout(&project, "65-ansi-2"), "example:65-ansi");
+    // A file is changed where it is.
+    let edit = accepting(&project, "65-ansi", 14, "Home").unwrap();
+    project.edit(&edit).unwrap();
+    expected.seats[14].accepted_legends.push("Home".to_owned());
+    assert_eq!(*project.now().layouts[path], expected);
+    assert_eq!(project.now().layouts.len(), 1);
 }
 
 #[test]

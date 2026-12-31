@@ -10,6 +10,7 @@ use fusio_core::schema::{LayoutRef, Placement};
 use fusio_core::{JsonPath, kit::kit::usual_shape};
 use fusio_studio::audit::share;
 use fusio_studio::catalogue::Listed;
+use fusio_studio::compiled::Board;
 use fusio_studio::keyboards::{examples, search};
 use iced::widget::{
     Column, button, canvas, column, container, pin, responsive, row, scrollable, space, stack,
@@ -83,22 +84,30 @@ pub fn cap_words(cap: &CapSpec, legend: &str) -> String {
     format!("{} {} {shape}{legend}", cap.row(), cap.size())
 }
 
-/// What a keyboard lacks in a few words, or that it lacks nothing.
-fn state_of(totals: Totals) -> (Tone, String) {
+/// What a keyboard lacks in a few words, or that it lacks nothing. Empty seats go first: pictures have
+/// them, and an export stops there.
+fn state_of(board: &Board) -> (Tone, String) {
     let Totals {
         could_fit,
         wrong_row,
         filled,
         missing,
         ..
-    } = totals;
-    match (missing, wrong_row, filled, could_fit) {
-        (0, 0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
-        (0, 0, 0, others) => (Tone::Neutral, format!("{others} could fit")),
-        (0, 0, filled, _) => (Tone::Neutral, format!("{filled} made up")),
-        (0, 1, ..) => (Tone::Warn, "1 wrong row".to_owned()),
-        (0, wrong, ..) => (Tone::Warn, format!("{wrong} wrong rows")),
-        (missing, ..) => (Tone::Error, format!("{missing} missing")),
+    } = board.fit;
+    let wrong_rows = |wrong| {
+        if wrong == 1 {
+            "wrong row"
+        } else {
+            "wrong rows"
+        }
+    };
+    match (board.totals.missing, missing, wrong_row, filled, could_fit) {
+        (0, 0, 0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
+        (0, 0, 0, 0, others) => (Tone::StandIn, format!("{others} could fit")),
+        (0, 0, 0, filled, _) => (Tone::Neutral, format!("{filled} made up")),
+        (0, 0, wrong, ..) => (Tone::Warn, format!("{wrong} {}", wrong_rows(wrong))),
+        (0, missing, ..) => (Tone::Error, format!("{missing} missing")),
+        (empty, ..) => (Tone::Error, format!("{empty} empty")),
     }
 }
 
@@ -325,9 +334,7 @@ fn card_of<'a>(
             LayoutRef::File(_) => "File",
         },
         about,
-        state: board.map_or((Tone::Error, "Problem".to_owned()), |board| {
-            state_of(board.totals)
-        }),
+        state: board.map_or((Tone::Error, "Problem".to_owned()), state_of),
         is_chosen,
         press: tell(Message::Choose(name.to_owned())),
     };
@@ -346,10 +353,10 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (None, _) => None,
         (Some(_), None) => Some(badge(tokens, Tone::Error, "Has a problem")),
         (Some(_), Some(board)) => {
-            let (tone, words) = match (board.totals.missing, state_of(board.totals)) {
+            let (tone, words) = match (board.totals.missing, state_of(board)) {
                 (0, (Tone::Ok, _)) => (Tone::Ok, "All as designed".to_owned()),
                 (0, state) => state,
-                (missing, (tone, _)) => (tone, count(missing, "missing cap")),
+                (empty, (tone, _)) => (tone, count(empty, "empty seat")),
             };
             Some(badge(tokens, tone, words))
         }
@@ -370,7 +377,7 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (None, _) => nothing_yet(tokens),
         (Some((name, own)), None) => problems(studio, name, own),
         (Some((name, _)), Some(board)) => {
-            let totals = board.totals;
+            let totals = board.fit;
             responsive(move |area| large(studio, name, totals, area)).into()
         }
     };
@@ -515,7 +522,6 @@ fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
         ];
         part.spacing(6).align_y(alignment::Vertical::Center)
     };
-    let others = (totals.could_fit > 0).then(|| part(tokens.muted, totals.could_fit, "Could fit"));
     let made_up = (totals.filled > 0).then(|| part(tokens.brand, totals.filled, "Made up"));
     let kits = studio.own_board().map(|(_, own)| own.kits.join(" → "));
     let kits = kits.map(|kits| {
@@ -525,7 +531,7 @@ fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
     });
     let content = row![
         part(tokens.ok, totals.as_designed, "As designed"),
-        others,
+        part(tokens.stand_in, totals.could_fit, "Could fit"),
         part(tokens.warn, totals.wrong_row, "Wrong row"),
         made_up,
         part(tokens.error, totals.missing, "Missing"),

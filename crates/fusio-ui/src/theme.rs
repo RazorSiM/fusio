@@ -31,6 +31,9 @@ pub struct Tokens {
     pub ok_soft: Color,
     pub warn: Color,
     pub warn_soft: Color,
+    /// Another legend than a keyboard has: neither right nor wrong.
+    pub stand_in: Color,
+    pub stand_in_soft: Color,
     pub error: Color,
     pub error_soft: Color,
 }
@@ -59,6 +62,8 @@ pub static DARK: Tokens = Tokens {
     ok_soft: color!(0x4a_de_80, 0.14),
     warn: color!(0xf5_9e_0b),
     warn_soft: color!(0xf5_9e_0b, 0.15),
+    stand_in: color!(0x7c_b8_ea),
+    stand_in_soft: color!(0x7c_b8_ea, 0.16),
     error: color!(0xf8_71_71),
     error_soft: color!(0xf8_71_71, 0.15),
 };
@@ -87,6 +92,8 @@ pub static LIGHT: Tokens = Tokens {
     ok_soft: color!(0x15_80_3d, 0.12),
     warn: color!(0xb4_53_09),
     warn_soft: color!(0xb4_53_09, 0.12),
+    stand_in: color!(0x1f_6f_a8),
+    stand_in_soft: color!(0x1f_6f_a8, 0.12),
     error: color!(0xb9_1c_1c),
     error_soft: color!(0xb9_1c_1c, 0.12),
 };

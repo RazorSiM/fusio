@@ -15,6 +15,7 @@ use fusio_core::schema::{KeyEntry, KeyHoming, LegendOptions};
 use fusio_core::{Diagnostic, FusioError, manifest};
 
 use crate::draft::ProjectDraft;
+use crate::seats::fit;
 
 /// A draft, loaded.
 #[derive(Debug, Clone, Default)]
@@ -110,7 +111,10 @@ pub struct Board {
     pub name: String,
     /// The name of its layout. `None` if that has problems.
     pub layout: Option<String>,
+    /// How its seats fare in pictures. One without a cap is a problem.
     pub totals: Totals,
+    /// How the kits fit it, as `fusio coverage` says.
+    pub fit: Totals,
     pub missing: Vec<MissingCap>,
 }
 
@@ -218,10 +222,13 @@ impl Compiled {
                 name: placement.name.clone(),
                 layout: None,
                 totals: Totals::default(),
+                fit: Totals::default(),
                 missing: Vec::new(),
             };
             if let Ok(layout) = Layout::of(&placement.layout, keyset.rows()) {
-                let coverage = Coverage::new(&place(keyset, &layout, Some(placement)));
+                let placed = place(keyset, &layout, Some(placement));
+                board.fit = fit(keyset, &placed).totals;
+                let coverage = Coverage::new(&placed);
                 board.totals = coverage.totals;
                 board.missing = coverage.missing.into_iter().map(Into::into).collect();
                 let seats = coverage.seats.into_iter();

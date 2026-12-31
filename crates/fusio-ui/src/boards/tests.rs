@@ -3,6 +3,7 @@ use std::path::Path;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::coverage::SeatStatus;
 use fusio_core::profile::SculptRow;
+use fusio_studio::seats::SeatAt;
 use fusio_studio::watch::Change;
 use iced::{Point, mouse};
 use serde_json::{Value, json};
@@ -285,26 +286,36 @@ fn a_covered_seat_leads_to_its_key() {
     assert!(!studio.is_changed());
 }
 
-#[test]
-fn a_cap_with_another_legend_is_not_called_covered() {
-    let folder = copy();
-    // Right of the space, a seat for Menu also accepts an Fn.
-    for kit in ["base", "extras", "forty", "hhkb", "kana", "numpad"] {
-        let file = folder.path().join(format!("kits/{kit}.json"));
-        let mut json: Value =
-            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+/// Change the keys with this legend in all kits of a project.
+fn change_keys(folder: &Path, legend: &str, field: &str, value: &str) {
+    for kit in std::fs::read_dir(folder.join("kits")).unwrap() {
+        let file = kit.unwrap().path();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut json: Value = serde_json::from_str(&text).unwrap();
         for key in json["keys"].as_array_mut().unwrap() {
-            if key["legend"] == "Menu" {
-                key["legend"] = json!("Fn");
+            if key["legend"] == legend {
+                key[field] = json!(value);
             }
         }
         std::fs::write(file, json.to_string()).unwrap();
     }
+}
+
+fn seat(studio: &Studio, seat: usize) -> &SeatAt {
+    &studio.boards.seats.as_ref().unwrap().0[seat]
+}
+
+#[test]
+fn a_cap_with_another_legend_is_not_called_covered() {
+    let folder = copy();
+    // Right of the space, a seat for Menu also accepts an Fn.
+    change_keys(folder.path(), "Menu", "legend", "Fn");
     let mut studio = at_boards(folder.path());
     send(&mut studio, Message::AddExample(ExampleBoard::SixtyAnsi));
-    let [seat] = seats(&studio, SeatStatus::CouldFit)[..] else {
+    let [other] = seats(&studio, SeatStatus::CouldFit)[..] else {
         panic!("one has another legend");
     };
+    assert!(seat(&studio, other).is_shown());
     assert_eq!(seats(&studio, SeatStatus::AsDesigned).len(), 60);
     window(&studio).find("1 could fit").unwrap();
     window(&studio).find("Could fit").unwrap();
@@ -314,27 +325,114 @@ fn a_cap_with_another_legend_is_not_called_covered() {
         "Every one of its 61 seats has a cap, 1 of them with another legend than the keyboard has.";
     window(&studio).find(words).unwrap();
     studio.change(app::Message::ClosePanel);
-    // A click leads to its key.
-    point_at(&mut studio, seat, true);
-    assert_eq!((studio.tab, studio.boards.open), (Tab::Kits, None));
+    // The box beside it says so, and leads to its key.
+    point_at(&mut studio, other, true);
+    assert_eq!(studio.boards.open, Some(other));
+    window(&studio)
+        .find("It has an Fn of base. The board has Menu.")
+        .unwrap();
+    window(&studio).find("+ Add Menu to base").unwrap();
+    picture(&studio, "seat-stands-in.png");
+    click(&mut studio, "Show Its Key");
+    assert_eq!(studio.tab, Tab::Kits);
+    let [only] = studio.selected[..] else {
+        panic!("one key is selected");
+    };
+    assert_eq!(studio.key(only).1.legend, "Fn");
 }
 
+/// Pictures have a cap of another row there, and one of the right row is left over.
 #[test]
-fn a_cap_of_another_row_can_be_replaced() {
+fn a_cap_that_could_fit_is_put_there() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
     send(
         &mut studio,
         Message::AddExample(ExampleBoard::SixtyFiveAnsi),
     );
+    let hints = studio.compiled.advisories.len();
+    let could_fit = seats(&studio, SeatStatus::CouldFit);
+    let mut hidden = could_fit.iter().filter(|n| !seat(&studio, **n).is_shown());
+    let other = *hidden.next().unwrap();
+    let legend = |studio: &Studio| {
+        let has = &seat(studio, other).report.has;
+        has.as_ref().unwrap().legend.clone()
+    };
+    let new = legend(&studio);
+    point_at(&mut studio, other, false);
+    window(&studio).find("Shows").unwrap();
+    picture(&studio, "seat-could-fit-hint.png");
+    point_at(&mut studio, other, true);
+    picture(&studio, "seat-could-fit.png");
+    click(&mut studio, &format!("Put the {new} There"));
+    settle(&mut studio);
+    // The built-in keyboard is a file now, in which only this seat accepts one more.
+    assert_eq!(studio.refused, None);
+    save(&mut studio);
+    let file = json_of(folder.path(), "layouts/65-ansi.json");
+    let accepted = file["seats"][other]["accepted_legends"].as_array().unwrap();
+    assert_eq!(accepted.last().unwrap(), &json!(new));
+    let mut before = ExampleBoard::SixtyFiveAnsi.layout();
+    before.seats[other].accepted_legends.push(new.clone());
+    assert_eq!(studio.own_layout().unwrap().1, &before);
+    // Pictures have it, and it still is not what the keyboard was designed with.
+    assert_eq!(
+        (legend(&studio), seat(&studio, other).status()),
+        (new, SeatStatus::CouldFit)
+    );
+    assert!(seat(&studio, other).is_shown());
+    assert_eq!(studio.compiled.advisories.len(), hints - 1);
+    assert_eq!(studio.boards.open, Some(other), "it says what is so now");
+    window(&studio).find("Show Its Key").unwrap();
+    picture(&studio, "seat-put-there.png");
+    // Again there is nothing to do, and it is one step.
+    send(&mut studio, Message::PutThere);
+    assert_eq!(studio.own_layout().unwrap().1, &before);
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert!(studio.own_layout().is_none());
+    assert_eq!(studio.compiled.advisories.len(), hints);
+}
+
+/// The card says what stops an export, and the line below the keyboard how the kits fit it.
+#[test]
+fn an_empty_seat_that_a_cap_could_fit_is_not_called_missing() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Ortho4x12));
+    for kit in ["numpad", "kana", "hhkb", "forty"] {
+        send(&mut studio, Message::LeaveOut(kit.to_owned()));
+    }
+    let empty = studio.compiled.boards[1].totals.missing;
+    let missing = seats(&studio, SeatStatus::Missing);
+    assert!(empty > missing.len(), "{empty}");
+    window(&studio).find(format!("{empty} empty")).unwrap();
+    let words = format!("{empty} empty seats");
+    window(&studio).find(words).unwrap();
+    window(&studio).find("Could fit, not shown").unwrap();
+    let mut could_fit = seats(&studio, SeatStatus::CouldFit).into_iter();
+    let open = could_fit.find(|n| seat(&studio, *n).shown.is_none());
+    point_at(&mut studio, open.unwrap(), true);
+    picture(&studio, "seat-empty.png");
+}
+
+#[test]
+fn a_cap_of_another_row_can_be_replaced() {
+    let folder = copy();
+    // Nothing can stand in for a letter.
+    for letter in ["Q", "W"] {
+        change_keys(folder.path(), letter, "row", "R3");
+    }
+    let mut studio = at_boards(folder.path());
     let wrong = seats(&studio, SeatStatus::WrongRow);
+    assert_eq!(wrong.len(), 2);
     point_at(&mut studio, wrong[0], true);
     picture(&studio, "seat-wrong-row.png");
     window(&studio).find("Show Its Key").unwrap();
     send(&mut studio, Message::AddCap);
-    assert_eq!(seats(&studio, SeatStatus::WrongRow).len(), wrong.len() - 1);
-    let next = seats(&studio, SeatStatus::WrongRow)[0];
-    point_at(&mut studio, next, true);
+    let next = seats(&studio, SeatStatus::WrongRow);
+    assert_eq!(next, wrong[1..]);
+    point_at(&mut studio, next[0], true);
     // Escape closes what is open, and then what is looked for.
     studio.boards.search = "x".to_owned();
     studio.change(app::Message::Leave);
@@ -870,7 +968,8 @@ fn a_problem_leads_to_its_seat() {
         (
             "Jump to Seat",
             (hint.board, hint.seat),
-            SeatStatus::WrongRow,
+            // A cap of its own row is left over for it.
+            SeatStatus::CouldFit,
         ),
     ] {
         studio.change(app::Message::Go(Tab::Kits));
@@ -880,7 +979,7 @@ fn a_problem_leads_to_its_seat() {
         };
         studio.change(app::Message::Open(Panel::Problems(shelf)));
         settle(&mut studio);
-        picture(&studio, &format!("problems-{board}.png"));
+        picture(&studio, &format!("problems-{status}.png"));
         click(&mut studio, words);
         settle(&mut studio);
         assert_eq!((studio.tab, studio.panel.is_none()), (Tab::Boards, true));

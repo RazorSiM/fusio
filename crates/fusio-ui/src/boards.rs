@@ -9,6 +9,7 @@ use std::sync::Arc;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::ANGLES;
+use fusio_core::layout::coverage::SeatStatus;
 use fusio_core::layout::model::TYPING_ANGLES;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::{
@@ -65,6 +66,8 @@ pub enum Message {
     Into(String),
     /// Add the cap that the open seat wants.
     AddCap,
+    /// Have the layout accept what could go on the open seat, so that pictures show it there.
+    PutThere,
 
     /// Have this camera take a picture or not.
     Turn(KeyboardCamera),
@@ -257,6 +260,7 @@ impl Studio {
             Message::OfferStyles => self.boards.offers_styles = true,
             Message::Into(kit) => self.boards.kit = Some(kit),
             Message::AddCap => self.add_cap(),
+            Message::PutThere => self.put_there(),
 
             Message::Turn(camera) => self.turn(camera),
             Message::Fill(style) => {
@@ -443,12 +447,12 @@ impl Studio {
 
     // ----------------------------------------------------------------------------- its seats
 
-    /// A seat with a cap that fits leads to its key. Beside any other there is what can be done about it.
+    /// A seat as designed leads to its key. Beside any other there is what can be done about it.
     fn press(&mut self, seat: usize) {
         let own = self.boards.seats.as_ref().and_then(|all| all.0.get(seat));
         let Some(own) = own else { return };
         let key = own.key(&self.keyset);
-        if own.status().fits()
+        if own.status() == SeatStatus::AsDesigned
             && let Some(key) = key
         {
             self.change(app::Message::ShowKey(key));
@@ -464,6 +468,21 @@ impl Studio {
         let wanted = wanted.and_then(|(seat, seats)| seats.wanted(seat));
         if let (Some(cap), Some(kit)) = (wanted, self.kit_for_board()) {
             self.add_missing(&kit, &cap);
+        }
+    }
+
+    fn put_there(&mut self) {
+        let open = self.boards.open.zip(self.boards.seats.clone());
+        let own = self.own_board().map(|(name, _)| name.to_owned());
+        let Some(((seat, seats), name)) = open.zip(own) else {
+            return;
+        };
+        let Some(cap) = seats.left_over(seat) else {
+            return;
+        };
+        match keyboards::accepting(&self.project, &name, seat, &cap.legend) {
+            Some(edit) => self.edit(false, |_| edit),
+            None => self.refused = Some(format!("the layout of {name} cannot be changed")),
         }
     }
 
@@ -606,7 +625,7 @@ impl Studio {
             Seats::of(&self.keyset, placement).map(Arc::new)
         });
         let status = |seat: usize| Some(seats.as_ref()?.0.get(seat)?.status());
-        let is_open = |seat: &usize| status(*seat).is_some_and(|own| !own.fits());
+        let is_open = |seat: &usize| status(*seat).is_some_and(|own| own != SeatStatus::AsDesigned);
         boards.open = boards.open.filter(is_open);
         boards.over = boards.over.filter(|seat| status(*seat).is_some());
         boards.seats = seats;

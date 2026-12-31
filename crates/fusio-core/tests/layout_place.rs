@@ -4,14 +4,16 @@ use std::path::Path;
 
 use fusio_core::kit::keyset::{Keyset, Placement};
 use fusio_core::kit::templates::ProjectTemplate;
+use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::coverage::SeatStatus::{AsDesigned, CouldFit, Filled, Missing, WrongRow};
 use fusio_core::layout::coverage::{Coverage, SeatStatus, Totals};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::{
-    Placed, left_over_for, place, place_with_stand_ins, placements_on,
+    Placed, left_over_for, place, place_with_stand_ins, place_with_stand_ins_like, placements_on,
 };
 use fusio_core::layout::stand_in::{Closeness, LegendFit};
 use fusio_core::profile::ProfileId;
+use fusio_core::schema::LayoutRef;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -698,6 +700,54 @@ fn a_made_up_cap_shares_the_form_of_a_key_that_prints_the_same() {
         &placed.caps[0].form,
         &placed.caps[1].form
     ));
+}
+
+/// What seats have in a picture, and what they have beside it if other legends can stand in.
+fn beside_a_picture(caps: &[&str], layout: &Layout) -> [Vec<String>; 2] {
+    let keyset = load(&[("base", keys("mod", caps))], json!({}));
+    let shown = place(&keyset, layout, None);
+    let like = place_with_stand_ins_like(&keyset, &shown);
+    [worn(&shown), worn(&like)]
+}
+
+#[test]
+fn beside_a_picture_caps_only_move_for_seats_that_fare_better() {
+    // Fn is closer to Lower, but a Menu is there and could fit as well.
+    let layout = seats(&["Lower/Menu R4", "Space R4"]);
+    let caps = ["Menu R4", "Fn R4", "A R4"];
+    let [shown, like] = beside_a_picture(&caps, &layout);
+    assert_eq!(shown, ["base[0] Menu", "none"]);
+    assert_eq!(like, ["base[0] Menu", "base[1] Fn"]);
+    // A cap of another row leaves its seat for one that it fits.
+    let layout = seats(&["Fn R4", "Delete R3"]);
+    let [shown, like] = beside_a_picture(&["Fn R3"], &layout);
+    assert_eq!(shown, ["base[0] Fn!", "none"]);
+    assert_eq!(like, ["none", "base[0] Fn"]);
+    // And its seat takes another one that fits.
+    let layout = seats(&["Home R2"]);
+    let [shown, like] = beside_a_picture(&["Home R1", "End R2"], &layout);
+    assert_eq!(shown, ["base[0] Home!"]);
+    assert_eq!(like, ["base[1] End"]);
+}
+
+#[test]
+fn beside_a_picture_as_many_seats_fare_as_well() {
+    let demo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+    let demo = Keyset::load(&demo).unwrap();
+    let mut moved = 0;
+    for board in ExampleBoard::ALL {
+        let layout = Layout::load(&LayoutRef::Example(*board), demo.rows()).unwrap();
+        for placement in demo.placements.iter().map(Some).chain([None]) {
+            let shown = place(&demo, &layout, placement);
+            let like = place_with_stand_ins_like(&demo, &shown);
+            let best = place_with_stand_ins(&demo, &layout, placement);
+            let totals = |placed| Coverage::new(placed).totals;
+            assert_eq!(totals(&like), totals(&best), "{board}");
+            let pairs = worn(&shown).into_iter().zip(worn(&like));
+            moved += pairs.filter(|(shown, like)| shown != like).count();
+        }
+    }
+    assert!(moved > 0, "some caps of the demo can stand in");
 }
 
 // ----------------------------------------------------------------------------------- reports

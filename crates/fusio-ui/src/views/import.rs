@@ -478,8 +478,8 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
     };
     let mut lines: Vec<Piece> = Vec::new();
     lines.extend(same(studio, found).map(|same| line_of(tokens, "twice", Tone::Warn, same)));
-    if let Some(totals) = seen.and_then(|seen| seen.totals) {
-        let (code, tone, words) = fitting(totals, studio.import.is_placed);
+    if let Some((totals, empty)) = seen.and_then(|seen| Some((seen.totals?, seen.empty))) {
+        let (code, tone, words) = fitting(totals, empty, studio.import.is_placed);
         lines.push(line_of(tokens, code, tone, words));
     }
     lines.extend(notes.iter().map(|told| of_note(tokens, told)));
@@ -503,8 +503,8 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
 /// How high the notes are.
 const NOTES: f32 = 138.0;
 
-/// Whether the keyset's kits have the caps for it.
-fn fitting(totals: Totals, is_placed: bool) -> (&'static str, Tone, String) {
+/// Whether the keyset's kits have the caps for it, and how many seats are empty in pictures.
+fn fitting(totals: Totals, empty: usize, is_placed: bool) -> (&'static str, Tone, String) {
     let Totals {
         seats,
         could_fit,
@@ -518,10 +518,14 @@ fn fitting(totals: Totals, is_placed: bool) -> (&'static str, Tone, String) {
             ("as-designed", Tone::Ok, words)
         }
         (0, 0, others) => {
+            let empty = (empty > 0).then(|| {
+                format!(" Pictures leave {empty} empty until the layout accepts these legends.")
+            });
+            let empty = empty.unwrap_or_default();
             let words = format!(
-                "The kits have a cap that fits each of its {seats} keys, {others} of them with another legend than the keyboard has."
+                "The kits have a cap that fits each of its {seats} keys, {others} of them with another legend than the keyboard has.{empty}"
             );
-            ("could-fit", Tone::Ok, words)
+            ("could-fit", Tone::StandIn, words)
         }
         (0, wrong, _) => {
             let words = format!(

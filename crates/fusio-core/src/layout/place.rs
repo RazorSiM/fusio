@@ -33,9 +33,12 @@
 //!    the others: such a seat only gets what they do not need. Then it
 //! 6. has the closest stand-ins, and
 //! 7. goes on as above from the earliest kits, first for the caps as designed.
+//!
+//! Beside a picture, [`place_with_stand_ins_like`] is for the same question. It leaves as many caps
+//! as possible where they are, before it looks for the closest stand-ins.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use kurbo::Rect;
@@ -164,7 +167,7 @@ pub fn place<'a>(
     layout: &'a Layout,
     placement: Option<&'a Placement>,
 ) -> Placed<'a> {
-    give_out(&Offer::new(keyset, placement), layout, placement)
+    give_out(&Offer::new(keyset, placement), layout, placement, None)
 }
 
 /// The same, but seats also take caps whose legends can [stand in](super::stand_in) for theirs. The
@@ -175,21 +178,36 @@ pub fn place_with_stand_ins<'a>(
     layout: &'a Layout,
     placement: Option<&'a Placement>,
 ) -> Placed<'a> {
-    let offer = Offer {
-        has_stand_ins: true,
-        ..Offer::new(keyset, placement)
-    };
-    give_out(&offer, layout, placement)
+    let offer = Offer::with_stand_ins(keyset, placement);
+    give_out(&offer, layout, placement, None)
 }
 
+/// The same for a keyboard that wears these caps, which are from [`place`](fn@place). As many seats
+/// fare as well, and as few of them as possible have another cap.
+#[must_use]
+pub fn place_with_stand_ins_like<'a>(keyset: &'a Keyset, shown: &Placed<'a>) -> Placed<'a> {
+    let offer = Offer::with_stand_ins(keyset, shown.placement);
+    give_out(&offer, shown.layout, shown.placement, Some(shown))
+}
+
+/// Give a layout's seats their caps. Of those that `shown` has on them, as many as possible stay.
 fn give_out<'a>(
     offer: &Offer<'a>,
     layout: &'a Layout,
     placement: Option<&'a Placement>,
+    shown: Option<&Placed<'a>>,
 ) -> Placed<'a> {
     let seats: Vec<&Seat> = layout.seats.iter().collect();
-    let choices = seats.iter();
-    let choices = choices.map(|seat| choices_at(seat.index, offer.choices(seat)));
+    let shown = shown.into_iter().flat_map(|shown| &shown.caps);
+    let shown = shown.filter_map(|worn| Some((worn.seat.index, worn.from?.1)));
+    let shown: HashMap<usize, &Key> = shown.collect();
+    let choices = seats.iter().map(|seat| {
+        let mut choices = choices_at(seat.index, offer.choices(seat));
+        if let Some(key) = shown.get(&seat.index) {
+            offer.keep(key, &mut choices);
+        }
+        choices
+    });
     let choices: Vec<_> = choices.collect();
     let taken = offer.take(&seats, &choices);
 
@@ -240,10 +258,7 @@ fn give_out<'a>(
 /// among [`Placed::missing`]. As many of these as possible have one.
 #[must_use]
 pub fn left_over_for<'a>(keyset: &'a Keyset, placed: &Placed<'a>) -> Vec<(usize, &'a Key)> {
-    let mut offer = Offer {
-        has_stand_ins: true,
-        ..Offer::new(keyset, placed.placement)
-    };
+    let mut offer = Offer::with_stand_ins(keyset, placed.placement);
     offer.caps.retain(|offered| {
         let mut unused = placed.kits[offered.rank].unused.iter();
         offered
@@ -263,6 +278,9 @@ pub fn left_over_for<'a>(keyset: &'a Keyset, placed: &Placed<'a>) -> Vec<(usize,
 /// The first parts of what it costs to put a cap on a seat, the weightiest first: what the
 /// [module](self) lists until the kits, see [`Offer::weigh`].
 const WEIGHED: usize = 8;
+/// The place of the part that says how far a stand-in is from what the seat has. Those before it say how
+/// the seats fare.
+const DISTANCE: usize = 5;
 /// All parts. After those come the legend, the shape, the homing, the places of the key and of the seat,
 /// and last how much the seat likes it.
 const PARTS: usize = WEIGHED + 6;
@@ -360,13 +378,18 @@ impl<'a> Offer<'a> {
         offer
     }
 
+    /// The same for seats that take stand-ins.
+    fn with_stand_ins(keyset: &'a Keyset, placement: Option<&Placement>) -> Self {
+        Self {
+            has_stand_ins: true,
+            ..Self::new(keyset, placement)
+        }
+    }
+
     /// All kits of a keyset, and after them one more with these caps, which prints as the first does.
     /// Seats take stand-ins.
     pub(super) fn with(keyset: &'a Keyset, added: &'a [Added]) -> Self {
-        let mut offer = Self {
-            has_stand_ins: true,
-            ..Self::new(keyset, None)
-        };
+        let mut offer = Self::with_stand_ins(keyset, None);
         if let (Some(first), false) = (keyset.kits.first(), added.is_empty()) {
             let rank = offer.kits.len();
             offer.kits.push(first);
@@ -398,6 +421,19 @@ impl<'a> Offer<'a> {
             cost[..WEIGHED].copy_from_slice(&self.weigh(seats[place], None));
             Cost(cost)
         })
+    }
+
+    /// Have a seat keep this key if that makes no seat fare worse.
+    fn keep(&self, key: &Key, choices: &mut [SeatChoice]) {
+        // More than all distances of a keyboard together.
+        const MUCH: isize = 10_000;
+        let is_it = |choice: &&mut SeatChoice| {
+            let own = self.key(choice.item);
+            own.is_some_and(|(_, own)| std::ptr::eq(own, key))
+        };
+        if let Some(own) = choices.iter_mut().find(is_it) {
+            own.cost.0[DISTANCE] -= MUCH;
+        }
     }
 
     /// How a seat fares with one of its choices.

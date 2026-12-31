@@ -43,11 +43,22 @@ QMK's becomes a file in `layouts/`, and the right side says what had to be guess
 keyboards are fetched only when you ask for that. *+ QMK / KLE* opens the
 [import](#new-keysets-and-imports), which shows a keyboard before you take it.
 
-**What a keyboard lacks:** a seat without a cap has a red line, and one with a cap of another row an
-orange one. Click one of these to add the cap to a kit, or to have all missing ones made up in a
-style. A click on any other seat leads to its key. The pointer over a seat shows what it needs and
-has, and whether that is as the keyboard was designed or [could
-fit](layouts.md#which-legends-could-fit).
+**What a keyboard lacks:** a line round a seat says that it does not have the cap that the keyboard was
+designed with. These are the results of [`fusio coverage`](layouts.md#coverage), and the line below the
+keyboard counts them.
+
+| Line | What it means |
+| --- | --- |
+| none | As designed, or made up in the style that the placement names. |
+| blue | [Could fit](layouts.md#which-legends-could-fit): the cap has another legend than the keyboard. |
+| blue, dashed | Could fit, but pictures do not show it: they only take [legends that the layout accepts](layouts.md#what-pictures-show). They have an empty seat there, or a cap of another row. |
+| orange | Wrong row: the right legend, sculpted for another row. It does not count. |
+| red | Missing: no kit has a cap that could go there. |
+
+Click a seat with a line to see what can be done. *Add* puts the right cap into a kit. *Put the End
+There* has the layout accept that legend, so that pictures show the cap. It makes a file of a built-in
+keyboard first. Missing caps can also be made up in a style, all at once. A click on a seat as designed
+leads to its key. The pointer over a seat shows what it needs, what fits it and what pictures show.
 
 **What it is:** its name, the cameras that take its pictures, the kits that dress it and which one is
 first, and caps that are from another kit first. The angle and the [case](layouts.md#cases) are in

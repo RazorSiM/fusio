@@ -178,13 +178,47 @@ pub fn copying(project: &Project, name: &str) -> Option<Edit> {
     let LayoutRef::Example(board) = &placement.layout else {
         return None;
     };
-    let layout = board.layout();
-    let path = project.layout_path(board.as_str(), &layout);
+    let file = as_file(project, *board, board.layout());
+    Some(on_file(name, placement, file))
+}
+
+/// The change that has a seat accept one more legend, for this placement of the keyboard. The seat goes
+/// by its place in the layout. A built-in keyboard becomes a file of the project's own. `None` if
+/// there is no such seat, or no file that can be changed.
+#[must_use]
+pub fn accepting(project: &Project, name: &str, seat: usize, legend: &str) -> Option<Edit> {
+    let now = project.now();
+    let placement = now.keyset.as_deref()?.placements.get(name)?;
+    let accept = |mut layout: LayoutFile| {
+        let accepted = &mut layout.seats.get_mut(seat)?.accepted_legends;
+        accepted.push(legend.to_owned());
+        Some(layout)
+    };
+    match &placement.layout {
+        LayoutRef::File(path) => {
+            let layout = accept(LayoutFile::clone(now.layouts.get(path)?))?;
+            let path = path.clone();
+            Some(Edit::SetLayout { path, layout })
+        }
+        LayoutRef::Example(board) => {
+            let file = as_file(project, *board, accept(board.layout())?);
+            Some(on_file(name, placement, file))
+        }
+    }
+}
+
+/// A built-in keyboard's layout, which may have changed, with the path of a file for it.
+fn as_file(project: &Project, board: ExampleBoard, layout: LayoutFile) -> (String, LayoutFile) {
+    (project.layout_path(board.as_str(), &layout), layout)
+}
+
+/// The change that puts a placement on the layout of a file, and writes that.
+fn on_file(name: &str, placement: &Placement, file: (String, LayoutFile)) -> Edit {
     let placement = Placement {
-        layout: LayoutRef::File(path.clone()),
+        layout: LayoutRef::File(file.0.clone()),
         ..placement.clone()
     };
-    Some(with_file(name.to_owned(), placement, Some((path, layout))))
+    with_file(name.to_owned(), placement, Some(file))
 }
 
 fn with_file(name: String, placement: Placement, file: Option<(String, LayoutFile)>) -> Edit {
