@@ -399,6 +399,24 @@ fn a_seat_tells_what_could_fit_and_what_pictures_have() {
     assert!(!all.is_left_over(1000));
 }
 
+/// A legend that is accepted already is no way to have pictures show the cap.
+#[test]
+fn nothing_can_be_put_that_the_layout_accepts_already() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+    project.edit(&edit).unwrap();
+    let keyset = compiled(&project).keyset.unwrap();
+    let mut all = seats(&project, &name);
+    let placement = &keyset.placements[1];
+    let mut hidden = 0..all.0.len();
+    let hidden = hidden.find(|n| all.to_put(&keyset, placement, *n).is_some());
+    let hidden = hidden.unwrap();
+    let legend = all.0[hidden].report.has.as_ref().unwrap().legend.clone();
+    all.0[hidden].report.accepts.push(legend);
+    assert_eq!(all.to_put(&keyset, placement, hidden), None);
+}
+
 /// Pictures follow a swap to a cap of another row, whatever else the layout accepts.
 #[test]
 fn nothing_can_be_put_where_a_swap_says_what_pictures_have() {

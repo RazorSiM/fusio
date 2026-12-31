@@ -409,7 +409,7 @@ fn signs(studio: &Studio) -> Option<Element<'_, app::Message>> {
             SeatStatus::AsDesigned,
             false,
             "As designed, not shown",
-            "The kits have the right cap. Pictures have another one.",
+            "The kits have the right cap. Pictures have another one, or none.",
         ),
         (
             SeatStatus::CouldFit,

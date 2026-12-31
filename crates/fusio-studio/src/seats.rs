@@ -83,7 +83,8 @@ impl Seats {
     pub fn to_put(&self, keyset: &Keyset, placement: &Placement, seat: usize) -> Option<&WornCap> {
         let own = self.0.get(seat).filter(|own| !own.is_shown())?;
         let cap = own.report.has.as_ref()?;
-        if own.status() != SeatStatus::CouldFit {
+        let is_accepted = own.report.accepts.contains(&cap.legend);
+        if own.status() != SeatStatus::CouldFit || is_accepted {
             return None;
         }
         let mut layout = Layout::of(&placement.layout, keyset.rows()).ok()?;

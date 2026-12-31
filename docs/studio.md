@@ -55,8 +55,8 @@ line below the keyboard counts these results.
 | red | Missing: no kit has a cap that could go there. |
 
 A dashed line says that pictures have something else there, or nothing: they only take [legends that the
-layout accepts](layouts.md#what-pictures-show), and follow the swaps of the placement. It is green if
-the right cap is there but not in pictures.
+layout accepts](layouts.md#what-pictures-show), fill as many seats as they can with these, and follow the
+swaps of the placement. It is green if the right cap is in the kits but not in pictures.
 
 Click a seat with a line, or with a made-up cap, to see what is so and what can be done. *Add* puts the
 right cap into a kit. *Put the End There* has the layout accept that legend, if pictures show the cap

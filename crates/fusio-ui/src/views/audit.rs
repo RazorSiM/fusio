@@ -134,10 +134,13 @@ fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message
         _ => None,
     };
     let refused = studio.refused.as_ref();
-    let refused = refused.map(|why| note(why, tokens.error, tokens.error_soft));
+    // It stays in view, however far somebody has scrolled to what was clicked.
+    let refused = refused.map(|why| {
+        let refused = note(why, tokens.error, tokens.error_soft);
+        container(refused).padding(iced::padding::horizontal(24).top(14))
+    });
     let content = column![
         failed.map(|failed| failed.spacing(8)),
-        refused,
         numbers(tokens, audit),
         row![
             container(families(tokens, audit)).width(Length::FillPortion(4)),
@@ -147,7 +150,8 @@ fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message
         nearest(studio, audit),
     ];
     let content = container(content.spacing(18)).padding(iced::padding::all(24).top(22));
-    thin_scrollbar(tokens, scrollable(content).height(Length::Fill))
+    let content = thin_scrollbar(tokens, scrollable(content).height(Length::Fill));
+    column![refused, content].into()
 }
 
 /// The four numbers at the top.
@@ -317,13 +321,18 @@ fn steps<'a>(studio: &'a Studio, audit: &'a Audit, kit: Option<&str>) -> Element
     let totals = audit.survey.totals;
     let all = totals.keyboards;
     let about = match (steps.is_empty(), totals.unknown_only) {
-        (true, _) if totals.fitting() + totals.unknown_only == all => {
-            "There is nothing to add: all keyboards fit.".to_owned()
+        (true, unknown) if totals.fitting() + unknown == all => {
+            let but = if unknown > 0 {
+                " but for keys whose legend nobody knows"
+            } else {
+                ""
+            };
+            format!("There is nothing to add: all keyboards fit{but}.")
         }
-        (true, _) => "No few caps would win another keyboard.".to_owned(),
+        (true, _) => "No small set of caps would win another keyboard.".to_owned(),
         (false, 0) => "Each step adds to those before.".to_owned(),
         (false, unknown) => format!(
-            "Each step adds to those before. The numbers in all have the {} that fit but for keys whose \
+            "Each step adds to those before. The totals include the {} that fit but for keys whose \
              legend nobody knows.",
             thousands(unknown)
         ),
@@ -366,9 +375,8 @@ fn own_legends<'a>(
         let press = kit.map(|_| tell(Message::AddOwn(n)));
         tag_to_add(tokens, words, number, press)
     });
-    let about =
-        "The numbers say on how many of the keyboards that fit another cap stands in for it.";
-    let adds = kit.map(|kit| format!(" A click adds it to {kit}."));
+    let about = "Each number is how many of the keyboards that fit have another cap in its place.";
+    let adds = kit.map(|kit| format!(" A click adds the cap to {kit}."));
     let about = format!("{about}{}", adds.unwrap_or_default());
     let content = column![
         section_header(tokens, "For More Keys as Designed", Some(own.len())),

@@ -526,14 +526,14 @@ fn fitting(totals: Totals, empty: usize, is_placed: bool) -> (&'static str, Tone
                  legend than the keyboard has."
             ),
         ),
-        (0, wrong, _) => (
-            "wrong-row",
-            Tone::Warn,
-            format!(
-                "The kits have a cap for each of its {seats} keys, but {wrong} of these are made for \
+        (0, wrong, _) => {
+            let is = if wrong == 1 { "is" } else { "are" };
+            let words = format!(
+                "The kits have a cap for each of its {seats} keys, but {wrong} of these {is} made for \
                  another row."
-            ),
-        ),
+            );
+            ("wrong-row", Tone::Warn, words)
+        }
         (missing, ..) => (
             "missing-cap",
             Tone::Warn,
@@ -543,10 +543,10 @@ fn fitting(totals: Totals, empty: usize, is_placed: bool) -> (&'static str, Tone
     if empty == 0 {
         return (code, tone, words);
     }
-    let problem = if is_placed {
-        ", which is on the list of problems until they have a cap"
-    } else {
-        ""
+    let problem = match (is_placed, empty) {
+        (false, _) => "",
+        (true, 1) => ", which is on the list of problems until it has a cap",
+        (true, _) => ", which is on the list of problems until they have a cap",
     };
     let words = format!("{words} Pictures leave {empty} of its seats empty{problem}.");
     (code, tone, words)

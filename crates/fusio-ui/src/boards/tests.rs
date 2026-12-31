@@ -413,14 +413,30 @@ fn a_cap_that_a_swap_hides_is_told() {
     // Whoever is led to the seat sees what is so.
     studio.change(app::Message::ShowSeat(hint.board, Some(hint.seat)));
     settle(&mut studio);
-    let words = "The right cap is in base. The kit priority and the swaps say which one pictures take. \
-                 Pictures have Esc of R2 from extras here.";
+    let words = "The right cap is in base. Pictures fill as many seats as they can first, and then follow \
+                 the swaps. Pictures have Esc of R2 from extras here.";
     window(&studio).find(words).unwrap();
     assert!(window(&studio).find("+ Add to base").is_err(), "it has one");
     picture(&studio, "seat-swap.png");
     send(&mut studio, Message::Unswap("Esc".to_owned()));
     assert_eq!(studio.boards.open, None);
     window(&studio).find("100% ok").unwrap();
+}
+
+/// An Alice has two keys for B, and most kits have one.
+#[test]
+fn a_kit_that_has_the_cap_for_another_seat_is_not_said_to_lack_it() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    for kit in ["numpad", "kana", "hhkb", "forty", "extras"] {
+        send(&mut studio, Message::LeaveOut(kit.to_owned()));
+    }
+    let mut missing = seats(&studio, SeatStatus::Missing).into_iter();
+    let second = missing.find(|n| seat(&studio, *n).report.accepts[0] == "B");
+    send(&mut studio, Message::Press(second.unwrap()));
+    let words = "Its kits have no R4 1u B left for it.";
+    assert!(window(&studio).find(words).is_ok());
 }
 
 /// The card says what stops an export, and the line below the keyboard how the kits fit it.

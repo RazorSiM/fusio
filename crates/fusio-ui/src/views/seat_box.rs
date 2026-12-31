@@ -235,36 +235,55 @@ fn stands_in(studio: &Studio, n: usize, seat: &SeatAt, has: &WornCap) -> String 
     format!("{could} {own} {shown} until the layout accepts {other}.{copy}")
 }
 
+/// Whether one of the keyboard's kits has the cap that a seat was designed with, for another seat then.
+fn has_its_like(studio: &Studio, seat: &SeatAt) -> bool {
+    let needs = &seat.report.needs;
+    let kits = studio.own_board().map(|(_, own)| &own.kits[..]);
+    let kits = kits.unwrap_or_default();
+    let mut kits = studio
+        .keyset
+        .kits
+        .iter()
+        .filter(|kit| kits.contains(&kit.id));
+    kits.any(|kit| {
+        let mut keys = kit.keys.iter().filter(|key| key.legend == legend(seat));
+        keys.any(|key| key.cap.row() == needs.row() && key.cap.size() == needs.size())
+    })
+}
+
 /// What is so, in a few sentences.
 fn words(studio: &Studio, n: usize, seat: &SeatAt, count_of: usize) -> String {
     let needs = &seat.report.needs;
     let cap = cap_words(needs, said(legend(seat)));
     let from = seat.report.has.as_ref().and_then(|has| has.from.as_ref());
     let kit = from.map_or("", |from| &from.kit);
+    let none = || {
+        if has_its_like(studio, seat) {
+            format!("Its kits have no {cap} left for it")
+        } else {
+            format!("None of its kits has an {cap}")
+        }
+    };
     let first = match (seat.status(), &seat.report.has) {
         (SeatStatus::CouldFit, Some(has)) => return stands_in(studio, n, seat, has),
-        (SeatStatus::AsDesigned, _) => {
-            format!(
-                "The right cap is in {kit}. The kit priority and the swaps say which one pictures take."
-            )
-        }
+        (SeatStatus::AsDesigned, _) => format!(
+            "The right cap is in {kit}. Pictures fill as many seats as they can first, and then follow \
+             the swaps."
+        ),
         (SeatStatus::WrongRow, Some(has)) if seat.is_shown() => format!(
             "It has a cap from {kit} that is sculpted for {}, so it stands out from its neighbours and \
              does not count.",
             has.cap.row()
         ),
-        (SeatStatus::WrongRow, Some(has)) => {
-            let row = has.cap.row();
-            format!(
-                "The only {} for it is sculpted for {row}, and does not count.",
-                said(&has.legend)
-            )
-        }
+        (SeatStatus::WrongRow, Some(has)) => format!(
+            "The {} that is left for it is sculpted for {}, and does not count.",
+            said(&has.legend),
+            has.cap.row()
+        ),
         (SeatStatus::Filled, Some(has)) if seat.is_shown() => {
-            let style = &has.style;
-            format!("None of its kits has an {cap}, so Fusio makes one up in {style}.")
+            format!("{}, so Fusio makes one up in {}.", none(), has.style)
         }
-        _ => format!("None of its kits has an {cap}."),
+        _ => format!("{}.", none()),
     };
     let shown = in_pictures(seat).map(|shown| format!("{shown}."));
     let is_lacking = seat.status() != SeatStatus::AsDesigned;

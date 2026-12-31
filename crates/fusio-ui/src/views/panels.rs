@@ -630,7 +630,7 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
         Entry::Missing(board, cap) => {
             let own = format!("{} {} {}", cap.cap.row(), cap.cap.size(), cap.legend);
             let words = match cap.count {
-                1 => format!("Its kits have no {own}."),
+                1 => format!("Its kits lack {own}."),
                 count => format!("Its kits lack {count} of {own}."),
             };
             let see = Message::ShowSeat((*board).to_owned(), cap.seats.first().cloned());
