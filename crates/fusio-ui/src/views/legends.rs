@@ -9,7 +9,7 @@ mod typography;
 #[cfg(test)]
 pub use custom::icon_names;
 
-use iced::widget::{column, container, row, scrollable, space, text};
+use iced::widget::{column, container, responsive, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
 use super::inspector::footer;
@@ -32,19 +32,17 @@ fn tell(message: legends::Message) -> Message {
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    let (left, middle, right) = match studio.legends.screen {
-        Screen::Typography => (
-            typography::lists(studio),
-            typography::pictures(studio),
-            rules::view(studio),
-        ),
-        Screen::Novelties => (
-            novelties::lists(studio),
-            novelties::on_cap(studio),
-            placing::view(studio),
-        ),
+    let (left, right) = match studio.legends.screen {
+        Screen::Typography => (typography::lists(studio), rules::view(studio)),
+        Screen::Novelties => (novelties::lists(studio), placing::view(studio)),
     };
-    let middle = column![bar(studio), hairline(tokens), middle];
+    let middle = responsive(move |area| {
+        let body = match studio.legends.screen {
+            Screen::Typography => typography::pictures(studio),
+            Screen::Novelties => novelties::on_cap(studio),
+        };
+        column![bar(studio, area.width), hairline(tokens), body].into()
+    });
     let middle = container(middle).width(Length::Fill).height(Length::Fill);
     row![
         side(tokens, left, LEFT),
@@ -56,16 +54,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     .into()
 }
 
-/// What it has to do in the bar at the top.
-pub fn actions(studio: &Studio) -> Vec<Element<'_, Message>> {
-    let export = studio.template_cap().map(|_| {
-        let press = tell(legends::Message::ExportTemplate);
-        secondary(studio.tokens, "Export 1:1 Template SVG", press)
-    });
-    export.into_iter().collect()
-}
-
-fn bar(studio: &Studio) -> Element<'_, Message> {
+fn bar(studio: &Studio, width: f32) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let show = |name, screen| {
         let press = tell(legends::Message::Show(screen));
@@ -82,12 +71,37 @@ fn bar(studio: &Studio) -> Element<'_, Message> {
         }
         Screen::Novelties => novelties::about(studio),
     };
-    let bar = row![
-        segments(tokens, screens, Length::Shrink),
-        container(about).align_right(Length::Fill).clip(true),
-    ];
-    let bar = container(bar.spacing(10).align_y(alignment::Vertical::Center));
-    bar.padding([8, 14]).style(|_| tokens.surface.into()).into()
+    let export = studio.template_cap().map(|_| {
+        let press = tell(legends::Message::ExportTemplate);
+        secondary(tokens, "Export 1:1 Template SVG", press)
+    });
+    let content: Element<_> = if width < 780.0 && export.is_some() {
+        let top = row![
+            segments(tokens, screens, Length::Shrink),
+            space::horizontal()
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center);
+        let bottom = row![container(about).width(Length::Fill).clip(true), export,]
+            .spacing(8)
+            .align_y(alignment::Vertical::Center);
+        column![top, bottom].spacing(6).into()
+    } else {
+        row![
+            segments(tokens, screens, Length::Shrink),
+            container(about).align_right(Length::Fill).clip(true),
+            export,
+        ]
+        .spacing(10)
+        .align_y(alignment::Vertical::Center)
+        .into()
+    };
+    container(content)
+        .width(Length::Fill)
+        .padding([8, 14])
+        .clip(true)
+        .style(|_| tokens.surface.into())
+        .into()
 }
 
 /// A column at the side: something that scrolls, over something that stays.

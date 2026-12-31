@@ -686,6 +686,7 @@ impl Studio {
             }
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
             Message::ClosePanel => self.panel = None,
+            Message::Leave if crate::components::take_escape_closed_list() => {}
             Message::Leave if self.import.is_open => self.import.is_open = false,
             Message::Leave if self.render.export.is_open => {
                 self.in_render(render::Message::CloseExport);
@@ -1498,8 +1499,8 @@ fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
     })
 }
 
-/// Whether somebody wants to get out of something. A field that is typed into takes that key for
-/// itself, so whoever listens to keys alone hears it only the second time.
+/// Whether somebody pressed Escape. Open lists and focused fields capture it first so only an
+/// uncaptured Escape closes the surrounding window.
 pub fn is_escape(event: &Event) -> bool {
     let escape = keyboard::Key::Named(Named::Escape);
     matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if *key == escape)
@@ -1583,6 +1584,65 @@ mod tests {
             studio.change(Message::ShowKit(0));
             settle(&mut studio);
             picture(&studio, &format!("near-{name}"));
+            if tokens == &DARK {
+                // Under tiny-skia, zoomed Kit Sheet sprites must never bleed over the Inspector
+                // divider (x = 1136..1440) or the Live Keyboard Preview title bar.
+                let dir = tempfile::tempdir().unwrap();
+                let target = dir.path().join("near.png");
+                let snapshot = window(&studio).snapshot(&tokens.theme()).unwrap();
+                assert!(snapshot.matches_image(&target).unwrap());
+                let png_path = std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let decoder = png::Decoder::new(std::io::BufReader::new(
+                    std::fs::File::open(png_path).unwrap(),
+                ));
+                let mut reader = decoder.read_info().unwrap();
+                let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+                let info = reader.next_frame(&mut buf).unwrap();
+                let bpp = info.line_size / info.width as usize;
+                let scale = info.width as f32 / 1440.0;
+                let header = window(&studio)
+                    .find("LIVE KEYBOARD PREVIEW")
+                    .unwrap()
+                    .bounds();
+                let [sr, sg, sb, _] = tokens.surface.into_rgba8();
+                let [cr, cg, cb, _] = tokens.canvas.into_rgba8();
+                // Sample a patch to the right of the Live Keyboard Preview badges where sprites
+                // previously bled across the pane divider.
+                let y = ((header.center_y() * scale) as u32).min(info.height - 1);
+                let x0 = (880.0 * scale) as u32;
+                let x1 = (1120.0 * scale) as u32;
+                for x in x0..x1 {
+                    let i = (y as usize * info.width as usize + x as usize) * bpp;
+                    let px = &buf[i..i + 3];
+                    assert!(
+                        px[0].abs_diff(cr) <= 2
+                            && px[1].abs_diff(cg) <= 2
+                            && px[2].abs_diff(cb) <= 2,
+                        "sprite bled onto keyboard header at ({x}, {y}): got {px:?}, expected canvas {:?}",
+                        [cr, cg, cb]
+                    );
+                }
+                // Sample the empty right margin of the Inspector column.
+                let ix = (1432.0 * scale) as u32;
+                let y0 = (200.0 * scale) as u32;
+                let y1 = (700.0 * scale) as u32;
+                for y in y0..y1 {
+                    let i = (y as usize * info.width as usize + ix as usize) * bpp;
+                    let px = &buf[i..i + 3];
+                    assert!(
+                        px[0].abs_diff(sr) <= 2
+                            && px[1].abs_diff(sg) <= 2
+                            && px[2].abs_diff(sb) <= 2,
+                        "sprite bled onto inspector margin at ({ix}, {y}): got {px:?}, expected surface {:?}",
+                        [sr, sg, sb]
+                    );
+                }
+            }
             studio.change(Message::Fit);
 
             studio.change(Message::Select(vec![named(&studio, "Caps Lock")]));

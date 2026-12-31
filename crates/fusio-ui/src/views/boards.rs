@@ -56,11 +56,6 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
     body.into()
 }
 
-/// What it has to do in the bar at the top.
-pub fn actions(_: &Studio) -> Vec<Element<'_, app::Message>> {
-    Vec::new()
-}
-
 /// The choice between the keyset's keyboards and QMK's.
 pub fn switch(studio: &Studio) -> Element<'_, app::Message> {
     let see = |name, view| {

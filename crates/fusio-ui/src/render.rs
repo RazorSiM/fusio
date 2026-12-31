@@ -906,7 +906,12 @@ impl Studio {
     /// Render, wherever this is asked for: first go where that shows.
     pub fn render_outdated(&mut self) {
         if self.tab == Tab::Render {
-            self.take(None);
+            if self.render.is_reading()
+                || self.render.looking != Doing::Not
+                || (self.render.can_take() && self.render.outdated() > 0)
+            {
+                self.take(None);
+            }
         } else {
             self.go(Tab::Render);
         }
@@ -1546,23 +1551,26 @@ mod tests {
         run.cancel.cancel();
     }
 
-    /// A window of the usual size at 130%, and half of a large screen.
+    /// A window of the usual size at 130%, and half of a large screen. Global top-bar buttons stay
+    /// at identical horizontal coordinates on every tab.
     #[test]
     fn a_narrow_bar_has_all_that_leads_somewhere() {
         let (_project, _tools, mut studio) = with_blender(&DARK);
         studio.change(App::Edit(Edit::SetName(
             "A long name of a keyset".to_owned(),
         )));
-        for (tab, last) in [
-            (Tab::Kits, "Render"),
-            (Tab::Boards, "Render"),
-            (Tab::Legends, "Render"),
-            (Tab::Render, "Render Outdated (6)"),
-        ] {
-            studio.change(App::Go(tab));
-            studio.legends.screen = crate::legends::Screen::Novelties;
-            settle(&mut studio);
-            for width in [1107.0, 1280.0, 1440.0] {
+        for width in [1107.0, 1280.0, 1440.0] {
+            let mut baseline: Option<Vec<iced::Rectangle>> = None;
+            for (tab, screen) in [
+                (Tab::Kits, crate::legends::Screen::Typography),
+                (Tab::Boards, crate::legends::Screen::Typography),
+                (Tab::Legends, crate::legends::Screen::Typography),
+                (Tab::Legends, crate::legends::Screen::Novelties),
+                (Tab::Render, crate::legends::Screen::Typography),
+            ] {
+                studio.change(App::Go(tab));
+                studio.legends.screen = screen;
+                settle(&mut studio);
                 let settings = iced::Settings {
                     fonts: crate::theme::FONTS.map(Into::into).to_vec(),
                     default_font: crate::theme::SANS,
@@ -1572,12 +1580,13 @@ mod tests {
                 let mut ui: iced_test::Simulator<'_, App> =
                     iced_test::Simulator::with_size(settings, Size::new(width, 692.0), view);
                 let mut before = 0.0;
+                let mut globals = Vec::new();
                 for words in [
                     "Kits & Colours",
                     "Render Studio",
                     "Settings",
                     "Projects",
-                    last,
+                    "Render",
                 ] {
                     let bounds = ui.find(words).unwrap().bounds();
                     assert!(
@@ -1585,8 +1594,66 @@ mod tests {
                         "{words} at {width} in {tab:?}: {bounds:?}"
                     );
                     before = bounds.x + bounds.width;
+                    if matches!(words, "Settings" | "Projects" | "Render") {
+                        globals.push(bounds);
+                    }
                 }
                 assert!(before <= width - 14.0, "{tab:?} at {width}: {before}");
+                if let Some(expected) = &baseline {
+                    for (got, want) in globals.iter().zip(expected.iter()) {
+                        assert!(
+                            (got.x - want.x).abs() < 1.0 && (got.width - want.width).abs() < 1.0,
+                            "global top-bar buttons shifted at width {width} on {tab:?}/{screen:?}: {got:?} vs {want:?}"
+                        );
+                    }
+                } else {
+                    baseline = Some(globals);
+                }
+                // Local toolbars must stay strictly within their middle pane (no bleed into sidebars).
+                if tab == Tab::Legends && screen == crate::legends::Screen::Novelties {
+                    let btn = ui.find("Export 1:1 Template SVG").unwrap().bounds();
+                    assert!(
+                        btn.x >= 280.0 && btn.x + btn.width <= width - 306.0,
+                        "Novelties toolbar overflowed at {width}: {btn:?}"
+                    );
+                }
+                if tab == Tab::Render {
+                    let export = ui.find("Export").unwrap().bounds();
+                    let render_btn = ui.find("Render Outdated (6)").unwrap().bounds();
+                    assert!(
+                        export.x >= 284.0
+                            && render_btn.x >= export.x + export.width
+                            && render_btn.x + render_btn.width <= width - 296.0,
+                        "Render toolbar overflowed at {width}: export={export:?} render={render_btn:?}"
+                    );
+                }
+            }
+        }
+
+        // After rendering (when Fit/100%, Edit Labels, Open .blend appear), local Render toolbar
+        // must still fit cleanly inside the middle pane at 1107px and 1280px, and Render [Ctrl R]
+        // must not start an empty 0-shot run when all shots are up to date.
+        studio.change(App::Go(Tab::Render));
+        studio.change(tell(Message::Take(None)));
+        settle(&mut studio);
+        assert_eq!(studio.render.outdated(), 0);
+        studio.change(App::Render);
+        assert!(studio.render.run.is_none(), "no empty run when up to date");
+        for width in [1107.0, 1280.0, 1440.0] {
+            let settings = iced::Settings {
+                fonts: crate::theme::FONTS.map(Into::into).to_vec(),
+                default_font: crate::theme::SANS,
+                ..iced::Settings::default()
+            };
+            let view = crate::views::project::view(&studio);
+            let mut ui: iced_test::Simulator<'_, App> =
+                iced_test::Simulator::with_size(settings, Size::new(width, 692.0), view);
+            for words in ["Export", "All up to date", "Edit Labels", "Open .blend"] {
+                let b = ui.find(words).unwrap().bounds();
+                assert!(
+                    b.x >= 284.0 && b.x + b.width <= width - 296.0,
+                    "Render post-render toolbar button '{words}' overflowed at {width}: {b:?}"
+                );
             }
         }
     }

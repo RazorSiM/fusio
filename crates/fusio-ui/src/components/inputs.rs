@@ -1,11 +1,19 @@
 //! What values are shown and changed in.
 
+use std::cell::Cell;
 use std::fmt;
 
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::widget::{self, Tree, Widget};
+use iced::advanced::{Clipboard, Shell, overlay};
+use iced::keyboard::{self, key::Named};
 use iced::widget::{
     Row, button, column, container, overlay::menu, pick_list, row, space, stack, text, text_input,
 };
-use iced::{Color, Element, Length, Padding, Shadow, Vector, alignment};
+use iced::{
+    Color, Element, Event, Length, Padding, Rectangle, Shadow, Size, Vector, alignment, mouse,
+};
 
 use super::{input_style, label};
 use crate::app::{Message, Studio};
@@ -162,7 +170,7 @@ pub fn list_or<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
     } else {
         Length::Shrink
     };
-    pick_list(choices, chosen, move |choice| choose(choice.value))
+    let inner: Element<'a, M> = pick_list(choices, chosen, move |choice| choose(choice.value))
         .placeholder(otherwise)
         .menu_height(height)
         .handle(pick_list::Handle::Static(arrow))
@@ -192,7 +200,169 @@ pub fn list_or<'a, T: Clone + PartialEq + 'a, M: Clone + 'a>(
                 blur_radius: 18.0,
             },
         })
-        .into()
+        .into();
+    Element::new(EscapablePickList { inner })
+}
+
+thread_local! {
+    /// Set when an open [`EscapablePickList`] closes itself on Escape, so modal Escape handlers
+    /// ignore that same key press without blocking 1-Escape modal cancel on focused text inputs.
+    static ESCAPE_CLOSED_LIST: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Return whether an open pick list closed on the current Escape key, clearing the flag.
+pub fn take_escape_closed_list() -> bool {
+    ESCAPE_CLOSED_LIST.with(|flag| flag.replace(false))
+}
+
+/// A pick list that closes on Escape and captures that key so outer dialogs stay open.
+struct EscapablePickList<'a, M> {
+    inner: Element<'a, M>,
+}
+
+impl<M> Widget<M, iced::Theme, iced::Renderer> for EscapablePickList<'_, M> {
+    fn size(&self) -> Size<Length> {
+        self.inner.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.inner.as_widget().size_hint()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.inner)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.inner));
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.inner
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.inner.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        if matches!(
+            event,
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(Named::Escape),
+                ..
+            })
+        ) {
+            if !shell.is_event_captured() {
+                let close = Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left));
+                self.inner.as_widget_mut().update(
+                    &mut tree.children[0],
+                    &close,
+                    layout,
+                    mouse::Cursor::Unavailable,
+                    renderer,
+                    clipboard,
+                    shell,
+                    viewport,
+                );
+                if shell.is_event_captured() {
+                    ESCAPE_CLOSED_LIST.with(|flag| flag.set(true));
+                    shell.request_redraw();
+                }
+            }
+            return;
+        }
+        self.inner.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.inner.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.inner
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
+        self.inner.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 /// Something that is on or off.

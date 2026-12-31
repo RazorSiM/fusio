@@ -301,6 +301,9 @@ impl Shell {
                 return Task::batch([let_go, looks]);
             }
             Message::Leave if self.settings => {
+                if crate::components::take_escape_closed_list() {
+                    return Task::none();
+                }
                 self.settings = false;
                 return self.use_blender();
             }
@@ -360,7 +363,17 @@ impl Shell {
                 self.forget_session(&folder);
             }
             Message::Filter(filter) => self.hub.filter = filter,
-            Message::Leave | Message::CloseNew => self.hub.new = None,
+            Message::Leave => {
+                if self.hub.new.is_some() {
+                    if !crate::components::take_escape_closed_list() {
+                        self.hub.new = None;
+                    }
+                } else if !self.studio.as_ref().is_some_and(|s| s.is_covered()) {
+                    // Clear any flag recorded when a non-modal dropdown closed so it never lingers.
+                    let _ = crate::components::take_escape_closed_list();
+                }
+            }
+            Message::CloseNew => self.hub.new = None,
             Message::Theme(theme) => {
                 self.config.theme = theme;
                 self.tokens = tokens(theme);
@@ -998,6 +1011,154 @@ mod tests {
         send(&mut shell, Message::Leave);
         assert!(shell.hub.new.is_none());
         assert!(!folder.path().join("keysets").exists(), "nothing is made");
+    }
+
+    /// Deliver one window event with its widget status through the shell's real subscription.
+    fn subscribed_messages(
+        shell: &Shell,
+        event: &iced::Event,
+        status: iced::event::Status,
+    ) -> Vec<Message> {
+        use iced::futures::FutureExt as _;
+        let recipes = into_recipes(shell.subscription());
+        let mut out = Vec::new();
+        for recipe in recipes {
+            let input =
+                iced::futures::stream::iter([iced::advanced::subscription::Event::Interaction {
+                    window: window::Id::unique(),
+                    event: event.clone(),
+                    status,
+                }])
+                .boxed();
+            let mut stream = recipe.stream(input);
+            while let Some(Some(message)) = stream.next().now_or_never() {
+                out.push(message);
+            }
+        }
+        out
+    }
+
+    fn escape_event() -> iced::Event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    fn click_point(ui: &mut Simulator<'_, Message>, at: iced::Point) -> Vec<iced::event::Status> {
+        ui.point_at(at);
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at }),
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )),
+        ])
+    }
+
+    #[test]
+    fn escape_on_open_list_closes_only_the_list_not_the_window() {
+        let escape = escape_event();
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
+
+        let mut ui = window(&shell);
+        // Open the Second Script dropdown directly below its "Second Script" label.
+        let label = ui.find("Second Script").unwrap().bounds();
+        let dropdown = iced::Point::new(label.x + 24.0, label.y + label.height + 16.0);
+        let open_statuses = click_point(&mut ui, dropdown);
+        assert_eq!(open_statuses[1], iced::event::Status::Captured);
+
+        // First Escape closes only the dropdown; Wizard stays open with "Harbour".
+        let statuses = ui.simulate([escape.clone()]);
+        assert_eq!(statuses, [iced::event::Status::Captured]);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        drop(ui);
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert_eq!(new(&shell).name, "Harbour");
+
+        // Second Escape closes the Wizard (ModalBarrier stops fallthrough, Leave closes Wizard).
+        let mut ui = window(&shell);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(messages.iter().any(|m| matches!(m, Message::Leave)));
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert!(shell.hub.new.is_none());
+
+        // Same inside an open project: open the Inspector Profile dropdown, Escape closes only it.
+        let project = made(&folder, "Mine");
+        drop(shell.open(&project));
+        settle(&mut shell);
+        let mut ui = window(&shell);
+        let label = ui.find("Profile").unwrap().bounds();
+        let dropdown = iced::Point::new(label.x + 24.0, label.y + label.height + 16.0);
+        let open_statuses = click_point(&mut ui, dropdown);
+        assert_eq!(open_statuses[1], iced::event::Status::Captured);
+        let statuses = ui.simulate([escape.clone()]);
+        assert_eq!(statuses, [iced::event::Status::Captured]);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, Message::Studio(app::Message::Leave)))
+        );
+        drop(ui);
+        for message in messages {
+            send(&mut shell, message);
+        }
+        // Second Escape is now Ignored (dropdown is closed).
+        let mut ui = window(&shell);
+        let statuses = ui.simulate([escape]);
+        assert_eq!(statuses, [iced::event::Status::Ignored]);
+    }
+
+    #[test]
+    fn modal_barrier_stops_escape_leaking_to_covered_layers() {
+        let escape = escape_event();
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+
+        // Open Settings over Wizard: 1 Escape closes Settings even when a layer is underneath.
+        click(&mut shell, "New Keyset Project");
+        send(&mut shell, Message::Settings(true));
+        let mut ui = window(&shell);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(messages.iter().any(|m| matches!(m, Message::Leave)));
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert!(!shell.settings && shell.hub.new.is_some());
+
+        // With no dropdown open inside Wizard, 1 Escape closes Wizard even if Name is focused.
+        let mut ui = window(&shell);
+        let name_label = ui.find("Keyset Name").unwrap().bounds();
+        let name_input =
+            iced::Point::new(name_label.x + 24.0, name_label.y + name_label.height + 16.0);
+        click_point(&mut ui, name_input);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(messages.iter().any(|m| matches!(m, Message::Leave)));
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert!(shell.hub.new.is_none());
     }
 
     /// In a window of this size.

@@ -32,7 +32,7 @@ pub use dialog::{dialog, dialog_head, room};
 pub use drop_zone::drop_zone;
 pub use inputs::{
     Choice, beside_unit, entry, field, list, list_or, named, plain_entry, segments, select,
-    toggle_row,
+    take_escape_closed_list, toggle_row,
 };
 pub use kit_list_row::kit_list_row;
 pub use link::{link, sign};

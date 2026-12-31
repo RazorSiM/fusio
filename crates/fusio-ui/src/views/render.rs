@@ -9,8 +9,8 @@ use fusio_core::preview::web::WebFormat;
 use fusio_studio::config::Renderer;
 use fusio_studio::render::{Pass, Place, Stage, colour_report};
 use iced::widget::{
-    Column, Row, button, canvas, column, container, progress_bar, row, scrollable, space, stack,
-    text,
+    Column, Row, button, canvas, column, container, progress_bar, responsive, row, scrollable,
+    space, stack, text,
 };
 use iced::{Color, Element, Length, alignment};
 
@@ -48,8 +48,8 @@ pub fn view(studio: &Studio) -> Element<'_, AppMessage> {
     body.into()
 }
 
-/// What it has to do in the bar at the top.
-pub fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
+/// Actions for Render Studio's own local toolbar (never in the global top bar).
+fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
     let tokens = studio.tokens;
     let render = &studio.render;
     let mut actions = Vec::new();
@@ -74,11 +74,11 @@ pub fn actions(studio: &Studio) -> Vec<Element<'_, AppMessage>> {
         .is_some_and(|it| !it.shots.is_empty());
     if render.overview.is_none() {
         // It is there from the start, so that it does not come up under the pointer.
-        actions.push(primary(tokens, "Render Outdated", "R", None));
+        actions.push(primary(tokens, "Render Outdated", "", None));
     } else if outdated > 0 {
         let words = format!("Render Outdated ({outdated})");
         let take = render.can_take().then_some(tell(Message::Take(None)));
-        actions.push(primary(tokens, words, "R", take));
+        actions.push(primary(tokens, words, "", take));
     } else if has_shots {
         actions.push(badge(tokens, Tone::Ok, "All up to date"));
     }
@@ -243,6 +243,19 @@ fn angles(studio: &Studio, placement: &str) -> Vec<String> {
 
 fn middle(studio: &Studio) -> Element<'_, AppMessage> {
     let tokens = studio.tokens;
+    let inner = responsive(move |area| {
+        let bar = middle_bar(studio, area.width);
+        let content = column![viewer(studio), colours(studio)]
+            .spacing(14)
+            .padding([18, 24]);
+        column![bar, hairline(tokens), content].into()
+    });
+    let middle = container(inner).width(Length::Fill).height(Length::Fill);
+    middle.style(|_| tokens.canvas.into()).into()
+}
+
+fn middle_bar(studio: &Studio, width: f32) -> Element<'_, AppMessage> {
+    let tokens = studio.tokens;
     let render = &studio.render;
     let passes: Vec<(String, Pass)> = match &render.chosen {
         Some(Subject::Camera(_)) => vec![
@@ -272,22 +285,48 @@ fn middle(studio: &Studio) -> Element<'_, AppMessage> {
     let edits_labels = is_camera && render.pass == Pass::Labelled && has_picture;
     let scene = render.overview.as_ref();
     let scene = scene.filter(|overview| overview.blend.is_some());
-    let bar = row![
-        choices,
-        space::horizontal(),
-        has_picture.then(|| segments(tokens, nearness, Length::Shrink)),
-        edits_labels.then(|| ghost(tokens, "Edit Labels", Some(tell(Message::EditLabels)))),
-        scene.map(|_| secondary(tokens, "Open .blend", tell(Message::ShowScene))),
-    ];
-    let bar = container(bar.spacing(10).align_y(alignment::Vertical::Center));
-    let bar = bar.padding([0, 14]).center_y(43);
-    let bar = bar.style(|_| tokens.surface.into());
-    let content = column![viewer(studio), colours(studio)]
-        .spacing(14)
-        .padding([18, 24]);
-    let middle = column![bar, hairline(tokens), content];
-    let middle = container(middle).width(Length::Fill).height(Length::Fill);
-    middle.style(|_| tokens.canvas.into()).into()
+    let has_viewer_tools = has_picture || edits_labels || scene.is_some();
+    let content: Element<_> = if width < 780.0 && has_viewer_tools {
+        let mut top = row![choices, space::horizontal()];
+        for action in actions(studio) {
+            top = top.push(action);
+        }
+        let bottom = row![
+            has_picture.then(|| segments(tokens, nearness, Length::Shrink)),
+            edits_labels.then(|| ghost(tokens, "Edit Labels", Some(tell(Message::EditLabels)))),
+            scene.map(|_| secondary(tokens, "Open .blend", tell(Message::ShowScene))),
+            space::horizontal(),
+        ];
+        column![
+            top.spacing(8).align_y(alignment::Vertical::Center),
+            bottom.spacing(8).align_y(alignment::Vertical::Center),
+        ]
+        .spacing(6)
+        .into()
+    } else {
+        let sep = has_viewer_tools
+            .then(|| container(space().width(1).height(16)).style(|_| tokens.divider.into()));
+        let mut bar = row![
+            choices,
+            space::horizontal(),
+            has_picture.then(|| segments(tokens, nearness, Length::Shrink)),
+            edits_labels.then(|| ghost(tokens, "Edit Labels", Some(tell(Message::EditLabels)))),
+            scene.map(|_| secondary(tokens, "Open .blend", tell(Message::ShowScene))),
+            sep,
+        ];
+        for action in actions(studio) {
+            bar = bar.push(action);
+        }
+        container(bar.spacing(8).align_y(alignment::Vertical::Center))
+            .center_y(27)
+            .into()
+    };
+    container(content)
+        .width(Length::Fill)
+        .padding([8, 14])
+        .clip(true)
+        .style(|_| tokens.surface.into())
+        .into()
 }
 
 /// The same as `segments`, for names that nobody else keeps.

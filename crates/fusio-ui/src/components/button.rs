@@ -52,7 +52,7 @@ pub fn ghost<'a, M: Clone + 'a>(
     let ink = if press.is_some() {
         tokens.muted
     } else {
-        tokens.subtle
+        tokens.subtle.scale_alpha(0.55)
     };
     small(label(text, SANS_MEDIUM, SM, ink).into(), press)
         .style(move |_, status| button::Style {
