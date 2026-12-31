@@ -5,7 +5,9 @@ use fusio_core::surface::InkChannel;
 use fusio_studio::artwork::{IconCard, NoveltyCard, State, farthest};
 use fusio_studio::edit::KeyRef;
 use fusio_studio::spatial::{self, KeyAt};
-use iced::widget::{Column, Row, canvas, column, container, image, responsive, row, space, stack};
+use iced::widget::{
+    Column, Row, canvas, column, container, image, responsive, row, space, stack, text_input,
+};
 use iced::{Color, Element, Length, alignment};
 
 use super::placing::ink_of;
@@ -14,7 +16,7 @@ use crate::app::{Message, Studio};
 use crate::canvas::guide_canvas::GuideCanvas;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, Tone, badge_mono, card, drop_zone, ghost, label, list, list_or, list_row, primary,
+    Choice, Tone, badge_mono, card, drop_zone, ghost, input_style, label, list, list_row, primary,
     section_header,
 };
 use crate::icons::colour;
@@ -22,7 +24,7 @@ use crate::legends::drawing::{Cap, Shown};
 use crate::legends::files::{Wanted, can_drop};
 use crate::legends::{self, Chosen, Placed, Slot};
 use crate::theme::{
-    BASE, MEDIUM, MONO, MONO_SMALL, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, Tokens, XS, line,
+    BASE, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, Tokens, XS, line,
 };
 
 // ------------------------------------------------------------------------------------ the lists
@@ -288,6 +290,7 @@ fn cap(studio: &Studio, height: f32) -> Element<'_, Message> {
             scale: studio.scale,
             label,
             is_movable: is_novelty && shown.key.is_some() && shown.novelty.is_some(),
+            anchor: None,
             grip: studio.grip,
         };
         canvas(guide).width(Length::Fill).height(height)
@@ -327,7 +330,96 @@ fn name_of(studio: &Studio, at: KeyAt) -> String {
     )
 }
 
-/// The keys that wear the novelty, and how to put it on others.
+/// Searchable key picker replacing flat 200+ item dropdowns. Shows up to 8 matching keys as
+/// clickable rows directly beneath the search input.
+pub(super) fn key_picker<'a>(
+    studio: &'a Studio,
+    placeholder: &'a str,
+    allow: impl Fn(&KeyRef) -> bool,
+    on_pick: impl Fn(KeyRef) -> Message + 'a,
+) -> Element<'a, Message> {
+    const MAX_MATCHES: usize = 8;
+    let tokens = studio.tokens;
+    let query = studio.legends.key_search.trim();
+    let input = text_input(placeholder, &studio.legends.key_search)
+        .on_input(|text| tell(legends::Message::SearchKey(text)))
+        .font(SANS)
+        .size(XS + 1.0)
+        .padding(iced::padding::horizontal(9).vertical(6))
+        .style(move |_, status| input_style(tokens, status, true));
+
+    if query.is_empty() {
+        return input.into();
+    }
+    let needle = query.to_lowercase();
+    let query_tokens: Vec<&str> = needle.split_whitespace().collect();
+    let mut ranked: Vec<((u8, usize, usize), KeyRef, String)> = Vec::new();
+    for (order, (at, _, key)) in spatial::keys(&studio.keyset).enumerate() {
+        let key_ref = at.in_file(&studio.keyset);
+        if !allow(&key_ref) {
+            continue;
+        }
+        let label_text = name_of(studio, at);
+        let label_lower = label_text.to_lowercase();
+        if !query_tokens.iter().all(|tok| label_lower.contains(tok)) {
+            continue;
+        }
+        let legend_lower = key.legend.to_lowercase();
+        let rank = if legend_lower == needle {
+            0
+        } else if query_tokens.iter().any(|tok| legend_lower == *tok) {
+            1
+        } else if legend_lower.starts_with(&needle) {
+            2
+        } else if query_tokens.iter().any(|tok| legend_lower.contains(tok)) {
+            3
+        } else {
+            4
+        };
+        ranked.push(((rank, legend_lower.len(), order), key_ref, label_text));
+    }
+    ranked.sort_by_key(|(key, _, _)| *key);
+    let total = ranked.len();
+    let matches: Vec<(KeyRef, String)> = ranked
+        .into_iter()
+        .take(MAX_MATCHES)
+        .map(|(_, key_ref, label_text)| (key_ref, label_text))
+        .collect();
+    let body: Element<'a, Message> = if matches.is_empty() {
+        container(label("No matching keys", SANS, XS, tokens.muted))
+            .padding([6, 8])
+            .into()
+    } else {
+        let rows = matches.into_iter().map(|(key_ref, text_label)| {
+            list_row(
+                tokens,
+                row![label(text_label, MONO, MONO_SMALL, tokens.ink)],
+                [5, 8],
+                false,
+                on_pick(key_ref),
+            )
+        });
+        let more = total.checked_sub(MAX_MATCHES).filter(|&n| n > 0).map(|n| {
+            container(label(
+                format!("+{n} more — keep typing to narrow"),
+                SANS,
+                XS,
+                tokens.subtle,
+            ))
+            .padding([3, 8])
+        });
+        column![Column::with_children(rows).spacing(1), more]
+            .spacing(2)
+            .into()
+    };
+    let dropdown = container(body)
+        .padding(4)
+        .width(Length::Fill)
+        .style(move |_| card(tokens.surface, tokens.brand_line));
+    column![input, dropdown].spacing(4).into()
+}
+
+/// The keys that wear the novelty, and how to put it on others via a searchable key picker.
 fn wearers(studio: &Studio) -> Option<Element<'_, Message>> {
     let tokens = studio.tokens;
     let card = studio.own_novelty()?;
@@ -338,16 +430,6 @@ fn wearers(studio: &Studio) -> Option<Element<'_, Message>> {
         .collect();
     let put = |keys| tell(legends::Message::PutOn(keys));
     let wears = |at: &KeyRef| card.worn.contains(at);
-    let others = spatial::keys(&studio.keyset).map(|(at, _, _)| (at.in_file(&studio.keyset), at));
-    let others = others.filter(|(at, _)| !wears(at));
-    let others = others.map(|(at, key)| Choice::new(at, name_of(studio, key)));
-    let add = list_or(
-        tokens,
-        "Put it on a key…",
-        others.collect(),
-        None,
-        move |at| put(vec![at]),
-    );
     let selected = studio.selected_keys().into_iter().filter(|at| !wears(at));
     let selected: Vec<_> = selected.collect();
     let on_selected = (!selected.is_empty()).then(|| {
@@ -389,12 +471,16 @@ fn wearers(studio: &Studio) -> Option<Element<'_, Message>> {
             })
         }
     };
-    let row = row![
-        container(which).width(Length::Fill),
-        on_selected,
-        container(add).width(210),
-    ];
-    Some(row.spacing(8).align_y(alignment::Vertical::Center).into())
+    let picker = key_picker(
+        studio,
+        "Search key to apply… (Esc, Enter, R3)",
+        |at| !card.worn.contains(at),
+        |at| tell(legends::Message::PutOn(vec![at])),
+    );
+    let top_row = row![container(which).width(Length::Fill), on_selected]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center);
+    Some(column![top_row, picker].spacing(6).into())
 }
 
 /// The channels of the atlas in their colours, and where the novelty is in it.

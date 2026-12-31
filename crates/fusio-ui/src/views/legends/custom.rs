@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 
 use fusio_core::JsonPath;
+use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::schema::{LegendContent, LegendEntry, LegendItem};
 use fusio_core::surface::fonts::BundledFont;
 use fusio_core::surface::icons::BuiltinIcon;
@@ -10,24 +11,256 @@ use fusio_core::surface::legends::model::DEFAULT_INSET;
 use fusio_core::surface::{Anchor, InkChannel};
 use fusio_studio::edit::{Edit, KeyChange};
 use fusio_studio::typography::{items, keys_with, problem_at};
-use iced::widget::{Row, button, canvas, column, container, row, space, stack};
-use iced::{Element, Length, alignment};
+use iced::widget::{Column, Row, button, canvas, column, container, responsive, row, space, stack};
+use iced::{Color, Element, Length, alignment};
 
+use super::novelties::key_picker;
 use super::rules::named;
-use super::{tell, words};
+use super::{EDGE, inspected, over, tell, words};
 use crate::app::{Message, Studio};
 use crate::canvas::guide_canvas::GuideCanvas;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, anchor_grid, cross, danger, field, ghost, label, list, note, secondary,
-    section_header_with, segments, select,
+    Choice, Tone, anchor_grid, badge_mono, cross, danger, field, ghost, label, list, list_row,
+    note, primary, secondary, section_header, section_header_with, segments, select,
 };
 use crate::icons::colour;
 use crate::legends::drawing::{Cap, Shown};
 use crate::legends::fields::{Field as Own, in_field};
-use crate::legends::{self, Slot};
-use crate::theme::{MEDIUM, SANS_MEDIUM, SMALL, XS, line};
+use crate::legends::{self, Screen, Slot};
+use crate::theme::{BASE, MEDIUM, MONO, MONO_SMALL, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, XS, line};
 use crate::typing::Field;
+
+/// Left sidebar for the full-stage Custom Legend Canvas: custom legends list + fonts reference.
+pub fn lists(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let Some(file) = studio.own_file() else {
+        return space().into();
+    };
+    let chosen_id = studio.own_legend().map(|(id, _)| id);
+    let rows: Vec<Element<'_, Message>> = file
+        .legends
+        .iter()
+        .map(|(id, entry)| {
+            let is_on = chosen_id == Some(id);
+            let item_n = items(entry).len();
+            let worn_n = keys_with(id, studio.project.now()).len();
+            let sub = format!(
+                "{item_n} item{} · {worn_n} key{}",
+                if item_n == 1 { "" } else { "s" },
+                if worn_n == 1 { "" } else { "s" }
+            );
+            let copy = column![
+                container(label(id, SANS_SEMIBOLD, BASE, tokens.ink)).clip(true),
+                label(sub, MONO, MONO_SMALL, tokens.muted),
+            ]
+            .spacing(2)
+            .width(Length::Fill);
+            let row = list_row(
+                tokens,
+                row![copy].align_y(alignment::Vertical::Center),
+                [7, 10],
+                is_on,
+                tell(legends::Message::ChooseLegend(id.to_owned())),
+            );
+            let ground = tokens.elevated;
+            container(row)
+                .style(move |_| container::Style {
+                    background: (!is_on).then(|| ground.into()),
+                    border: line(Color::TRANSPARENT, SMALL),
+                    ..container::Style::default()
+                })
+                .into()
+        })
+        .collect();
+    let none = rows.is_empty().then(|| {
+        words(
+            tokens,
+            "No custom legends yet. Click + Add to design one on the full-stage cap canvas.",
+        )
+    });
+    let upper = column![
+        section_header_with(
+            tokens,
+            "Custom Legends",
+            file.legends.len(),
+            "+ Add",
+            tell(legends::Message::AddLegend),
+        ),
+        none,
+        Column::with_children(rows).spacing(5),
+    ]
+    .spacing(6);
+    let hint = container(words(
+        tokens,
+        "Drag text or icons on the cap canvas (0.25 mm snap) or click any 3×3 anchor dot.",
+    ))
+    .padding(10)
+    .width(Length::Fill)
+    .style(move |_| container::Style {
+        background: Some(tokens.chrome.into()),
+        border: line(tokens.divider, SMALL),
+        ..container::Style::default()
+    });
+    let lower = container(hint).padding(iced::padding::horizontal(EDGE).bottom(EDGE));
+    over(tokens, upper.into(), lower.into())
+}
+
+/// Summary readout shown on the right side of the Legends toolbar when in Custom Legend Canvas.
+pub fn about(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let Some((id, legend)) = studio.own_legend() else {
+        return label(
+            "Create a custom legend to compose on the stage",
+            MONO,
+            XS,
+            tokens.canvas_ink,
+        )
+        .into();
+    };
+    let item = items(legend).get(studio.own_item());
+    let readout = item.map_or_else(
+        || id.to_owned(),
+        |it| format!("{id} · dx {:+.2} mm, dy {:+.2} mm", it.dx, it.dy),
+    );
+    let count = items(legend).len();
+    let count_badge = if count == 1 {
+        "1 item".to_owned()
+    } else {
+        format!("{count} items")
+    };
+    row![
+        label(readout, MONO, XS, tokens.canvas_ink),
+        badge_mono(tokens, Tone::Brand, count_badge),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center)
+    .into()
+}
+
+/// Center full-stage Custom Legend Canvas with draggable active item and clickable 3×3 anchor dots.
+pub fn stage(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let Some((id, legend)) = studio.own_legend() else {
+        let prompt = column![
+            label(
+                "Custom Legend Canvas",
+                SANS_SEMIBOLD,
+                BASE + 2.0,
+                tokens.ink
+            ),
+            words(
+                tokens,
+                "Compose multi-item legends with text, icons, 3×3 anchors, and drag positioning."
+            ),
+            primary(
+                tokens,
+                "+ New Custom Legend",
+                "",
+                Some(tell(legends::Message::AddLegend))
+            ),
+        ]
+        .spacing(12)
+        .align_x(alignment::Horizontal::Center);
+        return container(prompt).center(Length::Fill).into();
+    };
+    let active_anchor = items(legend).get(studio.own_item()).map(|it| it.at);
+    let id_owned = id.to_owned();
+    responsive(move |area| {
+        let height = (area.height - 200.0).clamp(220.0, 560.0);
+        let width = (area.width - 48.0).min(560.0);
+        let cap = container(stage_cap(studio, &id_owned, active_anchor, height)).width(width);
+        let apply = container(stage_apply(studio, &id_owned)).width((area.width - 48.0).min(640.0));
+        let content = column![cap, apply]
+            .spacing(16)
+            .align_x(alignment::Horizontal::Center);
+        let content = container(content).padding([18, 24]).center_x(Length::Fill);
+        crate::components::thin_scrollbar(
+            tokens,
+            iced::widget::scrollable(content).height(Length::Fill),
+        )
+    })
+    .into()
+}
+
+fn stage_cap<'a>(
+    studio: &'a Studio,
+    id: &str,
+    active_anchor: Option<Anchor>,
+    height: f32,
+) -> Element<'a, Message> {
+    let tokens = studio.tokens;
+    let made = &studio.legends.drawn.cap;
+    let of_this = |shown: &&Shown| matches!(&shown.of, Cap::Legend(own) if own == id);
+    let shown = made.what.as_deref().filter(of_this);
+    let picture = canvas(PictureCanvas {
+        picture: shown.map(|shown| &shown.picture),
+        scale: studio.scale,
+        sized: |size| tell(legends::Message::Sized(Slot::Cap, size)),
+    });
+    let guide = shown.map(|shown| {
+        let top = shown.cap.top_rect();
+        let label = format!(
+            "Drag item · click 3×3 anchor dots · {:.1} × {:.1} mm",
+            top.width(),
+            top.height()
+        );
+        let guide = GuideCanvas {
+            tokens,
+            shown,
+            scale: studio.scale,
+            label,
+            is_movable: active_anchor.is_some(),
+            anchor: active_anchor,
+            grip: studio.grip,
+        };
+        canvas(guide).width(Length::Fill).height(height)
+    });
+    let picture = picture.width(Length::Fill).height(height);
+    let backdrop = match &made.problem {
+        Some(_) => tokens.elevated,
+        None => colour(studio.keyset.backdrop.hex),
+    };
+    let edge = tokens.divider;
+    let cap = container(stack![picture, guide]).padding(1).clip(true);
+    let cap = cap.style(move |_| container::Style {
+        background: Some(backdrop.into()),
+        border: line(edge, MEDIUM),
+        ..container::Style::default()
+    });
+    let about = match (&made.problem, shown) {
+        (Some(why), _) => why.clone(),
+        (None, Some(shown)) => match &shown.key {
+            Some(key) => format!("Showing on {} of {}", shown.cap, key.kit),
+            None => format!("Preview on {} (no key prints it yet)", shown.cap),
+        },
+        (None, None) => String::new(),
+    };
+    column![cap, words(tokens, about)].spacing(6).into()
+}
+
+fn stage_apply<'a>(studio: &'a Studio, id: &str) -> Element<'a, Message> {
+    let tokens = studio.tokens;
+    let own = keys_with(id, studio.project.now());
+    let id_owned = id.to_owned();
+    let picker = key_picker(
+        studio,
+        "Apply to key… (Esc, Enter, R3)",
+        |at| !own.contains(at),
+        move |at| tell(legends::Message::PutLegendOn(id_owned.clone(), vec![at])),
+    );
+    column![
+        section_header(tokens, "Apply Custom Legend to Key", Some(own.len())),
+        picker,
+    ]
+    .spacing(6)
+    .into()
+}
+
+/// Right inspector wrapper for `Screen::Custom`.
+pub fn inspector(studio: &Studio) -> Element<'_, Message> {
+    inspected(studio, view(studio), None, KEYSET_FILE)
+}
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
@@ -59,9 +292,10 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
         LegendEntry::Extended { base, .. } => &**base,
         LegendEntry::Items { .. } => "",
     };
+    let preview = (studio.legends.screen != Screen::Custom).then(|| on_cap(studio, id));
     column![
         column![title, choose].spacing(4),
-        on_cap(studio, id),
+        preview,
         problem,
         row![
             field(studio, "Name", Field::InLegends(Own::LegendName), id, ""),
@@ -102,6 +336,7 @@ fn on_cap<'a>(studio: &'a Studio, id: &str) -> Element<'a, Message> {
             scale: studio.scale,
             label: String::new(),
             is_movable: false,
+            anchor: None,
             grip: studio.grip,
         };
         canvas(guide).width(Length::Fill).height(HEIGHT)
@@ -129,8 +364,9 @@ fn on_cap<'a>(studio: &'a Studio, id: &str) -> Element<'a, Message> {
     column![cap, words(tokens, about)].spacing(5).into()
 }
 
-/// What goes for the whole legend. One that is built on another has that one's.
+/// Collapsible advanced margins & font override section for the whole legend.
 fn whole<'a>(studio: &'a Studio, legend: &'a LegendEntry) -> Option<Element<'a, Message>> {
+    let tokens = studio.tokens;
     let LegendEntry::Items {
         inset,
         spacing,
@@ -140,6 +376,16 @@ fn whole<'a>(studio: &'a Studio, legend: &'a LegendEntry) -> Option<Element<'a, 
     else {
         return None;
     };
+    let expanded = studio.legends.advanced;
+    let chevron = if expanded { "▾" } else { "▸" };
+    let toggle = ghost(
+        tokens,
+        format!("{chevron} Advanced margins & font override"),
+        Some(tell(legends::Message::ToggleAdvanced)),
+    );
+    if !expanded {
+        return Some(toggle);
+    }
     let mm = |value: f64| format!("{value:.2}");
     let [x, y] = inset.unwrap_or([DEFAULT_INSET.x, DEFAULT_INSET.y]);
     let face = faces(studio, "Font", family.as_ref(), |face| {
@@ -150,6 +396,7 @@ fn whole<'a>(studio: &'a Studio, legend: &'a LegendEntry) -> Option<Element<'a, 
         })
     });
     let content = column![
+        toggle,
         row![
             field(
                 studio,

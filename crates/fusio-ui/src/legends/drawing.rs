@@ -241,16 +241,19 @@ impl Studio {
 
     /// The cap that shows alone.
     fn shown_cap(&self) -> Option<Cap> {
-        if self.legends.screen == Screen::Typography {
-            let legend = self
-                .own_legend()
-                .filter(|_| self.legends.side == Side::Custom);
-            return legend.map(|(id, _)| Cap::Legend(id.to_owned()));
+        match self.legends.screen {
+            Screen::Custom => self.own_legend().map(|(id, _)| Cap::Legend(id.to_owned())),
+            Screen::Typography => {
+                let legend = self
+                    .own_legend()
+                    .filter(|_| self.legends.side == Side::Custom);
+                legend.map(|(id, _)| Cap::Legend(id.to_owned()))
+            }
+            Screen::Novelties => Some(match self.own_art()? {
+                Chosen::Novelty(name) => Cap::Novelty(name, self.art_keys().into_iter().next()),
+                Chosen::Icon(name) => Cap::Icon(name),
+            }),
         }
-        Some(match self.own_art()? {
-            Chosen::Novelty(name) => Cap::Novelty(name, self.art_keys().into_iter().next()),
-            Chosen::Icon(name) => Cap::Icon(name),
-        })
     }
 
     pub fn made_for_legends(&mut self, Done(of, outcome): Done) {

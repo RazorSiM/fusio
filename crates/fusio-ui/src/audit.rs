@@ -1,6 +1,7 @@
 //! What the kits cover of QMK's keyboards, counted beside the window and again after every change of
 //! the kits.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::thread;
@@ -8,13 +9,15 @@ use std::time::Duration;
 
 use fusio_core::files;
 use fusio_core::kit::keyset::Keyset;
-use fusio_core::layout::survey::Survey;
+use fusio_core::layout::survey::{Family, Survey};
 use fusio_core::profile::bottom_row::Rows;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::survey::Keyboards;
 use fusio_studio::audit::Audit;
-use fusio_studio::compiled::MissingCap;
+use fusio_studio::compiled::{MissingCap, key_for};
+use fusio_studio::edit::Edit;
 use fusio_studio::keyboards::origin;
+use fusio_studio::kitting;
 
 use crate::app::Studio;
 use crate::boards;
@@ -25,18 +28,21 @@ const PAUSE: Duration = Duration::from_millis(400);
 /// Where a report goes, in the project's folder.
 const REPORT: &str = "coverage.json";
 
-/// What a count is of: the mark of the kits, the keyset that has them, and the archive. As long as that
-/// is held, no other one can be at the same place in memory.
+/// What a count is of: the mark of the kits, the scoped kit IDs (empty = all kits), the keyset,
+/// and the archive. As long as that is held, no other one can be at the same place in memory.
 #[derive(Debug, Clone)]
 pub struct State {
     mark: u64,
+    scope: BTreeSet<String>,
     keyset: Arc<Keyset>,
     archive: Arc<Archive>,
 }
 
 impl PartialEq for State {
     fn eq(&self, other: &Self) -> bool {
-        self.mark == other.mark && Arc::ptr_eq(&self.archive, &other.archive)
+        self.mark == other.mark
+            && self.scope == other.scope
+            && Arc::ptr_eq(&self.archive, &other.archive)
     }
 }
 
@@ -48,6 +54,16 @@ pub enum Message {
     Counted(State, Arc<Audit>, Rows, Arc<Keyboards>),
     /// The kit that caps go to.
     Into(String),
+    /// Send advised caps into a brand-new add-on kit created in one Undo step.
+    TargetNewKit,
+    /// Toggle a kit in the QMK Audit scope filter (empty scope = all kits).
+    ToggleKit(String),
+    /// Restrict the audit scope to the primary (first) kit only.
+    ScopeBaseOnly,
+    /// Reset the audit scope to include all kits.
+    ScopeAll,
+    /// Expand or collapse the interactive family drilldown drawer.
+    SelectFamily(Option<Family>),
     /// Add the caps of a step to it.
     Add(usize),
     /// Add the cap at this place of the list for more keys as designed.
@@ -99,6 +115,12 @@ pub struct Counting {
     pub exported: Option<Exported>,
     /// Whether all steps show, and not only the first ones.
     pub shows_all: bool,
+    /// Selected kit IDs to audit; empty means all kits in the keyset.
+    pub scope: BTreeSet<String>,
+    /// Family currently expanded in the interactive drilldown drawer.
+    pub selected_family: Option<Family>,
+    /// When true, `Caps go to` creates a new compatibility add-on kit on the next add.
+    pub new_kit_target: bool,
 }
 
 impl Counting {
@@ -109,6 +131,11 @@ impl Counting {
     /// Whether the kits have changed since the last count.
     pub fn is_old(&self) -> bool {
         self.audit.as_ref().map(|(state, _)| state) != self.asked.as_ref()
+    }
+
+    /// Whether `kit_id` is included in the current audit scope.
+    pub fn includes_kit(&self, kit_id: &str) -> bool {
+        self.scope.is_empty() || self.scope.contains(kit_id)
     }
 }
 
@@ -138,7 +165,32 @@ impl Studio {
                     self.count();
                 }
             }
-            Message::Into(kit) => self.boards.kit = Some(kit),
+            Message::Into(kit) => {
+                self.boards.counting.new_kit_target = false;
+                self.boards.kit = Some(kit);
+            }
+            Message::TargetNewKit => {
+                self.boards.counting.new_kit_target = true;
+            }
+            Message::ToggleKit(id) => self.toggle_audit_kit(&id),
+            Message::ScopeBaseOnly => {
+                if let Some(first) = self.keyset.kits.first() {
+                    let mut scope = BTreeSet::new();
+                    scope.insert(first.id.clone());
+                    if self.keyset.kits.len() <= 1 {
+                        scope.clear();
+                    }
+                    self.boards.counting.scope = scope;
+                }
+            }
+            Message::ScopeAll => {
+                self.boards.counting.scope.clear();
+            }
+            Message::SelectFamily(family) => {
+                let current = self.boards.counting.selected_family;
+                self.boards.counting.selected_family =
+                    if current == family { None } else { family };
+            }
             Message::Add(step) => self.add_advised(|survey| {
                 let step = survey.advice.get(step)?;
                 Some(step.add.iter().map(Into::into).collect())
@@ -154,6 +206,32 @@ impl Studio {
         }
     }
 
+    fn toggle_audit_kit(&mut self, id: &str) {
+        let all_ids: BTreeSet<String> = self.keyset.kits.iter().map(|k| k.id.clone()).collect();
+        if !all_ids.contains(id) {
+            return;
+        }
+        let scope = &mut self.boards.counting.scope;
+        if scope.is_empty() {
+            // Turning off one kit from "All" selects all remaining kits (keep at least 1 active).
+            if all_ids.len() > 1 {
+                *scope = all_ids;
+                scope.remove(id);
+            }
+            return;
+        }
+        if scope.contains(id) {
+            if scope.len() > 1 {
+                scope.remove(id);
+            }
+        } else {
+            scope.insert(id.to_owned());
+        }
+        if scope.len() >= all_ids.len() {
+            scope.clear();
+        }
+    }
+
     /// Ask for a count if what it would be of has changed. While something is dragged it waits.
     pub fn count_again(&mut self) {
         if self.project.history().is_live() {
@@ -162,12 +240,20 @@ impl Studio {
         let Some((archive, mark)) = self.to_count() else {
             return;
         };
+        let archive = Arc::clone(archive);
+        // Keep the scope clean if kits were deleted or renamed.
+        let valid_ids: BTreeSet<&str> = self.keyset.kits.iter().map(|k| k.id.as_str()).collect();
+        let counting = &mut self.boards.counting;
+        counting.scope.retain(|id| valid_ids.contains(id.as_str()));
+        if counting.scope.len() >= valid_ids.len() {
+            counting.scope.clear();
+        }
         let state = State {
             mark,
+            scope: counting.scope.clone(),
             keyset: Arc::clone(&self.keyset),
-            archive: Arc::clone(archive),
+            archive,
         };
-        let counting = &mut self.boards.counting;
         if counting.asked.as_ref() == Some(&state) {
             return;
         }
@@ -198,10 +284,14 @@ impl Studio {
         let known = known.map(|(_, _, keyboards)| keyboards);
         self.later(move |tell_all| {
             let State {
-                keyset, archive, ..
+                keyset,
+                archive,
+                scope,
+                ..
             } = &state;
             let keyboards = known.unwrap_or_else(|| Arc::new(Keyboards::new(archive, rows)));
-            let audit = Arc::new(Audit::new(keyset, archive, &keyboards));
+            let scope_ref = (!scope.is_empty()).then_some(scope);
+            let audit = Arc::new(Audit::new_scoped(keyset, scope_ref, archive, &keyboards));
             tell_all(tell(Message::Counted(state, audit, rows, keyboards)));
         });
     }
@@ -215,17 +305,76 @@ impl Studio {
         kit.map(|kit| &*kit.id)
     }
 
-    /// Add caps that the audit names to the kit that is chosen for them.
+    /// Add caps that the audit names to the kit that is chosen for them, or create a new add-on kit
+    /// in one Undo step when `new_kit_target` is selected.
     fn add_advised(&mut self, caps: impl FnOnce(&Survey) -> Option<Vec<MissingCap>>) {
         // A second click would add the same again.
         if self.boards.counting.is_old() {
             return;
         }
         let audit = self.boards.counting.audit();
-        let caps = audit.and_then(|audit| caps(&audit.survey));
+        let Some(caps) = audit.and_then(|audit| caps(&audit.survey)) else {
+            return;
+        };
+        if caps.is_empty() {
+            return;
+        }
+        if self.boards.counting.new_kit_target {
+            self.add_advised_into_new_kit(&caps);
+            return;
+        }
         let kit = self.kit_for_audit().map(str::to_owned);
-        if let Some((caps, kit)) = caps.zip(kit) {
+        if let Some(kit) = kit {
+            let before = self.project.history().undo_label().map(str::to_owned);
             self.add_caps(&kit, &caps);
+            // If auditing a subset of kits and caps were added to a kit outside the scope,
+            // include that kit in the scope so the recount reflects the added caps immediately.
+            if self.refused.is_none()
+                && !self.boards.counting.scope.is_empty()
+                && self.project.history().undo_label().map(str::to_owned) != before
+            {
+                self.boards.counting.scope.insert(kit);
+                if self.boards.counting.scope.len() >= self.keyset.kits.len() {
+                    self.boards.counting.scope.clear();
+                }
+            }
+        }
+    }
+
+    fn add_advised_into_new_kit(&mut self, caps: &[MissingCap]) {
+        if self.keyset.styles.is_empty() {
+            self.refused = Some("add a style before adding caps".to_owned());
+            return;
+        }
+        let (new_id, add_empty) = kitting::empty_kit_edit(&self.keyset, "Compatibility");
+        let Edit::AddKit { id, mut kit, at } = add_empty else {
+            return;
+        };
+        if let Some(first_kit) = self.keyset.kits.first() {
+            kit.legends = first_kit.options.clone();
+        }
+        let available: Vec<&str> = self.keyset.styles.iter().map(|s| s.name.as_str()).collect();
+        let mut keys = Vec::new();
+        for cap in caps {
+            let style = kitting::default_style_for(&cap.legend, &available);
+            for _ in 0..cap.count {
+                keys.push(key_for(
+                    &cap.cap,
+                    &cap.legend,
+                    &style,
+                    &kit.legends,
+                    [0.0, 0.0],
+                ));
+            }
+        }
+        kitting::pack_entries(&mut keys, 0.0);
+        kit.keys = keys;
+        if self.edited(false, |_| Edit::AddKit { id, kit, at }) {
+            self.boards.kit = Some(new_id.clone());
+            self.boards.counting.new_kit_target = false;
+            if !self.boards.counting.scope.is_empty() {
+                self.boards.counting.scope.insert(new_id);
+            }
         }
     }
 

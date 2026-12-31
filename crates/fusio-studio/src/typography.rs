@@ -673,6 +673,32 @@ pub(crate) fn check_free(draft: &ProjectDraft, id: &str) -> Done {
     })
 }
 
+/// How many distinct standard glyphs for `script` are covered by `family`: `(covered, total)`.
+#[must_use]
+pub fn script_coverage(
+    context: &fusio_core::surface::legends::context::LegendContext,
+    family: &str,
+    script: Script,
+) -> (usize, usize) {
+    let mut chars = std::collections::BTreeSet::new();
+    for entry in standard::names() {
+        if let Some(ch) = standard::script_sample(&entry.name, script)
+            && !ch.is_whitespace()
+        {
+            chars.insert(ch);
+        }
+    }
+    let total = chars.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    let Ok(face) = context.fonts().face(family) else {
+        return (0, total);
+    };
+    let covered = chars.iter().filter(|&&c| face.has(c)).count();
+    (covered, total)
+}
+
 /// Choose a font face that covers every non-whitespace character in `text`:
 /// - `Ok(None)` when the keyset's default face already covers all characters,
 /// - `Ok(Some(family))` when a project or bundled font covers them,

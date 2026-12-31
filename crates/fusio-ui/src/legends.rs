@@ -18,7 +18,7 @@ use fusio_core::profile::spec::CapSpec;
 use fusio_core::schema::{Art, KeysetFile, KitFile, LegendContent, LegendEntry};
 use fusio_core::surface::Anchor;
 use fusio_core::surface::legends::{ModifierForm, standard};
-use fusio_studio::artwork::{Artwork, NoveltyCard};
+use fusio_studio::artwork::{Artwork, IconCard, NoveltyCard};
 use fusio_studio::edit::{Edit, KeyChange, KeyRef, free_name};
 use fusio_studio::spatial::KeyAt;
 use fusio_studio::typography;
@@ -31,6 +31,8 @@ use files::{Taken, Wanted};
 
 /// A step of artwork that is dragged, in millimetres.
 const STEP: f64 = 0.05;
+/// Snap step when dragging a custom legend item on the full-stage canvas, in millimetres.
+const ITEM_STEP: f64 = 0.25;
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -69,13 +71,25 @@ pub enum Message {
     ChooseItem(usize),
     /// Add a text or an icon to the legend, and work on it.
     AddItem(LegendContent),
+    /// Change the active custom legend item's anchor from the on-stage 3×3 dots.
+    AnchorItem(Anchor),
+    /// Expand or collapse advanced custom legend margins and font override controls.
+    ToggleAdvanced,
+    /// Filter text for the searchable key picker (Novelty / Custom Legend apply).
+    SearchKey(String),
+    /// Apply a custom legend to the chosen key(s) in 1 Undo step.
+    PutLegendOn(String, Vec<KeyRef>),
 
     ChooseArt(Chosen),
     /// Place artwork on this key.
     ChooseKey(Placed),
     /// Let keys wear the novelty that is worked on, and place it there.
     PutOn(Vec<KeyRef>),
-    /// Move the artwork by so much from where it was when this began, in millimetres.
+    /// Reset worn novelty anchor to Middle and offset to `[0.0, 0.0]` in 1 Undo step.
+    CenterArt,
+    /// Open the active project SVG file in the system default editor.
+    OpenSvg,
+    /// Move the artwork or custom legend item by so much from where it was when this began, in mm.
     Drag(Grip, Vec2),
     /// Leave it there.
     Drop,
@@ -93,6 +107,7 @@ impl Message {
 pub enum Screen {
     #[default]
     Typography,
+    Custom,
     Novelties,
 }
 
@@ -151,13 +166,20 @@ pub struct Legends {
     placed: Placed,
     /// Where artwork was when somebody began to drag it.
     dragged: Option<Vec<(KeyRef, Art)>>,
+    /// Active custom legend item offset captured at drag start: `(legend_id, item_idx, dx, dy)`.
+    dragged_item: Option<(String, usize, f64, f64)>,
+    /// Whether advanced margins and font override controls are expanded in Custom Legend inspector.
+    pub advanced: bool,
+    /// Search query for the inline searchable key picker.
+    pub key_search: String,
     pub drawn: Drawn,
 }
 
 impl Legends {
-    /// Nobody drags artwork any more.
+    /// Nobody drags artwork or legend items any more.
     pub fn leave_art(&mut self) {
         self.dragged = None;
+        self.dragged_item = None;
     }
 }
 
@@ -166,8 +188,25 @@ impl Studio {
     pub fn in_legends(&mut self, message: Message) {
         let own = &mut self.legends;
         match message {
-            Message::Show(screen) => own.screen = screen,
-            Message::ShowSide(side) => own.side = side,
+            Message::Show(screen) => {
+                own.screen = screen;
+                own.key_search.clear();
+                own.leave_art();
+                if screen == Screen::Custom {
+                    own.side = Side::Custom;
+                } else if screen == Screen::Typography && own.side == Side::Custom {
+                    own.side = Side::Rules;
+                }
+            }
+            Message::ShowSide(side) => {
+                own.side = side;
+                own.key_search.clear();
+                own.leave_art();
+                own.screen = match side {
+                    Side::Rules => Screen::Typography,
+                    Side::Custom => Screen::Custom,
+                };
+            }
             Message::Sized(slot, size) => own.drawn.sized(slot, size),
             Message::OpenFace(name) => {
                 own.face = (own.face.as_ref() != Some(&name)).then_some(name);
@@ -183,13 +222,44 @@ impl Studio {
             Message::NameGlyph(name) => own.glyph = name,
             Message::ChooseLegend(id) => {
                 (own.legend, own.item) = (Some(id), 0);
-                (own.screen, own.side) = (Screen::Typography, Side::Custom);
+                (own.screen, own.side) = (Screen::Custom, Side::Custom);
+                own.key_search.clear();
+                own.leave_art();
             }
-            Message::ChooseItem(item) => own.item = item,
+            Message::ChooseItem(item) => {
+                own.item = item;
+                own.dragged_item = None;
+            }
+            message => self.in_legends_action(message),
+        }
+    }
+
+    fn in_legends_action(&mut self, message: Message) {
+        let own = &mut self.legends;
+        match message {
             Message::AddItem(content) => {
                 own.item = usize::MAX;
                 if let Some(edit) = self.with_new_item(content) {
                     self.edit(false, |_| edit);
+                }
+            }
+            Message::AnchorItem(anchor) => {
+                if let Some(edit) = self.with_item(|item| item.at = anchor) {
+                    self.edit(false, |_| edit);
+                }
+            }
+            Message::ToggleAdvanced => own.advanced = !own.advanced,
+            Message::SearchKey(text) => own.key_search = text,
+            Message::PutLegendOn(id, keys) => {
+                own.key_search.clear();
+                if !keys.is_empty() {
+                    let change = KeyChange {
+                        legend: Some(id),
+                        form: Some(None),
+                        art: Some(None),
+                        ..KeyChange::default()
+                    };
+                    self.edit(false, |_| Edit::ChangeKeys { keys, change });
                 }
             }
             Message::AddLegend => {
@@ -197,10 +267,25 @@ impl Studio {
                 self.add_legend("My legend", legend);
             }
             Message::MakeLegend(name, legend) => self.add_legend(&name, legend),
-            Message::ChooseArt(art) => (own.art, own.placed) = (Some(art), Placed::First),
+            Message::ChooseArt(art) => {
+                (own.art, own.placed) = (Some(art), Placed::First);
+                own.key_search.clear();
+                own.leave_art();
+            }
             Message::ChooseKey(placed) => own.placed = placed,
-            Message::PutOn(keys) => self.put_on(keys),
-            Message::Drag(_, by) => self.drag_art(by),
+            Message::PutOn(keys) => {
+                own.key_search.clear();
+                self.put_on(keys);
+            }
+            Message::CenterArt => self.center_art(),
+            Message::OpenSvg => self.open_active_svg(),
+            Message::Drag(_, by) => {
+                if self.legends.screen == Screen::Custom {
+                    self.drag_legend_item(by);
+                } else {
+                    self.drag_art(by);
+                }
+            }
             Message::Drop => {
                 own.leave_art();
                 self.keep_going_on();
@@ -211,7 +296,23 @@ impl Studio {
             | Message::Took(_)
             | Message::ExportTemplate
             | Message::SaveTemplate(..) => self.with_files(message),
+            _ => {}
         }
+    }
+
+    /// Close open transient UI state inside Legends & Art on Escape.
+    pub fn leave_legends(&mut self) -> bool {
+        let own = &mut self.legends;
+        if !std::mem::take(&mut own.key_search).is_empty() {
+            return true;
+        }
+        if own.glyph.take().is_some()
+            || std::mem::take(&mut own.adds_rule)
+            || own.face.take().is_some()
+        {
+            return true;
+        }
+        false
     }
 
     /// The keyset's file.
@@ -378,6 +479,92 @@ impl Studio {
     /// The change that hangs the artwork of the chosen keys from another place.
     pub fn anchor_edit(&self, at: Anchor) -> Edit {
         Self::place_art(self.placed_art(), |art| art.at = at)
+    }
+
+    /// Reset anchor to Middle and offset to `[0.0, 0.0]` on the active worn novelty in 1 Undo step.
+    fn center_art(&mut self) {
+        let placed = self.placed_art();
+        if placed.is_empty() {
+            return;
+        }
+        let edit = Self::place_art(placed, |art| {
+            art.at = Anchor::Middle;
+            art.offset = [0.0, 0.0];
+        });
+        self.edit(false, |_| edit);
+    }
+
+    /// Launch the OS default editor for the active project SVG file (non-blocking).
+    fn open_active_svg(&mut self) {
+        let rel = match self.own_art() {
+            Some(Chosen::Novelty(name)) => self
+                .artwork()
+                .and_then(|a| a.novelty(&name))
+                .and_then(NoveltyCard::file),
+            Some(Chosen::Icon(name)) => self
+                .artwork()
+                .and_then(|a| a.icon(&name))
+                .map(IconCard::file),
+            None => None,
+        };
+        let Some(rel) = rel else {
+            return;
+        };
+        let path = self.project.folder().join(rel);
+        if !path.is_file() {
+            self.refused = Some(format!("{} is not on disk", path.display()));
+            return;
+        }
+        let launched = if cfg!(target_os = "macos") {
+            std::process::Command::new("open").arg(&path).spawn()
+        } else if cfg!(target_os = "windows") {
+            std::process::Command::new("cmd")
+                .args(["/C", "start", ""])
+                .arg(&path)
+                .spawn()
+        } else {
+            std::process::Command::new("xdg-open").arg(&path).spawn()
+        };
+        if let Err(err) = launched {
+            self.refused = Some(format!("could not open SVG: {err}"));
+        }
+    }
+
+    fn drag_legend_item(&mut self, by: Vec2) {
+        let (id, idx, origin_x, origin_y) = if let Some(start) = self.legends.dragged_item.clone() {
+            start
+        } else {
+            let Some((id, legend)) = self.own_legend() else {
+                return;
+            };
+            let idx = self.own_item();
+            let Some(item) = typography::items(legend).get(idx) else {
+                return;
+            };
+            let start = (id.to_owned(), idx, item.dx, item.dy);
+            self.legends.dragged_item = Some(start.clone());
+            start
+        };
+        let snap = |val: f64| ((val / ITEM_STEP).round() * ITEM_STEP * 1e3).round() / 1e3 + 0.0;
+        let dx = snap(origin_x + by.x);
+        let dy = snap(origin_y + by.y);
+        let Some(legend) = self.own_file().and_then(|f| f.legends.get(&id)).cloned() else {
+            return;
+        };
+        let mut items = typography::items(&legend).to_vec();
+        let Some(item) = items.get_mut(idx) else {
+            return;
+        };
+        if (item.dx - dx).abs() < 1e-6 && (item.dy - dy).abs() < 1e-6 {
+            return;
+        }
+        item.dx = dx;
+        item.dy = dy;
+        let updated = typography::with_items(&legend, items);
+        self.edit(true, |_| Edit::SetLegend {
+            id,
+            legend: updated,
+        });
     }
 
     fn drag_art(&mut self, by: Vec2) {

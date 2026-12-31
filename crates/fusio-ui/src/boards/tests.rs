@@ -325,12 +325,12 @@ fn a_cap_with_another_legend_is_not_called_covered() {
         "Every one of its 61 seats has a cap, 1 of them with another legend than the keyboard has.";
     window(&studio).find(words).unwrap();
     studio.change(app::Message::ClosePanel);
-    // The box beside it says so, and leads to its key.
+    // The 3-row Seat Diff beside it says what is needed, what stands in, and leads to its key.
     point_at(&mut studio, other, true);
     assert_eq!(studio.boards.open, Some(other));
-    window(&studio)
-        .find("It has Fn from base. The board has Menu.")
-        .unwrap();
+    window(&studio).find("Seat needs").unwrap();
+    window(&studio).find("Stand-in").unwrap();
+    window(&studio).find("R4 1.25u Fn in base").unwrap();
     window(&studio).find("+ Add Menu to base").unwrap();
     picture(&studio, "seat-stands-in.png");
     click(&mut studio, "Show Its Key");
@@ -410,12 +410,13 @@ fn a_cap_that_a_swap_hides_is_told() {
     window(&studio).find("1 not shown").unwrap();
     window(&studio).find("As designed, not shown").unwrap();
     assert!(window(&studio).find("100% ok").is_err());
-    // Whoever is led to the seat sees what is so.
+    // Whoever is led to the seat sees the 3-row Seat Diff with the swap override note.
     studio.change(app::Message::ShowSeat(hint.board, Some(hint.seat)));
     settle(&mut studio);
-    let words = "The right cap is in base. Pictures fill as many seats as they can first, and then follow \
-                 the swaps. Pictures have Esc of R2 from extras here.";
-    window(&studio).find(words).unwrap();
+    window(&studio).find("R1 1u Esc in base").unwrap();
+    window(&studio)
+        .find("Swap override replaces the designed cap in render.")
+        .unwrap();
     assert!(window(&studio).find("+ Add to base").is_err(), "it has one");
     picture(&studio, "seat-swap.png");
     send(&mut studio, Message::Unswap("Esc".to_owned()));
@@ -435,8 +436,11 @@ fn a_kit_that_has_the_cap_for_another_seat_is_not_said_to_lack_it() {
     let mut missing = seats(&studio, SeatStatus::Missing).into_iter();
     let second = missing.find(|n| seat(&studio, *n).report.accepts[0] == "B");
     send(&mut studio, Message::Press(second.unwrap()));
-    let words = "Its kits have no R4 1u B left for it.";
-    assert!(window(&studio).find(words).is_ok());
+    assert!(
+        window(&studio)
+            .find("All copies used on other seats")
+            .is_ok()
+    );
 }
 
 /// The card says what stops an export, and the line below the keyboard how the kits fit it.
@@ -1281,4 +1285,132 @@ fn one_question_delta_card_resolves_all_missing_caps_in_one_step() {
         !added.keys.iter().any(|k| k.legend == "A"),
         "deduplicated preset never adds duplicate alphas"
     );
+}
+
+#[test]
+fn boards_filter_bar_fix_all_case_swatch_and_search_work() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+
+    // Clickable Case Colour swatch on a built-in board sets Placement.case without copying.
+    send(&mut studio, Message::ToggleCasePicker);
+    assert!(studio.boards.case_picker.is_open());
+    let palette_name = studio.seen().unwrap().colours().next().unwrap().to_owned();
+    send(
+        &mut studio,
+        Message::SetBoardCase(Some(ColourRef::Name(palette_name.clone()))),
+    );
+    assert!(!studio.boards.case_picker.is_open());
+    assert!(studio.own_layout().is_none(), "built-in layout not copied");
+    assert_eq!(own(&studio).case, Some(ColourRef::Name(palette_name)));
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(own(&studio).case, None);
+
+    // Filter pills highlight a status on the canvas and clear on second click or Escape.
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    send(&mut studio, Message::DismissDelta);
+    send(&mut studio, Message::Filter(Some(SeatFilter::Missing)));
+    assert_eq!(studio.boards.filter, Some(SeatFilter::Missing));
+    studio.change(app::Message::Leave);
+    assert_eq!(studio.boards.filter, None);
+
+    // Fix all opens the one-question delta card when caps are missing.
+    send(&mut studio, Message::FixAll);
+    assert!(studio.boards.active_question("alice").is_some());
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+
+    // When a board has only wrong-row / stand-in seats, FixAll resolves them in 1 Undo step.
+    let folder2 = copy();
+    for letter in ["Q", "W"] {
+        change_keys(folder2.path(), letter, "row", "R3");
+    }
+    let mut studio2 = at_boards(folder2.path());
+    assert_eq!(seats(&studio2, SeatStatus::WrongRow).len(), 2);
+    let caps_before = studio2.keyset.kits[0].keys.len();
+    send(&mut studio2, Message::FixAll);
+    assert_eq!(seats(&studio2, SeatStatus::WrongRow).len(), 0);
+    assert_eq!(studio2.keyset.kits[0].keys.len(), caps_before + 2);
+    studio2.change(app::Message::Undo);
+    settle(&mut studio2);
+    assert_eq!(seats(&studio2, SeatStatus::WrongRow).len(), 2);
+}
+
+#[test]
+fn audit_scope_family_drilldown_new_kit_target_and_near_miss_preview_work() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    let all_fitting = studio
+        .boards
+        .counting
+        .audit()
+        .unwrap()
+        .survey
+        .totals
+        .fitting();
+
+    // Base-only scope restricts the audit to the first kit only.
+    audit(&mut studio, audit::Message::ScopeBaseOnly);
+    assert_eq!(studio.boards.counting.scope.len(), 1);
+    let base_fitting = studio
+        .boards
+        .counting
+        .audit()
+        .unwrap()
+        .survey
+        .totals
+        .fitting();
+    assert!(base_fitting <= all_fitting);
+    // Toggle another kit in, then reset to All.
+    audit(&mut studio, audit::Message::ToggleKit("numpad".to_owned()));
+    assert_eq!(studio.boards.counting.scope.len(), 2);
+    audit(&mut studio, audit::Message::ScopeAll);
+    assert!(studio.boards.counting.scope.is_empty());
+
+    // Family drilldown expands, closes on Escape in Audit view, and shows boards.
+    let family = studio.boards.counting.audit().unwrap().survey.families[0].family;
+    audit(&mut studio, audit::Message::SelectFamily(Some(family)));
+    assert_eq!(studio.boards.counting.selected_family, Some(family));
+    studio.change(app::Message::Leave);
+    assert_eq!(studio.boards.counting.selected_family, None);
+    audit(&mut studio, audit::Message::SelectFamily(Some(family)));
+    let drill = studio
+        .boards
+        .counting
+        .audit()
+        .unwrap()
+        .family_drilldown(family, 5, 3);
+    assert!(drill.total > 0);
+    // Clicking the same family collapses the drawer.
+    audit(&mut studio, audit::Message::SelectFamily(Some(family)));
+    assert_eq!(studio.boards.counting.selected_family, None);
+
+    // Adding advised caps to a kit outside active subset scope adds that kit into the scope.
+    audit(&mut studio, audit::Message::ScopeBaseOnly);
+    audit(&mut studio, audit::Message::Into("extras".to_owned()));
+    audit(&mut studio, audit::Message::Add(0));
+    assert!(studio.boards.counting.includes_kit("extras"));
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    audit(&mut studio, audit::Message::ScopeAll);
+
+    // Near-miss pills include exact missing cap preview.
+    let nearest = studio.boards.counting.audit().unwrap().nearest_with_caps(8);
+    assert_ne!(nearest.len(), 0);
+    assert_ne!(nearest[0].2.len(), 0);
+
+    // `+ New kit` target creates a new kit in 1 Undo step and switches target to it.
+    let kits_before = studio.keyset.kits.len();
+    audit(&mut studio, audit::Message::TargetNewKit);
+    assert!(studio.boards.counting.new_kit_target);
+    audit(&mut studio, audit::Message::Add(0));
+    assert_eq!(studio.refused, None);
+    assert_eq!(studio.keyset.kits.len(), kits_before + 1);
+    assert!(!studio.boards.counting.new_kit_target);
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(studio.keyset.kits.len(), kits_before);
 }

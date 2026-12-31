@@ -1,11 +1,11 @@
 //! Which of QMK's keyboards the kits fit: how many, of which kinds, which caps would win the most, and
 //! which would have more keys as designed.
 
-use fusio_core::layout::survey::{BoardStatus, Step};
+use fusio_core::layout::survey::{BoardStatus, NeededCap, Step};
 use fusio_core::qmk::archive::MEGABYTES;
 use fusio_studio::audit::{Audit, family_name, percent, share, thousands, whole_share};
 use fusio_studio::compiled::MissingCap;
-use iced::widget::{Column, column, container, row, scrollable, space, text};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
 use super::boards::{cap_words, invitation, switch};
@@ -15,11 +15,13 @@ use crate::audit::{Exported, Message, Over};
 use crate::boards;
 use crate::components::{
     Choice, Tone, badge, badge_mono, card, dot, ghost, hairline, label, link, list, note,
-    number_card, primary, secondary, section_header, section_header_beside, share_bar, tag,
+    number_card, primary, secondary, section_header, section_header_beside, share_bar, sign, tag,
     tag_button, tag_to_add, tags, thin_scrollbar,
 };
 use crate::qmk::{self, Qmk};
-use crate::theme::{MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, Tokens, XS};
+use crate::theme::{
+    MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens, XS, line,
+};
 
 /// How many of the steps show at first: these win the most, and what is below them stays in view.
 const FIRST_STEPS: usize = 3;
@@ -40,7 +42,93 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
     };
     let content = container(content).width(Length::Fill).height(Length::Fill);
     let content = content.style(|_| tokens.canvas.into());
-    column![bar(studio), hairline(tokens), content].into()
+    let scope = (audit.is_some() && studio.keyset.kits.len() > 1).then(|| scope_bar(studio));
+    let scope_line = scope.is_some().then(|| hairline(tokens));
+    column![bar(studio), hairline(tokens), scope, scope_line, content].into()
+}
+
+/// Interactive kit-scope filter strip so designers can audit `Base only` vs any subset of kits.
+fn scope_bar(studio: &Studio) -> Element<'_, app::Message> {
+    let tokens = studio.tokens;
+    let counting = &studio.boards.counting;
+    let all_active = counting.scope.is_empty();
+    let first_id = studio.keyset.kits.first().map(|k| k.id.as_str());
+    let base_only = !all_active
+        && counting.scope.len() == 1
+        && first_id.is_some_and(|id| counting.scope.contains(id));
+
+    let chip =
+        |text_label: String, active: bool, press: app::Message| -> Element<'_, app::Message> {
+            let ink = if active { tokens.ink } else { tokens.muted };
+            button(label(text_label, SANS_MEDIUM, XS, ink))
+                .padding([3, 9])
+                .on_press(press)
+                .style(move |_, status| {
+                    let hot = status == button::Status::Hovered;
+                    let ground = if active {
+                        tokens.brand_soft
+                    } else if hot {
+                        tokens.hover
+                    } else {
+                        tokens.elevated
+                    };
+                    button::Style {
+                        background: Some(ground.into()),
+                        border: line(
+                            if active {
+                                tokens.brand_line
+                            } else {
+                                tokens.divider
+                            },
+                            SMALL,
+                        ),
+                        text_color: ink,
+                        ..button::Style::default()
+                    }
+                })
+                .into()
+        };
+
+    let kit_chips = studio.keyset.kits.iter().map(|kit| {
+        let on = counting.includes_kit(&kit.id);
+        let title = if kit.name.is_empty() {
+            kit.id.as_str()
+        } else {
+            kit.name.as_str()
+        };
+        let mark = if on { "✓ " } else { "" };
+        chip(
+            format!("{mark}{title} ({})", kit.keys.len()),
+            on,
+            tell(Message::ToggleKit(kit.id.clone())),
+        )
+    });
+    let quick = row![
+        chip(
+            "Base only".to_owned(),
+            base_only,
+            tell(Message::ScopeBaseOnly)
+        ),
+        chip(
+            format!("All {}", studio.keyset.kits.len()),
+            all_active,
+            tell(Message::ScopeAll),
+        ),
+    ]
+    .spacing(6);
+    let strip = row![
+        label("AUDIT KITS:", SANS_SEMIBOLD, XS, tokens.muted),
+        tags(kit_chips),
+        space::horizontal(),
+        quick,
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
+    container(strip)
+        .padding([6, 14])
+        .width(Length::Fill)
+        .style(|_| tokens.surface.into())
+        .into()
 }
 
 fn bar(studio: &Studio) -> Element<'_, app::Message> {
@@ -143,7 +231,7 @@ fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message
         failed.map(|failed| failed.spacing(8)),
         numbers(tokens, audit),
         row![
-            container(families(tokens, audit)).width(Length::FillPortion(4)),
+            container(families(studio, audit)).width(Length::FillPortion(4)),
             container(advice(studio, audit)).width(Length::FillPortion(5)),
         ]
         .spacing(18),
@@ -209,23 +297,60 @@ fn panel<'a>(
         .into()
 }
 
-fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Message> {
+fn family_row<'a>(
+    studio: &'a Studio,
+    audit: &'a Audit,
+    own: &fusio_core::layout::survey::FamilyShare,
+    is_open: bool,
+) -> Element<'a, app::Message> {
+    let tokens = studio.tokens;
+    let part = |part, sign, ink| {
+        let says = format!("{sign}{}", whole_share(part, own.keyboards));
+        (percent(part, own.keyboards), says, ink)
+    };
+    let parts = [
+        part(own.as_designed, "", tokens.ok),
+        part(own.could_fit, "+ ", tokens.stand_in),
+    ];
+    let row_btn = button(share_bar(tokens, family_name(own.family), parts))
+        .width(Length::Fill)
+        .padding([3, 6])
+        .on_press(tell(Message::SelectFamily(Some(own.family))))
+        .style(move |_, status| {
+            let hot = status == button::Status::Hovered;
+            let ground = if is_open {
+                Some(tokens.brand_soft.into())
+            } else if hot {
+                Some(tokens.hover.into())
+            } else {
+                None
+            };
+            button::Style {
+                background: ground,
+                border: if is_open {
+                    line(tokens.brand_line, SMALL)
+                } else {
+                    iced::Border::default()
+                },
+                text_color: tokens.ink,
+                ..button::Style::default()
+            }
+        });
+    let drawer = is_open.then(|| family_drawer(studio, audit, own.family));
+    column![row_btn, drawer].spacing(4).into()
+}
+
+fn families<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message> {
+    let tokens = studio.tokens;
     let mut families = audit.survey.families.clone();
     let of =
         |share: &fusio_core::layout::survey::FamilyShare| percent(share.fitting(), share.keyboards);
     families.sort_by(|a, b| of(b).total_cmp(&of(a)));
     let number = families.len();
-    let bars = families.iter().map(|own| {
-        let part = |part, sign, ink| {
-            let says = format!("{sign}{}", whole_share(part, own.keyboards));
-            (percent(part, own.keyboards), says, ink)
-        };
-        let parts = [
-            part(own.as_designed, "", tokens.ok),
-            part(own.could_fit, "+ ", tokens.stand_in),
-        ];
-        share_bar(tokens, family_name(own.family), parts)
-    });
+    let selected = studio.boards.counting.selected_family;
+    let bars = families
+        .iter()
+        .map(|own| family_row(studio, audit, own, selected == Some(own.family)));
     let names = [
         (tokens.ok, "As designed"),
         (tokens.stand_in, "Could fit, with other legends"),
@@ -270,7 +395,7 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
             thousands(unchecked)
         )
     });
-    let first = "These are designs and not units sold, and all revisions of a keyboard are one.";
+    let first = "Click any family bar to inspect its top blocker and boards. These are designs and not units sold.";
     let words = [
         Some(first.to_owned()),
         wrong_row,
@@ -283,7 +408,7 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
     let content = column![
         section_header(tokens, "By Kind of Keyboard", Some(number)),
         iced::widget::Row::with_children(names).spacing(16),
-        Column::with_children(bars),
+        Column::with_children(bars).spacing(2),
         space().height(4),
         hairline(tokens),
         words,
@@ -291,10 +416,138 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
     panel(tokens, content.spacing(6))
 }
 
+/// Inline drilldown drawer opened beneath a clicked keyboard family bar.
+fn family_drawer<'a>(
+    studio: &'a Studio,
+    audit: &'a Audit,
+    family: fusio_core::layout::survey::Family,
+) -> Element<'a, app::Message> {
+    let tokens = studio.tokens;
+    let drill = audit.family_drilldown(family, 5, 3);
+    let taking = !studio.boards.taking.is_empty();
+    let title = format!(
+        "{} · {} ({} fit)",
+        family_name(family).to_uppercase(),
+        count(drill.total, "board"),
+        drill.fitting
+    );
+    let header = row![
+        label(title, SANS_SEMIBOLD, XS, tokens.ink),
+        space::horizontal(),
+        sign(tokens, "×", Some(tell(Message::SelectFamily(None)))),
+    ]
+    .align_y(alignment::Vertical::Center);
+
+    let blocker = drill.top_blocker.map(|(cap, legend, boards)| {
+        let cap_text = cap_words(&cap, &legend);
+        row![
+            badge_mono(tokens, Tone::Warn, format!("Top blocker: {cap_text}")),
+            label(
+                format!("blocks {}", count(boards, "board")),
+                SANS,
+                XS,
+                tokens.muted
+            ),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center)
+    });
+
+    let near_rows: Vec<Element<'a, app::Message>> = drill
+        .near_misses
+        .into_iter()
+        .map(|(report, lacks)| {
+            let preview = cap_preview(&report.lacks);
+            let press = (!taking).then(|| tell(Message::Open(report.layout.clone())));
+            row![
+                container(label(&report.name, SANS_MEDIUM, XS, tokens.ink))
+                    .width(Length::Fill)
+                    .clip(true),
+                label(
+                    format!("−{lacks} · {preview}"),
+                    MONO,
+                    MONO_SMALL,
+                    tokens.muted
+                ),
+                ghost(tokens, "+ Add board", press),
+            ]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center)
+            .into()
+        })
+        .collect();
+    let near_block = (!near_rows.is_empty()).then(|| {
+        column![
+            label("NEAR MISSES", SANS_SEMIBOLD, XS, tokens.muted),
+            Column::with_children(near_rows).spacing(4),
+        ]
+        .spacing(4)
+    });
+
+    let passing_block = (!drill.passing.is_empty()).then(|| {
+        let pills = drill.passing.into_iter().map(|report| {
+            let press = (!taking).then(|| tell(Message::Open(report.layout.clone())));
+            tag_button(tokens, report.name.clone(), press)
+        });
+        column![
+            label("PASSING SAMPLES", SANS_SEMIBOLD, XS, tokens.muted),
+            tags(pills),
+        ]
+        .spacing(4)
+    });
+
+    let empty_note = (near_block.is_none() && passing_block.is_none()).then(|| {
+        label(
+            "Boards in this family need more than 3 additional caps.",
+            SANS,
+            XS,
+            tokens.subtle,
+        )
+    });
+
+    container(column![header, blocker, near_block, passing_block, empty_note].spacing(8))
+        .padding([10, 12])
+        .width(Length::Fill)
+        .style(move |_| card(tokens.elevated, tokens.brand_line))
+        .into()
+}
+
+/// Concise preview of missing caps, e.g. `R1 1u End`, `2× R4 1u Fn`, or `R1 1u End +2`.
+fn cap_preview(lacks: &[NeededCap]) -> String {
+    let Some(first) = lacks.first() else {
+        return String::new();
+    };
+    let head = cap_words(&first.cap, &first.legend);
+    let head = if first.count > 1 {
+        format!("{}× {head}", first.count)
+    } else {
+        head
+    };
+    let extra: usize = lacks.iter().skip(1).map(|cap| cap.count).sum();
+    if extra > 0 {
+        format!("{head} +{extra}")
+    } else {
+        head
+    }
+}
+
+/// Dropdown target for `Caps go to` in QMK Audit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TargetChoice {
+    Kit(String),
+    NewKit,
+}
+
 /// The caps to add, for more keyboards and for more keys as designed.
 fn advice<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message> {
     let is_old = studio.boards.counting.is_old();
-    let kit = studio.kit_for_audit().filter(|_| !is_old);
+    let kit = if is_old {
+        None
+    } else if studio.boards.counting.new_kit_target {
+        Some("new kit")
+    } else {
+        studio.kit_for_audit()
+    };
     let own_legends = own_legends(studio.tokens, audit, kit);
     column![steps(studio, audit, kit), own_legends]
         .spacing(18)
@@ -305,13 +558,23 @@ fn advice<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message>
 fn steps<'a>(studio: &'a Studio, audit: &'a Audit, kit: Option<&str>) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
     let steps = &audit.survey.advice;
-    let kits = studio.keyset.kits.iter();
-    let kits = kits
-        .map(|kit| Choice::new(kit.id.clone(), &kit.id))
+    let mut kits: Vec<_> = studio
+        .keyset
+        .kits
+        .iter()
+        .map(|kit| Choice::new(TargetChoice::Kit(kit.id.clone()), &kit.id))
         .collect();
-    let chosen = studio.kit_for_audit().map(str::to_owned);
-    let choose = list(tokens, kits, chosen.as_ref(), |kit| {
-        tell(Message::Into(kit))
+    kits.push(Choice::new(TargetChoice::NewKit, "+ New kit"));
+    let chosen = if studio.boards.counting.new_kit_target {
+        Some(TargetChoice::NewKit)
+    } else {
+        studio
+            .kit_for_audit()
+            .map(|id| TargetChoice::Kit(id.to_owned()))
+    };
+    let choose = list(tokens, kits, chosen.as_ref(), |choice| match choice {
+        TargetChoice::Kit(id) => tell(Message::Into(id)),
+        TargetChoice::NewKit => tell(Message::TargetNewKit),
     });
     let into = row![
         label("Caps go to", SANS_MEDIUM, XS, tokens.muted),
@@ -448,18 +711,53 @@ fn of_step<'a>(
         .into()
 }
 
-/// Some keyboards that lack next to nothing.
+/// Some keyboards that lack next to nothing, showing the exact missing cap(s) on each pill.
 fn nearest<'a>(studio: &'a Studio, audit: &'a Audit) -> Option<Element<'a, app::Message>> {
     let tokens = studio.tokens;
-    let nearest = audit.nearest(NEAREST);
+    let nearest = audit.nearest_with_caps(NEAREST);
     if nearest.is_empty() {
         return None;
     }
     let taking = !studio.boards.taking.is_empty();
-    let boards = nearest.into_iter().map(|(report, lacks)| {
-        let press = tell(Message::Open(report.layout.clone()));
-        let name = format!("{} (−{lacks})", report.name);
-        tag_button(tokens, name, (!taking).then_some(press))
+    let boards = nearest.into_iter().map(|(report, lacks, caps)| {
+        let press = (!taking).then(|| tell(Message::Open(report.layout.clone())));
+        let preview = cap_preview(&caps);
+        let content = row![
+            label(
+                format!("{} (−{lacks})", report.name),
+                SANS_MEDIUM,
+                XS,
+                tokens.ink
+            ),
+            (!preview.is_empty()).then(|| label(
+                format!("· {preview}"),
+                MONO,
+                MONO_SMALL,
+                tokens.subtle
+            )),
+        ]
+        .spacing(5)
+        .align_y(alignment::Vertical::Center);
+        button(content)
+            .padding([4, 9])
+            .on_press_maybe(press)
+            .style(move |_, status| {
+                let hot = status == button::Status::Hovered;
+                button::Style {
+                    background: Some(if hot { tokens.hover } else { tokens.elevated }.into()),
+                    border: line(
+                        if hot {
+                            tokens.brand_line
+                        } else {
+                            tokens.divider
+                        },
+                        SMALL,
+                    ),
+                    text_color: tokens.ink,
+                    ..button::Style::default()
+                }
+            })
+            .into()
     });
     let title = label("TOP NEAR-MISS KEYBOARDS", SANS_SEMIBOLD, XS, tokens.muted);
     let hint = label(

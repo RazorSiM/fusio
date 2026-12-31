@@ -9,14 +9,15 @@ use std::sync::Arc;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::ANGLES;
-use fusio_core::layout::coverage::WornCap;
+use fusio_core::layout::coverage::{SeatStatus, WornCap};
 use fusio_core::layout::model::TYPING_ANGLES;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::{
-    CaseEntry, CaseOptions, KeyboardCamera, KeyboardCameras, LayoutFile, LayoutRef, Placement,
+    CaseEntry, CaseOptions, ColourRef, KeyboardCamera, KeyboardCameras, LayoutFile, LayoutRef,
+    Placement,
 };
 use fusio_studio::audit::mark;
-use fusio_studio::compiled::key_for;
+use fusio_studio::compiled::{MissingCap, key_for};
 use fusio_studio::edit::Edit;
 use fusio_studio::keyboards::{self, New, Taken};
 use fusio_studio::kitting;
@@ -81,6 +82,14 @@ pub enum Message {
     DismissDelta,
     /// Re-open the one-question card for the currently selected board.
     OpenDelta,
+    /// Filter highlighted seats on the board canvas by status (clicking again clears).
+    Filter(Option<SeatFilter>),
+    /// Resolve all missing / wrong-row / stand-in seats of the current board at once.
+    FixAll,
+    /// Open or close the inline case colour swatch picker in the board inspector.
+    ToggleCasePicker,
+    /// Set or clear `Placement.case` on the active board without copying built-in layouts.
+    SetBoardCase(Option<ColourRef>),
 
     /// Have this camera take a picture or not.
     Turn(KeyboardCamera),
@@ -129,6 +138,34 @@ pub enum View {
     Audit,
 }
 
+/// Active status filter on the board coverage canvas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeatFilter {
+    AsDesigned,
+    CouldFit,
+    WrongRow,
+    Filled,
+    Missing,
+}
+
+impl SeatFilter {
+    pub fn matches_seat(self, seat: &fusio_studio::seats::SeatAt) -> bool {
+        match self {
+            Self::AsDesigned => seat.status() == SeatStatus::AsDesigned,
+            Self::CouldFit => seat.status() == SeatStatus::CouldFit,
+            Self::WrongRow => {
+                seat.status() == SeatStatus::WrongRow
+                    || seat
+                        .shown
+                        .as_ref()
+                        .is_some_and(|s| s.cap.row() != seat.report.needs.row())
+            }
+            Self::Filled => seat.status() == SeatStatus::Filled,
+            Self::Missing => seat.status() == SeatStatus::Missing,
+        }
+    }
+}
+
 /// Where the missing delta caps of a keyboard should go when resolved all at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DeltaChoice {
@@ -161,6 +198,20 @@ impl DeltaQuestion {
             style: None,
             just_added,
         }
+    }
+}
+
+/// Whether the inline case colour swatch picker is expanded in the board inspector.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CasePicker {
+    #[default]
+    Closed,
+    Open,
+}
+
+impl CasePicker {
+    pub fn is_open(self) -> bool {
+        self == Self::Open
     }
 }
 
@@ -202,6 +253,10 @@ pub struct Boards {
     pub swap: Option<NewSwap>,
     /// Active "one question" delta resolution card for a board with missing caps.
     pub question: Option<DeltaQuestion>,
+    /// Active seat status filter highlighted on the keyboard canvas.
+    pub filter: Option<SeatFilter>,
+    /// Whether the inline case colour swatch picker is expanded in the board inspector.
+    pub case_picker: CasePicker,
 
     cards: BTreeMap<String, Card>,
     card_size: Size,
@@ -349,7 +404,31 @@ impl Studio {
                     self.boards.question = Some(DeltaQuestion::for_board(name, false));
                 }
             }
+            Message::Filter(filter) => {
+                self.boards.filter = if self.boards.filter == filter {
+                    None
+                } else {
+                    filter
+                };
+            }
+            Message::FixAll => self.fix_all_seats(),
+            Message::ToggleCasePicker => {
+                self.boards.case_picker = if self.boards.case_picker.is_open() {
+                    CasePicker::Closed
+                } else {
+                    CasePicker::Open
+                };
+            }
+            Message::SetBoardCase(case) => {
+                self.boards.case_picker = CasePicker::Closed;
+                self.change_placement(|own| own.case = case);
+            }
+            message => self.on_placement_rule(message),
+        }
+    }
 
+    fn on_placement_rule(&mut self, message: Message) {
+        match message {
             Message::Turn(camera) => self.turn(camera),
             Message::Fill(style) => {
                 self.boards.open = None;
@@ -420,10 +499,17 @@ impl Studio {
     /// Close what is open here. Whether there was anything.
     pub fn leave_boards(&mut self) -> bool {
         let boards = &mut self.boards;
+        if boards.view == View::Audit {
+            return boards.counting.selected_family.take().is_some();
+        }
         if boards.open.take().is_some()
             || boards.swap.take().is_some()
             || boards.question.take().is_some()
+            || std::mem::take(&mut boards.case_picker).is_open()
         {
+            return true;
+        }
+        if boards.filter.take().is_some() {
             return true;
         }
         !std::mem::take(&mut boards.search).is_empty()
@@ -801,6 +887,69 @@ impl Studio {
         }
     }
 
+    /// Resolve every lacking seat of the current board at once: if caps are missing, open the
+    /// one-question delta card; otherwise pack all needed wrong-row / stand-in caps cleanly into
+    /// the target kit (shifting kits below if needed) in 1 Undo step.
+    fn fix_all_seats(&mut self) {
+        let Some((name, placement)) = self.own_board() else {
+            return;
+        };
+        let (name, placement) = (name.to_owned(), placement.clone());
+        let has_missing = self
+            .compiled
+            .boards
+            .iter()
+            .any(|b| b.name == name && !b.missing.is_empty());
+        if has_missing {
+            self.boards.open = None;
+            self.boards.question = Some(DeltaQuestion::for_board(&name, false));
+            return;
+        }
+        let Some(seats) = self.boards.seats.clone() else {
+            return;
+        };
+        let Some(kit_id) = self.kit_for_board() else {
+            return;
+        };
+        let mut counts: BTreeMap<(fusio_core::profile::spec::CapSpec, String), usize> =
+            BTreeMap::new();
+        for seat in &seats.0 {
+            if !matches!(seat.status(), SeatStatus::WrongRow | SeatStatus::CouldFit) {
+                continue;
+            }
+            let legend = seat.report.accepts.first().cloned().unwrap_or_default();
+            if !legend.is_empty() {
+                *counts.entry((seat.report.needs, legend)).or_insert(0) += 1;
+            }
+        }
+        let needed: Vec<MissingCap> = counts
+            .into_iter()
+            .map(|((cap, legend), count)| MissingCap {
+                cap,
+                legend,
+                count,
+                seats: Vec::new(),
+            })
+            .collect();
+        if needed.is_empty() {
+            return;
+        }
+        let question = DeltaQuestion {
+            board: name,
+            choice: DeltaChoice::IntoKit(kit_id),
+            style: None,
+            just_added: false,
+        };
+        match self.append_delta_into_kit(&question, &needed, placement) {
+            Ok(edit) => {
+                if self.edited(false, |_| edit) {
+                    self.boards.open = None;
+                }
+            }
+            Err(why) => self.refused = Some(why),
+        }
+    }
+
     fn put_there(&mut self) {
         let own = self.own_board().map(|(name, _)| name.to_owned());
         let open = self.boards.open.zip(self.boards.to_put());
@@ -885,7 +1034,22 @@ impl Studio {
                         ..own
                     }));
                 })?;
-                edit.ok()
+                let layout_edit = edit.ok()?;
+                // Clear any placement-level override so the new layout hex is visible immediately.
+                if let Some((name, placement)) = self.own_board()
+                    && placement.case.is_some()
+                {
+                    let mut updated = placement.clone();
+                    updated.case = None;
+                    return Some(Edit::Several(vec![
+                        layout_edit,
+                        Edit::SetPlacement {
+                            name: name.to_owned(),
+                            placement: updated,
+                        },
+                    ]));
+                }
+                Some(layout_edit)
             }
             _ => None,
         }
@@ -943,6 +1107,8 @@ impl Studio {
             if *of != name {
                 boards.open = None;
                 boards.swap = None;
+                boards.filter = None;
+                boards.case_picker = CasePicker::Closed;
                 if boards.question.as_ref().map(|q| &q.board) != name.as_ref() {
                     boards.question = None;
                 }

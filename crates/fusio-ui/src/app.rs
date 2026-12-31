@@ -1232,6 +1232,9 @@ impl Studio {
         if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() {
             return;
         }
+        if self.tab == Tab::Legends && self.panel.is_none() && self.leave_legends() {
+            return;
+        }
         if self.panel.take().is_none() {
             self.isolation = None;
             self.selected.clear();

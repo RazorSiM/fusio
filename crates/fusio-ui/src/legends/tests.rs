@@ -209,11 +209,34 @@ fn a_font_is_dropped_given_to_a_script_and_taken_out() {
 fn what_a_font_lacks_shows_where_it_would_be() {
     let (_folder, mut studio) = at_legends(&DARK);
     drop_file(&mut studio, font("Jost/Jost[wght].ttf"));
-    click(&mut studio, "Hiragana");
+    // Script-coverage guard disables Hiragana (0 coverage) on Latin-only Jost in the UI.
+    assert!(
+        crate::testing::window(&studio)
+            .find("Disabled scripts lack glyphs in this font and cannot be assigned.")
+            .is_ok()
+    );
+    let (covered, total) = fusio_studio::typography::script_coverage(
+        &studio.keyset.context,
+        "Jost 2",
+        Script::Hiragana,
+    );
+    assert_eq!(covered, 0);
+    assert!(total > 0);
+    assert!(
+        crate::testing::window(&studio)
+            .find(format!("× Hiragana (0/{total})"))
+            .is_ok()
+    );
+    // If a file explicitly assigns Jost to Hiragana anyway, missing-glyph diagnostics still show.
+    let edit = fusio_studio::typography::turn_script(
+        studio.own_file().unwrap(),
+        Script::Hiragana,
+        "Jost 2",
+    );
+    studio.change(App::Edit(edit));
     settle(&mut studio);
     let missing = &studio.legends.drawn.scripts.what.as_ref().unwrap().missing;
     assert_eq!(missing[0].script, Some(Script::Hiragana));
-    // The project has a kit with hiragana, so it has problems now, which lead to the list.
     assert!(
         studio
             .compiled
@@ -338,7 +361,8 @@ fn a_legend_is_made_changed_renamed_and_deleted() {
     typed(&mut studio, Own::Size, &["4,2"]);
     typed(&mut studio, Own::Dx, &["-", "-0.5"]);
     click(&mut studio, "sub2");
-    click(&mut studio, "br");
+    say(&mut studio, Message::AnchorItem(Anchor::BottomRight));
+    say(&mut studio, Message::ToggleAdvanced);
     typed(&mut studio, Own::InsetX, &["1"]);
     typed(&mut studio, Own::Spacing, &["0.1"]);
     let LegendEntry::Items {
@@ -473,7 +497,7 @@ fn a_new_legend_begins_with_what_it_is_made_of() {
         (id, &items(legend)[0].content),
         ("anchor", &LegendContent::Icon("anchor".to_owned()))
     );
-    assert_eq!(studio.legends.screen, Screen::Typography);
+    assert_eq!(studio.legends.screen, Screen::Custom);
 }
 
 #[test]
@@ -505,7 +529,9 @@ fn a_novelty_is_dropped_put_on_a_key_and_placed() {
     let art = |studio: &Studio| studio.entry(at).unwrap().art.clone().unwrap();
     assert_eq!(art(&studio), Art::from("wave".to_owned()));
     assert_eq!(studio.art_keys(), [at.in_file(&studio.keyset)]);
-    click(&mut studio, "tr");
+    let edit = studio.anchor_edit(Anchor::TopRight);
+    studio.change(App::Edit(edit));
+    settle(&mut studio);
     typed(&mut studio, Own::ArtY, &["0.5"]);
     assert_eq!(
         (art(&studio).at, art(&studio).offset),
@@ -579,7 +605,9 @@ fn a_novelty_on_many_keys_is_placed_on_all_or_on_one() {
     settle(&mut studio);
     assert_eq!(studio.art_keys().len(), 1, "only what shows is placed");
     say(&mut studio, Message::ChooseKey(Placed::All));
-    click(&mut studio, "bc");
+    let edit = studio.anchor_edit(Anchor::BottomCentre);
+    studio.change(App::Edit(edit));
+    settle(&mut studio);
     let places = |studio: &Studio| {
         studio
             .placed_art()
@@ -589,7 +617,9 @@ fn a_novelty_on_many_keys_is_placed_on_all_or_on_one() {
     };
     assert_eq!(places(&studio), [Anchor::BottomCentre; 3]);
     say(&mut studio, Message::ChooseKey(Placed::On(keys[1].clone())));
-    click(&mut studio, "mc");
+    let edit = studio.anchor_edit(Anchor::Middle);
+    studio.change(App::Edit(edit));
+    settle(&mut studio);
     say(&mut studio, Message::ChooseKey(Placed::All));
     assert_eq!(
         places(&studio)
@@ -884,4 +914,72 @@ fn a_legend_that_is_named_and_then_deleted_is_the_same_one() {
     typed(&mut studio, Own::LegendName, &["Anchor"]);
     studio.change(App::Edit(Edit::DeleteLegend(id)));
     assert_eq!((count(&studio), &studio.refused), (before - 1, &None));
+}
+
+#[test]
+fn custom_legend_canvas_drag_searchable_picker_and_novelty_center_work() {
+    let (folder, mut studio) = at_legends(&DARK);
+    say(&mut studio, Message::AddLegend);
+    assert_eq!(studio.legends.screen, Screen::Custom);
+    let id = studio.own_legend().unwrap().0.to_owned();
+
+    // Dragging on the Custom Legend Canvas snaps to 0.25mm in 1 Undo step.
+    studio.change(App::InLegends(Message::Drag(
+        studio.grip,
+        Vec2::new(0.6, -0.4),
+    )));
+    say(&mut studio, Message::Drop);
+    let item = items(studio.own_legend().unwrap().1)[0].clone();
+    assert_eq!((item.dx, item.dy), (0.5, -0.5));
+    studio.change(App::Undo);
+    settle(&mut studio);
+    let item = items(studio.own_legend().unwrap().1)[0].clone();
+    assert_eq!((item.dx, item.dy), (0.0, 0.0));
+
+    // Searchable key picker ranks single-letter legends first and supports tokenized queries.
+    say(&mut studio, Message::SearchKey("E".to_owned()));
+    assert!(
+        crate::testing::window(&studio)
+            .find("E · base · R2 1u")
+            .is_ok(),
+        "typing E ranks the E key at the top ahead of 'base' kit matches"
+    );
+    say(&mut studio, Message::SearchKey("E R2".to_owned()));
+    assert!(
+        crate::testing::window(&studio)
+            .find("E · base · R2 1u")
+            .is_ok(),
+        "whitespace-tokenized queries match legend + row across separators"
+    );
+
+    // Searchable key picker finds and applies the custom legend in 1 Undo step.
+    let enter = named(&studio, "Enter");
+    say(&mut studio, Message::SearchKey("Enter".to_owned()));
+    assert!(
+        crate::testing::window(&studio)
+            .find("Enter · base · R3 2.25u")
+            .is_ok()
+    );
+    click(&mut studio, "Enter · base · R3 2.25u");
+    settle(&mut studio);
+    assert_eq!(studio.legends.key_search, "");
+    assert_eq!(studio.key(enter).1.legend, id);
+
+    // Novelty Studio: searchable key picker + Center toolbar action resets to Middle [0, 0].
+    drop_file(&mut studio, write(folder.path(), "from/wave.svg", &wave()));
+    say(&mut studio, Message::SearchKey("Esc".to_owned()));
+    click(&mut studio, "Esc · base · R1 1u");
+    settle(&mut studio);
+    let esc = named(&studio, "Esc");
+    let edit = studio.anchor_edit(Anchor::TopLeft);
+    studio.change(App::Edit(edit));
+    typed(&mut studio, Own::ArtX, &["1.5"]);
+    assert_eq!(
+        studio.entry(esc).unwrap().art.as_ref().unwrap().offset[0],
+        1.5
+    );
+    click(&mut studio, "Center");
+    settle(&mut studio);
+    let centered = studio.entry(esc).unwrap().art.as_ref().unwrap();
+    assert_eq!((centered.at, centered.offset), (Anchor::Middle, [0.0, 0.0]));
 }

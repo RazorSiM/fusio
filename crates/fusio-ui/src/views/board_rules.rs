@@ -6,7 +6,7 @@ use fusio_core::colour::HexColour;
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::layout::body::Design;
 use fusio_core::layout::coverage::SeatStatus;
-use fusio_core::schema::{CaseEntry, KeyboardCamera, LayoutFile, LayoutRef, Placement};
+use fusio_core::schema::{CaseEntry, ColourRef, KeyboardCamera, LayoutFile, LayoutRef, Placement};
 use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
@@ -18,7 +18,7 @@ use crate::boards::{DeltaChoice, DeltaQuestion, Message, case_options, leans_too
 use crate::canvas::seats_canvas::{Sample, Sign};
 use crate::components::{
     Choice, Tone, badge, badge_mono, chip, danger, entry, field, hairline, label, link, list_or,
-    note, primary, secondary, section_header, segments, select, sign, tag_button, tags,
+    list_row, note, primary, secondary, section_header, segments, select, sign, tag_button, tags,
     thin_scrollbar, toggle_row, wide_primary,
 };
 use crate::icons::colour;
@@ -370,17 +370,23 @@ fn of_board<'a>(
                 ..container::Style::default()
             })
     });
-    let delete = danger(tokens, "Delete", tell(Message::Delete(name.to_owned())));
+    let delete_row = row![
+        label("Remove board from keyset", SANS, XS, tokens.muted),
+        space::horizontal(),
+        danger(tokens, "Delete", tell(Message::Delete(name.to_owned()))),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
     column![
         title.spacing(7),
         resolve_banner,
         notes.spacing(6),
-        row![field(studio, "Name", Field::BoardName, name, ""), delete]
-            .spacing(8)
-            .align_y(alignment::Vertical::Bottom),
+        field(studio, "Name", Field::BoardName, name, ""),
         placement(studio, own),
         layout_and_case(studio, own),
         signs(studio),
+        hairline(tokens),
+        delete_row,
     ]
     .spacing(12)
     .into()
@@ -565,7 +571,7 @@ fn layout_and_case<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, ap
     let tokens = studio.tokens;
     let title = section_header(tokens, "Layout & Case", None);
     if let LayoutRef::Example(board) = &own.layout {
-        return column![title, built_in(tokens, &board.layout())]
+        return column![title, built_in(studio, own, &board.layout())]
             .spacing(10)
             .into();
     }
@@ -583,17 +589,21 @@ fn layout_and_case<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, ap
         layout.typing_angle_deg.to_string(),
         "deg",
     );
-    let hex = case_colour(options.colour);
+    let hex = effective_case_hex(studio, own, options.colour);
+    let swatch_btn = button(chip(tokens, colour(hex), 22.0))
+        .padding(0)
+        .on_press(tell(Message::ToggleCasePicker))
+        .style(|_, _| button::Style::default());
     let paint = column![
         label("Case Colour", SANS_MEDIUM, XS, tokens.muted),
-        row![
-            field_of_colour(studio, hex),
-            chip(tokens, colour(hex), 22.0)
-        ]
-        .spacing(6)
-        .align_y(alignment::Vertical::Center),
+        row![field_of_colour(studio, hex), swatch_btn]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center),
     ];
     let paint = has_case.then(|| container(paint.spacing(4)).width(Length::Fill));
+    let default_hex = case_colour(options.colour);
+    let picker = (has_case && studio.boards.case_picker.is_open())
+        .then(|| case_swatch_picker(studio, own, default_hex));
     let split = has_case.then(|| {
         toggle_row(
             tokens,
@@ -634,6 +644,7 @@ fn layout_and_case<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, ap
         title,
         shared,
         row![angle, paint].spacing(8),
+        picker,
         too_far,
         case,
         split
@@ -651,29 +662,155 @@ fn case_colour(own: Option<HexColour>) -> HexColour {
     own.unwrap_or_else(|| Design::default().colour)
 }
 
-/// What a built-in layout says, which nobody can change, and how to have one's own.
-fn built_in<'a>(tokens: &'static Tokens, layout: &LayoutFile) -> Element<'a, app::Message> {
+/// Effective case hex taking `Placement.case` override into account first.
+fn effective_case_hex(
+    studio: &Studio,
+    own: &Placement,
+    layout_hex: Option<HexColour>,
+) -> HexColour {
+    match &own.case {
+        Some(ColourRef::Hex(hex)) => *hex,
+        Some(ColourRef::Name(name)) => studio
+            .seen()
+            .and_then(|s| s.colour(name))
+            .map_or_else(|| case_colour(layout_hex), |c| c.hex),
+        None => case_colour(layout_hex),
+    }
+}
+
+/// Inline palette swatch picker writing `Placement.case` in 1 Undo step (works for built-in too).
+fn case_swatch_picker<'a>(
+    studio: &'a Studio,
+    own: &'a Placement,
+    layout_default: HexColour,
+) -> Element<'a, app::Message> {
+    let tokens = studio.tokens;
+    let usual_row = list_row(
+        tokens,
+        row![
+            chip(tokens, colour(layout_default), 16.0),
+            label("Usual (layout default)", SANS_MEDIUM, SM, tokens.ink),
+            space::horizontal(),
+            label(layout_default.to_string(), MONO, MONO_SMALL, tokens.subtle),
+        ]
+        .spacing(6)
+        .align_y(alignment::Vertical::Center),
+        [5, 8],
+        own.case.is_none(),
+        tell(Message::SetBoardCase(None)),
+    );
+    let mut rows = vec![usual_row];
+    if let Some(seen) = studio.seen() {
+        for name in seen.colours() {
+            if let Some(c) = seen.colour(name) {
+                let is_on = matches!(&own.case, Some(ColourRef::Name(n)) if n == name);
+                rows.push(list_row(
+                    tokens,
+                    row![
+                        chip(tokens, colour(c.hex), 16.0),
+                        label(name, SANS_MEDIUM, SM, tokens.ink),
+                        space::horizontal(),
+                        label(c.hex.to_string(), MONO, MONO_SMALL, tokens.subtle),
+                    ]
+                    .spacing(6)
+                    .align_y(alignment::Vertical::Center),
+                    [5, 8],
+                    is_on,
+                    tell(Message::SetBoardCase(Some(ColourRef::Name(
+                        name.to_owned(),
+                    )))),
+                ));
+            }
+        }
+    }
+    container(Column::with_children(rows).spacing(2))
+        .padding(6)
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(tokens.elevated.into()),
+            border: line(tokens.brand_line, SMALL),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// What a built-in layout says, with a clickable Case Colour swatch that sets `Placement.case`
+/// directly without copying the built-in file.
+fn built_in<'a>(
+    studio: &'a Studio,
+    own: &'a Placement,
+    layout: &LayoutFile,
+) -> Element<'a, app::Message> {
+    let tokens = studio.tokens;
     let options = case_options(layout);
     let angle = format!("{}°", layout.typing_angle_deg);
+    let hex = effective_case_hex(studio, own, options.colour);
+    let label_text = match &own.case {
+        Some(ColourRef::Name(name)) => name.clone(),
+        _ => hex.to_string(),
+    };
+    let swatch_row = row![
+        chip(tokens, colour(hex), 16.0),
+        container(label(label_text, MONO, MONO_SMALL, tokens.ink))
+            .width(Length::Fill)
+            .clip(true),
+        label(
+            if studio.boards.case_picker.is_open() {
+                "▴"
+            } else {
+                "▾"
+            },
+            SANS,
+            XS,
+            tokens.muted
+        ),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+    let case_btn = button(swatch_row)
+        .width(Length::Fill)
+        .padding(iced::padding::horizontal(8).vertical(6))
+        .on_press(tell(Message::ToggleCasePicker))
+        .style(move |_, status| {
+            let hot = status == button::Status::Hovered;
+            button::Style {
+                background: Some(if hot { tokens.hover } else { tokens.elevated }.into()),
+                border: line(
+                    if studio.boards.case_picker.is_open() {
+                        tokens.brand
+                    } else {
+                        tokens.border
+                    },
+                    SMALL,
+                ),
+                text_color: tokens.ink,
+                ..button::Style::default()
+            }
+        });
+    let case_field = column![
+        label("Case Colour", SANS_MEDIUM, XS, tokens.muted),
+        case_btn,
+    ]
+    .spacing(4)
+    .width(Length::Fill);
+    let default_hex = case_colour(options.colour);
+    let picker = studio
+        .boards
+        .case_picker
+        .is_open()
+        .then(|| case_swatch_picker(studio, own, default_hex));
     let case = if options.split {
         "It has a case round each half."
     } else {
         "It has one case."
     };
     let about = format!(
-        "{case} A built-in keyboard is always the same. Copy it to have its angle and its case as \
-         you like."
+        "{case} Click Case Colour above to override for this placement, or copy the layout to edit \
+         typing angle and split geometry."
     );
     column![
-        row![
-            fixed(tokens, "Typing Angle", angle),
-            fixed(
-                tokens,
-                "Case Colour",
-                case_colour(options.colour).to_string()
-            ),
-        ]
-        .spacing(8),
+        row![fixed(tokens, "Typing Angle", angle), case_field].spacing(8),
+        picker,
         text(about).font(SANS).size(XS).color(tokens.subtle),
         secondary(tokens, "Copy to layouts/", tell(Message::Copy)),
     ]

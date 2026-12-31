@@ -75,8 +75,8 @@ the keyset's own. Those that it had stay as the colourway `earlier`.
 The left side has the keyboards of the keyset, the middle one of them with your caps on it, and the
 right side what its [placement](layouts.md#placements) says.
 
-**Another keyboard:** look for it by parts of its name, such as `65 ansi`. If nothing is called that,
-you see what is nearly like it. Fusio's own
+**Another keyboard:** look for it by parts of its name, such as `65 ansi`; matching keyboards appear
+directly below the search box. If nothing is called that, you see what is nearly like it. Fusio's own
 [example boards](layouts.md#the-example-boards) come first, then all that
 [QMK](layouts.md#importing-from-qmk) knows. A click adds it, with all kits in their order. One of
 QMK's becomes a file in `layouts/`, and the right side says what had to be guessed about it. QMK's
@@ -89,8 +89,10 @@ made up as preview fill — as a single `Ctrl Z` step, while showing the new cap
 keyboard beforehand. All missing caps of one keyboard count as one entry in the problems list and in
 Render Studio (while `fusio validate` still reports each). Click *Choose for Each Cap* to inspect
 seats individually: a line round a seat says that it does not have the cap that the keyboard was
-designed with. How a seat fares is what [`fusio coverage`](layouts.md#coverage) says about it, and the
-line below the keyboard counts these results.
+designed with. How a seat fares is what [`fusio coverage`](layouts.md#coverage) says about it. The
+interactive filter bar below the keyboard counts each status (*As designed*, *Could fit*, *Wrong
+row*, *Missing*) — click any pill to highlight only those seats on the board (`Escape` clears) — and
+offers *Fix all* to resolve lacking seats in one `Ctrl Z` step.
 
 | Line | What it means |
 | --- | --- |
@@ -103,23 +105,29 @@ A dashed line says that pictures have something else there, or nothing: they onl
 layout accepts](layouts.md#what-pictures-show), fill as many seats as they can with these, and follow the
 swaps of the placement. It is green if the right cap is in the kits but not in pictures.
 
-Click a seat with a line, or with a made-up cap, to see what is so and what can be done. *Add* puts the
-right cap into a kit. *Put the End There* has the layout accept that legend, if pictures show the cap
-then. It makes a file of a built-in keyboard first. Missing caps can also be made up in a style, all at
-once. A click on any other seat leads to its key. The pointer over a seat shows what it needs, what fits
-it and what pictures show.
+Click a seat with a line, or with a made-up cap, to see a three-row Seat Diff (*Seat needs*, *In
+kits* / *Stand-in*, *In render*) and direct actions. *Add* puts the right cap into the target kit.
+*Put the End There* has the layout accept that legend, if pictures show the cap then (saving a local
+copy in `layouts/` for built-in keyboards). Missing caps can also be made up in a style, all at
+once. A click on any other seat leads to its key. The pointer over a seat shows what it needs, what
+fits it and what pictures show.
 
 **What it is:** its name, the cameras that take its pictures, the kits that dress it and which one is
-first, and caps that are from another kit first. The angle and the [case](layouts.md#cases) are in
-the layout's file. A built-in keyboard has none: *Copy to layouts/* makes one.
+first, and caps that are from another kit first. Click *Case Colour* on any keyboard — including
+built-in ones — to pick a palette swatch for `Placement.case` directly in `keyset.json` without
+copying the layout. The typing angle and split geometry live in the layout's file (*Copy to
+layouts/* creates a local copy of a built-in keyboard). *Delete* sits at the bottom of the inspector
+away from the name field.
 
 **QMK Audit** says [how many of QMK's keyboards the kits fit](layouts.md#all-keyboards-of-qmk), as
-designed or with other legends, for all of them and by kind of keyboard. There are two lists of caps to
-add. *For More Keyboards to Fit* has the few caps that win the most keyboards, step by step. *For More
-Keys as Designed* has the legends that another cap stands in for the most often. The number says on how
-many of the keyboards that fit that is so. A click adds the caps to the kit that you choose, and
-it is counted again. The keyboards at the bottom lack next to nothing: click one to have it among
-yours. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to `coverage.json`.
+designed or with other legends, for all of them and by kind of keyboard. Use the *AUDIT KITS* filter
+strip at the top to toggle individual kits or switch between *Base only* and *All* kits. Click any
+bar in *By Kind of Keyboard* to expand an inline family drilldown showing its top blocking cap,
+near-miss boards, and passing samples. There are two lists of caps to add: *For More Keyboards to
+Fit* (step by step) and *For More Keys as Designed* (legends most often replaced by stand-ins).
+Choose any existing kit or *+ New kit* in *Caps go to* — a click adds the caps in one `Ctrl Z` step
+and recounts. Near-miss pills at the bottom preview the exact missing cap(s) before you click to add
+the board. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to `coverage.json`.
 
 ## Legends and art
 
@@ -128,19 +136,28 @@ modifiers beside the others, with your fonts and colours. The last rows of the s
 chosen kit as it prints now.
 
 - A click on a [font](surface.md#fonts) says what it is for: all legends, or some of the scripts.
-  *+ .ttf/.otf* copies one of yours into the project. If a font lacks a character, the caps that need
-  it stay blank, and the line below the pictures says so.
+  Scripts that a font has zero glyph coverage for are disabled so a Latin-only font cannot be
+  assigned to Kana, Hangul or Cyrillic by mistake. *+ .ttf/.otf* copies one of yours into the
+  project. If a file explicitly references a font lacking a character, the caps that need it stay
+  blank, and the line below the pictures says so.
 - *+ Rule* lets one modifier print [otherwise than the rest](surface.md#words-icons-or-a-mix). Keys
   that say it themselves are in the same list. A key that gets a legend without an icon says it no
   more.
 - *+ SVG* gives a character or a built-in icon [another shape](surface.md#icons-and-glyphs).
-- On the right are the script of the kit and [legends of your own](surface.md#your-own-legends), with
-  a cap that shows the one you are working on.
+- On the right are the script and modifier rules of the chosen kit.
+
+**Custom Legends** opens a full-stage cap canvas for [legends of your own](surface.md#your-own-legends).
+Drag text or icon items directly on the cap (snapped to 0.25 mm as one `Ctrl Z` step), click any of
+the nine visual 3×3 anchor dots on the stage or in the inspector, apply the legend with the
+searchable key picker, and expand *Advanced margins & font override* only when needed.
 
 **Novelty SVG Studio** shows a [novelty](surface.md#novelties) on the cap that wears it. The dashed
-line is the edge of the printed top. Drag the novelty to move it, or choose where it hangs on the
-right, where you also see its inks, where each colour is from, and what is wrong with the file. An
-SVG without layers for inks is an icon, which legends of yours can print.
+line is the edge of the printed top. Drag the novelty to move it, use *Center* in the toolbar to
+reset it to the middle (`[0, 0]`), click *Open SVG* to edit project artwork externally, or choose
+where it hangs with the visual 3×3 anchor dots on the right — where you also see its inks, where
+each colour is from, and what is wrong with the file. A searchable key picker applies the novelty to
+any key in one `Ctrl Z` step. An SVG without layers for inks is an icon, which legends of yours can
+print.
 
 *Export 1:1 Template SVG* saves a file to draw in, for the cap that shows. Keep it in `novelties/`:
 each time you save it in Inkscape or another program, the cap follows.
