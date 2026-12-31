@@ -45,10 +45,12 @@ pub enum Message {
     Count(State),
     /// With the keyboards as they are for these rows, for the next time.
     Counted(State, Arc<Audit>, Rows, Arc<Keyboards>),
-    /// The kit that the caps of all steps go to.
+    /// The kit that caps go to.
     Into(String),
     /// Add the caps of a step to it.
     Add(usize),
+    /// Add the cap at this place of the list for more keys as designed.
+    AddOwn(usize),
     /// See all steps, or only the first ones.
     ShowAll(bool),
     /// See one of QMK's keyboards among those of the keyset, by the name of its layout.
@@ -136,7 +138,7 @@ impl Studio {
                 }
             }
             Message::Into(kit) => self.boards.kit = Some(kit),
-            Message::Add(step) => self.add_step(step),
+            Message::Add(_) | Message::AddOwn(_) => self.add_advised(&message),
             Message::ShowAll(shows_all) => self.boards.counting.shows_all = shows_all,
             Message::Open(layout) => self.open_near(&layout),
             Message::Export(over) => self.export_audit(over),
@@ -206,19 +208,23 @@ impl Studio {
         kit.map(|kit| &*kit.id)
     }
 
-    fn add_step(&mut self, step: usize) {
+    /// Add the caps that a button of the audit is about.
+    fn add_advised(&mut self, message: &Message) {
         // A second click would add the same again.
         if self.boards.counting.is_old() {
             return;
         }
-        let audit = self.boards.counting.audit();
-        let caps = audit.and_then(|audit| audit.survey.advice.get(step));
-        let caps: Vec<MissingCap> = caps
-            .iter()
-            .flat_map(|step| &step.add)
-            .map(Into::into)
-            .collect();
-        if let Some(kit) = self.kit_for_audit().map(str::to_owned) {
+        let survey = self.boards.counting.audit().map(|audit| &audit.survey);
+        let caps: Option<Vec<MissingCap>> = survey.and_then(|survey| match message {
+            Message::Add(step) => {
+                let step = survey.advice.get(*step)?;
+                Some(step.add.iter().map(Into::into).collect())
+            }
+            Message::AddOwn(place) => Some(vec![survey.own_legends.get(*place)?.into()]),
+            _ => None,
+        });
+        let kit = self.kit_for_audit().map(str::to_owned);
+        if let Some((caps, kit)) = caps.zip(kit) {
             self.add_caps(&kit, &caps);
         }
     }

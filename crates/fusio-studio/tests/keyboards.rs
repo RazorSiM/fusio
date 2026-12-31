@@ -14,7 +14,7 @@ use fusio_core::layout::survey::Family;
 use fusio_core::profile::ProfileId;
 use fusio_core::qmk::survey::Keyboards;
 use fusio_core::schema::{CaseEntry, CaseOptions, LayoutRef};
-use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands};
+use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands, whole_share};
 use fusio_studio::catalogue::Catalogue;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, EditError, KeyChange, KeyRef};
@@ -599,6 +599,15 @@ fn shares_and_numbers_as_people_read_them() {
         (7, 7, "100%"),
     ] {
         assert_eq!(share(part, all), text);
+    }
+    for (part, all, text) in [
+        (0, 9, "0%"),
+        (1, 300, "<1%"),
+        (1, 8, "13%"),
+        (299, 300, "99%"),
+        (7, 7, "100%"),
+    ] {
+        assert_eq!(whole_share(part, all), text);
     }
     assert!((percent(1, 8) - 12.5).abs() < 1e-9);
     let numbers = [0, 7, 384, 3014, 12_345, 1_234_567].map(thousands);

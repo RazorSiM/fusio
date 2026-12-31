@@ -1,5 +1,5 @@
-use iced::widget::{Row, button, container};
-use iced::{Element, Length};
+use iced::widget::{Row, button, container, row};
+use iced::{Color, Element, Length};
 
 use super::label;
 use crate::theme::{MONO, MONO_SMALL, Tokens, line};
@@ -22,28 +22,51 @@ pub fn tag_button<'a, M: Clone + 'a>(
     name: impl Into<String>,
     press: Option<M>,
 ) -> Element<'a, M> {
-    button(label(name.into(), MONO, MONO_SMALL, tokens.ink))
+    clickable(
+        tokens,
+        label(name.into(), MONO, MONO_SMALL, tokens.ink),
+        press,
+    )
+}
+
+/// A cap to add with a click, and a number that says why.
+pub fn tag_to_add<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    name: impl Into<String>,
+    (number, ink): (String, Color),
+    press: Option<M>,
+) -> Element<'a, M> {
+    let plus = if press.is_some() {
+        tokens.brand
+    } else {
+        tokens.subtle
+    };
+    let content = row![
+        label(name.into(), MONO, MONO_SMALL, tokens.ink),
+        label(number, MONO, MONO_SMALL, ink),
+        label("+", MONO, MONO_SMALL, plus),
+    ];
+    clickable(tokens, content.spacing(7), press)
+}
+
+fn clickable<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    content: impl Into<Element<'a, M>>,
+    press: Option<M>,
+) -> Element<'a, M> {
+    button(content)
         .padding([3, 7])
         .on_press_maybe(press)
         .style(|_, status| {
             let hovered = status == button::Status::Hovered;
+            let (ground, edge) = if hovered {
+                (tokens.hover, tokens.brand_line)
+            } else {
+                (tokens.elevated, tokens.border)
+            };
             button::Style {
-                background: Some(
-                    if hovered {
-                        tokens.hover
-                    } else {
-                        tokens.elevated
-                    }
-                    .into(),
-                ),
-                border: line(
-                    if hovered {
-                        tokens.brand_line
-                    } else {
-                        tokens.border
-                    },
-                    4.0,
-                ),
+                background: Some(ground.into()),
+                border: line(edge, 4.0),
                 ..button::Style::default()
             }
         })

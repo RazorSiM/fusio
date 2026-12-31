@@ -26,7 +26,7 @@ use crate::canvas::dots::Dots;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::canvas::seats_canvas::{OnScreen, SeatsCanvas};
 use crate::components::{
-    BoardCard, Tone, badge, badge_mono, board_card, card, hairline, input_style, label, link,
+    BoardCard, Tone, badge, badge_mono, board_card, card, dot, hairline, input_style, label, link,
     list_row, primary, secondary, section_header, segments, tag_button, tags, thin_scrollbar,
 };
 use crate::icons::colour;
@@ -510,13 +510,8 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
 fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let part = |ink: Color, number: usize, name: &'static str| {
-        let dot = container(space().width(8).height(8)).style(move |_| container::Style {
-            background: Some(ink.into()),
-            border: line(ink, 4.0),
-            ..container::Style::default()
-        });
         let part = row![
-            dot,
+            dot(ink),
             label(number.to_string(), SANS_SEMIBOLD, SM, tokens.ink),
             label(name, SANS_MEDIUM, SM, tokens.muted),
         ];

@@ -824,6 +824,59 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_ne!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
 }
 
+/// QMK with one keyboard: numbers and letters, and an Insert right of the numbers.
+fn qmk_with_an_insert() -> Arc<Archive> {
+    let rows = [
+        "1 2 3 4 5 6 7 8 9 0 INS",
+        "Q W E R T Y U I O P",
+        "A S D F G H J K L SCLN",
+        "Z X C V B N M COMM DOT SLSH",
+    ];
+    let keys = rows.iter().enumerate().flat_map(|(y, row)| {
+        let codes = row.split(' ').enumerate();
+        codes.map(move |(x, code)| (json!({"x": x, "y": y}), format!("KC_{code}")))
+    });
+    let (keys, codes): (Vec<Value>, Vec<String>) = keys.unzip();
+    let info = json!({"layouts": {"LAYOUT": {"layout": keys}}});
+    let keymap = json!({"layout": "LAYOUT", "layers": [codes]});
+    let files = [
+        ("keyboards/maker/fir/keyboard.json", info),
+        ("keyboards/maker/fir/keymaps/default/keymap.json", keymap),
+    ];
+    let files = files.map(|(path, json)| (path.to_owned(), json.to_string().into_bytes()));
+    Arc::new(Archive::from_files("0123abc", "2026-12-21", files))
+}
+
+#[test]
+fn a_cap_is_added_that_has_another_one_in_its_place() {
+    let folder = copy();
+    change_keys(folder.path(), "Insert", "legend", "Page Up");
+    let mut studio = opened_in(folder.path(), &DARK);
+    studio.qmk = Qmk::Here(qmk_with_an_insert());
+    click(&mut studio, "Boards & Coverage");
+    settle(&mut studio);
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    picture(&studio, "audit-could-fit.png");
+    let survey = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.clone();
+    let before = survey(&studio);
+    assert_eq!((before.totals.as_designed, before.totals.could_fit), (0, 1));
+    assert_eq!(before.own_legends.len(), 1);
+    // A second click adds nothing.
+    let caps = |studio: &Studio| studio.keyset.kits[0].keys.len();
+    let count = caps(&studio);
+    click(&mut studio, "R1 1u Insert");
+    studio.change(tell(Message::InAudit(audit::Message::AddOwn(0))));
+    assert_eq!(caps(&studio), count + 1);
+    let last = studio.keyset.kits[0].keys.last().unwrap();
+    assert_eq!((&*last.legend, last.cap.width()), ("Insert", 1.0));
+    settle(&mut studio);
+    let after = survey(&studio);
+    assert_eq!((after.totals.as_designed, after.totals.could_fit), (1, 0));
+    assert_eq!(after.own_legends, []);
+    assert!(window(&studio).find("FOR MORE KEYS AS DESIGNED").is_err());
+}
+
 /// QMK's keyboards are read for the rows of a profile, which takes the longest.
 #[test]
 fn a_change_of_the_rows_while_it_counts_is_counted_for_the_new_ones() {

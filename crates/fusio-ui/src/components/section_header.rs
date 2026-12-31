@@ -38,6 +38,16 @@ pub fn section_header_with_two<'a, M: Clone + 'a>(
     header(tokens, title, Some(count), Some(actions.into()))
 }
 
+/// The same with something else at its end, such as a choice.
+pub fn section_header_beside<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    title: &str,
+    count: usize,
+    end: impl Into<Element<'a, M>>,
+) -> Element<'a, M> {
+    header(tokens, title, Some(count), Some(end.into()))
+}
+
 /// Words that do something.
 fn link<'a, M: Clone + 'a>(tokens: &'static Tokens, words: &'a str, press: M) -> Element<'a, M> {
     let words = button(label(words, SANS_MEDIUM, XS, tokens.brand));
