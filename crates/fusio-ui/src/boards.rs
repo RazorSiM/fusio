@@ -16,8 +16,10 @@ use fusio_core::schema::{
     CaseEntry, CaseOptions, KeyboardCamera, KeyboardCameras, LayoutFile, LayoutRef, Placement,
 };
 use fusio_studio::audit::mark;
+use fusio_studio::compiled::key_for;
 use fusio_studio::edit::Edit;
 use fusio_studio::keyboards::{self, New, Taken};
+use fusio_studio::kitting;
 use fusio_studio::seats::Seats;
 use iced::Size;
 
@@ -69,6 +71,17 @@ pub enum Message {
     /// Have the layout accept what could go on the open seat, so that pictures show it there.
     PutThere,
 
+    /// Smart delta decision card: where all missing caps of the active board should go.
+    DeltaChoice(DeltaChoice),
+    /// Style for the new delta caps (`None` = auto-match alpha/mod style per cap).
+    DeltaStyle(Option<String>),
+    /// Apply all missing caps (or fill) in one Undo step.
+    ApplyDelta,
+    /// Dismiss the one-question card and inspect/fix individual seats instead.
+    DismissDelta,
+    /// Re-open the one-question card for the currently selected board.
+    OpenDelta,
+
     /// Have this camera take a picture or not.
     Turn(KeyboardCamera),
     /// Make up caps in this style, or none.
@@ -116,6 +129,41 @@ pub enum View {
     Audit,
 }
 
+/// Where the missing delta caps of a keyboard should go when resolved all at once.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeltaChoice {
+    /// Create a new add-on kit named after the keyboard and wire the placement to wear it.
+    NewKit,
+    /// Append auto-packed directly into the primary (first) kit.
+    IntoBase,
+    /// Append auto-packed into a specific existing kit.
+    IntoKit(String),
+    /// Do not add caps to any kit; use placement `fill` for preview pictures only.
+    FillOnly,
+}
+
+/// Active "one question" decision card for a keyboard that lacks caps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeltaQuestion {
+    pub board: String,
+    pub choice: DeltaChoice,
+    /// `None` auto-matches each cap's alpha/mod style; `Some(name)` applies that style to all.
+    pub style: Option<String>,
+    /// Whether this board was just added in this session.
+    pub just_added: bool,
+}
+
+impl DeltaQuestion {
+    pub fn for_board(board: &str, just_added: bool) -> Self {
+        Self {
+            board: board.to_owned(),
+            choice: DeltaChoice::NewKit,
+            style: None,
+            just_added,
+        }
+    }
+}
+
 /// What this part knows besides the project.
 #[derive(Debug, Default)]
 pub struct Boards {
@@ -152,6 +200,8 @@ pub struct Boards {
     pub kit: Option<String>,
     /// A new entry of `swap`, while somebody makes it.
     pub swap: Option<NewSwap>,
+    /// Active "one question" delta resolution card for a board with missing caps.
+    pub question: Option<DeltaQuestion>,
 
     cards: BTreeMap<String, Card>,
     card_size: Size,
@@ -207,11 +257,17 @@ impl Boards {
         notes.map_or(&[], |(_, notes)| notes)
     }
 
+    /// Active one-question card for `board`, if open.
+    pub fn active_question(&self, board: &str) -> Option<&DeltaQuestion> {
+        self.question.as_ref().filter(|q| q.board == board)
+    }
+
     /// Something is called differently now.
     pub fn renamed(&mut self, name: &str, new: &str) {
         for own in [
             self.chosen.as_mut(),
             self.notes.as_mut().map(|(own, _)| own),
+            self.question.as_mut().map(|q| &mut q.board),
         ] {
             if let Some(own) = own.filter(|own| *own == name) {
                 new.clone_into(own);
@@ -276,6 +332,23 @@ impl Studio {
             Message::Into(kit) => self.boards.kit = Some(kit),
             Message::AddCap => self.add_cap(),
             Message::PutThere => self.put_there(),
+            Message::DeltaChoice(choice) => {
+                if let Some(q) = &mut self.boards.question {
+                    q.choice = choice;
+                }
+            }
+            Message::DeltaStyle(style) => {
+                if let Some(q) = &mut self.boards.question {
+                    q.style = style;
+                }
+            }
+            Message::ApplyDelta => self.apply_delta(),
+            Message::DismissDelta => self.boards.question = None,
+            Message::OpenDelta => {
+                if let Some((name, _)) = self.own_board() {
+                    self.boards.question = Some(DeltaQuestion::for_board(name, false));
+                }
+            }
 
             Message::Turn(camera) => self.turn(camera),
             Message::Fill(style) => {
@@ -347,7 +420,10 @@ impl Studio {
     /// Close what is open here. Whether there was anything.
     pub fn leave_boards(&mut self) -> bool {
         let boards = &mut self.boards;
-        if boards.open.take().is_some() || boards.swap.take().is_some() {
+        if boards.open.take().is_some()
+            || boards.swap.take().is_some()
+            || boards.question.take().is_some()
+        {
             return true;
         }
         !std::mem::take(&mut boards.search).is_empty()
@@ -400,14 +476,254 @@ impl Studio {
             return;
         };
         if self.edited(false, |_| edit) {
+            let has_missing = self
+                .compiled
+                .boards
+                .iter()
+                .any(|b| b.name == name && !b.missing.is_empty());
             let boards = &mut self.boards;
             boards.chosen = Some(name.clone());
             boards.is_sought = true;
-            boards.notes = Some((name, notes));
+            boards.notes = Some((name.clone(), notes));
             boards.search.clear();
             boards.unfolded = None;
             boards.view = View::Placements;
+            boards.question = has_missing.then(|| DeltaQuestion::for_board(&name, true));
         }
+    }
+
+    /// Open Boards & Coverage on `board` with its one-question delta card active.
+    pub fn open_board_question(&mut self, board: &str) {
+        self.panel = None;
+        self.go(Tab::Boards);
+        self.show_new_board(board.to_owned());
+        self.follow_boards();
+        let has_missing = self
+            .compiled
+            .boards
+            .iter()
+            .any(|b| b.name == board && !b.missing.is_empty());
+        if has_missing {
+            self.boards.question = Some(DeltaQuestion::for_board(board, false));
+        }
+    }
+
+    /// Temporary fill style index used to render missing caps "as they would look" while the
+    /// one-question delta card is active for the currently displayed board.
+    pub fn preview_fill_style(&self) -> Option<usize> {
+        if self.tab != Tab::Boards || self.boards.view != View::Placements {
+            return None;
+        }
+        let placement = self.keyset.placements.get(self.placement)?;
+        let q = self.boards.active_question(&placement.name)?;
+        let board = self.compiled.boards.get(self.placement)?;
+        if board.missing.is_empty() {
+            return None;
+        }
+        if let Some(style_name) = &q.style
+            && let Some(idx) = self
+                .keyset
+                .styles
+                .iter()
+                .position(|s| s.name == *style_name)
+        {
+            return Some(idx);
+        }
+        // Default preview fill: pick the majority style that `Auto-matched (alpha / mod)` will
+        // actually assign to the missing caps (e.g., cream `alpha` for spacebars/letters).
+        let available: Vec<&str> = self.keyset.styles.iter().map(|s| s.name.as_str()).collect();
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for cap in &board.missing {
+            let style = kitting::default_style_for(&cap.legend, &available);
+            *counts.entry(style).or_insert(0) += cap.count;
+        }
+        if let Some((best, _)) = counts.into_iter().max_by_key(|(_, n)| *n)
+            && let Some(idx) = self.keyset.styles.iter().position(|s| s.name == best)
+        {
+            return Some(idx);
+        }
+        (!self.keyset.styles.is_empty()).then_some(0)
+    }
+
+    /// Apply the active one-question delta resolution in a single Undo step.
+    fn apply_delta(&mut self) {
+        let Some(question) = self.boards.question.clone() else {
+            return;
+        };
+        let Some(board_report) = self
+            .compiled
+            .boards
+            .iter()
+            .find(|b| b.name == question.board)
+        else {
+            self.boards.question = None;
+            return;
+        };
+        let missing = board_report.missing.clone();
+        if missing.is_empty() {
+            self.boards.question = None;
+            return;
+        }
+        let Some(placement) = self
+            .project
+            .now()
+            .keyset
+            .as_deref()
+            .and_then(|ks| ks.placements.get(&question.board))
+            .cloned()
+        else {
+            return;
+        };
+        match self.build_delta_edit(&question, &missing, placement) {
+            Ok(edit) => {
+                if self.edited(false, |_| edit) {
+                    self.boards.question = None;
+                    self.boards.open = None;
+                }
+            }
+            Err(why) => self.refused = Some(why),
+        }
+    }
+
+    fn build_delta_edit(
+        &self,
+        question: &DeltaQuestion,
+        missing: &[fusio_studio::compiled::MissingCap],
+        placement: Placement,
+    ) -> Result<Edit, String> {
+        let fallback_style = self
+            .keyset
+            .styles
+            .first()
+            .map(|s| s.name.clone())
+            .ok_or_else(|| "add a style before adding caps".to_owned())?;
+        let build_keys = |options: &fusio_core::schema::LegendOptions| {
+            self.delta_key_entries(missing, question.style.as_deref(), options)
+        };
+
+        match question.choice {
+            DeltaChoice::FillOnly => {
+                let fill_style = question.style.clone().unwrap_or_else(|| {
+                    self.keyset
+                        .styles
+                        .get(1)
+                        .or_else(|| self.keyset.styles.first())
+                        .map_or(fallback_style, |s| s.name.clone())
+                });
+                let mut updated = placement;
+                updated.fill = Some(fill_style);
+                Ok(Edit::SetPlacement {
+                    name: question.board.clone(),
+                    placement: updated,
+                })
+            }
+            DeltaChoice::NewKit => {
+                let title = capital(&question.board);
+                let (new_id, add_empty) = kitting::empty_kit_edit(&self.keyset, &title);
+                let Edit::AddKit { id, mut kit, at } = add_empty else {
+                    return Err("could not create a new kit".to_owned());
+                };
+                if let Some(first_kit) = self.keyset.kits.first() {
+                    kit.legends = first_kit.options.clone();
+                }
+                let mut keys = build_keys(&kit.legends);
+                kitting::pack_entries(&mut keys, 0.0);
+                kit.keys = keys;
+                let mut updated = placement;
+                if !updated.kits.contains(&new_id) {
+                    updated.kits.push(new_id);
+                }
+                Ok(Edit::Several(vec![
+                    Edit::AddKit { id, kit, at },
+                    Edit::SetPlacement {
+                        name: question.board.clone(),
+                        placement: updated,
+                    },
+                ]))
+            }
+            DeltaChoice::IntoBase | DeltaChoice::IntoKit(_) => {
+                self.append_delta_into_kit(question, missing, placement)
+            }
+        }
+    }
+
+    fn append_delta_into_kit(
+        &self,
+        question: &DeltaQuestion,
+        missing: &[fusio_studio::compiled::MissingCap],
+        placement: Placement,
+    ) -> Result<Edit, String> {
+        let target_id = match question.choice {
+            DeltaChoice::IntoKit(ref id) if self.project.now().kits.contains_key(id) => id.clone(),
+            _ => self
+                .keyset
+                .kits
+                .first()
+                .map(|k| k.id.clone())
+                .ok_or_else(|| "there is no kit to add caps into".to_owned())?,
+        };
+        let target_kit = self.project.now().kits.get(&target_id).ok_or_else(|| {
+            format!("kits/{target_id}.json cannot be read, so nothing can be added")
+        })?;
+        let start_y = target_kit
+            .keys
+            .iter()
+            .map(|k| kitting::entry_bounds(k).y1)
+            .fold(0.0_f64, f64::max);
+        let start_y = if start_y > 0.0 {
+            ((start_y + 0.25) * 4.0).ceil() / 4.0
+        } else {
+            0.0
+        };
+        let mut keys =
+            self.delta_key_entries(missing, question.style.as_deref(), &target_kit.legends);
+        kitting::pack_entries(&mut keys, start_y);
+        let new_max_y = keys
+            .iter()
+            .map(|k| kitting::entry_bounds(k).y1)
+            .fold(start_y, f64::max);
+        let mut edits = vec![Edit::AddKeys {
+            kit: target_id.clone(),
+            keys,
+        }];
+        edits.extend(kitting::kit_shifts_for_growth(
+            &self.keyset,
+            &target_id,
+            new_max_y,
+        ));
+        if !placement.kits.contains(&target_id) {
+            let mut updated = placement;
+            updated.kits.push(target_id);
+            edits.push(Edit::SetPlacement {
+                name: question.board.clone(),
+                placement: updated,
+            });
+        }
+        Ok(if edits.len() == 1 {
+            edits.remove(0)
+        } else {
+            Edit::Several(edits)
+        })
+    }
+
+    fn delta_key_entries(
+        &self,
+        missing: &[fusio_studio::compiled::MissingCap],
+        style_override: Option<&str>,
+        options: &fusio_core::schema::LegendOptions,
+    ) -> Vec<fusio_core::schema::KeyEntry> {
+        let available: Vec<&str> = self.keyset.styles.iter().map(|s| s.name.as_str()).collect();
+        let mut entries = Vec::new();
+        for cap in missing {
+            let style = style_override.map_or_else(
+                || kitting::default_style_for(&cap.legend, &available),
+                str::to_owned,
+            );
+            for _ in 0..cap.count {
+                entries.push(key_for(&cap.cap, &cap.legend, &style, options, [0.0, 0.0]));
+            }
+        }
+        entries
     }
 
     /// Show one that has come from elsewhere.
@@ -627,8 +943,22 @@ impl Studio {
             if *of != name {
                 boards.open = None;
                 boards.swap = None;
+                if boards.question.as_ref().map(|q| &q.board) != name.as_ref() {
+                    boards.question = None;
+                }
             } else if Arc::ptr_eq(keyset, &self.keyset) {
                 return;
+            }
+        }
+        // Close the one-question card once its board has no missing caps left.
+        if let Some(q) = &boards.question {
+            let still_missing = self
+                .compiled
+                .boards
+                .iter()
+                .any(|b| b.name == q.board && !b.missing.is_empty());
+            if !still_missing {
+                boards.question = None;
             }
         }
         boards.seen = Some((Arc::clone(&self.keyset), name));

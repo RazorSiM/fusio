@@ -11,14 +11,14 @@ use fusio_studio::colourways::Seen;
 use fusio_studio::edit::{Edit, KeyChange};
 use fusio_studio::spatial::KeyAt;
 use fusio_studio::typography::takes_form;
-use iced::widget::{Column, column, container, row, scrollable, space};
+use iced::widget::{Column, column, container, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
 use super::compare;
-use crate::app::{Message, Shown, Studio};
+use crate::app::{BoardIsolation, Message, MoveDestination, Shown, Studio};
 use crate::components::{
-    ALT, COMMAND, Choice, Tone, badge_mono, danger, field, hairline, label, note, secondary,
-    section_header, segments, select, thin_scrollbar, toggle_row,
+    ALT, COMMAND, Choice, Tone, badge_mono, card, danger, field, hairline, label, note, primary,
+    secondary, section_header, segments, select, thin_scrollbar, toggle_row,
 };
 use crate::theme::{MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, Tokens, XS};
 use crate::typing::Field;
@@ -420,9 +420,15 @@ fn of_key(studio: &Studio, at: KeyAt) -> Element<'_, Message> {
     ];
     let path = format!("{}.{}", kit.id, key.path());
     let title = heading(tokens, &key.legend, path, key.cap.to_string());
-    column![title, geometry.spacing(8), look.spacing(8), deeds(tokens)]
-        .spacing(10)
-        .into()
+    column![
+        title,
+        kit_membership(studio),
+        geometry.spacing(8),
+        look.spacing(8),
+        deeds(studio)
+    ]
+    .spacing(10)
+    .into()
 }
 
 fn of_keys(studio: &Studio) -> Element<'_, Message> {
@@ -447,18 +453,167 @@ fn of_keys(studio: &Studio) -> Element<'_, Message> {
         keys.form(),
         keys.novelty(),
     ];
-    column![title, geometry.spacing(8), look.spacing(8), deeds(tokens)]
-        .spacing(10)
+    column![
+        title,
+        kit_membership(studio),
+        geometry.spacing(8),
+        look.spacing(8),
+        deeds(studio)
+    ]
+    .spacing(10)
+    .into()
+}
+
+/// Kit membership selector, auto-tidy switch, and live per-board coverage impact preview.
+fn kit_membership(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let current_kit = common(
+        studio
+            .selected
+            .iter()
+            .map(|at| studio.key(*at).0.id.clone()),
+    );
+    let selected_dest = studio
+        .move_target
+        .clone()
+        .or_else(|| current_kit.clone().map(MoveDestination::Kit));
+
+    let mut choices: Vec<Choice<MoveDestination>> = studio
+        .keyset
+        .kits
+        .iter()
+        .map(|k| {
+            let display = if k.name.is_empty() { &k.id } else { &k.name };
+            Choice::new(
+                MoveDestination::Kit(k.id.clone()),
+                format!("{display} ({} caps)", k.keys.len()),
+            )
+        })
+        .collect();
+    choices.push(Choice::new(MoveDestination::NewKit, "+ New kit…"));
+
+    let current_for_cb = current_kit.clone();
+    let picker = select(
+        tokens,
+        "Belongs to Kit",
+        choices,
+        selected_dest.as_ref(),
+        move |dest| {
+            let is_same = matches!(&dest, MoveDestination::Kit(id) if current_for_cb.as_deref() == Some(id.as_str()));
+            if is_same {
+                Message::SetMoveTarget(None)
+            } else {
+                Message::SetMoveTarget(Some(dest))
+            }
+        },
+    );
+
+    let tidy = toggle_row(
+        tokens,
+        "Auto-tidy both kits",
+        "Closes source gaps, packs destination",
+        studio.kitting.auto_tidy_on_move,
+        Message::SetAutoTidy(!studio.kitting.auto_tidy_on_move),
+    );
+
+    // Show live coverage impact when a move destination is staged OR when board isolation is active.
+    let preview_dest = studio.move_target.clone().or_else(|| {
+        matches!(studio.isolation, Some(BoardIsolation::BoardOnly(_)))
+            .then_some(MoveDestination::NewKit)
+    });
+    let impact_card = preview_dest
+        .filter(|_| !studio.keyset.placements.is_empty())
+        .map(|dest| coverage_impact_card(studio, &dest));
+
+    column![
+        section_header(tokens, "Kit Membership", None),
+        picker,
+        tidy,
+        impact_card,
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn coverage_impact_card<'a>(studio: &'a Studio, dest: &MoveDestination) -> Element<'a, Message> {
+    let tokens = studio.tokens;
+    let target_id = match dest {
+        MoveDestination::Kit(id) => id.as_str(),
+        MoveDestination::NewKit => "__new_kit__",
+    };
+    let dest_label = match dest {
+        MoveDestination::Kit(id) => studio
+            .keyset
+            .kits
+            .iter()
+            .find(|k| k.id == *id)
+            .map_or(id.as_str(), |k| k.name.as_str())
+            .to_owned(),
+        MoveDestination::NewKit => match &studio.isolation {
+            Some(BoardIsolation::BoardOnly(board)) => format!("{} Extras", capital(board)),
+            _ => "New Kit".to_owned(),
+        },
+    };
+    let impacts = fusio_studio::kitting::move_impact(&studio.keyset, &studio.selected, target_id);
+    let rows = impacts.into_iter().map(|impact| {
+        if impact.regressed() {
+            column![
+                row![
+                    label(impact.board, MONO, XS, tokens.ink),
+                    space::horizontal(),
+                    label(format!("+ {dest_label}"), MONO, MONO_SMALL, tokens.brand),
+                ]
+                .align_y(alignment::Vertical::Center),
+                text(format!(
+                    "{dest_label} is auto-added to this placement so renders stay complete"
+                ))
+                .font(SANS)
+                .size(XS)
+                .color(tokens.muted),
+            ]
+            .spacing(2)
+            .into()
+        } else {
+            row![
+                label(impact.board, MONO, XS, tokens.muted),
+                space::horizontal(),
+                label("✓ 100% ok", MONO, MONO_SMALL, tokens.ok),
+            ]
+            .align_y(alignment::Vertical::Center)
+            .into()
+        }
+    });
+    let inner = column![
+        label("COVERAGE IMPACT OF MOVING", SANS_SEMIBOLD, XS, tokens.muted),
+        Column::with_children(rows).spacing(5),
+    ]
+    .spacing(6);
+    container(inner)
+        .padding([8, 10])
+        .width(Length::Fill)
+        .style(move |_| card(tokens.canvas, tokens.divider))
         .into()
 }
 
 /// What can be done with keys.
-fn deeds<'a>(tokens: &'static Tokens) -> Element<'a, Message> {
+fn deeds(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let move_btn = studio.move_target.clone().map(|dest| {
+        let n = studio.selected.len();
+        primary(
+            tokens,
+            format!("Move {n} Cap{}", if n == 1 { "" } else { "s" }),
+            "",
+            Some(Message::MoveSelectedTo(dest)),
+        )
+    });
     let deeds = row![
+        move_btn,
         secondary(tokens, "Duplicate", Message::Duplicate),
         space::horizontal(),
         danger(tokens, "Delete", Message::Delete),
-    ];
+    ]
+    .spacing(6);
     container(deeds).padding(iced::padding::top(4)).into()
 }
 

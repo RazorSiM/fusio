@@ -593,6 +593,8 @@ fn a_built_in_keyboard_is_copied_and_then_its_case_is_changed() {
     send(&mut studio, Message::AddExample(ExampleBoard::Split3x6));
     assert!(studio.own_layout().is_none());
     assert!(studio.typed_on_board(Field::TypingAngle, "5").is_none());
+    // Dismiss the one-question missing-caps card to inspect layout & case rules.
+    click(&mut studio, "Choose for Each Cap");
     click(&mut studio, "Copy to layouts/");
     settle(&mut studio);
     type_into(&mut studio, Field::TypingAngle, &["3", "3.", "3.5"]);
@@ -861,7 +863,8 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
     // Elsewhere nobody counts, and here they do again.
     studio.change(app::Message::Go(Tab::Kits));
-    studio.change(app::Message::AddPreset(KitPreset::Forty));
+    studio.change(app::Message::AddPreset(KitPreset::Alice));
+    assert_eq!(studio.refused, None);
     settle(&mut studio);
     assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
     studio.change(app::Message::Go(Tab::Boards));
@@ -1048,7 +1051,8 @@ fn the_problems_show_here_too() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
     send(&mut studio, Message::AddExample(ExampleBoard::Alice));
-    click(&mut studio, "3 issues");
+    // All missing caps for Alice are grouped into one issue entry in the top bar.
+    click(&mut studio, "1 issue");
     settle(&mut studio);
     assert!(matches!(studio.panel, Some(Panel::Problems(_))));
     picture(&studio, "boards-problems.png");
@@ -1201,4 +1205,80 @@ fn a_keyboard_that_is_named_and_then_deleted_is_the_same_one() {
     type_into(&mut studio, Field::BoardName, &["desk"]);
     studio.change(tell(Message::Delete(name)));
     assert_eq!((names(&studio), &studio.refused), (vec!["hhkb"], &None));
+}
+
+#[test]
+fn one_question_delta_card_resolves_all_missing_caps_in_one_step() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let kits_before = studio.keyset.kits.len();
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    // Adding an incomplete board immediately opens the one-question delta card with dashed preview.
+    assert!(studio.boards.active_question("alice").is_some());
+    assert!(studio.preview_fill_style().is_some());
+    // All missing caps for Alice are grouped into one issue entry in the top bar.
+    window(&studio).find("1 issue").unwrap();
+    window(&studio).find("1 question").unwrap();
+    window(&studio)
+        .find("Dashed caps are new. The keyboard shows them as they would look.")
+        .unwrap();
+    picture(&studio, "boards-delta-question.png");
+
+    // Apply default "new add-on kit" resolution in ONE Undo step.
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(studio.refused, None);
+    assert_eq!(studio.boards.active_question("alice"), None);
+    assert_eq!(studio.keyset.kits.len(), kits_before + 1);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+    assert_eq!(studio.compiled.errors, []);
+
+    // One Ctrl Z reverts the entire new kit + placement wiring at once.
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(studio.keyset.kits.len(), kits_before);
+    assert_ne!(seats(&studio, SeatStatus::Missing), [] as [usize; 0]);
+
+    // Regression: "Add directly into Base" shifts kits below Base so zero `overlapping-kits` occur.
+    send(&mut studio, Message::OpenDelta);
+    send(&mut studio, Message::DeltaChoice(DeltaChoice::IntoBase));
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(studio.refused, None);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+    assert_eq!(
+        studio.compiled.errors,
+        [],
+        "appending into base shifts lower kits with zero overlaps"
+    );
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_ne!(seats(&studio, SeatStatus::Missing), [] as [usize; 0]);
+
+    // Re-open via Resolve All… and test preview-only fill in one Undo step.
+    send(&mut studio, Message::OpenDelta);
+    send(&mut studio, Message::DeltaChoice(DeltaChoice::FillOnly));
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(studio.keyset.kits.len(), kits_before);
+    assert!(own(&studio).fill.is_some());
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+
+    // `+ Scaffold` defaults to `Only missing caps`: adding `Forty` (already in demo) is refused
+    // cleanly, while `Alice` adds only unique caps with zero duplicate alphas.
+    studio.change(app::Message::Go(Tab::Kits));
+    assert!(studio.kitting.preset_only_missing);
+    studio.change(app::Message::AddPreset(KitPreset::Forty));
+    assert!(
+        studio
+            .refused
+            .as_deref()
+            .is_some_and(|why| why.contains("already in your set")),
+        "{:?}",
+        studio.refused
+    );
+    studio.change(app::Message::AddPreset(KitPreset::Alice));
+    assert_eq!(studio.refused, None);
+    let added = studio.keyset.kits.last().unwrap();
+    assert!(
+        !added.keys.iter().any(|k| k.legend == "A"),
+        "deduplicated preset never adds duplicate alphas"
+    );
 }

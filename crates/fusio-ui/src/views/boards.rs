@@ -347,9 +347,13 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
     let board = board.and_then(|place| studio.compiled.boards.get(place));
     let board = board.filter(|board| board.layout.is_some());
     let own = studio.own_board();
+    let has_question = studio
+        .own_board()
+        .is_some_and(|(name, _)| studio.boards.active_question(name).is_some());
     let state = match (own, board) {
         (None, _) => None,
         (Some(_), None) => Some(badge(tokens, Tone::Error, "Has a problem")),
+        (Some(_), Some(_)) if has_question => Some(badge(tokens, Tone::Brand, "1 question")),
         (Some(_), Some(board)) => {
             let (tone, words) = match (board.totals.missing, state_of(board)) {
                 (0, (Tone::Ok, _)) => (Tone::Ok, "All as designed".to_owned()),
@@ -460,6 +464,19 @@ fn large<'a>(
     let legend = container(legend(studio, totals))
         .width(width)
         .height(LEGEND);
+    let preview_note = studio.boards.active_question(name).map(|_| {
+        let note_pos = Point::new(
+            ((area.width - width) / 2.0).max(0.0),
+            below.y + LEGEND + 6.0,
+        );
+        let words = label(
+            "Dashed caps are new. The keyboard shows them as they would look.",
+            SANS,
+            XS,
+            tokens.muted,
+        );
+        pin(container(words).center_x(width)).position(note_pos)
+    });
     let on_screen = OnScreen::of(picture, spots.canvas, studio.scale);
     let place = |seat: usize| {
         let seats = studio.boards.seats.as_ref()?;
@@ -477,6 +494,7 @@ fn large<'a>(
         space().width(Length::Fill).height(Length::Fill),
         pin(keyboard).position(spots.card),
         pin(legend).position(below),
+        preview_note,
         hint,
         opened.flatten(),
     ]
@@ -490,6 +508,9 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
         sized: app::Message::BoardSized,
     });
     let own = own.width(Length::Fill).height(Length::Fill);
+    let preview_new = studio
+        .own_board()
+        .is_some_and(|(name, _)| studio.boards.active_question(name).is_some());
     let seats = studio.boards.seats.as_deref().map(|seats| {
         let seats = SeatsCanvas {
             tokens: studio.tokens,
@@ -498,6 +519,7 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
             scale: studio.scale,
             over: studio.boards.over,
             open: studio.boards.open,
+            preview_new,
         };
         canvas(seats).width(Length::Fill).height(Length::Fill)
     });
@@ -516,7 +538,17 @@ fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
         part.spacing(6).align_y(alignment::Vertical::Center)
     };
     let made_up = (totals.filled > 0).then(|| part(tokens.brand, totals.filled, "Made up"));
-    let kits = studio.own_board().map(|(_, own)| own.kits.join(" → "));
+    let kits = studio.own_board().map(|(_, own)| {
+        if own.kits.len() > 3 {
+            format!(
+                "{} → +{} more",
+                own.kits[..2].join(" → "),
+                own.kits.len() - 2
+            )
+        } else {
+            own.kits.join(" → ")
+        }
+    });
     let kits = kits.map(|kits| {
         let kits = label(format!("Kit priority: {kits}"), MONO, XS, tokens.subtle);
         let kits = container(kits).width(Length::Fill).clip(true);

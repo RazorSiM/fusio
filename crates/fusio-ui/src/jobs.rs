@@ -67,8 +67,9 @@ pub struct Board {
 pub enum Job {
     /// The last number tells which icons and fonts it is for.
     Sheet(Arc<Keyset>, Arc<Looks>, f64, u64),
-    /// The keyset's placement at this place.
-    Board(Arc<Keyset>, usize, f64, (u64, u64)),
+    /// The keyset's placement at this place, with an optional temporary fill style index for
+    /// previewing missing caps before committing them.
+    Board(Arc<Keyset>, usize, f64, (u64, u64), Option<usize>),
     /// A colourway by its name, and the keyset in its colours: the placement at this place, or the
     /// kit sheet without one.
     Attempt(String, Arc<Keyset>, Option<usize>, f64, (u64, u64)),
@@ -91,8 +92,15 @@ impl Job {
                 let sheet = Sheet::draw(&keyset, &looks, scale, assets).map(Arc::new);
                 Done::Sheet(sheet.map_err(|error| error.to_string()))
             }
-            Self::Board(keyset, placement, scale, look) => {
-                let board = Board::draw(&keyset, &keyset.placements[placement], scale, look);
+            Self::Board(keyset, placement, scale, look, preview_fill) => {
+                let mut own = keyset.placements[placement].clone();
+                if own.fill.is_none()
+                    && let Some(fill) = preview_fill
+                    && let Some(style) = keyset.styles.get(fill)
+                {
+                    own.fill = Some(Arc::clone(style));
+                }
+                let board = Board::draw(&keyset, &own, scale, look);
                 Done::Board(board.map(Arc::new).map_err(|error| error.to_string()))
             }
             Self::Attempt(name, keyset, placement, scale, look) => {

@@ -51,6 +51,7 @@ fn all_starts() -> Vec<Start> {
                             modifiers,
                             script,
                             keyboard: FirstKeyboard::Best,
+                            ..Scaffold::Tkl.start()
                         });
                     }
                 }

@@ -129,6 +129,8 @@ pub struct SeatsCanvas<'a> {
     pub scale: f32,
     pub over: Option<usize>,
     pub open: Option<usize>,
+    /// When true, missing seats are being previewed as new caps and draw dashed brand rings.
+    pub preview_new: bool,
 }
 
 impl canvas::Program<app::Message> for SeatsCanvas<'_> {
@@ -175,7 +177,16 @@ impl canvas::Program<app::Message> for SeatsCanvas<'_> {
             rounded(&corners, SMALL)
         };
         let line = |colour: Color, width| Stroke::default().with_color(colour).with_width(width);
-        let sign = |seat: &SeatAt| Sign::of(self.tokens, seat.status(), seat.is_shown());
+        let sign = |seat: &SeatAt| {
+            if self.preview_new && seat.status() == SeatStatus::Missing {
+                Some(Sign {
+                    ink: self.tokens.brand,
+                    is_dashed: true,
+                })
+            } else {
+                Sign::of(self.tokens, seat.status(), seat.is_shown())
+            }
+        };
         for seat in &self.seats.0 {
             if let Some(sign) = sign(seat) {
                 let ring = ring(seat);

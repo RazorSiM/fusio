@@ -17,8 +17,8 @@ use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_studio::palettes::Palette;
 use fusio_studio::reach::{Designs, Reach};
 use fusio_studio::scaffold::{
-    FirstKeyboard, Git, Made, Order, Outlook, Site, Start, full, look_at_site, new_name, said,
-    short,
+    FirstKeyboard, Git, KitGrouping, Made, Order, Outlook, Site, Start, StartMode, full,
+    look_at_site, new_name, said, short,
 };
 use iced::Size;
 
@@ -34,7 +34,13 @@ pub enum Message {
     /// It was chosen.
     Chosen(PathBuf),
     Profile(ProfileId),
-    /// Take a kit, or leave it out.
+    /// Switch between board-first kitting and raw kit presets.
+    Mode(StartMode),
+    /// Toggle a target keyboard in board-first mode.
+    Board(ExampleBoard),
+    /// Choose whether deduplicated caps go into one Base kit or Base + add-on kits.
+    Grouping(KitGrouping),
+    /// Take a kit, or leave it out (raw kit presets mode).
     Kit(KitPreset),
     /// `None`: the usual one.
     BottomRow(Option<SculptRow>),
@@ -179,7 +185,10 @@ impl Wanted {
         let has_room = |size: Size| size.width > 0.0 && size.height > 0.0;
         let fitted =
             |subject: Subject<'_>, size| Picture::fitted(keyset, subject, size, self.scale);
-        let first = keyset.placements.first();
+        let preview_name = outlook.keyboard.map(ExampleBoard::as_str);
+        let first = preview_name
+            .and_then(|name| keyset.placements.iter().find(|p| p.name == name))
+            .or_else(|| keyset.placements.first());
         let board = first.filter(|_| has_room(self.board)).map(|placement| {
             let layout = Layout::for_placement(placement, keyset.rows())?;
             let placed = place(keyset, &layout, Some(placement));
@@ -246,7 +255,7 @@ impl Wizard {
 
     /// How many of QMK's keyboards the kits fit, if that is known, and whether it is of these kits.
     pub fn reach(&self) -> Option<(&Reach, bool)> {
-        if self.start.kits.is_empty() {
+        if self.start.is_empty() {
             return None;
         }
         let is_of = |keyset: &Arc<Keyset>| {
@@ -264,7 +273,7 @@ impl Wizard {
     /// Whether it can be made, as far as anybody knows.
     pub fn can_make(&self) -> bool {
         let is_free = self.site().is_none_or(|site| site.folder.is_ok());
-        self.making == Making::No && !self.start.kits.is_empty() && is_free
+        self.making == Making::No && !self.start.is_empty() && is_free
     }
 
     pub fn change(&mut self, message: Message) {
@@ -273,6 +282,9 @@ impl Wizard {
             Message::Parent(parent) => self.parent = parent,
             Message::Chosen(folder) => self.parent = short(&folder),
             Message::Profile(profile) => self.start.set_profile(profile),
+            Message::Mode(mode) => self.start.mode = mode,
+            Message::Board(board) => self.start.turn_board(board),
+            Message::Grouping(grouping) => self.start.grouping = grouping,
             Message::Kit(preset) => self.start.turn(preset),
             Message::BottomRow(row) => self.start.bottom_row = row,
             Message::Palette(palette) => self.start.palette = palette,

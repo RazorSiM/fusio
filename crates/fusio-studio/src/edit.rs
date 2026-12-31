@@ -1123,6 +1123,8 @@ fn move_keys_to_kit(
         .fold(0.0_f64, f64::max);
     crate::kitting::pack_entries(&mut moved, start_y);
     dest.keys.extend(moved);
+    // Shift any kits positioned below `to` downward so growing `to` never causes cross-kit overlap.
+    crate::kitting::push_kits_below(draft, to);
     Ok(())
 }
 

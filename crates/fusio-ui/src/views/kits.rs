@@ -2,26 +2,30 @@
 //! the inspector.
 
 use iced::widget::pane_grid::{self, PaneGrid};
-use iced::widget::{Column, canvas, column, container, row, scrollable, space, stack};
-use iced::{Color, Element, Length, alignment};
+use iced::widget::{
+    Column, Row, button, canvas, column, container, mouse_area, row, scrollable, space, stack,
+};
+use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
 use super::project::{side, vertical};
 use super::{compare, inspector, panels};
-use crate::app::{DIVIDER, Message, Part, Shown, Studio, Tab, UNIT_MM};
+use crate::app::{
+    BoardIsolation, DIVIDER, Message, MoveDestination, Part, Shown, Studio, Tab, UNIT_MM,
+};
 use crate::attempts::Compared;
 use crate::canvas::kit_canvas::KitCanvas;
 use crate::canvas::overlay::Overlay;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row, label, list,
-    list_row, primary, section_header_with, section_header_with_two, segments, select,
+    Choice, KitRowArgs, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row,
+    label, link, list, list_row, primary, secondary, section_header_with, segments, select,
     thin_scrollbar,
 };
 use crate::icons::colour;
 use crate::import;
 use crate::panel::Panel;
 use crate::theme::{
-    BASE, MD, MEDIUM, MONO, SANS, SANS_MEDIUM, SANS_SEMIBOLD, TINY, Tokens, XS, line,
+    BASE, MD, MEDIUM, MONO, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, TINY, Tokens, XS, line,
 };
 
 /// The part of the studio for kits and colours, below the bar at the top.
@@ -137,13 +141,6 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
         list_row(tokens, content, [6, 8], is_chosen, press)
     });
     let styles = Column::with_children(styles).spacing(2);
-    let kits = keyset.kits.iter().enumerate();
-    let kits = kits.map(|(n, kit)| {
-        let (is_chosen, is_hidden) = (n == studio.kit, !studio.shows(n));
-        let (press, turn) = (Message::ShowKit(n), Message::TurnKit(n));
-        kit_list_row(tokens, kit, is_chosen, is_hidden, press, turn)
-    });
-    let kits = Column::with_children(kits).spacing(2);
 
     let upper = column![
         colourways(studio),
@@ -170,18 +167,127 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
     ];
     let upper = container(upper.spacing(10)).padding([8, 14]);
     let upper = thin_scrollbar(tokens, scrollable(upper).height(Length::Fill));
+    column![upper, kits_sidebar(studio)].into()
+}
+
+fn kits_sidebar(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let keyset = &studio.keyset;
+    let has_selection = !studio.selected.is_empty();
+    let kit_count = keyset.kits.len();
+    let kits = keyset.kits.iter().enumerate().map(|(n, kit)| {
+        let (is_chosen, is_hidden) = (n == studio.kit, !studio.shows(n));
+        let in_this_kit = studio.selected.iter().filter(|at| at.kit == n).count();
+        let drop_count = studio.selected.len().saturating_sub(in_this_kit);
+        let is_drop_target = has_selection && drop_count > 0;
+        let dest = MoveDestination::Kit(kit.id.clone());
+        let is_drop_hovered = studio.hovered_kit_drop.as_ref() == Some(&dest);
+        let press = if is_drop_target {
+            Message::MoveSelectedTo(dest.clone())
+        } else {
+            Message::ShowKit(n)
+        };
+        let (move_up, move_down) = if kit_count > 1 && !has_selection {
+            (
+                (n > 0).then_some(Message::ReorderKit(n, -1)),
+                (n + 1 < kit_count).then_some(Message::ReorderKit(n, 1)),
+            )
+        } else {
+            (None, None)
+        };
+        kit_list_row(
+            tokens,
+            KitRowArgs {
+                kit,
+                is_chosen,
+                is_hidden,
+                drop_count,
+                is_drop_hovered,
+                leaving_count: if has_selection { in_this_kit } else { 0 },
+                press,
+                turn: Message::TurnKit(n),
+                move_up,
+                move_down,
+                on_enter_drop: is_drop_target.then(|| Message::HoverKitDrop(Some(dest))),
+                on_exit_drop: is_drop_target.then(|| Message::HoverKitDrop(None)),
+            },
+        )
+    });
+    let kits = Column::with_children(kits).spacing(3);
+    let drop_new = has_selection.then(|| drop_new_kit_zone(studio));
+    let drag_hint = has_selection.then(|| {
+        label(
+            "Click or drag selected caps onto a kit below.",
+            SANS,
+            TINY,
+            tokens.subtle,
+        )
+    });
     // However many kits there are, some of the palette shows.
-    let kits = container(thin_scrollbar(tokens, scrollable(kits))).max_height(300);
-    let kits_title = section_header_with_two(
+    let kits = container(thin_scrollbar(
         tokens,
-        "Kits",
-        keyset.kits.len(),
-        ("+ Import", Message::InImport(import::Message::Open)),
-        ("+ Scaffold", Message::Open(Panel::Presets)),
+        scrollable(column![kits, drop_new].spacing(6)),
+    ))
+    .max_height(300);
+    let kits_head = row![
+        label("KITS", SANS_SEMIBOLD, XS, tokens.muted),
+        label(keyset.kits.len().to_string(), MONO, TINY, tokens.subtle),
+        space::horizontal(),
+        link(tokens, "+ Empty", Message::AddEmptyKit),
+        link(tokens, "+ Scaffold", Message::Open(Panel::Presets)),
+        link(tokens, "+ Import", Message::InImport(import::Message::Open)),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+    let kits_title = column![kits_head, hairline(tokens)]
+        .spacing(6)
+        .padding([6, 0]);
+    let lower = container(column![kits_title, drag_hint, kits].spacing(4));
+    lower
+        .padding(iced::padding::horizontal(14).bottom(12))
+        .into()
+}
+
+fn drop_new_kit_zone(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let n = studio.selected.len();
+    let hot = studio.hovered_kit_drop == Some(MoveDestination::NewKit);
+    let text_label = format!(
+        "+ Drop {n} cap{} here to create a new kit",
+        if n == 1 { "" } else { "s" }
     );
-    let lower = container(column![kits_title, kits]);
-    let lower = lower.padding(iced::padding::horizontal(14).bottom(12));
-    column![upper, lower].into()
+    let btn = button(
+        container(label(
+            text_label,
+            SANS_MEDIUM,
+            XS,
+            if hot { tokens.brand } else { tokens.muted },
+        ))
+        .center_x(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([8, 8])
+    .on_press(Message::MoveSelectedTo(MoveDestination::NewKit))
+    .style(move |_, status| {
+        let active = hot || status == button::Status::Hovered;
+        button::Style {
+            background: Some(
+                if active {
+                    tokens.brand_soft
+                } else {
+                    tokens.canvas
+                }
+                .into(),
+            ),
+            border: line(if active { tokens.brand } else { tokens.divider }, SMALL),
+            text_color: tokens.ink,
+            ..button::Style::default()
+        }
+    });
+    mouse_area(btn)
+        .on_enter(Message::HoverKitDrop(Some(MoveDestination::NewKit)))
+        .on_exit(Message::HoverKitDrop(None))
+        .into()
 }
 
 // ------------------------------------------------------------------------------- the middle
@@ -279,6 +385,8 @@ fn sheet(studio: &Studio) -> Element<'_, Message> {
         count,
     ];
     let title = title.spacing(8).align_y(alignment::Vertical::Center);
+    let isolation_bar = isolation_chips(studio);
+    let floating_bar = floating_selection_bar(studio);
     let canvases = stack![
         canvas(KitCanvas(studio))
             .width(Length::Fill)
@@ -286,10 +394,154 @@ fn sheet(studio: &Studio) -> Element<'_, Message> {
         canvas(Overlay(studio))
             .width(Length::Fill)
             .height(Length::Fill),
+        floating_bar,
     ];
     // Without a graphics card, nothing else keeps pictures inside a canvas.
     let canvases = container(canvases).clip(true);
-    column![container(title).padding([8, 14]), canvases].into()
+    let header: Element<'_, Message> = if let Some(iso_bar) = isolation_bar {
+        column![title, iso_bar].spacing(6).into()
+    } else {
+        title.into()
+    };
+    column![container(header).padding([8, 14]), canvases].into()
+}
+
+/// Board-usage filter chips above the kit sheet (`All`, `Shared`, `<board>-only`), using cached
+/// usage counts so hover/repaints perform zero layout solves.
+fn isolation_chips(studio: &Studio) -> Option<Element<'_, Message>> {
+    if studio.keyset.placements.len() < 2 {
+        return None;
+    }
+    let tokens = studio.tokens;
+    let total_caps: usize = studio.keyset.kits.iter().map(|k| k.keys.len()).sum();
+    let chip_btn = |text_label: String, is_on: bool, press: Message| -> Element<'_, Message> {
+        button(label(
+            text_label,
+            SANS_MEDIUM,
+            TINY,
+            if is_on { tokens.brand } else { tokens.muted },
+        ))
+        .padding([3, 8])
+        .on_press(press)
+        .style(move |_, status| {
+            let ground = if is_on {
+                tokens.brand_soft
+            } else if status == button::Status::Hovered {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            button::Style {
+                background: Some(ground.into()),
+                border: line(if is_on { tokens.brand } else { tokens.divider }, 999.0),
+                ..button::Style::default()
+            }
+        })
+        .into()
+    };
+
+    let mut chips: Vec<Element<'_, Message>> = vec![
+        label("Isolate by board:", SANS, XS, tokens.muted).into(),
+        chip_btn(
+            format!("All ({total_caps})"),
+            studio.isolation.is_none(),
+            Message::IsolateByBoard(None),
+        ),
+    ];
+    let shared = studio.board_usage.shared_core.len();
+    if shared > 0 {
+        chips.push(chip_btn(
+            format!("Shared core ({shared})"),
+            studio.isolation == Some(BoardIsolation::SharedCore),
+            Message::IsolateByBoard(Some(BoardIsolation::SharedCore)),
+        ));
+    }
+    for (name, only) in &studio.board_usage.board_only {
+        if !only.is_empty() {
+            let target = BoardIsolation::BoardOnly(name.clone());
+            let is_on = studio.isolation.as_ref() == Some(&target);
+            chips.push(chip_btn(
+                format!("{name}-only ({})", only.len()),
+                is_on,
+                Message::IsolateByBoard(Some(target)),
+            ));
+        }
+    }
+
+    if chips.len() <= 2 {
+        return None;
+    }
+    Some(
+        Row::with_children(chips)
+            .spacing(6)
+            .align_y(alignment::Vertical::Center)
+            .wrap()
+            .vertical_spacing(4)
+            .into(),
+    )
+}
+
+/// Floating selection action bar anchored at the top-center of the kit sheet when caps are selected.
+fn floating_selection_bar(studio: &Studio) -> Option<Element<'_, Message>> {
+    if studio.selected.is_empty() {
+        return None;
+    }
+    let tokens = studio.tokens;
+    let count = studio.selected.len();
+    let other_kit = studio
+        .keyset
+        .kits
+        .iter()
+        .enumerate()
+        .find(|(idx, _)| studio.selected.iter().any(|at| at.kit != *idx));
+    let move_other = other_kit.map(|(_, kit)| {
+        let name = if kit.name.is_empty() {
+            &kit.id
+        } else {
+            &kit.name
+        };
+        primary(
+            tokens,
+            format!("Move to {name}"),
+            "",
+            Some(Message::MoveSelectedTo(MoveDestination::Kit(
+                kit.id.clone(),
+            ))),
+        )
+    });
+    let extract = secondary(
+        tokens,
+        "Extract to New Kit…",
+        Message::MoveSelectedTo(MoveDestination::NewKit),
+    );
+    let duplicate = ghost(tokens, "Duplicate", Some(Message::Duplicate));
+    let pill = row![
+        badge_mono(tokens, Tone::Brand, format!("{count} selected")),
+        move_other,
+        extract,
+        duplicate,
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
+    let bar = container(pill)
+        .padding([6, 10])
+        .style(move |_| container::Style {
+            background: Some(tokens.surface.into()),
+            border: line(tokens.brand_line, MEDIUM),
+            shadow: Shadow {
+                color: Color::BLACK.scale_alpha(0.35),
+                offset: Vector::new(0.0, 4.0),
+                blur_radius: 14.0,
+            },
+            ..container::Style::default()
+        });
+    Some(
+        container(iced::widget::opaque(bar))
+            .width(Length::Fill)
+            .align_x(alignment::Horizontal::Center)
+            .padding(iced::padding::top(8))
+            .into(),
+    )
 }
 
 /// What is there before the first kit.

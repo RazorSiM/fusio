@@ -26,6 +26,17 @@ Drag keys on the kit sheet, and see the keyboard below it wear them. The left si
 the styles and the kits, and the right side has all that a selected key, a kit or the keyset can be.
 The square before a kit hides it on the sheet, to have the others for yourself. Nothing else changes.
 
+- **Organising kits:** *+ Empty* adds an empty kit, and arrows beside each kit change kit priority.
+  When caps are selected, drag or click any other kit row (or *+ Drop N caps here to create a new
+  kit*), use the floating selection bar, or change *Belongs to Kit* in the Inspector to move them as
+  one `Ctrl Z` step with automatic packing, optional source-row tidying, live per-board coverage
+  impact, and automatic placement wiring.
+- **Isolate by board:** when a keyset has multiple keyboards, chips in the toolbar (*All*, *Shared
+  core*, `<board>-only`) isolate caps by board usage and dim the rest so board-exclusive caps can be
+  extracted into an add-on kit in two clicks.
+- **+ Scaffold:** defaults to *Only missing caps* so adding a preset kit never duplicates alphas or
+  modifiers already in your set, with a switch for a *Full standalone kit*.
+
 **Compare** shows [colourways](format.md#colourways) beside each other. *Try Another* begins one that
 looks like the one that shows, and from then on a colour that you change is changed there alone. *Use
 This One* makes its colours the keyset's own. Those that it had stay as the colourway `earlier`.
@@ -43,7 +54,12 @@ QMK's becomes a file in `layouts/`, and the right side says what had to be guess
 keyboards are fetched only when you ask for that. *+ QMK / KLE* opens the
 [import](#new-keysets-and-imports), which shows a keyboard before you take it.
 
-**What a keyboard lacks:** a line round a seat says that it does not have the cap that the keyboard was
+**What a keyboard lacks:** when a newly added keyboard needs more caps, one decision card asks where
+all of its unique missing caps should go — into a new add-on kit, packed into an existing kit, or
+made up as preview fill — as a single `Ctrl Z` step, while showing the new caps dashed on the
+keyboard beforehand. All missing caps of one keyboard count as one entry in the problems list and in
+Render Studio (while `fusio validate` still reports each). Click *Choose for Each Cap* to inspect
+seats individually: a line round a seat says that it does not have the cap that the keyboard was
 designed with. How a seat fares is what [`fusio coverage`](layouts.md#coverage) says about it, and the
 line below the keyboard counts these results.
 
@@ -132,10 +148,11 @@ This film makes a keyset from the first click to the render, in seven steps. It 
 
 <Film name="making-of" title="Film, 2 minutes: making the keyset Disc Two from scratch, in seven steps" />
 
-*New Keyset Project* on the first screen puts a keyset together: a [profile](profiles.md), any of the
-[ready-made kits](cli.md#fusio-kit-scaffold), a palette, and how the caps are printed. The right side
-shows the kit sheet and the first keyboard as they will be. The keyboard is one of the [example
-boards](layouts.md#the-example-boards) that the kits cover. Whatever you choose, `fusio validate` finds
+*New Keyset Project* on the first screen defaults to **Pick Keyboards**: choose the target
+[example boards](layouts.md#the-example-boards) your set should fit, and Fusio builds deduplicated
+kits with zero duplicate alphas or modifiers — either as *One Base Kit* or *Base + add-on kits* —
+with live delta cap counts and board previews. Switch to *Pick Raw Kit Presets* to choose
+[ready-made kits](cli.md#fusio-kit-scaffold) directly. Whatever you choose, `fusio validate` finds
 nothing wrong with the new project.
 
 If QMK's keyboards are on your computer, a line says how many of them the kits fit, by the rules of

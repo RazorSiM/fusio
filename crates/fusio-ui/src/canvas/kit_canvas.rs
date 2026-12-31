@@ -77,7 +77,7 @@ impl KitCanvas<'_> {
         // Sprites have one size, and while others are drawn for a new zoom they are stretched.
         let stretched = (camera.px_per_mm(scale) / sheet.px_per_mm) as f32;
         let is_sharp = (stretched - 1.0).abs() < 1e-4;
-        let mut put = |sprite: &Sprite, middle: Point| {
+        let put = |frame: &mut Frame, sprite: &Sprite, middle: Point| {
             let [x, y] = sprite.corner_px.map(|side| side as f32 * stretched / scale);
             let [width, height] = sprite.size_px.map(|side| side as f32 * stretched / scale);
             let area = Rectangle::new(
@@ -101,24 +101,51 @@ impl KitCanvas<'_> {
             let look = self.0.look(at);
             (at, middle, sheet.layers(look, &at.in_file(&self.0.keyset)))
         });
-        // Keys that are worked on lie on the others, with their shadows.
-        let (upper, lower): (Vec<_>, Vec<_>) =
-            keys.partition(|(at, _, _)| self.0.selected.binary_search(at).is_ok());
-        for keys in [lower, upper] {
-            let keys = keys.iter();
-            let keys: Vec<_> = keys
+        let isolated = self.0.isolation.is_some().then(|| {
+            let mut set = self.0.isolated_keys().to_vec();
+            set.sort_unstable();
+            set
+        });
+        // Keys that are isolated (or selected) lie cleanly on top; when board isolation is active,
+        // non-isolated keys are softly veiled into the backdrop so isolated caps pop out.
+        let (upper, lower): (Vec<_>, Vec<_>) = if let Some(iso) = &isolated {
+            keys.partition(|(at, _, _)| iso.binary_search(at).is_ok())
+        } else {
+            keys.partition(|(at, _, _)| self.0.selected.binary_search(at).is_ok())
+        };
+        let draw_group = |frame: &mut Frame,
+                          group: &[(
+            fusio_studio::spatial::KeyAt,
+            Point,
+            Option<&fusio_core::preview::render2d::CapLayers>,
+        )]| {
+            let group: Vec<_> = group
+                .iter()
                 .filter_map(|(_, at, layers)| Some((at, (*layers)?)))
                 .collect();
-            for (middle, layers) in &keys {
-                put(&sheet.sprites[layers.shadow], **middle);
+            for (middle, layers) in &group {
+                put(frame, &sheet.sprites[layers.shadow], **middle);
             }
-            for (middle, layers) in &keys {
+            for (middle, layers) in &group {
                 let layers = [Some(layers.cap), layers.legend, layers.clear];
                 for layer in layers.into_iter().flatten() {
-                    put(&sheet.sprites[layer], **middle);
+                    put(frame, &sheet.sprites[layer], **middle);
                 }
             }
+        };
+        draw_group(frame, &lower);
+        if isolated.is_some() {
+            let area = self.0.sheet_area();
+            let corner = camera.to_screen(area.origin(), size);
+            let end = camera.to_screen(kurbo::Point::new(area.x1, area.y1), size);
+            let rect = Path::rounded_rectangle(
+                corner,
+                Size::new(end.x - corner.x, end.y - corner.y),
+                MEDIUM.into(),
+            );
+            frame.fill(&rect, colour(self.0.keyset.backdrop.hex).scale_alpha(0.62));
         }
+        draw_group(frame, &upper);
     }
 }
 

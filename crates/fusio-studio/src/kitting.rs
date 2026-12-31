@@ -6,7 +6,7 @@ use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
 use fusio_core::kit::kit::{Key, usual_homing};
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
 use fusio_core::layout::ExampleBoard;
-use fusio_core::layout::coverage::Coverage;
+use fusio_core::layout::coverage::{Coverage, SeatStatus};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
 use fusio_core::profile::bottom_row::Rows;
@@ -17,6 +17,7 @@ use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::{FusioError, ValidationError};
 
 use crate::compiled::{MissingCap, key_for};
+use crate::draft::ProjectDraft;
 use crate::edit::{Edit, KeyRef, free_name};
 use crate::sheet::GAP;
 use crate::spatial::{self, KeyAt};
@@ -63,6 +64,17 @@ pub struct BoardFirstPlan {
     pub total_caps: usize,
     /// How many duplicate caps were eliminated compared to combining un-deduplicated presets.
     pub deduped_count: usize,
+    /// Exact incremental cap count contributed by each selected board (sums to `total_caps`).
+    pub per_board_added: BTreeMap<ExampleBoard, usize>,
+}
+
+/// Precomputed board-usage partition for fast UI rendering (`Isolate by board`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BoardUsage {
+    /// Caps used by two or more placements.
+    pub shared_core: Vec<KeyAt>,
+    /// Per-placement exclusive caps `(placement_name, keys)` in placement order.
+    pub board_only: Vec<(String, Vec<KeyAt>)>,
 }
 
 /// Coverage change on one placement if a set of keys is moved to another kit.
@@ -75,9 +87,22 @@ pub struct BoardImpact {
     pub after_wrong_row: usize,
     pub before_filled: usize,
     pub after_filled: usize,
-    /// Seat IDs that would lose coverage (becoming missing, wrong-row, or filled) if `to_kit` is
-    /// not in this board's kit list.
+    pub before_as_designed: usize,
+    pub after_as_designed: usize,
+    /// Seat IDs that would lose coverage (becoming missing, wrong-row, filled, or stand-in) if
+    /// `to_kit` is not in this board's kit list.
     pub lost_seats: Vec<String>,
+}
+
+impl BoardImpact {
+    /// Whether this placement loses coverage quality unless the destination kit is added to it.
+    #[must_use]
+    pub fn regressed(&self) -> bool {
+        self.after_missing > self.before_missing
+            || self.after_wrong_row > self.before_wrong_row
+            || self.after_filled > self.before_filled
+            || self.after_as_designed < self.before_as_designed
+    }
 }
 
 /// Normalize legend aliases so `Control`/`Ctrl`, `Return`/`Enter`, etc. deduplicate cleanly.
@@ -412,11 +437,122 @@ pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
     let display = free_name(name, " ", taken_names);
     let kit = KitFile {
         name: display,
+        legends: keyset
+            .kits
+            .first()
+            .map(|k| k.options.clone())
+            .unwrap_or_default(),
         keys: Vec::new(),
         ..KitFile::default()
     };
     let at = next_kit_at(keyset);
     (id.clone(), Edit::AddKit { id, kit, at })
+}
+
+/// Shift kits positioned below `grown_id` downward in `draft` so growing `grown_id` never creates
+/// cross-kit sheet overlaps (`overlapping-kits`).
+pub fn push_kits_below(draft: &mut ProjectDraft, grown_id: &str) {
+    let Some(keyset) = draft.keyset.as_mut().map(std::sync::Arc::make_mut) else {
+        return;
+    };
+    let mut boxes: Vec<(String, [f64; 4])> = keyset
+        .kits
+        .iter()
+        .map(|entry| {
+            let b = draft
+                .kits
+                .get(&entry.kit)
+                .map_or([entry.at[0], entry.at[1], entry.at[0], entry.at[1]], |k| {
+                    kit_file_sheet_box(k, entry.at)
+                });
+            (entry.kit.clone(), b)
+        })
+        .collect();
+
+    let shifts = compute_cascade_shifts(&mut boxes, grown_id);
+    for (id, dy) in shifts {
+        if let Some(entry) = keyset.kits.iter_mut().find(|k| k.kit == id) {
+            entry.at[1] = round_grid(entry.at[1] + dy);
+        }
+    }
+}
+
+/// Compute `Edit::MoveKit` shifts needed when appending keys into `grown_id` expands its local
+/// vertical extent to `new_max_y`.
+#[must_use]
+pub fn kit_shifts_for_growth(keyset: &Keyset, grown_id: &str, new_max_y: f64) -> Vec<Edit> {
+    let mut boxes: Vec<(String, [f64; 4])> = keyset
+        .kits
+        .iter()
+        .map(|kit| {
+            let b = kit.bounds();
+            let (x0, y0, x1, mut y1) = if kit.keys.is_empty() {
+                (kit.at.x, kit.at.y, kit.at.x + 1.0, kit.at.y + 1.0)
+            } else {
+                (
+                    kit.at.x + b.x0,
+                    kit.at.y + b.y0,
+                    kit.at.x + b.x1,
+                    kit.at.y + b.y1,
+                )
+            };
+            if kit.id == grown_id {
+                y1 = y1.max(kit.at.y + new_max_y);
+            }
+            (kit.id.clone(), [x0, y0, x1, y1])
+        })
+        .collect();
+
+    let shifts = compute_cascade_shifts(&mut boxes, grown_id);
+    shifts
+        .into_iter()
+        .filter_map(|(id, dy)| {
+            let kit = keyset.kit(&id)?;
+            Some(Edit::MoveKit {
+                id,
+                at: [kit.at.x, round_grid(kit.at.y + dy)],
+            })
+        })
+        .collect()
+}
+
+fn kit_file_sheet_box(kit: &KitFile, at: [f64; 2]) -> [f64; 4] {
+    let Some(first) = kit.keys.first() else {
+        return [at[0], at[1], at[0] + 1.0, at[1] + 1.0];
+    };
+    let mut b = entry_bounds(first);
+    for key in &kit.keys[1..] {
+        b = b.union(entry_bounds(key));
+    }
+    [at[0] + b.x0, at[1] + b.y0, at[0] + b.x1, at[1] + b.y1]
+}
+
+fn compute_cascade_shifts(boxes: &mut [(String, [f64; 4])], root: &str) -> Vec<(String, f64)> {
+    let mut total_dy: BTreeMap<String, f64> = BTreeMap::new();
+    let mut queue = vec![root.to_owned()];
+    while let Some(current) = queue.pop() {
+        let Some(curr_box) = boxes.iter().find(|(id, _)| id == &current).map(|(_, b)| *b) else {
+            continue;
+        };
+        let [gx0, gy0, gx1, gy1] = curr_box;
+        for (other_id, other_box) in boxes.iter_mut() {
+            if other_id == &current {
+                continue;
+            }
+            let [ox0, oy0, ox1, oy1] = *other_box;
+            let horiz_overlap = ox0 < gx1 + GAP - 0.01 && ox1 > gx0 - GAP + 0.01;
+            let is_below_or_overlapping = oy0 >= gy0 - 0.01 && oy0 < gy1 + GAP - 0.01;
+            if horiz_overlap && is_below_or_overlapping {
+                let needed = round_grid((gy1 + GAP) - oy0);
+                if needed > 0.0 {
+                    *other_box = [ox0, oy0 + needed, ox1, oy1 + needed];
+                    *total_dy.entry(other_id.clone()).or_insert(0.0) += needed;
+                    queue.push(other_id.clone());
+                }
+            }
+        }
+    }
+    total_dy.into_iter().collect()
 }
 
 /// Choose the cleanest primary starter preset for a set of selected target boards.
@@ -488,6 +624,7 @@ pub fn build_board_first_kits(
             kits: Vec::new(),
             total_caps: 0,
             deduped_count: 0,
+            per_board_added: BTreeMap::new(),
         });
     }
 
@@ -496,18 +633,6 @@ pub fn build_board_first_kits(
         script,
         ..LegendOptions::default()
     };
-
-    // Start with the single best-fitting primary preset as `base`.
-    let primary = primary_preset(boards);
-    let mut base_kit = primary.kit_of(rows);
-    "Base".clone_into(&mut base_kit.name);
-    base_kit.legends = options.clone();
-
-    let mut planned = vec![PlannedKit {
-        id: "base".to_owned(),
-        name: "Base".to_owned(),
-        kit: base_kit,
-    }];
 
     // Build an in-memory keyset to evaluate real `fusio-core` coverage incrementally.
     let template = ProjectTemplate::Minimal.files("Plan", rows)?;
@@ -518,16 +643,36 @@ pub fn build_board_first_kits(
         .and_then(|(file, text)| schema::read(text, file, &mut problems))
         .ok_or(problems)?;
 
+    let base_kit = initial_base_kit(boards, rows, &options, &base_keyset)?;
+    let initial_base_caps = base_kit.keys.len();
+
+    let mut planned = vec![PlannedKit {
+        id: "base".to_owned(),
+        name: "Base".to_owned(),
+        kit: base_kit,
+    }];
+
     let mut deduped_count = 0usize;
+    let mut per_board_added: BTreeMap<ExampleBoard, usize> = BTreeMap::new();
     let mut seen_boards = BTreeSet::new();
     for &board in boards {
         if !seen_boards.insert(board) {
             continue;
         }
+        let is_first = seen_boards.len() == 1;
         let keyset = load_planned(&base_keyset, &planned)?;
         let layout = Layout::new(&board.layout(), board.as_str(), rows)?;
         let delta = board_delta_as_designed(&keyset, &layout);
-        deduped_count += delta.as_designed;
+        if !is_first {
+            deduped_count += delta.as_designed;
+        }
+        let added_now = delta.keys_to_add.len();
+        let contribution = if is_first {
+            initial_base_caps + added_now
+        } else {
+            added_now
+        };
+        per_board_added.insert(board, contribution);
         if delta.keys_to_add.is_empty() {
             continue;
         }
@@ -543,7 +688,6 @@ pub fn build_board_first_kits(
                 keys: delta.keys_to_add,
                 ..KitFile::default()
             };
-            // Ensure homing matches kit options cleanly.
             for entry in &mut kit.keys {
                 let usual = usual_homing(rows.profile, &entry.legend, entry.cap_shape(), &options);
                 if entry.homing.map(Option::from) == Some(usual) {
@@ -563,7 +707,46 @@ pub fn build_board_first_kits(
         kits: planned,
         total_caps,
         deduped_count,
+        per_board_added,
     })
+}
+
+fn initial_base_kit(
+    boards: &[ExampleBoard],
+    rows: Rows,
+    options: &LegendOptions,
+    base_keyset: &KeysetFile,
+) -> Result<KitFile, FusioError> {
+    let exact_single = match boards {
+        [ExampleBoard::TklAnsi] => Some(KitPreset::TklBase),
+        [ExampleBoard::Hhkb7u] => Some(KitPreset::Hhkb),
+        [ExampleBoard::Ortho4x12] => Some(KitPreset::Forty),
+        [ExampleBoard::FortyStaggered] => Some(KitPreset::FortyStaggered),
+        [_] => None,
+        _ => Some(primary_preset(boards)),
+    };
+    if let Some(preset) = exact_single {
+        let mut kit = preset.kit_of(rows);
+        "Base".clone_into(&mut kit.name);
+        kit.legends = options.clone();
+        return Ok(kit);
+    }
+    let empty = load_planned(base_keyset, &[])?;
+    let layout = Layout::new(&boards[0].layout(), boards[0].as_str(), rows)?;
+    let delta = board_delta_as_designed(&empty, &layout);
+    let mut kit = KitFile {
+        name: "Base".to_owned(),
+        legends: options.clone(),
+        keys: delta.keys_to_add,
+        ..KitFile::default()
+    };
+    for entry in &mut kit.keys {
+        let usual = usual_homing(rows.profile, &entry.legend, entry.cap_shape(), options);
+        if entry.homing.map(Option::from) == Some(usual) {
+            entry.homing = None;
+        }
+    }
+    Ok(kit)
 }
 
 fn load_planned(base: &KeysetFile, planned: &[PlannedKit]) -> Result<Keyset, FusioError> {
@@ -598,6 +781,80 @@ fn load_planned(base: &KeysetFile, planned: &[PlannedKit]) -> Result<Keyset, Fus
 /// placement in `keyset.placements` (for "Isolate by board", e.g. Alice-only caps).
 #[must_use]
 pub fn isolate_by_board(keyset: &Keyset, target_board: &str) -> Vec<KeyAt> {
+    let by_board = caps_by_board(keyset);
+    let Some(target) = by_board.get(target_board) else {
+        return Vec::new();
+    };
+    let others: BTreeSet<KeyAt> = by_board
+        .iter()
+        .filter(|(name, _)| **name != target_board)
+        .flat_map(|(_, keys)| keys.iter().copied())
+        .collect();
+    target.difference(&others).copied().collect()
+}
+
+/// Find every cap in `keyset` that is shared by two or more placements ("Shared core").
+#[must_use]
+pub fn shared_core(keyset: &Keyset) -> Vec<KeyAt> {
+    let by_board = caps_by_board(keyset);
+    if by_board.len() < 2 {
+        return Vec::new();
+    }
+    let mut counts: BTreeMap<KeyAt, usize> = BTreeMap::new();
+    for used in by_board.values() {
+        for &at in used {
+            *counts.entry(at).or_insert(0) += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .filter(|&(_, n)| n >= 2)
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Compute shared-core and per-board exclusive caps in a single pass (one `place()` per
+/// placement) for caching across UI repaints.
+#[must_use]
+pub fn board_usage(keyset: &Keyset) -> BoardUsage {
+    if keyset.placements.len() < 2 {
+        return BoardUsage::default();
+    }
+    let by_board = caps_by_board(keyset);
+    let mut counts: BTreeMap<KeyAt, usize> = BTreeMap::new();
+    for used in by_board.values() {
+        for &at in used {
+            *counts.entry(at).or_insert(0) += 1;
+        }
+    }
+    let shared_core: Vec<KeyAt> = counts
+        .iter()
+        .filter(|&(_, &n)| n >= 2)
+        .map(|(&at, _)| at)
+        .collect();
+    let board_only: Vec<(String, Vec<KeyAt>)> = keyset
+        .placements
+        .iter()
+        .map(|p| {
+            let only = by_board
+                .get(p.name.as_str())
+                .map(|used| {
+                    used.iter()
+                        .copied()
+                        .filter(|at| counts.get(at) == Some(&1))
+                        .collect()
+                })
+                .unwrap_or_default();
+            (p.name.clone(), only)
+        })
+        .collect();
+    BoardUsage {
+        shared_core,
+        board_only,
+    }
+}
+
+fn caps_by_board(keyset: &Keyset) -> BTreeMap<&str, BTreeSet<KeyAt>> {
     let mut by_board: BTreeMap<&str, BTreeSet<KeyAt>> = BTreeMap::new();
     for placement in &keyset.placements {
         let Ok(layout) = Layout::for_placement(placement, keyset.rows()) else {
@@ -621,15 +878,7 @@ pub fn isolate_by_board(keyset: &Keyset, target_board: &str) -> Vec<KeyAt> {
         }
         by_board.insert(placement.name.as_str(), used);
     }
-    let Some(target) = by_board.get(target_board) else {
-        return Vec::new();
-    };
-    let others: BTreeSet<KeyAt> = by_board
-        .iter()
-        .filter(|(name, _)| **name != target_board)
-        .flat_map(|(_, keys)| keys.iter().copied())
-        .collect();
-    target.difference(&others).copied().collect()
+    by_board
 }
 
 /// Compute the live per-board coverage impact of moving `keys` from their current kit(s) into
@@ -673,6 +922,7 @@ pub fn move_impact(keyset: &Keyset, keys: &[KeyAt], to_kit: &str) -> Vec<BoardIm
         after.kits[idx].keys.extend(extracted);
     }
 
+    let is_degraded = |s: SeatStatus| s != SeatStatus::AsDesigned;
     let mut impacts = Vec::new();
     for (before_p, after_p) in keyset.placements.iter().zip(&after.placements) {
         let Ok(layout) = Layout::for_placement(before_p, keyset.rows()) else {
@@ -680,40 +930,30 @@ pub fn move_impact(keyset: &Keyset, keys: &[KeyAt], to_kit: &str) -> Vec<BoardIm
         };
         let before_cov = Coverage::new(&place(keyset, &layout, Some(before_p)));
         let after_cov = Coverage::new(&place(&after, &layout, Some(after_p)));
-        let regressed = after_cov.totals.missing > before_cov.totals.missing
-            || after_cov.totals.wrong_row > before_cov.totals.wrong_row
-            || after_cov.totals.filled > before_cov.totals.filled;
-        if regressed {
-            use fusio_core::layout::coverage::SeatStatus;
-            let is_degraded = |s: SeatStatus| {
-                matches!(
-                    s,
-                    SeatStatus::Missing | SeatStatus::WrongRow | SeatStatus::Filled
-                )
-            };
-            let before_bad: BTreeSet<&str> = before_cov
-                .seats
-                .iter()
-                .filter(|s| is_degraded(s.status))
-                .map(|s| s.seat.as_str())
-                .collect();
-            let lost_seats: Vec<String> = after_cov
-                .seats
-                .iter()
-                .filter(|s| is_degraded(s.status) && !before_bad.contains(s.seat.as_str()))
-                .map(|s| s.seat.clone())
-                .collect();
-            impacts.push(BoardImpact {
-                board: before_p.name.clone(),
-                before_missing: before_cov.totals.missing,
-                after_missing: after_cov.totals.missing,
-                before_wrong_row: before_cov.totals.wrong_row,
-                after_wrong_row: after_cov.totals.wrong_row,
-                before_filled: before_cov.totals.filled,
-                after_filled: after_cov.totals.filled,
-                lost_seats,
-            });
-        }
+        let before_bad: BTreeSet<&str> = before_cov
+            .seats
+            .iter()
+            .filter(|s| is_degraded(s.status))
+            .map(|s| s.seat.as_str())
+            .collect();
+        let lost_seats: Vec<String> = after_cov
+            .seats
+            .iter()
+            .filter(|s| is_degraded(s.status) && !before_bad.contains(s.seat.as_str()))
+            .map(|s| s.seat.clone())
+            .collect();
+        impacts.push(BoardImpact {
+            board: before_p.name.clone(),
+            before_missing: before_cov.totals.missing,
+            after_missing: after_cov.totals.missing,
+            before_wrong_row: before_cov.totals.wrong_row,
+            after_wrong_row: after_cov.totals.wrong_row,
+            before_filled: before_cov.totals.filled,
+            after_filled: after_cov.totals.filled,
+            before_as_designed: before_cov.totals.as_designed,
+            after_as_designed: after_cov.totals.as_designed,
+            lost_seats,
+        });
     }
     impacts
 }

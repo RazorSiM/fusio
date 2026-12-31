@@ -18,7 +18,7 @@ use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
 use fusio_studio::catalogue::Catalogue;
 use fusio_studio::colourways::Seen;
-use fusio_studio::compiled::{Compiled, Looks, MissingCap};
+use fusio_studio::compiled::{Compiled, Looks};
 use fusio_studio::draft::kit_path;
 use fusio_studio::edit::{Edit, KeyRef, free_name};
 use fusio_studio::project::{Project, Reloaded};
@@ -117,11 +117,24 @@ pub enum Message {
     AddColour,
     AddStyle,
     AddPreset(KitPreset),
-    /// Add a cap that a keyboard needs to a kit.
-    AddMissing {
-        kit: String,
-        cap: MissingCap,
-    },
+    /// Toggle whether `+ Scaffold` strips duplicate caps (`true`) or adds a full standalone kit.
+    PresetOnlyMissing(bool),
+    /// Create a new empty kit at a clean sheet position.
+    AddEmptyKit,
+    /// Move kit at `index` up (`-1`) or down (`+1`) in kit priority order.
+    ReorderKit(usize, isize),
+    /// Toggle auto-tidying source rows when moving caps between kits.
+    SetAutoTidy(bool),
+    /// Stage a destination kit in the Inspector `KIT MEMBERSHIP` dropdown to preview coverage impact.
+    SetMoveTarget(Option<MoveDestination>),
+    /// Move currently selected caps to an existing kit or a newly created kit in one Undo step.
+    MoveSelectedTo(MoveDestination),
+    /// Track sidebar kit drop target hover while dragging keys from the sheet.
+    HoverKitDrop(Option<MoveDestination>),
+    /// Filter/isolate caps on the sheet by board usage (`None` = All).
+    IsolateByBoard(Option<BoardIsolation>),
+    /// Jump to Boards & Coverage on a board with its one-question missing-caps card open.
+    OpenBoardQuestion(String),
 
     /// The next one of the grids that keys stop on.
     Snap,
@@ -207,6 +220,40 @@ pub enum Part {
     Keyboard,
 }
 
+/// Active board-usage isolation filter above the kit sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardIsolation {
+    /// Caps used by two or more placements.
+    SharedCore,
+    /// Caps used exclusively by this placement and no other.
+    BoardOnly(String),
+}
+
+/// Destination for moving selected caps between kits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveDestination {
+    Kit(String),
+    NewKit,
+}
+
+/// User preferences for kitting workflows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KittingPrefs {
+    /// Whether `+ Scaffold` defaults to adding only missing caps (`true`) vs full standalone kits.
+    pub preset_only_missing: bool,
+    /// Whether moving caps between kits automatically closes gaps in the source kit.
+    pub auto_tidy_on_move: bool,
+}
+
+impl Default for KittingPrefs {
+    fn default() -> Self {
+        Self {
+            preset_only_missing: true,
+            auto_tidy_on_move: true,
+        }
+    }
+}
+
 pub struct Studio {
     pub tokens: &'static Tokens,
     pub project: Project,
@@ -265,6 +312,16 @@ pub struct Studio {
     pub kit: usize,
     /// The ids of the kits that do not show on the sheet.
     pub hidden: BTreeSet<String>,
+    /// User preferences for kitting workflows (dedup presets, auto-tidy on move).
+    pub kitting: KittingPrefs,
+    /// Active board-usage isolation filter on the kit sheet.
+    pub isolation: Option<BoardIsolation>,
+    /// Precomputed shared-core and per-board exclusive caps, refreshed only when `keyset` changes.
+    pub board_usage: fusio_studio::kitting::BoardUsage,
+    /// Staged move destination in the Inspector `KIT MEMBERSHIP` section.
+    pub move_target: Option<MoveDestination>,
+    /// Sidebar kit drop target currently hovered during a sheet drag.
+    pub hovered_kit_drop: Option<MoveDestination>,
     /// The keys that lie on another one.
     pub overlapping: BTreeSet<KeyAt>,
     /// What was not possible, until something else is done.
@@ -298,6 +355,7 @@ impl Studio {
         let Some(keyset) = compiled.keyset.clone() else {
             return Err(compiled.errors);
         };
+        let board_usage = fusio_studio::kitting::board_usage(&keyset);
         let mut studio = Self {
             tokens,
             project,
@@ -341,6 +399,11 @@ impl Studio {
             selected: Vec::new(),
             kit: 0,
             hidden: BTreeSet::new(),
+            kitting: KittingPrefs::default(),
+            isolation: None,
+            board_usage,
+            move_target: None,
+            hovered_kit_drop: None,
             overlapping: BTreeSet::new(),
             refused: None,
             news: None,
@@ -509,6 +572,7 @@ impl Studio {
 
     /// Leave what is dragged where it is, whatever the pointer still says about it.
     fn let_go(&mut self) {
+        self.hovered_kit_drop = None;
         self.legends.leave_art();
         if self.project.history().is_live() {
             self.keep_going_on();
@@ -644,22 +708,16 @@ impl Studio {
                 self.look_through(camera);
             }
             Message::Fit => self.fit(),
-            Message::Select(mut keys) => {
-                self.see_keys();
-                keys.retain(|&at| spatial::has(&self.keyset, at));
-                keys.sort_unstable();
-                keys.dedup();
-                if let Some(first) = keys.first() {
-                    self.kit = first.kit;
-                }
-                // Nobody works on what does not show.
-                let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
-                for kit in kits {
-                    self.reveal(kit);
-                }
-                self.selected = keys;
-                self.caps.clear();
+            Message::Select(keys) => self.select_keys(keys),
+            Message::PresetOnlyMissing(only) => self.kitting.preset_only_missing = only,
+            Message::SetAutoTidy(tidy) => self.kitting.auto_tidy_on_move = tidy,
+            Message::SetMoveTarget(target) => self.move_target = target,
+            Message::HoverKitDrop(target) => {
+                // Only arm a sidebar drop target while an actual sheet drag is live.
+                self.hovered_kit_drop = target.filter(|_| self.project.history().is_live());
             }
+            Message::IsolateByBoard(isolation) => self.isolate_by_board(isolation),
+            Message::OpenBoardQuestion(board) => self.open_board_question(&board),
             // Whoever types goes on with that, and it is kept after a while.
             Message::LetGo if self.typing.is_none() => self.let_go(),
             Message::Save(change) if change == self.changes => self.save(),
@@ -686,20 +744,7 @@ impl Studio {
             }
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
             Message::ClosePanel => self.panel = None,
-            Message::Leave if crate::components::take_escape_closed_list() => {}
-            Message::Leave if self.import.is_open => self.import.is_open = false,
-            Message::Leave if self.render.export.is_open => {
-                self.in_render(render::Message::CloseExport);
-            }
-            // What lies over everything goes first.
-            Message::Leave
-                if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() => {}
-            Message::Leave => {
-                if self.panel.take().is_none() {
-                    self.selected.clear();
-                    self.caps.clear();
-                }
-            }
+            Message::Leave => self.leave(),
             Message::Follow(change) => {
                 let reloaded = self.project.follow(change);
                 self.told_of(&reloaded);
@@ -707,7 +752,6 @@ impl Studio {
             Message::Drawn(done) => self.drawn(done),
             Message::Loaded(moves, compiled) => {
                 self.moves.is_loading = false;
-                // Everything may have been loaded since.
                 if moves > self.moves.loaded {
                     self.loaded(moves, Result::clone(&compiled));
                 }
@@ -725,6 +769,48 @@ impl Studio {
                 self.draw_view();
             }
             _ => self.change_files(message),
+        }
+    }
+
+    fn select_keys(&mut self, mut keys: Vec<KeyAt>) {
+        self.see_keys();
+        keys.retain(|&at| spatial::has(&self.keyset, at));
+        keys.sort_unstable();
+        keys.dedup();
+        if let Some(first) = keys.first() {
+            self.kit = first.kit;
+        }
+        let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
+        for kit in kits {
+            self.reveal(kit);
+        }
+        self.selected = keys;
+        self.move_target = None;
+        self.hovered_kit_drop = None;
+        self.caps.clear();
+    }
+
+    fn leave(&mut self) {
+        self.hovered_kit_drop = None;
+        if crate::components::take_escape_closed_list() {
+            return;
+        }
+        if self.import.is_open {
+            self.import.is_open = false;
+            return;
+        }
+        if self.render.export.is_open {
+            self.in_render(render::Message::CloseExport);
+            return;
+        }
+        if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() {
+            return;
+        }
+        if self.panel.take().is_none() {
+            self.isolation = None;
+            self.selected.clear();
+            self.move_target = None;
+            self.caps.clear();
         }
     }
 
@@ -816,13 +902,31 @@ impl Studio {
             Message::AddColour => self.add_colour(),
             Message::AddStyle => self.add_style(),
             Message::TryAnother => self.try_another(),
-            Message::AddPreset(preset) => self.add_preset(preset),
-            Message::AddMissing { kit, cap } => self.add_missing(&kit, &cap),
+            Message::AddPreset(preset) => {
+                self.add_preset(preset, self.kitting.preset_only_missing);
+            }
+            Message::AddEmptyKit => self.add_empty_kit(),
+            Message::ReorderKit(index, delta) => self.reorder_kit(index, delta),
+            Message::MoveSelectedTo(dest) => self.move_selected_to(dest),
             Message::Drag(_, by) => self.edit(true, |keys| Edit::MoveKeys {
                 keys,
                 by: [by.x, by.y],
             }),
-            Message::Drop | Message::KeepColour => self.keep_going_on(),
+            Message::Drop => {
+                if let Some(dest) = self.hovered_kit_drop.take() {
+                    // Discard the temporary live sheet-position drag so the move into `dest`
+                    // commits cleanly as a single Undo step from pre-drag positions.
+                    if self.project.history().is_live() {
+                        let _ = self.project.undo();
+                        self.grip += 1;
+                        self.recompile();
+                    }
+                    self.move_selected_to(dest);
+                } else {
+                    self.keep_going_on();
+                }
+            }
+            Message::KeepColour => self.keep_going_on(),
             Message::Edit(edit) => self.edit(false, |_| edit),
             // Nobody sees the keys anywhere else.
             Message::SelectAll | Message::Duplicate | Message::Delete | Message::Nudge(_)
@@ -930,15 +1034,18 @@ impl Studio {
             let drawn = self.board.as_ref().map(|board| &board.picture);
             // How large the keyboard is shows when it is drawn for the first time.
             let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
-            let is_right = |board: &Picture| board.look == self.board_look() && board.is_at(wanted);
+            let look = self.board_look();
+            let is_right = |board: &Picture| board.look == look && board.is_at(wanted);
             if !drawn.is_some_and(is_right) {
                 self.drawing_board = true;
                 let keyset = Arc::clone(&self.keyset);
+                let preview_fill = self.preview_fill_style();
                 return Some(Job::Board(
                     keyset,
                     self.placement,
                     wanted,
-                    self.board_look(),
+                    look,
+                    preview_fill,
                 ));
             }
         }
@@ -946,7 +1053,10 @@ impl Studio {
     }
 
     fn board_look(&self) -> (u64, u64) {
-        (self.looks.boards, self.assets)
+        let fill_tag = self.preview_fill_style().map_or(0_u64, |idx| {
+            (idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        });
+        (self.looks.boards ^ fill_tag, self.assets)
     }
 
     /// How many pixels a millimetre of the keyboard has, so that all of it is in its place.
@@ -1225,8 +1335,17 @@ impl Studio {
             .min(self.keyset.placements.len().saturating_sub(1));
         let keyset = &self.keyset;
         self.selected.retain(|&at| spatial::has(keyset, at));
+        if self.selected.is_empty() {
+            self.move_target = None;
+        }
+        if let Some(BoardIsolation::BoardOnly(board)) = &self.isolation
+            && !keyset.placements.iter().any(|p| p.name == *board)
+        {
+            self.isolation = None;
+        }
         self.kit = self.kit.min(keyset.kits.len().saturating_sub(1));
         self.hidden.retain(|id| keyset.kit(id).is_some());
+        self.board_usage = fusio_studio::kitting::board_usage(keyset);
         self.caps.clear();
         self.find_overlaps();
         self.follow_attempts();
@@ -1301,6 +1420,163 @@ impl Studio {
         Seen::of(keyset, &self.colourway)
     }
 
+    /// Keys currently highlighted by `self.isolation` (cached; empty when `self.isolation` is `None`).
+    pub fn isolated_keys(&self) -> &[KeyAt] {
+        match &self.isolation {
+            None => &[],
+            Some(BoardIsolation::SharedCore) => &self.board_usage.shared_core,
+            Some(BoardIsolation::BoardOnly(board)) => self
+                .board_usage
+                .board_only
+                .iter()
+                .find(|(name, _)| name == board)
+                .map_or(&[], |(_, keys)| keys.as_slice()),
+        }
+    }
+
+    fn isolate_by_board(&mut self, isolation: Option<BoardIsolation>) {
+        self.see_keys();
+        self.hovered_kit_drop = None;
+        let auto_stage_new = matches!(isolation, Some(BoardIsolation::BoardOnly(_)));
+        self.isolation = isolation;
+        let keys = self.isolated_keys().to_vec();
+        if self.isolation.is_some() {
+            let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
+            for kit in kits {
+                self.reveal(kit);
+            }
+            if let Some(first) = keys.first() {
+                self.kit = first.kit;
+            }
+            self.selected = keys;
+        } else {
+            self.selected.clear();
+        }
+        self.move_target =
+            (auto_stage_new && !self.selected.is_empty()).then_some(MoveDestination::NewKit);
+        self.caps.clear();
+    }
+
+    fn add_empty_kit(&mut self) {
+        let (new_id, edit) = fusio_studio::kitting::empty_kit_edit(&self.keyset, "New Kit");
+        if self.edited(false, |_| edit)
+            && let Some(idx) = self.keyset.kits.iter().position(|k| k.id == new_id)
+        {
+            self.kit = idx;
+            self.reveal(idx);
+            self.selected.clear();
+            self.caps.clear();
+        }
+    }
+
+    fn reorder_kit(&mut self, index: usize, delta: isize) {
+        let len = self.keyset.kits.len();
+        let Ok(target) = usize::try_from(index.cast_signed() + delta) else {
+            return;
+        };
+        if index >= len || target >= len || index == target {
+            return;
+        }
+        let mut order: Vec<String> = self.keyset.kits.iter().map(|k| k.id.clone()).collect();
+        let moved_id = order[index].clone();
+        order.swap(index, target);
+        if self.edited(false, |_| Edit::ReorderKits(order))
+            && let Some(pos) = self.keyset.kits.iter().position(|k| k.id == moved_id)
+        {
+            self.kit = pos;
+        }
+    }
+
+    /// Move `self.selected` into an existing kit or a brand-new kit in one single Undo step,
+    /// auto-packing into destination, optionally tidying source rows, and auto-wiring any
+    /// affected placement so renders stay 100% covered.
+    fn move_selected_to(&mut self, dest: MoveDestination) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let selected = self.selected.clone();
+        let key_refs = self.selected_keys();
+        let tidy = self.kitting.auto_tidy_on_move;
+
+        let (dest_id, mut edits, before_dest_len) = match dest {
+            MoveDestination::Kit(id) => {
+                if !key_refs.iter().any(|r| r.kit != id) {
+                    self.move_target = None;
+                    return;
+                }
+                let before_len = self
+                    .keyset
+                    .kits
+                    .iter()
+                    .find(|k| k.id == id)
+                    .map_or(0, |k| k.keys.len());
+                (id, Vec::new(), before_len)
+            }
+            MoveDestination::NewKit => {
+                let suggested = match &self.isolation {
+                    Some(BoardIsolation::BoardOnly(board)) => {
+                        format!("{} Extras", crate::views::inspector::capital(board))
+                    }
+                    _ => "New Kit".to_owned(),
+                };
+                let (new_id, mut add_edit) =
+                    fusio_studio::kitting::empty_kit_edit(&self.keyset, &suggested);
+                // Preserve the source kit's legend options (`mods`, `script`) on the new kit.
+                if let Some(first) = selected.first()
+                    && let Edit::AddKit { kit, .. } = &mut add_edit
+                {
+                    kit.legends = self.key(*first).0.options.clone();
+                }
+                (new_id, vec![add_edit], 0)
+            }
+        };
+
+        // Check live coverage impact before moving; auto-wire placements that would lose coverage
+        // so renders stay complete automatically.
+        let impacts = fusio_studio::kitting::move_impact(&self.keyset, &selected, &dest_id);
+        edits.push(Edit::MoveKeysToKit {
+            keys: key_refs,
+            to: dest_id.clone(),
+            tidy_source: tidy,
+        });
+        if let Some(keyset_file) = self.project.now().keyset.as_deref() {
+            for impact in impacts {
+                if impact.regressed()
+                    && let Some(placement) = keyset_file.placements.get(&impact.board)
+                    && !placement.kits.contains(&dest_id)
+                {
+                    let mut updated = placement.clone();
+                    updated.kits.push(dest_id.clone());
+                    edits.push(Edit::SetPlacement {
+                        name: impact.board,
+                        placement: updated,
+                    });
+                }
+            }
+        }
+
+        let edit = if edits.len() == 1 {
+            edits.remove(0)
+        } else {
+            Edit::Several(edits)
+        };
+
+        self.hovered_kit_drop = None;
+        if self.edited(false, |_| edit) {
+            self.isolation = None;
+            self.move_target = None;
+            if let Some(kit_idx) = self.keyset.kits.iter().position(|k| k.id == dest_id) {
+                self.reveal(kit_idx);
+                self.kit = kit_idx;
+                let total = self.keyset.kits[kit_idx].keys.len();
+                self.selected = (before_dest_len..total)
+                    .map(|key| KeyAt { kit: kit_idx, key })
+                    .collect();
+            }
+            self.caps.clear();
+        }
+    }
+
     /// Put copies of the selected keys beside them, as far as they reach themselves, and select those.
     fn duplicate(&mut self) {
         let mut copies: BTreeMap<String, Vec<KeyEntry>> = BTreeMap::new();
@@ -1361,6 +1637,7 @@ impl Message {
             | Self::LetGo
             | Self::Follow(_)
             | Self::Asked(_)
+            | Self::HoverKitDrop(_)
             | Self::InQmk(_)
             | Self::InImport(import::Message::Came(_) | import::Message::Sized(_)) => true,
             Self::InBoards(message) => message.is_passive(),
@@ -2280,7 +2557,7 @@ mod tests {
     #[test]
     fn a_cap_or_a_kit_that_cannot_be_loaded_is_added_all_the_same() {
         let mut studio = opened(&DARK);
-        let cap = MissingCap {
+        let cap = fusio_studio::compiled::MissingCap {
             cap: "cherry R3 1u".parse().unwrap(),
             legend: "No such legend".to_owned(),
             count: 2,
@@ -2288,7 +2565,7 @@ mod tests {
         };
         let before = studio.keyset.kits[0].keys.len();
         let kit = studio.keyset.kits[0].id.clone();
-        studio.change(Message::AddMissing { kit, cap });
+        studio.add_missing(&kit, &cap);
         let now = &studio.keyset.kits[0];
         let new = studio.selected.iter().map(|at| now.keys[at.key].index);
         assert!(new.clone().all(|index| index >= before));
@@ -2453,6 +2730,7 @@ mod tests {
     #[test]
     fn kits_and_what_a_keyboard_lacks_are_added() {
         let mut studio = opened(&DARK);
+        studio.change(Message::PresetOnlyMissing(false));
         for &preset in KitPreset::ALL {
             studio.change(Message::AddPreset(preset));
             assert_eq!(studio.refused, None);
@@ -2479,13 +2757,15 @@ mod tests {
                 Entry::all(&studio.compiled, None)
                     .into_iter()
                     .find_map(|entry| match entry {
-                        Entry::Missing(board, cap) => Some((board.to_owned(), cap.clone())),
+                        Entry::MissingBoard { board, missing } => {
+                            Some((board.to_owned(), missing.first()?.clone()))
+                        }
                         _ => None,
                     });
             let Some((board, cap)) = next else { break };
             let kit = studio.kit_for(&board).unwrap();
             assert_eq!(kit, "numpad");
-            studio.change(Message::AddMissing { kit, cap });
+            studio.add_missing(&kit, &cap);
         }
         assert_eq!(studio.compiled.errors, []);
         assert_eq!(studio.compiled.boards[1].totals.missing, 0);
@@ -3253,5 +3533,131 @@ mod tests {
             studio.change(Message::Dropped(PathBuf::from(file)));
             assert!(!studio.import.is_open && studio.tab == Tab::Kits, "{file}");
         }
+    }
+
+    #[test]
+    fn moving_caps_empty_kits_reordering_and_board_isolation_work_in_one_step() {
+        let mut studio = opened(&DARK);
+        let initial_kits = studio.keyset.kits.len();
+
+        // 1. Add an empty kit cleanly and reorder kit priority.
+        studio.change(Message::AddEmptyKit);
+        assert_eq!(studio.keyset.kits.len(), initial_kits + 1);
+        let empty_id = studio.keyset.kits.last().unwrap().id.clone();
+        assert_eq!(studio.keyset.kits.last().unwrap().keys.len(), 0);
+        studio.change(Message::ReorderKit(initial_kits, -1));
+        assert_eq!(studio.keyset.kits[initial_kits - 1].id, empty_id);
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits[initial_kits].id, empty_id);
+
+        // 2. Dragging a cap while hovering a sidebar drop target moves it in one Undo step.
+        let esc = named(&studio, "Esc");
+        let base_before = studio.keyset.kits[0].keys.len();
+        studio.change(Message::Select(vec![esc]));
+        studio.change(Message::Drag(studio.grip, Vec2::new(1.0, 0.0)));
+        studio.change(Message::HoverKitDrop(Some(MoveDestination::Kit(
+            empty_id.clone(),
+        ))));
+        studio.change(Message::Drop);
+        assert_eq!(studio.keyset.kits[0].keys.len(), base_before - 1);
+        assert_eq!(studio.keyset.kit(&empty_id).unwrap().keys.len(), 1);
+        // One Undo restores the cap cleanly back into `base`.
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits[0].keys.len(), base_before);
+        assert_eq!(studio.keyset.kit(&empty_id).unwrap().keys.len(), 0);
+
+        // 3. Add a second board so `Isolate by board` has Shared core + board-only chips, then
+        //    isolate HHKB-only caps and extract them into a new kit in one Undo step.
+        studio.change(Message::InBoards(boards::Message::AddExample(
+            fusio_core::layout::ExampleBoard::TklAnsi,
+        )));
+        studio.change(Message::Go(Tab::Kits));
+        studio.change(Message::IsolateByBoard(Some(BoardIsolation::BoardOnly(
+            "hhkb".to_owned(),
+        ))));
+        let isolated_count = studio.selected.len();
+        assert!(isolated_count > 0, "hhkb has exclusive caps vs tkl-ansi");
+        settle(&mut studio);
+        picture(&studio, "kits-isolated-board.png");
+
+        let kits_before_extract = studio.keyset.kits.len();
+        studio.change(Message::MoveSelectedTo(MoveDestination::NewKit));
+        assert_eq!(studio.refused, None);
+        assert_eq!(studio.keyset.kits.len(), kits_before_extract + 1);
+        let new_kit = studio.keyset.kits.last().unwrap();
+        assert_eq!(new_kit.keys.len(), isolated_count);
+        // HHKB placement was auto-wired to include the extracted kit so coverage stays 100%.
+        let hhkb_board = studio
+            .compiled
+            .boards
+            .iter()
+            .find(|b| b.name == "hhkb")
+            .unwrap();
+        assert_eq!(hhkb_board.totals.missing, 0);
+
+        // One Ctrl Z reverts extraction + placement wiring cleanly.
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits.len(), kits_before_extract);
+    }
+
+    #[test]
+    fn move_into_base_shifts_kits_preserves_script_and_never_sticks_hover() {
+        let mut studio = opened(&DARK);
+        let kits_before = studio.keyset.kits.len();
+        let hhkb_kit = studio
+            .keyset
+            .kits
+            .iter()
+            .position(|k| k.id == "hhkb")
+            .unwrap();
+        studio.change(Message::Select(vec![KeyAt {
+            kit: hhkb_kit,
+            key: 0,
+        }]));
+        studio.change(Message::MoveSelectedTo(MoveDestination::Kit(
+            "base".to_owned(),
+        )));
+        assert_eq!(
+            studio.compiled.errors,
+            [],
+            "moving into base must shift lower kits without overlaps"
+        );
+        studio.change(Message::Undo);
+
+        let kana_kit = studio
+            .keyset
+            .kits
+            .iter()
+            .position(|k| k.id == "kana")
+            .unwrap();
+        studio.change(Message::Select(vec![KeyAt {
+            kit: kana_kit,
+            key: 0,
+        }]));
+        studio.change(Message::MoveSelectedTo(MoveDestination::NewKit));
+        let extracted = studio.keyset.kits.last().unwrap();
+        assert_eq!(
+            extracted.options.script,
+            Some(fusio_core::surface::legends::Script::Hiragana),
+            "extracted kit inherits source kit script"
+        );
+        studio.change(Message::Undo);
+
+        let esc = named(&studio, "Esc");
+        studio.change(Message::Select(vec![esc]));
+        studio.change(Message::HoverKitDrop(Some(MoveDestination::NewKit)));
+        assert_eq!(
+            studio.hovered_kit_drop, None,
+            "hover without live drag must not arm drop"
+        );
+        studio.change(Message::Leave);
+        studio.change(Message::Select(vec![esc]));
+        studio.change(Message::Drag(studio.grip, Vec2::new(0.25, 0.0)));
+        studio.change(Message::Drop);
+        assert_eq!(
+            studio.keyset.kits.len(),
+            kits_before,
+            "sheet drag did not accidentally create a new kit"
+        );
     }
 }

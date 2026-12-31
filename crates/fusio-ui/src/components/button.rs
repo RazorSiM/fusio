@@ -128,7 +128,7 @@ fn small<'a, M: Clone + 'a>(content: Element<'a, M>, press: Option<M>) -> Button
 /// The main thing to do in a side panel, as wide as that. Without a message it cannot be done now.
 pub fn wide_primary<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
-    text: &'a str,
+    text: impl text::IntoFragment<'a>,
     press: impl Into<Option<M>>,
 ) -> Element<'a, M> {
     let press = press.into();

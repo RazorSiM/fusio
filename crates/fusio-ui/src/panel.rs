@@ -35,8 +35,11 @@ pub enum Entry<'a> {
     /// The project cannot be drawn, whatever its files say.
     Failed(&'a str),
     Error(&'a Diagnostic),
-    /// A cap that this keyboard needs and no kit has.
-    Missing(&'a str, &'a MissingCap),
+    /// A keyboard that lacks caps — grouped into one entry with all its missing caps.
+    MissingBoard {
+        board: &'a str,
+        missing: &'a [MissingCap],
+    },
     Hint(&'a Advisory),
     /// A keyboard with a cap that fits on every seat, and how these fare.
     Fitting(&'a str, Totals),
@@ -47,7 +50,7 @@ pub enum Entry<'a> {
 impl Entry<'_> {
     pub fn shelf(&self) -> Shelf {
         match self {
-            Self::Failed(_) | Self::Error(_) | Self::Missing(..) => Shelf::Errors,
+            Self::Failed(_) | Self::Error(_) | Self::MissingBoard { .. } => Shelf::Errors,
             Self::Hint(_) => Shelf::Hints,
             Self::Fitting(..) | Self::Valid => Shelf::Passed,
         }
@@ -57,9 +60,11 @@ impl Entry<'_> {
     pub fn all<'a>(compiled: &'a Compiled, failed: Option<&'a str>) -> Vec<Entry<'a>> {
         let errors = compiled.mistakes();
         let boards = compiled.boards.iter();
-        let missing = boards.clone().flat_map(|board| {
-            let caps = board.missing.iter();
-            caps.map(|cap| Entry::Missing(&board.name, cap))
+        let missing = boards.clone().filter_map(|board| {
+            (!board.missing.is_empty()).then_some(Entry::MissingBoard {
+                board: &board.name,
+                missing: &board.missing,
+            })
         });
         let hints = compiled.advisories.iter().map(Entry::Hint);
         let fitting = boards.filter(|board| {

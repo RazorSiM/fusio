@@ -1,4 +1,4 @@
-use iced::widget::{Row, button, column, row, space};
+use iced::widget::{button, column, row, space};
 use iced::{Element, alignment};
 
 use super::{hairline, label};
@@ -23,19 +23,6 @@ pub fn section_header_with<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let action = link(tokens, action, press);
     header(tokens, title, Some(count), Some(action))
-}
-
-/// The same with two things to do.
-pub fn section_header_with_two<'a, M: Clone + 'a>(
-    tokens: &'static Tokens,
-    title: &str,
-    count: usize,
-    first: (&'a str, M),
-    second: (&'a str, M),
-) -> Element<'a, M> {
-    let actions = [first, second].map(|(action, press)| link(tokens, action, press));
-    let actions = Row::with_children(actions).spacing(12);
-    header(tokens, title, Some(count), Some(actions.into()))
 }
 
 /// The same with something else at its end, such as a choice.

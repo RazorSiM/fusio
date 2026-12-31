@@ -108,14 +108,12 @@ fn queue(studio: &Studio) -> Element<'_, AppMessage> {
     };
     let no_board = (placements.is_empty() && render.overview.is_some())
         .then(|| empty("The keyset has no keyboard yet. Add one in Boards & Coverage."));
-    let blind = studio
-        .blind()
-        .map(|why| note(why, tokens.error, tokens.error_soft));
+    let blind_section = blind_banner(studio);
     let trouble = render.overview.as_ref();
     let trouble = trouble.and_then(|overview| overview.trouble.as_ref());
     let trouble = trouble.map(|problem| note(&problem.message, tokens.warn, tokens.warn_soft));
     let lists = column![
-        blind,
+        blind_section,
         trouble,
         section_header_with(
             tokens,
@@ -142,6 +140,75 @@ fn queue(studio: &Studio) -> Element<'_, AppMessage> {
     let about = container(about.spacing(4)).padding(12).width(Length::Fill);
     let about = about.style(|_| card(Color::TRANSPARENT, tokens.divider));
     column![lists, container(about).padding(14)].into()
+}
+
+/// Concise per-board missing-cap cards (one per incomplete keyboard) or generic error note.
+fn blind_banner(studio: &Studio) -> Option<Element<'_, AppMessage>> {
+    let tokens = studio.tokens;
+    let blind = studio.blind()?;
+    let incomplete_boards: Vec<_> = studio
+        .compiled
+        .boards
+        .iter()
+        .filter(|b| !b.missing.is_empty())
+        .collect();
+    let has_other_errors = studio.compiled.mistakes().next().is_some();
+    if incomplete_boards.is_empty() || has_other_errors {
+        return Some(note(blind, tokens.error, tokens.error_soft));
+    }
+    let cards: Vec<Element<'_, AppMessage>> = incomplete_boards
+        .iter()
+        .map(|board| {
+            let total: usize = board.missing.iter().map(|c| c.count).sum();
+            let preview: Vec<String> = board
+                .missing
+                .iter()
+                .take(3)
+                .map(|c| format!("{} {} {}", c.cap.row(), c.cap.size(), c.legend))
+                .collect();
+            let more = board.missing.len().saturating_sub(3);
+            let caps_list = if more > 0 {
+                format!("{}, +{more} more", preview.join(", "))
+            } else {
+                preview.join(", ")
+            };
+            let content = column![
+                row![
+                    label(&board.name, SANS_SEMIBOLD, SM, tokens.error),
+                    space::horizontal(),
+                    badge(tokens, Tone::Error, format!("{total} missing")),
+                ]
+                .align_y(alignment::Vertical::Center),
+                text(caps_list)
+                    .font(MONO)
+                    .size(MONO_SMALL)
+                    .color(tokens.ink),
+                secondary(
+                    tokens,
+                    "Resolve in Boards & Coverage",
+                    AppMessage::OpenBoardQuestion(board.name.clone()),
+                ),
+            ]
+            .spacing(6);
+            container(content)
+                .padding([8, 10])
+                .width(Length::Fill)
+                .style(move |_| card(tokens.error_soft, tokens.error.scale_alpha(0.35)))
+                .into()
+        })
+        .collect();
+    let why = text(
+        "Blender builds one shared scene for the whole keyset, so every keyboard needs caps \
+         or a fill style before any picture can be rendered.",
+    )
+    .font(SANS)
+    .size(XS)
+    .color(tokens.muted);
+    Some(
+        column![Column::with_children(cards).spacing(6), why]
+            .spacing(6)
+            .into(),
+    )
 }
 
 fn shot_row<'a>(studio: &'a Studio, shot: &ShotState) -> Element<'a, AppMessage> {
@@ -477,6 +544,51 @@ fn cannot_look(studio: &Studio) -> Element<'_, AppMessage> {
             "Look Again",
             again,
         )
+    } else if let Some(board) = studio
+        .compiled
+        .boards
+        .iter()
+        .find(|b| !b.missing.is_empty())
+        .filter(|_| studio.compiled.mistakes().next().is_none())
+    {
+        let total: usize = board.missing.iter().map(|c| c.count).sum();
+        let about = format!(
+            "{} lacks {} cap{}. Blender exports one scene for the whole keyset, so add its caps \
+             or choose a preview fill style first — one click in Boards & Coverage.",
+            board.name,
+            total,
+            if total == 1 { "" } else { "s" }
+        );
+        return column![
+            label("Resolve missing caps first", SANS_SEMIBOLD, MD, tokens.ink),
+            container(
+                text(about)
+                    .font(SANS)
+                    .size(BASE)
+                    .color(tokens.muted)
+                    .center()
+            )
+            .max_width(440),
+            space().height(2),
+            row![
+                primary(
+                    tokens,
+                    format!("Resolve {} in Boards & Coverage", board.name),
+                    "",
+                    Some(AppMessage::OpenBoardQuestion(board.name.clone())),
+                ),
+                ghost(
+                    tokens,
+                    "Show the Problems",
+                    Some(AppMessage::Open(Panel::Problems(Shelf::Errors))),
+                ),
+            ]
+            .spacing(8)
+            .align_y(alignment::Vertical::Center),
+        ]
+        .spacing(8)
+        .align_x(alignment::Horizontal::Center)
+        .into();
     } else {
         let problems = AppMessage::Open(Panel::Problems(Shelf::Errors));
         let about = "Something in the keyset has to be solved first. Caps that a keyboard lacks can \

@@ -34,12 +34,10 @@ pub use inputs::{
     Choice, beside_unit, entry, field, list, list_or, named, plain_entry, segments, select,
     take_escape_closed_list, toggle_row,
 };
-pub use kit_list_row::kit_list_row;
+pub use kit_list_row::{KitRowArgs, kit_list_row};
 pub use link::{link, sign};
 pub use list_row::list_row;
-pub use section_header::{
-    section_header, section_header_beside, section_header_with, section_header_with_two,
-};
+pub use section_header::{section_header, section_header_beside, section_header_with};
 pub use share_bar::{dot, number_card, share_bar};
 pub use tag::{tag, tag_button, tag_to_add, tags};
 

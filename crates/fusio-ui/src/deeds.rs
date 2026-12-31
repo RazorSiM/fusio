@@ -10,6 +10,7 @@ use fusio_core::kit::templates::KitPreset;
 use fusio_core::schema::{PaletteColour, Style};
 use fusio_studio::compiled::{MissingCap, key_for};
 use fusio_studio::edit::{Edit, free_name};
+use fusio_studio::kitting;
 use fusio_studio::spatial::{self, KeyAt, free_place};
 use fusio_studio::typography::{own_forms, with_forms};
 
@@ -157,9 +158,23 @@ impl Studio {
 
     // --------------------------------------------------------------------------------- kits
 
-    /// Add a ready-made kit below the others.
-    pub fn add_preset(&mut self, preset: KitPreset) {
+    /// Add a ready-made kit below the others. When `only_missing` is true, strips caps already
+    /// covered by existing kits and auto-packs only the unique delta caps.
+    pub fn add_preset(&mut self, preset: KitPreset, only_missing: bool) {
         let mut kit = preset.kit_of(self.keyset.rows());
+        if only_missing && !self.keyset.kits.is_empty() {
+            let delta = kitting::dedupe_preset_keys(&self.keyset, &kit);
+            if delta.unique.is_empty() {
+                self.refused = Some(format!(
+                    "all {} caps in {} are already in your set — switch to Full standalone kit to add duplicates",
+                    delta.total, kit.name
+                ));
+                return;
+            }
+            let mut unique = delta.unique;
+            kitting::pack_entries(&mut unique, 0.0);
+            kit.keys = unique;
+        }
         let kits = || self.keyset.kits.iter();
         let id = free_name(preset.as_str(), "-", kits().map(|kit| &*kit.id));
         kit.name = free_name(&kit.name, " ", kits().map(|kit| &*kit.name));
@@ -171,16 +186,7 @@ impl Studio {
                 key.style.clone_from(first);
             }
         }
-        let bottoms = kits().map(|kit| kit.bounds().y1 + kit.at.y);
-        let bottom = bottoms.fold(f64::NEG_INFINITY, f64::max);
-        let at = [
-            0.0,
-            if bottom.is_finite() {
-                bottom + 0.5
-            } else {
-                0.0
-            },
-        ];
+        let at = kitting::next_kit_at(&self.keyset);
         let new = id.clone();
         if self.edited(false, |_| Edit::AddKit { id, kit, at }) {
             self.panel = None;

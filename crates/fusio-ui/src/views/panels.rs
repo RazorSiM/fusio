@@ -627,31 +627,7 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
                 show.into_iter().collect(),
             )
         }
-        Entry::Missing(board, cap) => {
-            let own = format!("{} {} {}", cap.cap.row(), cap.cap.size(), cap.legend);
-            let words = match cap.count {
-                1 => format!("Its kits lack {own}."),
-                count => format!("Its kits lack {count} of {own}."),
-            };
-            let see = Message::ShowSeat((*board).to_owned(), cap.seats.first().cloned());
-            let see = ghost(tokens, "Inspect Board", Some(see));
-            let add = studio.kit_for(board).map(|kit| {
-                let name = format!("+ Add {} to {kit}", cap.legend);
-                let add = Message::AddMissing {
-                    kit,
-                    cap: (*cap).clone(),
-                };
-                secondary(tokens, name, add)
-            });
-            item(
-                tokens,
-                tokens.error,
-                "missing-cap".into(),
-                format!("placements.{board}"),
-                words,
-                [see].into_iter().chain(add).collect(),
-            )
-        }
+        Entry::MissingBoard { board, missing } => missing_board_entry(tokens, board, missing),
         Entry::Hint(hint) => {
             let words = format!(
                 "{} is {}, and this seat is {}.",
@@ -686,6 +662,57 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
             )
         }
     }
+}
+
+/// A keyboard that lacks caps, summarized as one entry with direct actions.
+fn missing_board_entry<'a>(
+    tokens: &'static Tokens,
+    board: &str,
+    missing: &[fusio_studio::compiled::MissingCap],
+) -> Element<'a, Message> {
+    let total: usize = missing.iter().map(|c| c.count).sum();
+    let preview: Vec<String> = missing
+        .iter()
+        .take(4)
+        .map(|cap| {
+            let one = format!("{} {} {}", cap.cap.row(), cap.cap.size(), cap.legend);
+            if cap.count > 1 {
+                format!("{}× {one}", cap.count)
+            } else {
+                one
+            }
+        })
+        .collect();
+    let extra = missing.len().saturating_sub(4);
+    let list = if extra > 0 {
+        format!("{}, and {extra} more", preview.join(", "))
+    } else {
+        preview.join(", ")
+    };
+    let words = format!("{board} needs {}: {list}.", count(total, "more cap"));
+    let first_seat = missing.first().and_then(|c| c.seats.first().cloned());
+    let see = ghost(
+        tokens,
+        "Inspect Board",
+        Some(Message::ShowSeat(board.to_owned(), first_seat)),
+    );
+    let resolve = secondary(
+        tokens,
+        format!("Resolve All ({total})"),
+        Message::OpenBoardQuestion(board.to_owned()),
+    );
+    item(
+        tokens,
+        tokens.error,
+        if total == 1 {
+            "missing-cap".into()
+        } else {
+            "missing-caps".into()
+        },
+        format!("placements.{board}"),
+        words,
+        vec![see, resolve],
+    )
 }
 
 /// A keyboard with a cap that fits on every seat.
@@ -783,32 +810,80 @@ pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
 
 fn presets(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
     let tokens = studio.tokens;
+    let only_missing = studio.kitting.preset_only_missing;
+    let has_existing = !studio.keyset.kits.is_empty();
+    let rows_profile = studio.keyset.rows();
+    let mode_toggle = has_existing.then(|| {
+        segments(
+            tokens,
+            [
+                (
+                    "Only missing caps",
+                    only_missing,
+                    Some(Message::PresetOnlyMissing(true)),
+                ),
+                (
+                    "Full standalone kit",
+                    !only_missing,
+                    Some(Message::PresetOnlyMissing(false)),
+                ),
+            ],
+            Length::Fill,
+        )
+    });
     let rows = KitPreset::ALL.iter().map(|&preset| {
         let (name, hint) = about_preset(preset);
-        let content = column![
+        let kit = preset.kit_of(rows_profile);
+        let (badge_el, sub) = if only_missing && has_existing {
+            let delta = fusio_studio::kitting::dedupe_preset_keys(&studio.keyset, &kit);
+            let badge_el = if delta.unique.is_empty() {
+                badge_mono(tokens, Tone::Neutral, "All covered")
+            } else {
+                badge_mono(tokens, Tone::Ok, format!("+{} new", delta.unique.len()))
+            };
+            let sub = if delta.duplicates > 0 {
+                format!(
+                    "{} already in set · {} total",
+                    delta.duplicates, delta.total
+                )
+            } else {
+                hint.to_owned()
+            };
+            (badge_el, sub)
+        } else {
+            (
+                badge_mono(tokens, Tone::Neutral, format!("{} keys", kit.keys.len())),
+                hint.to_owned(),
+            )
+        };
+        let top = row![
             label(name, SANS_MEDIUM, BASE, tokens.ink),
-            label(hint, SANS, XS, tokens.subtle),
-        ];
-        list_row(
-            tokens,
-            content.spacing(1),
-            [6, 8],
-            false,
-            Message::AddPreset(preset),
-        )
+            space::horizontal(),
+            badge_el,
+        ]
+        .align_y(alignment::Vertical::Center);
+        let content = column![top, label(sub, SANS, XS, tokens.subtle)].spacing(2);
+        list_row(tokens, content, [6, 8], false, Message::AddPreset(preset))
     });
     let head = row![
         title(tokens, "Add a Kit"),
         space::horizontal(),
         ghost(tokens, "Close", Some(Message::ClosePanel)),
     ];
-    let words = format!(
-        "They are {} caps, in the keyset's own styles.",
-        profile_name(studio.keyset.profile)
-    );
+    let words = if only_missing && has_existing {
+        format!(
+            "Only unique {} caps not already in your set are added, auto-packed cleanly.",
+            profile_name(studio.keyset.profile)
+        )
+    } else {
+        format!(
+            "They are {} caps, in the keyset's own styles.",
+            profile_name(studio.keyset.profile)
+        )
+    };
     let footer = label(words, SANS, XS, tokens.subtle);
-    let rows = Column::with_children(rows).spacing(2);
-    frame(tokens, centred(head, 8.0), rows.into(), footer.into(), room)
+    let body = column![mode_toggle, Column::with_children(rows).spacing(2)].spacing(8);
+    frame(tokens, centred(head, 8.0), body.into(), footer.into(), room)
 }
 
 /// The name of a colour or a style that may be typed right now.

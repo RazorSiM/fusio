@@ -273,7 +273,7 @@ impl Shell {
             Message::New(scaffold) => {
                 self.hub.refused = None;
                 let parent = self.config.projects_folder();
-                self.hub.new = Some(Wizard::new(scaffold.start(), &parent));
+                self.hub.new = Some(Wizard::new(scaffold.board_first(), &parent));
                 // Whoever makes a keyset names it first.
                 return operation::focus(views::wizard::NAME)
                     .chain(operation::select_all(views::wizard::NAME));
@@ -852,6 +852,13 @@ mod tests {
             // That is where the window begins to type.
             let field = iced_test::selector::id(views::wizard::NAME);
             assert!(window(&shell).find(field).is_ok());
+            // Starts in board-first mode with TKL selected; switch to Raw Kit Presets to test
+            // direct preset selection as well.
+            assert_eq!(
+                new(&shell).start.mode,
+                fusio_studio::scaffold::StartMode::BoardFirst
+            );
+            click(&mut shell, "Pick Raw Kit Presets");
             let caps = |shell: &Shell| new(shell).start.caps();
             assert_eq!(caps(&shell), 87 + 17);
             click(&mut shell, "Numpad");
@@ -892,6 +899,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         drop(shell.act(Message::New(Scaffold::Tkl)));
+        drop(shell.act(Message::InNew(wizard::Message::Mode(
+            fusio_studio::scaffold::StartMode::RawPresets,
+        ))));
         let keys = "{\"x\": 0, \"y\": 0}, ".repeat(39);
         let board = format!(
             "{{\"layouts\": {{\"LAYOUT\": {{\"layout\": [{keys}{{\"x\": 1, \"y\": 0}}]}}}}}}"
@@ -949,6 +959,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         drop(shell.act(Message::New(Scaffold::Tkl)));
+        drop(shell.act(Message::InNew(wizard::Message::Mode(
+            fusio_studio::scaffold::StartMode::RawPresets,
+        ))));
         let mut counts = 0;
         let mut go_on = |shell: &mut Shell| {
             loop {
@@ -985,6 +998,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
+        click(&mut shell, "Pick Raw Kit Presets");
         click(&mut shell, "TKL base");
         click(&mut shell, "Numpad");
         assert!(!new(&shell).can_make());
@@ -1201,7 +1215,7 @@ mod tests {
             let last = match &message {
                 app::Message::OpenColour(_) | app::Message::OpenStyle(_) => "Done",
                 app::Message::Open(Panel::Presets) => {
-                    "They are Cherry caps, in the keyset's own styles."
+                    "Only unique Cherry caps not already in your set are added, auto-packed cleanly."
                 }
                 _ => "fusio validate",
             };
@@ -1837,6 +1851,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
+        click(&mut shell, "Pick Raw Kit Presets");
         assert!(new(&shell).drawn().unwrap().sheet.is_some());
         let told = |shell: &mut Shell, size| {
             let mut ui = window_of(shell, size);
@@ -1872,6 +1887,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
+        click(&mut shell, "Pick Raw Kit Presets");
         let width_of = |size, words: &str| {
             let mut ui = window_of(&shell, size);
             let found = ui
@@ -2093,5 +2109,61 @@ mod tests {
         std::fs::remove_file(folder.path().join("config")).unwrap();
         drop(shell.act(Message::Theme(ThemeMode::Dark)));
         assert_eq!(shell.unsaved, None);
+    }
+
+    #[test]
+    fn board_first_wizard_deduplicates_across_keyboards_and_supports_grouping() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        assert_eq!(
+            new(&shell).start.mode,
+            fusio_studio::scaffold::StartMode::BoardFirst
+        );
+        // Add 65% ANSI, HHKB, and Alice on top of TKL — zero duplicate alphas!
+        click(&mut shell, "65% ANSI");
+        click(&mut shell, "HHKB / 60%");
+        click(&mut shell, "Alice / Arisu");
+        let drawn = new(&shell).drawn().unwrap();
+        assert!(drawn.outlook.deduped_count > 100);
+        let alpha_a = drawn
+            .outlook
+            .keyset
+            .keys()
+            .filter(|(_, k)| k.legend == "A")
+            .count();
+        assert_eq!(alpha_a, 1, "alphas are never duplicated across boards");
+        assert_eq!(drawn.outlook.keyset.kits.len(), 1, "One Base Kit default");
+        let selected_sum: usize = new(&shell)
+            .start
+            .boards
+            .iter()
+            .filter_map(|b| drawn.outlook.board_deltas.get(b))
+            .sum();
+        assert_eq!(
+            selected_sum,
+            drawn.outlook.keyset.keys().count(),
+            "per-board delta counts must sum strictly to total unique caps"
+        );
+        picture(&shell, "wizard-board-first.png");
+
+        // Switch grouping to Base + add-on kits.
+        put(
+            &mut shell,
+            wizard::Message::Grouping(fusio_studio::scaffold::KitGrouping::BasePlusAddons),
+        );
+        let split_drawn = new(&shell).drawn().unwrap();
+        assert!(
+            split_drawn.outlook.keyset.kits.len() > 1,
+            "add-on kits split out cleanly"
+        );
+        put(
+            &mut shell,
+            wizard::Message::Name("Harbour Multi".to_owned()),
+        );
+        click(&mut shell, "Create & Open Studio");
+        let studio = shell.studio.as_ref().expect("project opened");
+        assert_eq!(studio.compiled.errors, []);
+        assert_eq!(studio.keyset.placements.len(), 4);
     }
 }
