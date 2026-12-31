@@ -10,10 +10,14 @@ use super::{Loader, Problem, at};
 use crate::JsonPath;
 use crate::kit::kit::{Key, KeyArt};
 use crate::profile::spec::{CapSpec, SpecError};
-use crate::schema::{Art, KeyEntry};
+use crate::schema::{Art, KeyEntry, KeyPrints};
 use crate::surface::InkChannel;
-use crate::surface::legends::model::Form;
+use crate::surface::fonts::FontError;
+use crate::surface::legends::Script;
+use crate::surface::legends::error::LegendError;
+use crate::surface::legends::model::{Form, Typeface};
 use crate::surface::legends::shape::Shape;
+use crate::surface::legends::standard;
 use crate::surface::novelties::Novelty;
 use crate::surface::top::{self, PrintedTop};
 
@@ -77,13 +81,33 @@ impl Loader<'_> {
         key: &KeyEntry,
         cap: Option<&CapSpec>,
     ) -> Form {
-        let KitContext {
-            file,
-            legends,
-            options_known,
-            ..
-        } = kit;
-        let mut legend = match self.printer.legend(&key.legend, legends, *options_known) {
+        if let Some(prints) = &key.prints {
+            return self.printed_override(kit, path, key, prints, cap);
+        }
+        let legend_path = path.key("legend");
+        self.legend_in_set(
+            &kit.file,
+            &kit.legends,
+            kit.options_known,
+            path,
+            &legend_path,
+            key,
+            cap,
+        )
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal loader helper")]
+    fn legend_in_set(
+        &mut self,
+        file: &str,
+        legends: &super::print::KitLegends,
+        options_known: bool,
+        path: &JsonPath,
+        problem_path: &JsonPath,
+        key: &KeyEntry,
+        cap: Option<&CapSpec>,
+    ) -> Form {
+        let mut legend = match self.printer.legend(&key.legend, legends, options_known) {
             Ok(Some(legend)) => legend,
             Ok(None) => return Form::default(),
             Err((code, message)) => {
@@ -100,7 +124,7 @@ impl Loader<'_> {
             Some(form) => match self.printer.in_form(&key.legend, form, legends) {
                 Ok(legends) => {
                     in_form = legends;
-                    let found = self.printer.legend(&key.legend, &in_form, *options_known);
+                    let found = self.printer.legend(&key.legend, &in_form, options_known);
                     if let Ok(Some(found)) = found {
                         legend = found;
                     }
@@ -117,9 +141,166 @@ impl Loader<'_> {
         let form = legend.for_cap(cap).clone();
         let (can_be_drawn, problems) = self.problems_on(&form, cap, &key.legend);
         for (code, message) in problems {
-            self.report(file, path.key("legend"), code, message);
+            self.report(file, problem_path.clone(), code, message);
         }
         if can_be_drawn { form } else { Form::default() }
+    }
+
+    /// Resolve a key with a `prints` override, keeping `legend` validated as the key's identity.
+    fn printed_override(
+        &mut self,
+        kit: &KitContext,
+        path: &JsonPath,
+        key: &KeyEntry,
+        prints: &KeyPrints,
+        cap: Option<&CapSpec>,
+    ) -> Form {
+        let prints_path = path.key("prints");
+        if key.art.is_some() {
+            let message = "a novelty prints instead of the legend: leave out `prints` or `art`";
+            self.report(&kit.file, prints_path.clone(), "prints-with-art", message);
+        }
+        let has_script = prints.script.is_some() || prints.script_only || prints.small_kana;
+        if prints.text.is_some() && has_script {
+            let message = "choose either a script or `text`, not both";
+            self.report(&kit.file, prints_path, "prints-conflict", message);
+            return Form::default();
+        }
+        if prints.text.is_none() && prints.family.is_some() {
+            let message = "`family` only applies to `prints.text`";
+            self.report(
+                &kit.file,
+                prints_path.key("family"),
+                "family-without-text",
+                message,
+            );
+            return Form::default();
+        }
+        if let Some(text) = &prints.text {
+            return self.printed_text(
+                kit,
+                path,
+                &prints_path,
+                key,
+                text,
+                prints.family.as_ref(),
+                cap,
+            );
+        }
+        self.printed_script(kit, path, &prints_path, key, prints, cap)
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal loader helper")]
+    fn printed_text(
+        &mut self,
+        kit: &KitContext,
+        path: &JsonPath,
+        prints_path: &JsonPath,
+        key: &KeyEntry,
+        text: &str,
+        family: Option<&String>,
+        cap: Option<&CapSpec>,
+    ) -> Form {
+        // `legend` still identifies the key for coverage and swap, so validate it too.
+        if let Err((code, message)) =
+            self.printer
+                .legend(&key.legend, &kit.legends, kit.options_known)
+        {
+            self.report(&kit.file, path.key("legend"), code, message);
+        }
+        if key.form.is_some() && key.art.is_none() {
+            let error = LegendError::NoIcon {
+                name: text.to_owned(),
+            };
+            self.report(&kit.file, path.key("form"), error.code(), error.to_string());
+        }
+        if text.trim().is_empty() {
+            let message = "`prints.text` cannot be empty";
+            self.report(&kit.file, prints_path.key("text"), "empty-text", message);
+            return Form::default();
+        }
+        let (Some(cap), None) = (cap, &key.art) else {
+            return Form::default();
+        };
+        if let Some(fam) = family
+            && self.printer.is_face_unread(fam)
+        {
+            return Form::default();
+        }
+        let face = family.cloned().map(Typeface::from);
+        let legend =
+            match standard::literal_with_face(text, kit.profile, self.printer.context(), face) {
+                Ok(legend) => legend,
+                Err(error) => {
+                    let where_at = match error {
+                        FontError::UnknownFamily { .. } => prints_path.key("family"),
+                        _ => prints_path.key("text"),
+                    };
+                    if self.printer.is_of_note(error.code()) {
+                        self.report(&kit.file, where_at, error.code(), error.to_string());
+                    }
+                    return Form::default();
+                }
+            };
+        let form = legend.for_cap(cap).clone();
+        let (can_be_drawn, problems) = self.problems_on(&form, cap, text);
+        for (code, message) in problems {
+            self.report(&kit.file, prints_path.key("text"), code, message);
+        }
+        if can_be_drawn { form } else { Form::default() }
+    }
+
+    fn printed_script(
+        &mut self,
+        kit: &KitContext,
+        path: &JsonPath,
+        prints_path: &JsonPath,
+        key: &KeyEntry,
+        prints: &KeyPrints,
+        cap: Option<&CapSpec>,
+    ) -> Form {
+        let mut bad = false;
+        if prints.script_only && prints.script.is_none() {
+            let error = LegendError::ScriptOnlyWithoutScript;
+            self.report(
+                &kit.file,
+                prints_path.key("script_only"),
+                error.code(),
+                error.to_string(),
+            );
+            bad = true;
+        }
+        let kana = matches!(prints.script, Some(Script::Hiragana | Script::Katakana));
+        if prints.small_kana && !kana {
+            let error = LegendError::SmallKanaWithoutKana;
+            self.report(
+                &kit.file,
+                prints_path.key("small_kana"),
+                error.code(),
+                error.to_string(),
+            );
+            bad = true;
+        }
+        if bad {
+            return Form::default();
+        }
+        let effective = key.effective_options(&kit.legends.options);
+        let key_legends = self.printer.for_key(
+            &effective,
+            kit.profile,
+            &kit.file,
+            prints_path,
+            &mut self.problems,
+        );
+        self.legend_in_set(
+            &kit.file,
+            &key_legends,
+            kit.options_known,
+            path,
+            prints_path,
+            key,
+            cap,
+        )
     }
 
     /// What keeps a form from being printed on a cap: glyphs that are missing, or too little room.

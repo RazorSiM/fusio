@@ -236,7 +236,7 @@ impl Board {
         scale: f32,
         look: (u64, u64),
     ) -> Result<Picture, FusioError> {
-        let layout = Layout::of(&placement.layout, keyset.rows())?;
+        let layout = Layout::for_placement(placement, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
         let subject = Subject::Keyboard(&placed);
         let scale = Picture::scale_for(size_mm(keyset, subject)?, part, scale);
@@ -249,7 +249,7 @@ impl Board {
         px_per_mm: f64,
         look: (u64, u64),
     ) -> Result<Self, FusioError> {
-        let layout = Layout::of(&placement.layout, keyset.rows())?;
+        let layout = Layout::for_placement(placement, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
         Ok(Self {
             picture: Picture::draw(keyset, Subject::Keyboard(&placed), px_per_mm, look)?,

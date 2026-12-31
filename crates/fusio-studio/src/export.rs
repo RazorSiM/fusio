@@ -68,7 +68,7 @@ pub fn previews(project: &Path, keyset: &Keyset) -> Result<Exported, FusioError>
     });
     let seen = seen.collect::<Result<Vec<_>, _>>()?;
     let layouts = keyset.placements.iter();
-    let layouts = layouts.map(|own| Layout::of(&own.layout, keyset.rows()));
+    let layouts = layouts.map(|own| Layout::for_placement(own, keyset.rows()));
     let layouts = layouts.collect::<Result<Vec<_>, _>>()?;
     let placed: Vec<Vec<Placed>> = seen
         .iter()

@@ -181,7 +181,7 @@ impl Wanted {
             |subject: Subject<'_>, size| Picture::fitted(keyset, subject, size, self.scale);
         let first = keyset.placements.first();
         let board = first.filter(|_| has_room(self.board)).map(|placement| {
-            let layout = Layout::of(&placement.layout, keyset.rows())?;
+            let layout = Layout::for_placement(placement, keyset.rows())?;
             let placed = place(keyset, &layout, Some(placement));
             fitted(Subject::Keyboard(&placed), self.board)
         });

@@ -40,7 +40,7 @@ impl Seats {
     /// Those of a placement. `None` if there is something wrong with its layout.
     #[must_use]
     pub fn of(keyset: &Keyset, placement: &Placement) -> Option<Self> {
-        let layout = Layout::of(&placement.layout, keyset.rows()).ok()?;
+        let layout = Layout::for_placement(placement, keyset.rows()).ok()?;
         let placed = place(keyset, &layout, Some(placement));
         let shown = Coverage::new(&placed).seats.into_iter();
         let reports = fit(keyset, &placed).seats.into_iter();
@@ -87,7 +87,7 @@ impl Seats {
         if own.status() != SeatStatus::CouldFit || is_accepted {
             return None;
         }
-        let mut layout = Layout::of(&placement.layout, keyset.rows()).ok()?;
+        let mut layout = Layout::for_placement(placement, keyset.rows()).ok()?;
         let accepted = &mut layout.seats.get_mut(seat)?.legends;
         accepted.push(cap.legend.clone());
         let placed = place(keyset, &layout, Some(placement));

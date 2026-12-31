@@ -5,11 +5,13 @@ use std::sync::Arc;
 
 use super::print::KitLegends;
 use super::sources::{OUTSIDE, leads_outside};
+use super::styles::unknown_colour;
 use super::{Loader, at};
 use crate::kit::keyset::{Camera, KEYSET_FILE, Placement, PlacementLayout};
 use crate::kit::kit::Kit;
 use crate::layout::model::Layout;
-use crate::schema::{self, LayoutRef, NameMap};
+use crate::material::Finish;
+use crate::schema::{self, ColourRef, LayoutRef, NameMap, ResolvedColour};
 use crate::{JsonPath, files};
 
 /// The name of the usual picture with all the kits in it.
@@ -110,6 +112,14 @@ impl Loader<'_> {
             let from = self.kits_named(&placement.kits, &path.key("kits"));
             let fill = placement.fill.as_ref();
             let fill = fill.map(|style| self.style(style, KEYSET_FILE, path.key("fill")));
+            let case = placement.case.as_ref().map(|colour| match colour {
+                ColourRef::Hex(hex) => ResolvedColour::new(None, *hex, Finish::Solid),
+                ColourRef::Name(name) => self
+                    .colours
+                    .find(name, KEYSET_FILE, path.key("case"), &mut self.problems)
+                    .cloned()
+                    .unwrap_or_else(unknown_colour),
+            });
             let mut swap = NameMap::default();
             for (legend, id) in placement.swap.iter() {
                 let path = path.key("swap").key(legend);
@@ -133,6 +143,7 @@ impl Loader<'_> {
                 fill,
                 swap,
                 camera: placement.camera.clone(),
+                case,
             }));
         }
         placements

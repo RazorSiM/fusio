@@ -27,6 +27,11 @@ pub struct Sources {
     /// Whether texts that name no face are set as the keyset wants. If not, which glyphs they lack
     /// and how far they reach says nothing.
     pub type_known: bool,
+    /// Faces declared in `fonts.faces` that failed to load, so consumers do not emit cascade
+    /// `unknown-font` diagnostics for them.
+    pub unread_faces: BTreeSet<String>,
+    /// Whether the `fonts` section itself had structural errors.
+    pub fonts_lost: bool,
 }
 
 /// The faces and icons that have a problem.
@@ -81,6 +86,8 @@ pub fn read(
     let unread_legends = lost.names("legends").map(str::to_owned).collect();
     Sources {
         type_known: !(unread.default_face || fonts_lost || lost.field("glyphs")),
+        unread_faces: unread.faces,
+        fonts_lost,
         entries,
         unread: unread_legends,
         context,

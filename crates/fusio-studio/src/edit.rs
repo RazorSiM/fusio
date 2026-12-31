@@ -14,8 +14,9 @@ use fusio_core::files;
 use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, KEYSET_FILE};
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{
-    Art, ColourRef, Colourway, FontFace, Glyph, KeyEntry, KeyHoming, KeysetFile, KitEntry, KitFile,
-    LayoutFile, LayoutRef, LegendEntry, LegendOptions, NameMap, PaletteColour, Placement, Style,
+    Art, ColourRef, Colourway, FontFace, Glyph, KeyEntry, KeyHoming, KeyPrints, KeysetFile,
+    KitEntry, KitFile, LayoutFile, LayoutRef, LegendEntry, LegendOptions, NameMap, PaletteColour,
+    Placement, Style,
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 
@@ -112,6 +113,8 @@ pub enum Edit {
     },
     /// Take a kit out of the keyset. Its file stays where it is.
     DeleteKit(String),
+    /// Change the order of the kits in `keyset.json` (their default priority and sidebar order).
+    ReorderKits(Vec<String>),
     SetKitLegends {
         id: String,
         options: LegendOptions,
@@ -129,6 +132,13 @@ pub enum Edit {
     MoveKeys {
         keys: Vec<KeyRef>,
         by: [f64; 2],
+    },
+    /// Move keys from their current kit(s) into `to`, preserving all properties, auto-packing into
+    /// `to`, and optionally closing gaps left behind in the source kit(s).
+    MoveKeysToKit {
+        keys: Vec<KeyRef>,
+        to: String,
+        tidy_source: bool,
     },
     DeleteKeys(Vec<KeyRef>),
     /// Put the keys of a kit that start at this height beside each other, from the leftmost on.
@@ -198,6 +208,7 @@ pub struct KeyChange {
     pub homing: Option<Option<KeyHoming>>,
     pub window: Option<bool>,
     pub form: Option<Option<ModifierForm>>,
+    pub prints: Option<Option<KeyPrints>>,
     pub art: Option<Option<Art>>,
 }
 
@@ -257,10 +268,12 @@ impl Edit {
             | Self::RenameKit { .. }
             | Self::MoveKit { .. }
             | Self::DeleteKit(_)
+            | Self::ReorderKits(_)
             | Self::SetKitLegends { .. } => return self.apply_to_kits(draft),
             Self::AddKeys { .. }
             | Self::ChangeKeys { .. }
             | Self::MoveKeys { .. }
+            | Self::MoveKeysToKit { .. }
             | Self::DeleteKeys(_)
             | Self::CloseRow { .. } => return self.apply_to_keys(draft),
             Self::SetFace { .. }
@@ -286,6 +299,10 @@ impl Edit {
             Self::DeleteStyle(name) => check_style_is_free(draft, name)?,
             _ => {}
         }
+        self.apply_to_keyset(draft)
+    }
+
+    fn apply_to_keyset(&self, draft: &mut ProjectDraft) -> Done {
         let keyset = keyset(draft)?;
         match self.clone() {
             Self::SetName(name) => keyset.name = name,
@@ -295,11 +312,12 @@ impl Edit {
             } => {
                 keyset.profile = profile;
                 keyset.bottom_row = bottom_row;
-                // A kit may say it too, and then has to say the same.
-                for kit in draft.kits.values_mut() {
-                    if kit.profile.is_some_and(|own| own != profile) {
-                        Arc::make_mut(kit).profile = None;
-                    }
+                for kit in draft
+                    .kits
+                    .values_mut()
+                    .filter(|k| k.profile.is_some_and(|p| p != profile))
+                {
+                    Arc::make_mut(kit).profile = None;
                 }
             }
             Self::SetBackdrop(colour) => keyset.backdrop = colour,
@@ -363,6 +381,7 @@ impl Edit {
         match self {
             Self::RenameLegend { id, new } => return typography::rename(draft, id, new),
             Self::DeleteLegend(id) => typography::check_free(draft, id)?,
+            Self::DeleteFace(name) => return delete_face(draft, name),
             _ => {}
         }
         let keyset = keyset(draft)?;
@@ -371,7 +390,6 @@ impl Edit {
                 check_not_empty("face", &name)?;
                 keyset.fonts.faces.insert(name, face);
             }
-            Self::DeleteFace(name) => delete_face(keyset, &name)?,
             Self::SetFonts { default, scripts } => {
                 keyset.fonts.default = default;
                 keyset.fonts.scripts = scripts;
@@ -422,6 +440,7 @@ impl Edit {
                 found.ok_or_else(|| unknown("kit", id))?.at = at.map(tidy);
             }
             Self::DeleteKit(id) => delete_kit(draft, id)?,
+            Self::ReorderKits(order) => reorder_kits(draft, order)?,
             Self::SetKitLegends { id, options } => kit(draft, id)?.legends = options.clone(),
             _ => unreachable!("not about kits"),
         }
@@ -436,7 +455,7 @@ impl Edit {
                 for at in keys {
                     let key = key(draft, at)?;
                     change.apply(key);
-                    if change.legend.is_some()
+                    if (change.legend.is_some() || change.prints.is_some())
                         && let Some(keyset) = &keyset
                         && !takes_form(keyset, key)
                     {
@@ -451,6 +470,11 @@ impl Edit {
                     key.y = tidy(key.y + by[1]);
                 }
             }
+            Self::MoveKeysToKit {
+                keys,
+                to,
+                tidy_source,
+            } => move_keys_to_kit(draft, keys, to, *tidy_source)?,
             Self::DeleteKeys(keys) => {
                 let mut keys: Vec<&KeyRef> = keys.iter().collect();
                 keys.sort_unstable();
@@ -535,7 +559,15 @@ impl Edit {
                 Self::SetColour { name: own, .. }
                 | Self::RenameColour { name: own, .. }
                 | Self::DeleteColour(own)
-                | Self::SetBackdrop(ColourRef::Name(own)),
+                | Self::SetBackdrop(ColourRef::Name(own))
+                | Self::SetPlacement {
+                    placement:
+                        Placement {
+                            case: Some(ColourRef::Name(own)),
+                            ..
+                        },
+                    ..
+                },
             )
             | (
                 Self::RenameStyle { name, new },
@@ -616,10 +648,14 @@ impl Edit {
             Self::RenameKit { id, .. } => format!("Rename the kit {id}"),
             Self::MoveKit { id, .. } => format!("Move the kit {id}"),
             Self::DeleteKit(id) => format!("Delete the kit {id}"),
+            Self::ReorderKits(_) => "Reorder kits".to_owned(),
             Self::SetKitLegends { id, .. } => format!("Change the legends of {id}"),
             Self::AddKeys { keys: added, .. } => format!("Add {}", keys(added.len())),
             Self::ChangeKeys { keys: changed, .. } => format!("Change {}", keys(changed.len())),
             Self::MoveKeys { keys: moved, .. } => format!("Move {}", keys(moved.len())),
+            Self::MoveKeysToKit {
+                keys: moved, to, ..
+            } => format!("Move {} to {to}", keys(moved.len())),
             Self::DeleteKeys(deleted) => format!("Delete {}", keys(deleted.len())),
             Self::CloseRow { .. } => "Close a row".to_owned(),
             Self::SetPlacement { name, .. } => format!("Change the keyboard {name}"),
@@ -658,6 +694,7 @@ impl KeyChange {
         set(&mut key.homing, self.homing.as_ref());
         set(&mut key.window, self.window.as_ref());
         set(&mut key.form, self.form.as_ref());
+        set(&mut key.prints, self.prints.as_ref());
         set(&mut key.art, self.art.as_ref());
     }
 }
@@ -804,6 +841,11 @@ fn rename_colour(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
         }
     };
     in_backdrop(&mut keyset.backdrop);
+    for (_, placement) in keyset.placements.iter_mut() {
+        if let Some(case) = &mut placement.case {
+            in_backdrop(case);
+        }
+    }
     let mut styles: Vec<&mut Style> = keyset.styles.iter_mut().map(|(_, style)| style).collect();
     for (_, colourway) in keyset.colourways.iter_mut() {
         colourway.palette.rename(name, new);
@@ -842,7 +884,12 @@ fn delete_colour(keyset: &mut KeysetFile, name: &str) -> Done {
         let other = others.find(|(_, of)| of.backdrop.as_ref().is_some_and(is_it));
         other.map(|(colourway, _)| format!("the backdrop of '{colourway}'"))
     };
-    if let Some(by) = by.or_else(backdrop).or_else(others) {
+    let cases = || {
+        let mut placements = keyset.placements.iter();
+        let found = placements.find(|(_, of)| of.case.as_ref().is_some_and(is_it));
+        found.map(|(placement, _)| format!("the case of '{placement}'"))
+    };
+    if let Some(by) = by.or_else(backdrop).or_else(others).or_else(cases) {
         return Err(EditError::InUse {
             kind: "colour",
             name: name.to_owned(),
@@ -992,7 +1039,145 @@ fn forget_layouts(draft: &mut ProjectDraft) {
     draft.layouts.retain(|path, _| named(path));
 }
 
-fn delete_face(keyset: &mut KeysetFile, name: &str) -> Done {
+fn reorder_kits(draft: &mut ProjectDraft, order: &[String]) -> Done {
+    let keyset = keyset(draft)?;
+    if order.len() != keyset.kits.len() {
+        return Err(bad_name(
+            "kit order",
+            &order.join(", "),
+            "it must list every kit once",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut reordered = Vec::with_capacity(order.len());
+    for id in order {
+        if !seen.insert(id.as_str()) {
+            return Err(EditError::Taken {
+                kind: "kit",
+                name: id.clone(),
+            });
+        }
+        let Some(entry) = keyset.kits.iter().find(|k| k.kit == *id) else {
+            return Err(unknown("kit", id));
+        };
+        reordered.push(entry.clone());
+    }
+    keyset.kits = reordered;
+    Ok(())
+}
+
+fn move_keys_to_kit(
+    draft: &mut ProjectDraft,
+    keys: &[KeyRef],
+    to: &str,
+    tidy_source: bool,
+) -> Done {
+    // Validate destination kit and every key ref upfront before mutating.
+    let _ = kit(draft, to)?;
+    let mut unique: Vec<KeyRef> = keys.to_vec();
+    unique.sort_unstable();
+    unique.dedup();
+    for at in &unique {
+        let _ = key(draft, at)?;
+    }
+    // Filter out keys already in the destination kit.
+    unique.retain(|at| at.kit != to);
+    if unique.is_empty() {
+        return Ok(());
+    }
+
+    // Collect entries to move, preserving visual order, and track rows touched per source kit.
+    let mut moved: Vec<KeyEntry> = Vec::with_capacity(unique.len());
+    let mut touched_rows: BTreeMap<String, Vec<f64>> = BTreeMap::new();
+    for at in &unique {
+        let entry = key(draft, at)?.clone();
+        let rows = touched_rows.entry(at.kit.clone()).or_default();
+        if !rows.iter().any(|y| (y - entry.y).abs() < 0.01) {
+            rows.push(entry.y);
+        }
+        moved.push(entry);
+    }
+
+    // Remove from source kits in reverse index order so earlier indices stay valid.
+    for at in unique.iter().rev() {
+        kit(draft, &at.kit)?.keys.remove(at.key);
+    }
+
+    // Optionally close horizontal gaps left behind in each touched source row without colliding
+    // with tall keys (e.g. ISO Enter, 2u Numpad) or rotated keys overlapping that row.
+    if tidy_source {
+        for (src_id, rows) in touched_rows {
+            let src = kit(draft, &src_id)?;
+            for y in rows {
+                close_row_around_obstacles(&mut src.keys, y);
+            }
+        }
+    }
+
+    // Auto-pack moved keys cleanly below the existing keys of `to` (accounting for rotated bounds).
+    let dest = kit(draft, to)?;
+    let start_y = dest
+        .keys
+        .iter()
+        .map(|k| crate::kitting::entry_bounds(k).y1)
+        .fold(0.0_f64, f64::max);
+    crate::kitting::pack_entries(&mut moved, start_y);
+    dest.keys.extend(moved);
+    Ok(())
+}
+
+/// Close horizontal gaps on `row_y` among standard 1u-tall unrotated keys while treating tall keys
+/// (such as ISO Enter or 2u Numpad keys) and rotated keys intersecting `row_y` as fixed obstacles.
+fn close_row_around_obstacles(keys: &mut [KeyEntry], row_y: f64) {
+    let mut slideable: Vec<usize> = Vec::new();
+    let mut obstacles: Vec<(f64, f64)> = Vec::new();
+
+    for (idx, entry) in keys.iter().enumerate() {
+        let is_slideable =
+            (entry.y - row_y).abs() < 0.01 && entry.rotation_deg == 0.0 && entry.h <= 1.01;
+        if is_slideable {
+            slideable.push(idx);
+        } else {
+            let bounds = crate::kitting::entry_bounds(entry);
+            if bounds.y0 < row_y + 0.99 && bounds.y1 > row_y + 0.01 {
+                obstacles.push((bounds.x0, bounds.x1));
+            }
+        }
+    }
+
+    if slideable.is_empty() {
+        return;
+    }
+    slideable.sort_by(|&a, &b| keys[a].x.total_cmp(&keys[b].x));
+    obstacles.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut cursor = keys[slideable[0]].x;
+    for idx in slideable {
+        let old_x = keys[idx].x;
+        let w = keys[idx].w;
+        // Never slide a key leftward past any obstacle that sits to its left.
+        for &(ox0, ox1) in &obstacles {
+            if ox1 <= old_x + 0.01 && ox1 > cursor {
+                cursor = ox1;
+            }
+            if ox0 < old_x + 0.01 && cursor < ox1 && cursor + w > ox0 + 0.01 {
+                cursor = ox1;
+            }
+        }
+        let new_x = tidy(cursor.min(old_x));
+        keys[idx].x = new_x;
+        cursor = new_x + w;
+    }
+}
+
+fn delete_face(draft: &mut ProjectDraft, name: &str) -> Done {
+    let kit_using = draft.kits.iter().find_map(|(id, kit)| {
+        kit.keys
+            .iter()
+            .any(|k| k.prints.as_ref().and_then(|p| p.family.as_deref()) == Some(name))
+            .then(|| format!("keys of the kit '{id}'"))
+    });
+    let keyset = keyset(draft)?;
     let fonts = &mut keyset.fonts;
     let script = fonts.scripts.iter().find(|(_, face)| *face == name);
     let by = script.map(|(script, _)| format!("the script {script}"));
@@ -1004,7 +1189,10 @@ fn delete_face(keyset: &mut KeysetFile, name: &str) -> Done {
         items.clone().any(|item| is_it(&item.family))
             || matches!(legend, LegendEntry::Items { family, .. } if is_it(family))
     });
-    if let Some(by) = by.or_else(|| legend.map(|(id, _)| format!("the legend '{id}'"))) {
+    if let Some(by) = by
+        .or_else(|| legend.map(|(id, _)| format!("the legend '{id}'")))
+        .or(kit_using)
+    {
         return Err(EditError::InUse {
             kind: "face",
             name: name.to_owned(),

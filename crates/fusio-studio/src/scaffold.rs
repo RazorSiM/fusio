@@ -316,6 +316,7 @@ fn with_keyboard(mut keyset: KeysetFile, board: ExampleBoard) -> KeysetFile {
         fill: None,
         swap: schema::NameMap::default(),
         camera: schema::KeyboardCameras::default(),
+        case: None,
     };
     keyset.placements.insert("desk", placement);
     keyset

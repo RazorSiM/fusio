@@ -99,6 +99,8 @@ pub struct Placement {
     pub swap: NameMap<usize>,
     /// Where the cameras stand that take its pictures.
     pub camera: KeyboardCameras,
+    /// The keyboard's own case colour, overriding the layout's.
+    pub case: Option<ResolvedColour>,
 }
 
 /// A placement's keyboard. Of a file, only what its schema says has been checked: the seats are the
@@ -298,16 +300,30 @@ impl Keyset {
         let placements = self
             .placements
             .iter()
-            .map(|placement| Placement {
-                name: placement.name.clone(),
-                layout: placement.layout.clone(),
-                kits: placement.kits.clone(),
-                fill: placement
-                    .fill
-                    .as_ref()
-                    .map(|fill| Arc::clone(of(fill).map_or(fill, |(style, _)| style))),
-                swap: placement.swap.clone(),
-                camera: placement.camera.clone(),
+            .map(|placement| {
+                let case = placement.case.as_ref().map(|case| {
+                    case.name
+                        .as_deref()
+                        .and_then(|name| cw.palette.get(name))
+                        .map_or_else(
+                            || case.clone(),
+                            |colour| {
+                                ResolvedColour::new(case.name.clone(), colour.hex, colour.finish)
+                            },
+                        )
+                });
+                Placement {
+                    name: placement.name.clone(),
+                    layout: placement.layout.clone(),
+                    kits: placement.kits.clone(),
+                    fill: placement
+                        .fill
+                        .as_ref()
+                        .map(|fill| Arc::clone(of(fill).map_or(fill, |(style, _)| style))),
+                    swap: placement.swap.clone(),
+                    camera: placement.camera.clone(),
+                    case,
+                }
             })
             .collect();
         Self {

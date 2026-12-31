@@ -220,6 +220,9 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
   error, which `fusio validate` reports.
 - `camera` is where the [render](pictures.md#renders) is taken from: `right`, which it is if left
   out, `left`, `high` or `front`. For pictures from several sides write a list, `["right", "front"]`.
+- `case` sets the colour of the keyboard's case for this placement, as a palette colour name or a
+  `#RRGGBB` hex value. It beats the layout's own case colour, needs no copy of a built-in layout,
+  and follows colourways when given a palette name.
 
 ![The same keyboard four times: from the right, from the left, from higher up and from the front](images/cameras.webp)
 

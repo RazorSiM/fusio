@@ -180,9 +180,14 @@ fn without(file: &KeysetFile, script: Script) -> Fonts {
     fonts
 }
 
-/// Take a face of the project's out, wherever it is in use. Its file stays.
+/// Take a face of the project's out, wherever it is in use (including key-level `prints.family`).
+/// Its file stays.
 #[must_use]
-pub fn take_out(file: &KeysetFile, name: &str) -> Edit {
+pub fn take_out(draft: &ProjectDraft, name: &str) -> Edit {
+    let delete = Edit::DeleteFace(name.to_owned());
+    let Some(file) = draft.keyset.as_deref() else {
+        return delete;
+    };
     let fonts = &file.fonts;
     let scripts = fonts.scripts.iter().filter(|(_, face)| *face != name);
     let scripts: BTreeMap<_, _> = scripts
@@ -210,7 +215,26 @@ pub fn take_out(file: &KeysetFile, name: &str) -> Edit {
             });
         }
     }
-    let delete = Edit::DeleteFace(name.to_owned());
+    for (kit_id, kit) in &draft.kits {
+        for (idx, entry) in kit.keys.iter().enumerate() {
+            if let Some(prints) = &entry.prints
+                && prints.family.as_deref() == Some(name)
+            {
+                let mut updated = prints.clone();
+                updated.family = None;
+                edits.push(Edit::ChangeKeys {
+                    keys: vec![KeyRef {
+                        kit: kit_id.clone(),
+                        key: idx,
+                    }],
+                    change: crate::edit::KeyChange {
+                        prints: Some(Some(updated)),
+                        ..crate::edit::KeyChange::default()
+                    },
+                });
+            }
+        }
+    }
     if edits.is_empty() {
         return delete;
     }
@@ -370,11 +394,13 @@ pub fn rules(id: &str, kit: &KitFile) -> Vec<Rule> {
     rules
 }
 
-/// Whether a key can have a form of its own. Without an icon, a legend has only one, and a novelty
-/// prints instead of the legend.
+/// Whether a key can have a form of its own. Without an icon, a legend has only one; a novelty or
+/// literal `prints.text` prints instead of the standard legend.
 #[must_use]
 pub fn takes_form(keyset: &KeysetFile, key: &KeyEntry) -> bool {
-    key.art.is_none() && resolve::takes_form(&keyset.legends, &key.legend)
+    key.art.is_none()
+        && key.prints.as_ref().is_none_or(|p| p.text.is_none())
+        && resolve::takes_form(&keyset.legends, &key.legend)
 }
 
 /// Take the form from the keys that could have one `before`, and whose legend has no icon now.

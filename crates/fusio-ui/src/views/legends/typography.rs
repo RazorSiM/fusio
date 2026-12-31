@@ -182,7 +182,7 @@ fn face_choices<'a>(studio: &'a Studio, card: &FaceCard) -> Element<'a, Message>
             studio,
             face,
             *weights,
-            engine::take_out(file, &card.name),
+            engine::take_out(studio.project.now(), &card.name),
         )),
         From::Fusio(_) => None,
     };

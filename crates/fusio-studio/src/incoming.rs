@@ -136,6 +136,7 @@ pub fn add_layout(
         fill: None,
         swap: NameMap::default(),
         camera: KeyboardCameras::default(),
+        case: None,
     };
     let place = Edit::SetPlacement {
         name: name.clone(),

@@ -313,7 +313,7 @@ fn with_layouts(
     indices: impl IntoIterator<Item = usize>,
 ) -> Result<Vec<Keyboard>, FusioError> {
     let with_layout = |index: usize| {
-        let layout = Layout::of(&keyset.placements[index].layout, keyset.rows())?;
+        let layout = Layout::for_placement(&keyset.placements[index], keyset.rows())?;
         Ok((layout, Some(index)))
     };
     indices.into_iter().map(with_layout).collect()

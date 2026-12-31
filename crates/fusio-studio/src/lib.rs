@@ -40,6 +40,7 @@ pub mod history;
 pub mod image;
 pub mod incoming;
 pub mod keyboards;
+pub mod kitting;
 pub mod overview;
 pub mod palettes;
 pub mod project;

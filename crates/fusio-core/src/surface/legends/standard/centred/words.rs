@@ -73,16 +73,28 @@ fn capitals(id: &str) -> (&'static str, Option<&'static str>) {
 }
 
 /// Any text: a single character as a letter, else words in as many lines as it has.
-pub fn literal(
+/// In a chosen face if `face` is `Some`.
+pub fn literal_with_face(
     text: &str,
     context: &LegendContext,
     profile: ProfileId,
+    face: Option<crate::surface::legends::model::Typeface>,
 ) -> Result<Legend, FontError> {
-    let faces = Faces::new(context, profile)?;
     let mut characters = text.chars();
-    Ok(match (characters.next(), characters.next()) {
-        (Some(character), None) => everywhere(letter(&faces.letters, character)),
-        _ => words(&faces.words, text),
+    let single = matches!((characters.next(), characters.next()), (Some(_), None));
+    if let Some(face) = face {
+        let own = Type::with_face(context, profile, face)?;
+        return Ok(if single {
+            everywhere(letter(&own, text.chars().next().unwrap()))
+        } else {
+            words(&own, text)
+        });
+    }
+    let faces = Faces::new(context, profile)?;
+    Ok(if single {
+        everywhere(letter(&faces.letters, text.chars().next().unwrap()))
+    } else {
+        words(&faces.words, text)
     })
 }
 

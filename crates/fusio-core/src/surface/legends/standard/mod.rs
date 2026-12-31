@@ -191,10 +191,23 @@ pub fn literal(
     profile: ProfileId,
     context: &LegendContext,
 ) -> Result<Legend, FontError> {
+    literal_with_face(text, profile, context, None)
+}
+
+/// The same in a chosen face, if `face` is `Some`.
+pub fn literal_with_face(
+    text: &str,
+    profile: ProfileId,
+    context: &LegendContext,
+    face: Option<Typeface>,
+) -> Result<Legend, FontError> {
     if profile.profile().legends == LegendStyle::Centred {
-        return centred::literal(text, context, profile);
+        return centred::literal_with_face(text, context, profile, face);
     }
-    let latin = Type::latin(context, profile, usual_face(profile))?;
+    let latin = match face {
+        Some(face) => Type::with_face(context, profile, face)?,
+        None => Type::latin(context, profile, usual_face(profile))?,
+    };
     let mut characters = text.chars();
     Ok(match (characters.next(), characters.next()) {
         (Some(character), None) => latin::letter(&latin, character).into(),
