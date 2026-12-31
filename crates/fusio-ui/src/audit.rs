@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use fusio_core::files;
 use fusio_core::kit::keyset::Keyset;
+use fusio_core::layout::survey::Survey;
 use fusio_core::profile::bottom_row::Rows;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::survey::Keyboards;
@@ -138,7 +139,13 @@ impl Studio {
                 }
             }
             Message::Into(kit) => self.boards.kit = Some(kit),
-            Message::Add(_) | Message::AddOwn(_) => self.add_advised(&message),
+            Message::Add(step) => self.add_advised(|survey| {
+                let step = survey.advice.get(step)?;
+                Some(step.add.iter().map(Into::into).collect())
+            }),
+            Message::AddOwn(place) => {
+                self.add_advised(|survey| Some(vec![survey.own_legends.get(place)?.into()]));
+            }
             Message::ShowAll(shows_all) => self.boards.counting.shows_all = shows_all,
             Message::Open(layout) => self.open_near(&layout),
             Message::Export(over) => self.export_audit(over),
@@ -208,21 +215,14 @@ impl Studio {
         kit.map(|kit| &*kit.id)
     }
 
-    /// Add the caps that a button of the audit is about.
-    fn add_advised(&mut self, message: &Message) {
+    /// Add caps that the audit names to the kit that is chosen for them.
+    fn add_advised(&mut self, caps: impl FnOnce(&Survey) -> Option<Vec<MissingCap>>) {
         // A second click would add the same again.
         if self.boards.counting.is_old() {
             return;
         }
-        let survey = self.boards.counting.audit().map(|audit| &audit.survey);
-        let caps: Option<Vec<MissingCap>> = survey.and_then(|survey| match message {
-            Message::Add(step) => {
-                let step = survey.advice.get(*step)?;
-                Some(step.add.iter().map(Into::into).collect())
-            }
-            Message::AddOwn(place) => Some(vec![survey.own_legends.get(*place)?.into()]),
-            _ => None,
-        });
+        let audit = self.boards.counting.audit();
+        let caps = audit.and_then(|audit| caps(&audit.survey));
         let kit = self.kit_for_audit().map(str::to_owned);
         if let Some((caps, kit)) = caps.zip(kit) {
             self.add_caps(&kit, &caps);

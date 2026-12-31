@@ -329,7 +329,7 @@ fn a_cap_with_another_legend_is_not_called_covered() {
     point_at(&mut studio, other, true);
     assert_eq!(studio.boards.open, Some(other));
     window(&studio)
-        .find("It has an Fn of base. The board has Menu.")
+        .find("It has Fn from base. The board has Menu.")
         .unwrap();
     window(&studio).find("+ Add Menu to base").unwrap();
     picture(&studio, "seat-stands-in.png");
@@ -392,6 +392,35 @@ fn a_cap_that_could_fit_is_put_there() {
     settle(&mut studio);
     assert!(studio.own_layout().is_none());
     assert_eq!(studio.compiled.advisories.len(), hints);
+}
+
+/// A swap takes the cap of its kit, also one of another row, and pictures follow it.
+#[test]
+fn a_cap_that_a_swap_hides_is_told() {
+    let folder = copy();
+    let extras = folder.path().join("kits/extras.json");
+    let text = std::fs::read_to_string(&extras).unwrap();
+    let mut json: Value = serde_json::from_str(&text).unwrap();
+    let mut keys = json["keys"].as_array_mut().unwrap().iter_mut();
+    keys.find(|key| key["legend"] == "Esc").unwrap()["row"] = json!("R2");
+    std::fs::write(extras, json.to_string()).unwrap();
+    let mut studio = at_boards(folder.path());
+    let hint = studio.compiled.advisories[0].clone();
+    assert_eq!(studio.compiled.boards[0].fit.as_designed, 60);
+    window(&studio).find("1 not shown").unwrap();
+    window(&studio).find("As designed, not shown").unwrap();
+    assert!(window(&studio).find("100% ok").is_err());
+    // Whoever is led to the seat sees what is so.
+    studio.change(app::Message::ShowSeat(hint.board, Some(hint.seat)));
+    settle(&mut studio);
+    let words = "The right cap is in base. The kit priority and the swaps say which one pictures take. \
+                 Pictures have Esc of R2 from extras here.";
+    window(&studio).find(words).unwrap();
+    assert!(window(&studio).find("+ Add to base").is_err(), "it has one");
+    picture(&studio, "seat-swap.png");
+    send(&mut studio, Message::Unswap("Esc".to_owned()));
+    assert_eq!(studio.boards.open, None);
+    window(&studio).find("100% ok").unwrap();
 }
 
 /// The card says what stops an export, and the line below the keyboard how the kits fit it.
@@ -802,7 +831,7 @@ fn the_audit_counts_again_when_the_kits_change() {
     settle(&mut studio);
     assert_eq!(totals(&studio).fitting(), 4);
     window(&studio)
-        .find("There is nothing to add that would win another keyboard.")
+        .find("There is nothing to add: all keyboards fit.")
         .unwrap();
     picture(&studio, "audit-all.png");
     studio.change(app::Message::Undo);
@@ -870,6 +899,19 @@ fn a_cap_is_added_that_has_another_one_in_its_place() {
     assert_eq!(caps(&studio), count + 1);
     let last = studio.keyset.kits[0].keys.last().unwrap();
     assert_eq!((&*last.legend, last.cap.width()), ("Insert", 1.0));
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    // If it cannot be added, that is told, also where no keyboard is a near miss.
+    assert_eq!(survey(&studio).near_misses, []);
+    save(&mut studio);
+    let file = folder.path().join("kits/base.json");
+    let good = std::fs::read_to_string(&file).unwrap();
+    write(&mut studio, folder.path(), "kits/base.json", "{");
+    click(&mut studio, "R1 1u Insert");
+    let why = studio.refused.clone().unwrap();
+    window(&studio).find(why.as_str()).unwrap();
+    write(&mut studio, folder.path(), "kits/base.json", &good);
+    click(&mut studio, "R1 1u Insert");
     settle(&mut studio);
     let after = survey(&studio);
     assert_eq!((after.totals.as_designed, after.totals.could_fit), (1, 0));

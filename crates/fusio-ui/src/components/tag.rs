@@ -1,4 +1,4 @@
-use iced::widget::{Row, button, container, row};
+use iced::widget::{Row, button, container};
 use iced::{Color, Element, Length};
 
 use super::label;
@@ -36,17 +36,15 @@ pub fn tag_to_add<'a, M: Clone + 'a>(
     (number, ink): (String, Color),
     press: Option<M>,
 ) -> Element<'a, M> {
-    let plus = if press.is_some() {
-        tokens.brand
+    let inks = if press.is_some() {
+        [tokens.ink, ink, tokens.brand]
     } else {
-        tokens.subtle
+        [tokens.subtle; 3]
     };
-    let content = row![
-        label(name.into(), MONO, MONO_SMALL, tokens.ink),
-        label(number, MONO, MONO_SMALL, ink),
-        label("+", MONO, MONO_SMALL, plus),
-    ];
-    clickable(tokens, content.spacing(7), press)
+    let words = [name.into(), number, "+".to_owned()];
+    let words = words.into_iter().zip(inks);
+    let words = words.map(|(words, ink)| label(words, MONO, MONO_SMALL, ink).into());
+    clickable(tokens, Row::with_children(words).spacing(7), press)
 }
 
 fn clickable<'a, M: Clone + 'a>(

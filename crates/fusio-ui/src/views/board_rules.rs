@@ -395,12 +395,21 @@ fn built_in<'a>(tokens: &'static Tokens, layout: &LayoutFile) -> Element<'a, app
 
 /// What the lines round seats mean, of those that are on this keyboard. Nothing if there are none.
 fn signs(studio: &Studio) -> Option<Element<'_, app::Message>> {
-    const ALL: [(SeatStatus, bool, &str, &str); 5] = [
+    /// How a seat fares, whether pictures show that, its name, and what it means. Where it makes no
+    /// difference whether they do, they do here.
+    type Meaning = (SeatStatus, bool, &'static str, &'static str);
+    const ALL: [Meaning; 6] = [
         (
             SeatStatus::AsDesigned,
             true,
             "As designed",
             "Without a line. A click leads to its key.",
+        ),
+        (
+            SeatStatus::AsDesigned,
+            false,
+            "As designed, not shown",
+            "The kits have the right cap. Pictures have another one.",
         ),
         (
             SeatStatus::CouldFit,
@@ -422,7 +431,7 @@ fn signs(studio: &Studio) -> Option<Element<'_, app::Message>> {
         ),
         (
             SeatStatus::Missing,
-            false,
+            true,
             "Missing",
             "No kit has a cap that could go there.",
         ),
@@ -430,30 +439,31 @@ fn signs(studio: &Studio) -> Option<Element<'_, app::Message>> {
     let tokens = studio.tokens;
     let seats = &studio.boards.seats.as_ref()?.0;
     let sign = |status, is_shown| Sign::of(tokens, status, is_shown);
-    let there = seats.iter().map(|seat| (seat.status(), seat.is_shown()));
-    there.clone().find(|own| sign(own.0, own.1).is_some())?;
-    let rows = ALL
-        .into_iter()
-        .filter_map(|(status, has_cap, name, about)| {
-            let sign = sign(status, has_cap);
-            let mut same = there.clone().filter(|(own, _)| *own == status);
-            same.any(|(_, is_shown)| status != SeatStatus::CouldFit || is_shown == has_cap)
-                .then(|| {
-                    let sample = canvas(Sample {
-                        tokens,
-                        sign,
-                        has_cap,
-                    });
-                    let ink = sign.map_or(tokens.ok, |sign| sign.ink);
-                    let words = column![
-                        label(name, SANS_SEMIBOLD, XS, ink),
-                        text(about).font(SANS).size(XS).color(tokens.muted),
-                    ];
-                    row![sample.width(26).height(26), words.spacing(1)]
-                        .spacing(10)
-                        .into()
-                })
+    let there: BTreeSet<(SeatStatus, bool)> = seats
+        .iter()
+        .map(|seat| (seat.status(), seat.is_shown() || !seat.status().fits()))
+        .collect();
+    if !there.iter().any(|own| sign(own.0, own.1).is_some()) {
+        return None;
+    }
+    let all = ALL.iter();
+    let rows = all.filter(|(status, is_shown, ..)| there.contains(&(*status, *is_shown)));
+    let rows = rows.map(|(status, is_shown, name, about)| {
+        let sign = sign(*status, *is_shown);
+        let sample = canvas(Sample {
+            tokens,
+            sign,
+            has_cap: *status != SeatStatus::Missing && *is_shown,
         });
+        let ink = sign.map_or(tokens.ok, |sign| sign.ink);
+        let words = column![
+            label(*name, SANS_SEMIBOLD, XS, ink),
+            text(*about).font(SANS).size(XS).color(tokens.muted),
+        ];
+        row![sample.width(26).height(26), words.spacing(1)]
+            .spacing(10)
+            .into()
+    });
     let rows = Column::with_children(rows).spacing(10);
     let title = section_header(tokens, "What the Lines Mean", None);
     Some(column![title, rows].spacing(8).into())

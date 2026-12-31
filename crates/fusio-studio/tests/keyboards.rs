@@ -11,7 +11,7 @@ use fusio_core::layout::coverage::{Coverage, SeatStatus};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place_with_stand_ins;
 use fusio_core::layout::survey::Family;
-use fusio_core::profile::ProfileId;
+use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::qmk::survey::Keyboards;
 use fusio_core::schema::{CaseEntry, CaseOptions, LayoutRef};
 use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands, whole_share};
@@ -369,17 +369,72 @@ fn a_seat_tells_what_could_fit_and_what_pictures_have() {
     };
     assert_eq!(count(SeatStatus::CouldFit, true), 1);
     assert_eq!(count(SeatStatus::CouldFit, false), 4);
+    let mut put = 0;
     for (n, seat) in all.0.iter().enumerate() {
-        let left_over = all.left_over(n);
-        if seat.is_shown() {
-            assert_eq!(left_over, None, "{}", seat.report.seat);
+        // What pictures do not have there they get as soon as the layout accepts it.
+        let cap = all.to_put(keyset, &keyset.placements[1], n);
+        assert_eq!(cap.is_some(), !seat.is_shown(), "{}", seat.report.seat);
+        if let Some(cap) = cap {
+            assert!(all.is_left_over(n));
+            let edit = accepting(&project, &name, n, &cap.legend).unwrap();
+            let mut copy = Project::open(folder.path());
+            copy.edit(
+                &adding(&copy, New::Example(ExampleBoard::SixtyFiveAnsi))
+                    .unwrap()
+                    .1,
+            )
+            .unwrap();
+            copy.edit(&edit).unwrap();
+            let after = seats(&copy, &name);
+            assert_eq!(after.0[n].shown.as_ref().unwrap().legend, cap.legend);
+            put += 1;
         }
         // A click leads to the key that shows.
         let key = seat.key(keyset).unwrap();
         let shown = seat.shown.as_ref().unwrap();
         assert_eq!(keyset.kits[key.kit].keys[key.key].legend, shown.legend);
     }
-    assert_eq!(all.left_over(1000), None);
+    assert_eq!(put, 4);
+    assert_eq!(all.to_put(keyset, &keyset.placements[1], 1000), None);
+    assert!(!all.is_left_over(1000));
+}
+
+/// Pictures follow a swap to a cap of another row, whatever else the layout accepts.
+#[test]
+fn nothing_can_be_put_where_a_swap_says_what_pictures_have() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let kits = project.now().kits.iter();
+    let escs = kits.flat_map(|(kit, own)| {
+        let keys = own.keys.iter().enumerate();
+        let escs = keys.filter(|(_, key)| key.legend == "Esc");
+        escs.map(|(key, _)| KeyRef {
+            kit: kit.clone(),
+            key,
+        })
+    });
+    let edit = Edit::ChangeKeys {
+        keys: escs.collect(),
+        change: KeyChange {
+            row: Some(SculptRow::R2),
+            ..KeyChange::default()
+        },
+    };
+    project.edit(&edit).unwrap();
+    let state = compiled(&project);
+    let keyset = state.keyset.unwrap();
+    let all = seats(&project, "hhkb");
+    let mut esc = all.0.iter();
+    let esc = esc
+        .position(|seat| seat.report.accepts[0] == "Esc")
+        .unwrap();
+    let seat = &all.0[esc];
+    assert_eq!(
+        (seat.status(), seat.is_shown()),
+        (SeatStatus::CouldFit, false)
+    );
+    assert!(all.is_left_over(esc));
+    assert_eq!(all.to_put(&keyset, &keyset.placements[0], esc), None);
 }
 
 #[test]
@@ -472,7 +527,7 @@ fn an_audit_counts_what_the_kits_cover() {
     let folder = demo();
     let mut project = Project::open(folder.path());
     let before = audit(&project);
-    assert_eq!((before.date(), before.caps), ("2026-12-21", 215));
+    assert_eq!(before.date(), "2026-12-21");
     assert_eq!(before.kits.len(), 6);
     let totals = before.survey.totals;
     assert_eq!(

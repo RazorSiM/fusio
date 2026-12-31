@@ -512,37 +512,44 @@ fn fitting(totals: Totals, empty: usize, is_placed: bool) -> (&'static str, Tone
         wrong_row,
         ..
     } = totals;
-    match (missing, wrong_row, could_fit) {
-        (0, 0, 0) => {
-            let words = format!("The kits have the right cap for each of its {seats} keys.");
-            ("as-designed", Tone::Ok, words)
-        }
-        (0, 0, others) => {
-            let empty = (empty > 0).then(|| {
-                format!(" Pictures leave {empty} empty until the layout accepts these legends.")
-            });
-            let empty = empty.unwrap_or_default();
-            let words = format!(
-                "The kits have a cap that fits each of its {seats} keys, {others} of them with another legend than the keyboard has.{empty}"
-            );
-            ("could-fit", Tone::StandIn, words)
-        }
-        (0, wrong, _) => {
-            let words = format!(
-                "The kits have a cap for each of its {seats} keys, but {wrong} of these are made for another row."
-            );
-            ("wrong-row", Tone::Warn, words)
-        }
-        (missing, ..) => {
-            let more = if is_placed {
-                " Until they have, that is on the list of problems."
-            } else {
-                ""
-            };
-            let words = format!("The kits do not have {missing} of its {seats} caps.{more}");
-            ("missing-cap", Tone::Warn, words)
-        }
+    let (code, tone, words) = match (missing, wrong_row, could_fit) {
+        (0, 0, 0) => (
+            "as-designed",
+            Tone::Ok,
+            format!("The kits have the right cap for each of its {seats} keys."),
+        ),
+        (0, 0, others) => (
+            "could-fit",
+            Tone::StandIn,
+            format!(
+                "The kits have a cap that fits each of its {seats} keys, {others} of them with another \
+                 legend than the keyboard has."
+            ),
+        ),
+        (0, wrong, _) => (
+            "wrong-row",
+            Tone::Warn,
+            format!(
+                "The kits have a cap for each of its {seats} keys, but {wrong} of these are made for \
+                 another row."
+            ),
+        ),
+        (missing, ..) => (
+            "missing-cap",
+            Tone::Warn,
+            format!("The kits do not have {missing} of its {seats} caps."),
+        ),
+    };
+    if empty == 0 {
+        return (code, tone, words);
     }
+    let problem = if is_placed {
+        ", which is on the list of problems until they have a cap"
+    } else {
+        ""
+    };
+    let words = format!("{words} Pictures leave {empty} of its seats empty{problem}.");
+    (code, tone, words)
 }
 
 /// Whether the project has it already.

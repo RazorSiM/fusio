@@ -29,13 +29,15 @@
 //! 2. follows `swap` as above, then
 //! 3. has the most caps as designed, then
 //! 4. has the fewest seats without any cap, then
-//! 5. has the most caps on seats [whose legend nobody knows](Seat::is_unknown). All before is about
-//!    the others: such a seat only gets what they do not need. Then it
+//! 5. has the most caps on seats [whose legend nobody knows](Seat::is_unknown), and of these the most
+//!    blank ones, which are as designed there. All before is about the others: such a seat only gets
+//!    what they do not need. Then it
 //! 6. has the closest stand-ins, and
 //! 7. goes on as above from the earliest kits, first for the caps as designed.
 //!
 //! Beside a picture, [`place_with_stand_ins_like`] is for the same question. It leaves as many caps
-//! as possible where they are, before it looks for the closest stand-ins.
+//! as possible where they are, and then takes those that the picture has nowhere, before it looks
+//! for the closest stand-ins.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -183,14 +185,14 @@ pub fn place_with_stand_ins<'a>(
 }
 
 /// The same for a keyboard that wears these caps, which are from [`place`](fn@place). As many seats
-/// fare as well, and as few of them as possible have another cap.
+/// fare as well, as few of them as possible have another cap, and most of these are left over.
 #[must_use]
 pub fn place_with_stand_ins_like<'a>(keyset: &'a Keyset, shown: &Placed<'a>) -> Placed<'a> {
     let offer = Offer::with_stand_ins(keyset, shown.placement);
     give_out(&offer, shown.layout, shown.placement, Some(shown))
 }
 
-/// Give a layout's seats their caps. Of those that `shown` has on them, as many as possible stay.
+/// Give a layout's seats their caps. Those that `shown` has on them stay if they can.
 fn give_out<'a>(
     offer: &Offer<'a>,
     layout: &'a Layout,
@@ -199,13 +201,11 @@ fn give_out<'a>(
 ) -> Placed<'a> {
     let seats: Vec<&Seat> = layout.seats.iter().collect();
     let shown = shown.into_iter().flat_map(|shown| &shown.caps);
-    let shown = shown.filter_map(|worn| Some((worn.seat.index, worn.from?.1)));
-    let shown: HashMap<usize, &Key> = shown.collect();
+    let shown = shown.filter_map(|worn| Some((std::ptr::from_ref(worn.from?.1), worn.seat.index)));
+    let shown: HashMap<*const Key, usize> = shown.collect();
     let choices = seats.iter().map(|seat| {
         let mut choices = choices_at(seat.index, offer.choices(seat));
-        if let Some(key) = shown.get(&seat.index) {
-            offer.keep(key, &mut choices);
-        }
+        offer.stay(seat, &shown, &mut choices);
         choices
     });
     let choices: Vec<_> = choices.collect();
@@ -423,16 +423,21 @@ impl<'a> Offer<'a> {
         })
     }
 
-    /// Have a seat keep this key if that makes no seat fare worse.
-    fn keep(&self, key: &Key, choices: &mut [SeatChoice]) {
-        // More than all distances of a keyboard together.
-        const MUCH: isize = 10_000;
-        let is_it = |choice: &&mut SeatChoice| {
-            let own = self.key(choice.item);
-            own.is_some_and(|(_, own)| std::ptr::eq(own, key))
-        };
-        if let Some(own) = choices.iter_mut().find(is_it) {
-            own.cost.0[DISTANCE] -= MUCH;
+    /// Have a seat keep the key that is `shown` on it, or else take one that is on no seat, if that makes
+    /// none fare worse.
+    fn stay(&self, seat: &Seat, shown: &HashMap<*const Key, usize>, choices: &mut [SeatChoice]) {
+        // Each is more than what all seats of a keyboard can have of the one before: that is a distance.
+        const IS_ELSEWHERE: isize = 10_000;
+        const STAYS: isize = 100_000_000;
+        for choice in choices {
+            let key = self
+                .key(choice.item)
+                .map(|(_, key)| std::ptr::from_ref(key));
+            choice.cost.0[DISTANCE] += match key.and_then(|key| shown.get(&key)) {
+                Some(own) if *own == seat.index => -STAYS,
+                Some(_) => IS_ELSEWHERE,
+                None => 0,
+            };
         }
     }
 
@@ -457,7 +462,13 @@ impl<'a> Offer<'a> {
         }
         let swap = -isize::from(swap == Some(true));
         if seat.is_unknown() {
-            return [0, swap, 0, 0, isize::from(is_missing), 0, 0, rank];
+            // More than all seats of a keyboard.
+            const NONE: isize = 10_000;
+            let unknown = match held {
+                None => NONE,
+                Some(_) => isize::from(!is_own),
+            };
+            return [0, swap, 0, 0, unknown, 0, 0, rank];
         }
         let is_unfit = is_missing || is_wrong_row;
         let is_as_designed = is_own && !is_unfit;

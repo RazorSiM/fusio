@@ -723,6 +723,11 @@ fn beside_a_picture_caps_only_move_for_seats_that_fare_better() {
     let [shown, like] = beside_a_picture(&["Fn R3"], &layout);
     assert_eq!(shown, ["base[0] Fn!", "none"]);
     assert_eq!(like, ["none", "base[0] Fn"]);
+    // One that is left over goes first, also if another one is closer.
+    let layout = seats(&["Home R1", "End R2"]);
+    let [shown, like] = beside_a_picture(&["Home R2", "Fn R1", "Tab R2"], &layout);
+    assert_eq!(shown, ["base[0] Home!", "none"]);
+    assert_eq!(like, ["base[1] Fn", "base[2] Tab"]);
     // And its seat takes another one that fits.
     let layout = seats(&["Home R2"]);
     let [shown, like] = beside_a_picture(&["Home R1", "End R2"], &layout);
@@ -748,6 +753,71 @@ fn beside_a_picture_as_many_seats_fare_as_well() {
         }
     }
     assert!(moved > 0, "some caps of the demo can stand in");
+}
+
+/// Small keyboards and kits, all made up: also with keys that nobody knows, `swap` and `fill`.
+#[test]
+fn beside_any_picture_as_many_seats_fare_as_well() {
+    const LEGENDS: [&str; 9] = [
+        "Fn", "Lower", "Menu", "Home", "End", "Esc", "Blank", "Space", "A",
+    ];
+    let mut state = 11_u64;
+    let mut below = |count: usize| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % count
+    };
+    for _ in 0..1500 {
+        let mut thing = |legends: usize| {
+            let own: Vec<&str> = (0..=below(legends)).map(|_| LEGENDS[below(9)]).collect();
+            format!("{} R{}", own.join("/"), 1 + below(2))
+        };
+        let kits = ["one", "two"].map(|kit| (kit, [thing(1), thing(1), thing(1)]));
+        let layout = [thing(3), thing(3), thing(3), thing(3)];
+        let layout = seats(&layout.each_ref().map(String::as_str));
+        let mut placement = json!({"kits": ["one", "two"]});
+        if below(3) == 0 {
+            placement["swap"] = json!({LEGENDS[below(9)]: "two"});
+        }
+        if below(3) == 0 {
+            placement["fill"] = json!("mod");
+        }
+        let caps = kits.each_ref().map(|(kit, caps)| {
+            let caps = caps.each_ref().map(String::as_str);
+            (*kit, keys("mod", &caps))
+        });
+        let keyset = with_placement(&caps, placement.clone());
+        let placement_of = keyset.placements.first();
+        let shown = place(&keyset, &layout, placement_of);
+        let like = place_with_stand_ins_like(&keyset, &shown);
+        let best = place_with_stand_ins(&keyset, &layout, placement_of);
+        let totals = |placed| Coverage::new(placed).totals;
+        let (like_totals, best_totals) = (totals(&like), totals(&best));
+        assert_eq!(
+            like_totals,
+            best_totals,
+            "{kits:?} {placement}\npicture {:?}\nlike {:?}\nbest {:?}",
+            worn(&shown),
+            worn(&like),
+            worn(&best)
+        );
+    }
+}
+
+#[test]
+fn a_blank_cap_goes_on_a_key_that_nobody_knows_before_the_first_kit() {
+    let kits = [
+        ("one", keys("mod", &["Esc R1"])),
+        ("two", keys("mod", &["Blank R1"])),
+    ];
+    assert_eq!(
+        with_stand_ins(&kits, &seats(&["Blank R1"])),
+        ["two[0] Blank"]
+    );
+    // But as many of these keys as possible have a cap.
+    let both = with_stand_ins(&kits, &seats(&["Blank R1", "Blank R1"]));
+    assert_eq!(both, ["two[0] Blank", "one[0] Esc"]);
 }
 
 // ----------------------------------------------------------------------------------- reports

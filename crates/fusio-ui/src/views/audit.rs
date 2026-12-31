@@ -1,7 +1,7 @@
 //! Which of QMK's keyboards the kits fit: how many, of which kinds, which caps would win the most, and
 //! which would have more keys as designed.
 
-use fusio_core::layout::survey::Step;
+use fusio_core::layout::survey::{BoardStatus, Step};
 use fusio_core::qmk::archive::MEGABYTES;
 use fusio_studio::audit::{Audit, family_name, percent, share, thousands, whole_share};
 use fusio_studio::compiled::MissingCap;
@@ -133,8 +133,11 @@ fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message
         ]),
         _ => None,
     };
+    let refused = studio.refused.as_ref();
+    let refused = refused.map(|why| note(why, tokens.error, tokens.error_soft));
     let content = column![
         failed.map(|failed| failed.spacing(8)),
+        refused,
         numbers(tokens, audit),
         row![
             container(families(tokens, audit)).width(Length::FillPortion(4)),
@@ -178,7 +181,7 @@ fn numbers<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Messa
             "Could Fit",
             (share(totals.could_fit), tokens.stand_in),
             keyboards(totals.could_fit),
-            "Another legend on some keys, such as Fn for Lower".to_owned(),
+            "Another cap on some keys".to_owned(),
         ),
         number_card(
             tokens,
@@ -229,10 +232,12 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
         name.into()
     });
     let standard = &audit.survey.standard;
-    let fitting = standard
-        .iter()
-        .filter(|layout| layout.status.fits())
-        .count();
+    let fare = |is: fn(BoardStatus) -> bool| {
+        let same = standard.iter().filter(|layout| is(layout.status));
+        same.count()
+    };
+    let fitting = fare(BoardStatus::fits);
+    let as_designed = fare(|status| status == BoardStatus::AsDesigned);
     let totals = audit.survey.totals;
     let unknown = totals.unknown_only;
     let unknown = (unknown > 0).then(|| {
@@ -241,12 +246,19 @@ fn families<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Mess
     });
     let wrong_row = totals.wrong_row;
     let wrong_row = (wrong_row > 0).then(|| {
-        let how = "only have caps of a wrong row on some keys, and do not count.";
-        format!("{} {how}", count(wrong_row, "keyboard"))
+        let (has, does) = if wrong_row == 1 {
+            ("has", "does")
+        } else {
+            ("have", "do")
+        };
+        let all = count(wrong_row, "keyboard");
+        format!("{all} only {has} caps of a wrong row on some keys, and {does} not count.")
     });
     let all = standard.len();
     let standard =
-        (all > 0).then(|| format!("They fit {fitting} of QMK's {all} standard layouts."));
+        (all > 0).then(|| format!(
+            "The kits fit {fitting} of QMK's {all} standard layouts, {as_designed} of them as designed."
+        ));
     let unchecked = totals.unchecked;
     let unchecked = (unchecked > 0).then(|| {
         format!(
@@ -302,13 +314,21 @@ fn steps<'a>(studio: &'a Studio, audit: &'a Audit, kit: Option<&str>) -> Element
         container(choose).width(150),
     ];
     let into = into.spacing(8).align_y(alignment::Vertical::Center);
-    let about = if steps.is_empty() {
-        "There is nothing to add that would win another keyboard."
-    } else {
-        "Each step adds to those before. The numbers leave out keys whose legend nobody knows."
+    let totals = audit.survey.totals;
+    let all = totals.keyboards;
+    let about = match (steps.is_empty(), totals.unknown_only) {
+        (true, _) if totals.fitting() + totals.unknown_only == all => {
+            "There is nothing to add: all keyboards fit.".to_owned()
+        }
+        (true, _) => "No few caps would win another keyboard.".to_owned(),
+        (false, 0) => "Each step adds to those before.".to_owned(),
+        (false, unknown) => format!(
+            "Each step adds to those before. The numbers in all have the {} that fit but for keys whose \
+             legend nobody knows.",
+            thousands(unknown)
+        ),
     };
     let about = text(about).font(SANS).size(XS).color(tokens.subtle);
-    let all = audit.survey.totals.keyboards;
     let shows_all = studio.boards.counting.shows_all;
     let more = steps.len().saturating_sub(FIRST_STEPS);
     let words = if shows_all {
@@ -330,7 +350,7 @@ fn steps<'a>(studio: &'a Studio, audit: &'a Audit, kit: Option<&str>) -> Element
     panel(tokens, content.spacing(10))
 }
 
-/// The legends that other caps stand in for the most often. They win no keyboard that does not fit.
+/// The legends that other caps stand in for the most often, on keyboards that fit already.
 fn own_legends<'a>(
     tokens: &'static Tokens,
     audit: &'a Audit,
@@ -346,7 +366,10 @@ fn own_legends<'a>(
         let press = kit.map(|_| tell(Message::AddOwn(n)));
         tag_to_add(tokens, words, number, press)
     });
-    let about = "Legends that another cap stands in for, with how many of the keyboards that fit have the key.";
+    let about =
+        "The numbers say on how many of the keyboards that fit another cap stands in for it.";
+    let adds = kit.map(|kit| format!(" A click adds it to {kit}."));
+    let about = format!("{about}{}", adds.unwrap_or_default());
     let content = column![
         section_header(tokens, "For More Keys as Designed", Some(own.len())),
         text(about).font(SANS).size(XS).color(tokens.subtle),
@@ -431,8 +454,6 @@ fn nearest<'a>(studio: &'a Studio, audit: &'a Audit) -> Option<Element<'a, app::
         tag_button(tokens, name, (!taking).then_some(press))
     });
     let title = label("TOP NEAR-MISS KEYBOARDS", SANS_SEMIBOLD, XS, tokens.muted);
-    let refused = studio.refused.as_ref();
-    let refused = refused.map(|why| note(why, tokens.error, tokens.error_soft));
     let hint = label(
         "Click one to have it among your keyboards",
         SANS_MEDIUM,
@@ -441,7 +462,7 @@ fn nearest<'a>(studio: &'a Studio, audit: &'a Audit) -> Option<Element<'a, app::
     );
     let row = row![title, tags(boards), hint];
     let row = row.spacing(14).align_y(alignment::Vertical::Center);
-    let content = container(column![row, refused].spacing(8))
+    let content = container(row)
         .padding([12, 18])
         .width(Length::Fill)
         .style(|_| card(tokens.surface, tokens.divider));

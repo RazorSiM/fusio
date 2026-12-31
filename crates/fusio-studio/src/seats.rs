@@ -8,7 +8,7 @@
 use fusio_core::kit::keyset::{Keyset, Placement};
 use fusio_core::layout::coverage::{Coverage, SeatReport, SeatStatus, WornCap};
 use fusio_core::layout::model::Layout;
-use fusio_core::layout::place::{Placed, place, place_with_stand_ins_like};
+use fusio_core::layout::place::{Placed, Worn, place, place_with_stand_ins_like};
 use kurbo::{Affine, Point, Rect};
 
 use crate::compiled::MissingCap;
@@ -65,16 +65,35 @@ impl Seats {
         })
     }
 
-    /// The cap that could go on a seat, if pictures have it on none. They show it there as soon as the
-    /// layout accepts its legend.
+    /// Whether the cap that could go on a seat is on none in pictures.
     #[must_use]
-    pub fn left_over(&self, seat: usize) -> Option<&WornCap> {
-        let own = self.0.get(seat)?;
-        let has = own.report.has.as_ref().filter(|_| !own.is_shown())?;
-        let from = has.from.as_ref()?;
+    pub fn is_left_over(&self, seat: usize) -> bool {
+        let own = self.0.get(seat).and_then(|own| own.report.has.as_ref());
+        let Some(from) = own.and_then(|has| has.from.as_ref()) else {
+            return false;
+        };
         let mut shown = self.0.iter().filter_map(|seat| seat.shown.as_ref());
-        let is_shown = shown.any(|shown| shown.from.as_ref() == Some(from));
-        (!is_shown).then_some(has)
+        !shown.any(|shown| shown.from.as_ref() == Some(from))
+    }
+
+    /// The cap that pictures have on a seat as soon as the layout accepts its legend. These have to be
+    /// the seats of this placement. `None` if they have it already, or would not even then: a `swap` can
+    /// say so.
+    #[must_use]
+    pub fn to_put(&self, keyset: &Keyset, placement: &Placement, seat: usize) -> Option<&WornCap> {
+        let own = self.0.get(seat).filter(|own| !own.is_shown())?;
+        let cap = own.report.has.as_ref()?;
+        if own.status() != SeatStatus::CouldFit {
+            return None;
+        }
+        let mut layout = Layout::of(&placement.layout, keyset.rows()).ok()?;
+        let accepted = &mut layout.seats.get_mut(seat)?.legends;
+        accepted.push(cap.legend.clone());
+        let placed = place(keyset, &layout, Some(placement));
+        let mut worn = placed.caps.iter().filter(|worn| worn.seat.index == seat);
+        let is_there = |worn: &Worn| worn.legend == cap.legend && !worn.has_wrong_row();
+        worn.any(|worn| worn.from.is_some() && is_there(worn))
+            .then_some(cap)
     }
 
     /// The cap that a seat was designed with, for every seat that needs the same: all that are as
@@ -112,6 +131,12 @@ impl SeatAt {
     #[must_use]
     pub fn is_shown(&self) -> bool {
         self.report.has == self.shown
+    }
+
+    /// Whether it is as the keyboard was designed, and in pictures too. There is nothing to do then.
+    #[must_use]
+    pub fn is_right(&self) -> bool {
+        self.status() == SeatStatus::AsDesigned && self.is_shown()
     }
 
     /// The key whose cap it has in pictures. `None` if it has none, or one that is made up.

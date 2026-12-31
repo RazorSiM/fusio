@@ -3,12 +3,12 @@
 
 use fusio_core::layout::coverage::{SeatStatus, WornCap};
 use fusio_core::schema::LayoutRef;
+use fusio_core::surface::legends::standard::TEXT;
 use fusio_studio::seats::SeatAt;
 use iced::widget::{Column, column, container, opaque, pin, row, scrollable, space, text};
 use iced::{Color, Element, Length, Point, Rectangle, Shadow, Size, Vector, alignment};
 
 use super::boards::cap_words;
-use super::inspector::capital;
 use super::project::count;
 use crate::app::{self, Studio};
 use crate::boards::{Message, tell};
@@ -88,7 +88,12 @@ pub fn hint<'a>(
         let own = cap_words(&has.cap, &has.legend);
         // Most seats have just what they need, which nobody has to read twice.
         if own != lines[0].1 {
-            lines.push((if seat.is_shown() { "Has" } else { "Fits" }, own));
+            let name = match seat.status() {
+                _ if seat.is_shown() => "Has",
+                status if status.fits() => "Fits",
+                _ => "Only",
+            };
+            lines.push((name, own));
         }
         let from = has.from.as_ref().map(|from| from.kit.clone());
         lines.push(match from {
@@ -145,10 +150,11 @@ pub fn view<'a>(
         SeatStatus::WrongRow => ("WRONG ROW", tokens.warn),
         SeatStatus::CouldFit => ("COULD FIT", tokens.stand_in),
         SeatStatus::Filled => ("MADE UP", tokens.brand),
+        SeatStatus::AsDesigned if !seat.is_right() => ("AS DESIGNED", tokens.ok),
         SeatStatus::AsDesigned => return None,
     };
     let needs = &seat.report.needs;
-    let title = format!("{state} · {} {}", needs.row(), legend(seat));
+    let title = format!("{state} · {} {}", needs.row(), said(legend(seat)));
     let title = container(label(title, MONO_MEDIUM, XS, ink));
     let title = row![
         title.width(Length::Fill).clip(true),
@@ -176,56 +182,49 @@ pub fn view<'a>(
     Some(pin(content).position(place).into())
 }
 
-/// A legend with its article, `an End`.
-fn with_article(legend: &str) -> String {
-    match legend {
-        "Blank" => "a blank cap".to_owned(),
-        // It is said by its letters.
-        "Fn" => "an Fn".to_owned(),
-        _ if legend.starts_with(['A', 'E', 'I', 'O', 'U']) => format!("an {legend}"),
-        _ => format!("a {legend}"),
-    }
+/// A legend as people say it. That of a text has a word before it in files.
+fn said(legend: &str) -> &str {
+    legend.strip_prefix(TEXT).unwrap_or(legend)
 }
 
-/// Whether the layout can accept the cap that could go on a seat, so that pictures show it there.
-fn can_put_there(studio: &Studio, n: usize, seat: &SeatAt) -> bool {
-    let seats = studio.boards.seats.as_ref();
-    let cap = seats.and_then(|seats| seats.left_over(n));
-    cap.is_some_and(|cap| !seat.report.accepts.contains(&cap.legend))
+/// What pictures have on a seat, if that is not what is told of it.
+fn in_pictures(seat: &SeatAt) -> Option<String> {
+    if seat.is_shown() {
+        return None;
+    }
+    let Some(shown) = &seat.shown else {
+        return Some("Pictures leave the seat empty".to_owned());
+    };
+    let legend = said(&shown.legend);
+    let row = shown.cap.row();
+    Some(match &shown.from {
+        None => format!("Pictures have a made-up {legend} here"),
+        Some(from) if row == seat.report.needs.row() => {
+            format!("Pictures have {legend} from {} here", from.kit)
+        }
+        Some(from) => format!("Pictures have {legend} of {row} from {} here", from.kit),
+    })
 }
 
 /// What is so on a seat that a cap with another legend could fit.
 fn stands_in(studio: &Studio, n: usize, seat: &SeatAt, has: &WornCap) -> String {
     let kit = has.from.as_ref().map_or("", |from| &from.kit);
-    let other = with_article(&has.legend);
+    let other = said(&has.legend);
     let own = if seat.report.unknown {
         "Nobody knows what the board has.".to_owned()
     } else {
-        format!("The board has {}.", legend(seat))
+        format!("The board has {}.", said(legend(seat)))
     };
-    if seat.is_shown() {
-        return format!("It has {other} of {kit}. {own}");
-    }
+    let Some(shown) = in_pictures(seat) else {
+        return format!("It has {other} from {kit}. {own}");
+    };
     let seats = studio.boards.seats.as_ref();
-    let is_left_over = seats.is_some_and(|seats| seats.left_over(n).is_some());
-    let could = capital(&other);
-    let could = if is_left_over {
-        format!("{could} is left over in {kit} and could go here.")
+    let could = if seats.is_some_and(|seats| seats.is_left_over(n)) {
+        format!("{other} is left over in {kit} and could go here.")
     } else {
-        format!("{could} of {kit} could go here, but pictures have it on another seat.")
+        format!("{other} from {kit} could go here, but pictures have it on another seat.")
     };
-    let shown = match &seat.shown {
-        None => "Pictures leave the seat empty".to_owned(),
-        Some(cap) if cap.from.is_none() => format!("Pictures have a made-up {} here", cap.legend),
-        Some(cap) if cap.cap.row() == seat.report.needs.row() => {
-            format!("Pictures have {} here", with_article(&cap.legend))
-        }
-        Some(cap) => {
-            let (cap, row) = (with_article(&cap.legend), cap.cap.row());
-            format!("Pictures have {cap} of {row} here")
-        }
-    };
-    if !can_put_there(studio, n, seat) {
+    if studio.boards.to_put().is_none() {
         return format!("{could} {own} {shown}.");
     }
     let layout = studio.own_board().map(|(_, own)| &own.layout);
@@ -238,45 +237,50 @@ fn stands_in(studio: &Studio, n: usize, seat: &SeatAt, has: &WornCap) -> String 
 
 /// What is so, in a few sentences.
 fn words(studio: &Studio, n: usize, seat: &SeatAt, count_of: usize) -> String {
-    let cap = cap_words(&seat.report.needs, legend(seat));
-    let status = seat.status();
-    let first = match (status, &seat.report.has) {
+    let needs = &seat.report.needs;
+    let cap = cap_words(needs, said(legend(seat)));
+    let from = seat.report.has.as_ref().and_then(|has| has.from.as_ref());
+    let kit = from.map_or("", |from| &from.kit);
+    let first = match (seat.status(), &seat.report.has) {
         (SeatStatus::CouldFit, Some(has)) => return stands_in(studio, n, seat, has),
-        (SeatStatus::WrongRow, Some(has)) => {
-            let kit = has.from.as_ref().map_or("", |from| &from.kit);
-            let row = has.cap.row();
+        (SeatStatus::AsDesigned, _) => {
             format!(
-                "It wears a cap of {kit} that is sculpted for {row}, so it stands out from its \
-                 neighbours and does not count."
+                "The right cap is in {kit}. The kit priority and the swaps say which one pictures take."
             )
         }
-        (SeatStatus::Filled, Some(has)) => {
+        (SeatStatus::WrongRow, Some(has)) if seat.is_shown() => format!(
+            "It has a cap from {kit} that is sculpted for {}, so it stands out from its neighbours and \
+             does not count.",
+            has.cap.row()
+        ),
+        (SeatStatus::WrongRow, Some(has)) => {
+            let row = has.cap.row();
+            format!(
+                "The only {} for it is sculpted for {row}, and does not count.",
+                said(&has.legend)
+            )
+        }
+        (SeatStatus::Filled, Some(has)) if seat.is_shown() => {
             let style = &has.style;
             format!("None of its kits has an {cap}, so Fusio makes one up in {style}.")
         }
         _ => format!("None of its kits has an {cap}."),
     };
-    let better = seat
-        .shown
-        .as_ref()
-        .filter(|_| status == SeatStatus::Missing);
-    let better = better.map(|shown| {
-        let shown = with_article(&shown.legend);
-        format!("Pictures have {shown} here, which fits another seat better.")
-    });
+    let shown = in_pictures(seat).map(|shown| format!("{shown}."));
+    let is_lacking = seat.status() != SeatStatus::AsDesigned;
     let others = seat.report.accepts.iter().skip(1);
-    let others: Vec<&str> = others.map(String::as_str).collect();
-    let others =
-        (!others.is_empty()).then(|| format!("{} could go there too.", others.join(" or ")));
-    let seats = (count_of > 1).then(|| format!("{count_of} seats need one."));
+    let others: Vec<&str> = others.map(|legend| said(legend)).collect();
+    let others = (is_lacking && !others.is_empty())
+        .then(|| format!("{} could go there too.", others.join(" or ")));
+    let seats = (is_lacking && count_of > 1).then(|| format!("{count_of} seats need one."));
     let audit = studio.boards.counting.audit();
-    let only = audit.map_or(0, |audit| audit.lack_only(&seat.report.needs, legend(seat)));
+    let only = audit.map_or(0, |audit| audit.lack_only(needs, legend(seat)));
     let only = (only > 0).then(|| {
         let boards = count(only, "keyboard");
         let lack = if only == 1 { "lacks" } else { "lack" };
         format!("{boards} of QMK's {lack} nothing but this cap.")
     });
-    let words = [Some(first), better, others, seats, only];
+    let words = [Some(first), shown, others, seats, only];
     words.into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
@@ -305,7 +309,7 @@ fn about<'a>(
             .align_y(alignment::Vertical::Center)
     });
     let into = kit.as_deref().unwrap_or("a kit");
-    let own = legend(seat);
+    let own = said(legend(seat));
     let add = match (count, seat.status()) {
         (1, SeatStatus::WrongRow) => format!("+ Add {} to {into}", seat.report.needs.row()),
         (1, SeatStatus::CouldFit) => format!("+ Add {own} to {into}"),
@@ -313,23 +317,28 @@ fn about<'a>(
         (1, _) => format!("+ Add to {into}"),
         (count, _) => format!("+ Add {count} to {into}"),
     };
-    let offer = |words: &str, press| Some((words.to_owned(), press));
-    let show = |key| offer("Show Its Key", app::Message::ShowKey(key));
-    let second = match (seat.status(), &seat.report.has) {
-        (SeatStatus::CouldFit, Some(has)) if can_put_there(studio, n, seat) => offer(
-            &format!("Put the {} There", has.legend),
-            tell(Message::PutThere),
-        ),
-        (SeatStatus::WrongRow | SeatStatus::CouldFit, _) => seat.key(&studio.keyset).and_then(show),
-        (SeatStatus::Filled, _) => offer("Change Fill Style", tell(Message::OfferStyles)),
-        _ => offer("Set Fill Style", tell(Message::OfferStyles)),
+    let offer = |words: String, press| Some((words, press));
+    let show = |key| offer("Show Its Key".to_owned(), app::Message::ShowKey(key));
+    let styles = |words: &str| offer(words.to_owned(), tell(Message::OfferStyles));
+    let to_put = studio.boards.to_put();
+    let second = match seat.status() {
+        SeatStatus::Filled => styles("Change Fill Style"),
+        SeatStatus::Missing => styles("Set Fill Style"),
+        _ => match to_put {
+            Some(cap) => {
+                let words = format!("Put the {} There", said(&cap.legend));
+                offer(words, tell(Message::PutThere))
+            }
+            None => seat.key(&studio.keyset).and_then(show),
+        },
     };
     let letters = add.len() + second.as_ref().map_or(0, |(words, _)| words.len());
     let second = second.map(|(words, press)| ghost(tokens, words, Some(press)));
-    let deeds = row![
-        primary(tokens, add, "", Some(tell(Message::AddCap))),
-        second
-    ];
+    // The kits have the cap already if it only is not in pictures.
+    let is_lacking = seat.status() != SeatStatus::AsDesigned;
+    let kits = kits.filter(|_| is_lacking);
+    let add = is_lacking.then(|| primary(tokens, add, "", Some(tell(Message::AddCap))));
+    let deeds = row![add, second];
     let deeds = deeds.spacing(6).wrap().vertical_spacing(6);
     let height = 100.0
         + 16.0 * lines as f32

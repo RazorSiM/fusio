@@ -101,7 +101,10 @@ fn state_of(board: &Board) -> (Tone, String) {
             "wrong rows"
         }
     };
+    // A swap can have pictures take another cap than the right one.
+    let hidden = board.totals.seats - board.totals.as_designed;
     match (board.totals.missing, missing, wrong_row, filled, could_fit) {
+        (0, 0, 0, 0, 0) if hidden > 0 => (Tone::Warn, format!("{hidden} not shown")),
         (0, 0, 0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
         (0, 0, 0, 0, others) => (Tone::StandIn, format!("{others} could fit")),
         (0, 0, 0, filled, _) => (Tone::Neutral, format!("{filled} made up")),

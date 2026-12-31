@@ -52,27 +52,26 @@ impl OnScreen {
     }
 }
 
-/// The line round a seat that is not as the keyboard was designed.
+/// The line round a seat that is not as the keyboard was designed, or not in pictures.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sign {
     pub ink: Color,
-    /// Whether it is about a cap that pictures do not have there.
+    /// Whether pictures do not have the cap there that it is about.
     is_dashed: bool,
 }
 
 impl Sign {
-    /// That of a seat which fares like this. One as designed has none, and neither has a made-up cap.
+    /// That of a seat which fares like this. One that is right has none, and neither has a made-up cap.
     pub fn of(tokens: &Tokens, status: SeatStatus, is_shown: bool) -> Option<Self> {
         let ink = match status {
+            SeatStatus::AsDesigned if !is_shown => tokens.ok,
             SeatStatus::CouldFit => tokens.stand_in,
             SeatStatus::WrongRow => tokens.warn,
             SeatStatus::Missing => tokens.error,
             SeatStatus::AsDesigned | SeatStatus::Filled => return None,
         };
-        Some(Self {
-            ink,
-            is_dashed: status == SeatStatus::CouldFit && !is_shown,
-        })
+        let is_dashed = !is_shown;
+        Some(Self { ink, is_dashed })
     }
 
     fn stroke(self, width: f32) -> Stroke<'static> {
@@ -179,7 +178,10 @@ impl canvas::Program<app::Message> for SeatsCanvas<'_> {
         let sign = |seat: &SeatAt| Sign::of(self.tokens, seat.status(), seat.is_shown());
         for seat in &self.seats.0 {
             if let Some(sign) = sign(seat) {
-                frame.stroke(&ring(seat), sign.stroke(1.5));
+                let ring = ring(seat);
+                // Caps can have any colour, also that of the line.
+                frame.stroke(&ring, line(self.tokens.surface.scale_alpha(0.7), 3.5));
+                frame.stroke(&ring, sign.stroke(1.5));
             }
         }
         let of = |seat: Option<usize>| self.seats.0.get(seat?);

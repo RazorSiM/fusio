@@ -28,8 +28,6 @@ pub struct Audit {
     archive: Arc<Archive>,
     /// The names of the kits, in their order.
     pub kits: Vec<String>,
-    /// How many caps they have.
-    pub caps: usize,
 }
 
 impl Audit {
@@ -44,7 +42,6 @@ impl Audit {
         Self {
             survey: Survey::new(keyset, &keyboards.keyboards, &keyboards.standard),
             archive: Arc::clone(archive),
-            caps: kits.clone().map(|kit| kit.keys.len()).sum(),
             kits: kits.map(name).collect(),
         }
     }
