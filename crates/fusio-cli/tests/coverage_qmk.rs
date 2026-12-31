@@ -114,14 +114,14 @@ fn a_survey_has_every_keyboard_and_what_it_lacks() {
     );
     assert_eq!(
         report["totals"],
-        json!({"keyboards": 4, "covered": 1, "wrong_row": 0, "unknown_only": 1, "guessed": 1,
-            "unchecked": 1})
+        json!({"keyboards": 4, "as_designed": 1, "could_fit": 0, "wrong_row": 0,
+            "unknown_only": 1, "unknown": 1, "guessed": 1, "unchecked": 1})
     );
     assert_eq!(
         report["families"],
         json!([
-            {"family": "60", "keyboards": 3, "covered": 1, "wrong_row": 0},
-            {"family": "65", "keyboards": 1, "covered": 0, "wrong_row": 0},
+            {"family": "60", "keyboards": 3, "as_designed": 1, "could_fit": 0, "wrong_row": 0},
+            {"family": "65", "keyboards": 1, "as_designed": 0, "could_fit": 0, "wrong_row": 0},
         ])
     );
     let expected = ["maker/knob", "maker/shift", "maker/whole", "other/shift"];
@@ -130,7 +130,7 @@ fn a_survey_has_every_keyboard_and_what_it_lacks() {
     assert_eq!(
         report["keyboards"][1],
         json!({"name": "maker/shift", "family": "60", "layout": "maker/shift/rev1",
-            "covered": false, "wrong_row": 0, "lacks": shift, "unknown": 0, "guessed": false})
+            "status": "missing", "lacks": shift, "unknown": 0, "guessed": false})
     );
     assert_eq!(report["keyboards"][0]["unknown"], 1);
     let boards = json!(["maker/shift", "other/shift"]);
@@ -140,10 +140,10 @@ fn a_survey_has_every_keyboard_and_what_it_lacks() {
     );
     assert_eq!(
         report["advice"],
-        json!([{"add": shift, "wins": boards, "covered": 4}])
+        json!([{"add": shift, "wins": boards, "fitting": 4}])
     );
     assert_eq!(names(&report["standard"]), ["60_hhkb"]);
-    assert_eq!(report["standard"][0]["covered"], true);
+    assert_eq!(report["standard"][0]["status"], "as-designed");
     assert_eq!(names(&report["unchecked"]), ["maker/options"]);
 }
 
@@ -157,15 +157,18 @@ fn the_text_is_short_and_says_what_is_counted() {
         "\
 keys on the keyboards of QMK with 30 keys or more, as of 2026-12-21, commit 0123456789ab.
 
-The kits cover 1 of 4 keyboards (25 %).
-They cover 1 more but for keys whose legend nobody knows, such as a knob.
+The kits fit 1 of 4 keyboards (25 %):
+      1  as designed (25 %)
+      0  with other legends on some keys (0 %)
+They fit 1 more but for keys whose legend nobody knows, such as a knob.
+Keyboards with keys whose legend nobody knows, in the layout that fits best: 1
 
-Kind       Keyboards  Covered
-60                 3        1       33 %
-65                 1        0        0 %
+Kind       Keyboards      As designed         Could fit
+60                 3      1      33 %       0       0 %
+65                 1      0       0 %       0       0 %
 
-Of 1 standard layouts the kits cover 1:
-  60_hhkb
+Of 1 standard layout the kits fit 1:
+  1 as designed: 60_hhkb
 
 Keyboards that lack one to three caps: 2
      2  1 x 2.75u R4 Shift
@@ -174,6 +177,7 @@ Caps that would win the most, each step added to those before:
   1. 1 x 2.75u R4 Shift
      2 more, 4 in all (100 %)
 Keys whose legend nobody knows are left out of both.
+The numbers in all have the 1 that fit but for such keys.
 
 Keyboards on which some legends are a guess by where the keys are: 1
 

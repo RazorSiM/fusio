@@ -5,14 +5,16 @@ use std::collections::BTreeSet;
 use fusio_core::colour::HexColour;
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::layout::body::Design;
+use fusio_core::layout::coverage::SeatStatus;
 use fusio_core::schema::{CaseEntry, KeyboardCamera, LayoutFile, LayoutRef, Placement};
-use iced::widget::{Column, column, container, row, scrollable, space, text};
+use iced::widget::{Column, canvas, column, container, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
 use super::boards::fixed;
 use super::inspector::footer;
 use crate::app::{self, Studio};
 use crate::boards::{Message, case_options, leans_too_far, tell};
+use crate::canvas::seats_canvas::{Sample, Sign};
 use crate::components::{
     Choice, Tone, badge_mono, chip, danger, entry, field, hairline, label, link, list_or, note,
     secondary, section_header, segments, select, sign, tag_button, tags, thin_scrollbar,
@@ -88,6 +90,7 @@ fn of_board<'a>(
             .align_y(alignment::Vertical::Bottom),
         placement(studio, own),
         layout_and_case(studio, own),
+        signs(studio),
     ]
     .spacing(12)
     .into()
@@ -386,4 +389,82 @@ fn built_in<'a>(tokens: &'static Tokens, layout: &LayoutFile) -> Element<'a, app
     ]
     .spacing(10)
     .into()
+}
+
+// ----------------------------------------------------------------------------- the lines round seats
+
+/// What the lines round seats mean, of those that are on this keyboard. Nothing if there are none.
+fn signs(studio: &Studio) -> Option<Element<'_, app::Message>> {
+    /// How a seat fares, whether pictures show that, its name, and what it means. Where it makes no
+    /// difference whether they do, they do here.
+    type Meaning = (SeatStatus, bool, &'static str, &'static str);
+    const ALL: [Meaning; 6] = [
+        (
+            SeatStatus::AsDesigned,
+            true,
+            "As designed",
+            "Without a line. A click leads to its key.",
+        ),
+        (
+            SeatStatus::AsDesigned,
+            false,
+            "As designed, not shown",
+            "The kits have the right cap. Pictures have another one, or none.",
+        ),
+        (
+            SeatStatus::CouldFit,
+            true,
+            "Could fit",
+            "It has a cap with another legend than the keyboard.",
+        ),
+        (
+            SeatStatus::CouldFit,
+            false,
+            "Could fit, not shown",
+            "A cap could go there. Pictures only have it if the layout accepts its legend.",
+        ),
+        (
+            SeatStatus::WrongRow,
+            true,
+            "Wrong row",
+            "The right legend, sculpted for another row. It does not count.",
+        ),
+        (
+            SeatStatus::Missing,
+            true,
+            "Missing",
+            "No kit has a cap that could go there.",
+        ),
+    ];
+    let tokens = studio.tokens;
+    let seats = &studio.boards.seats.as_ref()?.0;
+    let sign = |status, is_shown| Sign::of(tokens, status, is_shown);
+    let there: BTreeSet<(SeatStatus, bool)> = seats
+        .iter()
+        .map(|seat| (seat.status(), seat.is_shown() || !seat.status().fits()))
+        .collect();
+    if !there.iter().any(|own| sign(own.0, own.1).is_some()) {
+        return None;
+    }
+    let all = ALL.iter();
+    let rows = all.filter(|(status, is_shown, ..)| there.contains(&(*status, *is_shown)));
+    let rows = rows.map(|(status, is_shown, name, about)| {
+        let sign = sign(*status, *is_shown);
+        let sample = canvas(Sample {
+            tokens,
+            sign,
+            has_cap: *status != SeatStatus::Missing && *is_shown,
+        });
+        let ink = sign.map_or(tokens.ok, |sign| sign.ink);
+        let words = column![
+            label(*name, SANS_SEMIBOLD, XS, ink),
+            text(*about).font(SANS).size(XS).color(tokens.muted),
+        ];
+        row![sample.width(26).height(26), words.spacing(1)]
+            .spacing(10)
+            .into()
+    });
+    let rows = Column::with_children(rows).spacing(10);
+    let title = section_header(tokens, "What the Lines Mean", None);
+    Some(column![title, rows].spacing(8).into())
 }

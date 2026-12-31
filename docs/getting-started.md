@@ -105,14 +105,14 @@ Now there is also a `kits.png` with both kits:
 
 ## Put it on a keyboard
 
-Does the keyset have a cap for every switch of a keyboard?
+Does the keyset have the right cap for every switch of a keyboard?
 
 ```sh
 fusio coverage my-keyset --layout example:hhkb-7u
 ```
 
 ```text
-HHKB 7u: all 60 seats have a cap.
+HHKB 7u: all 60 seats as designed.
 ```
 
 `example:hhkb-7u` is one of the [boards built into Fusio](layouts.md#the-example-boards). Any other

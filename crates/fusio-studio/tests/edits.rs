@@ -376,7 +376,7 @@ fn what_is_missing_can_be_added_and_a_wrong_row_is_no_error() {
             .all(|error| error.code == "missing-cap")
     );
     let board = &compiled.boards[1];
-    assert!(board.totals.missing > 0 && board.totals.covered > 0);
+    assert!(board.totals.missing > 0 && board.totals.as_designed > 0);
     let missing: usize = board.missing.iter().map(|cap| cap.count).sum();
     assert_eq!(missing, board.totals.missing);
 

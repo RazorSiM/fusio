@@ -1,4 +1,5 @@
-//! How a keyset's caps fit many layouts, by the rules of [`place`](crate::layout::place).
+//! How a keyset's caps fit many layouts, by the rules of
+//! [`place_with_stand_ins`](crate::layout::place::place_with_stand_ins).
 //!
 //! Most keyboards share their layouts, and nearly all layouts share their kinds of seats. So what
 //! can go on a kind of seat is worked out once, and so is each different layout.
@@ -7,14 +8,10 @@ use std::collections::HashMap;
 
 use rayon::prelude::*;
 
-use crate::kit::keyset::Keyset;
 use crate::layout::coverage::SeatStatus;
 use crate::layout::model::{Layout, Seat};
-use crate::layout::place::{Added, Offer, choices_at};
+use crate::layout::place::{Offer, choices_at};
 use crate::profile::spec::CapSpec;
-
-/// The legend of a seat whose key has none that anybody knows.
-const UNKNOWN: &str = "Blank";
 
 /// The number of a kind of seat: seats that are for the same cap and accept the same legends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -68,73 +65,86 @@ impl<'a> Patterns<'a> {
         &self.kinds
     }
 
-    /// How the caps of all kits of a keyset fit these patterns, in their order, with some caps
-    /// added.
-    pub fn check(&self, keyset: &Keyset, added: &[Added], patterns: &[PatternId]) -> Vec<Fit> {
-        let offer = Offer::with(keyset, added);
+    /// How the caps of an offer fit these patterns, in their order.
+    pub fn check(&self, offer: &Offer, patterns: &[PatternId]) -> Vec<Fit> {
         let kinds = self.kinds.par_iter();
         let of_kinds: Vec<_> = kinds.map(|seat| offer.choices(seat)).collect();
         let check = |pattern: &PatternId| {
             let kinds = &self.kinds_of[pattern.0];
             let choices = kinds.iter().enumerate();
             let choices = choices.map(|(place, kind)| choices_at(place, of_kinds[kind.0].clone()));
-            let taken = offer.take(&choices.collect::<Vec<_>>());
-            let seats = kinds.iter().zip(taken).map(|(kind, taken)| match taken {
-                None => SeatStatus::Missing,
-                Some(cap) if offer.cap(cap).row() == self.kinds[kind.0].cap.row() => {
-                    SeatStatus::Covered
+            let seats: Vec<&Seat> = kinds.iter().map(|kind| self.kinds[kind.0]).collect();
+            let taken = offer.take(&seats, &choices.collect::<Vec<_>>());
+            let mut fit = Fit::default();
+            for (kind, taken) in kinds.iter().zip(taken) {
+                let choice = taken.and_then(|taken| {
+                    let mut choices = of_kinds[kind.0].iter();
+                    choices.find(|choice| choice.item == taken)
+                });
+                let seat = self.kinds[kind.0];
+                let is_unknown = seat.is_unknown();
+                fit.has_unknown |= is_unknown;
+                let status =
+                    choice.map_or(SeatStatus::Missing, |choice| offer.status(seat, choice));
+                #[cfg(test)]
+                fit.seats.push(status);
+                match (status, choice) {
+                    (SeatStatus::CouldFit, Some(choice)) => {
+                        fit.others.push((*kind, choice.item));
+                    }
+                    (SeatStatus::WrongRow, Some(choice)) => {
+                        fit.wrong_row.push((*kind, choice.item));
+                    }
+                    (SeatStatus::Missing, _) if is_unknown => fit.unknown.push(*kind),
+                    (SeatStatus::Missing, _) => fit.missing.push(*kind),
+                    _ => {}
                 }
-                Some(_) => SeatStatus::WrongRow,
-            });
-            self.fit(kinds, seats.collect())
+            }
+            fit
         };
         patterns.par_iter().map(check).collect()
-    }
-
-    fn fit(&self, kinds: &[KindId], seats: Vec<SeatStatus>) -> Fit {
-        let of = |wanted| {
-            let seats = kinds.iter().zip(&seats);
-            seats.filter(move |(_, status)| **status == wanted)
-        };
-        let missing = of(SeatStatus::Missing).map(|(kind, _)| *kind);
-        let is_unknown = |kind: &KindId| self.kinds[kind.0].legend() == UNKNOWN;
-        let (unknown, mut missing): (Vec<_>, Vec<_>) = missing.partition(is_unknown);
-        missing.sort_unstable();
-        Fit {
-            wrong_row: of(SeatStatus::WrongRow).count(),
-            missing,
-            unknown,
-            seats,
-        }
     }
 }
 
 /// How caps fit a layout.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Fit {
-    /// Its seats in their order.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "tests compare it with a report")
-    )]
+    /// Its seats in their order, to compare with a report.
+    #[cfg(test)]
     pub seats: Vec<SeatStatus>,
-    /// The kinds of the seats that have no cap, sorted.
+    /// The kinds of the seats that have no cap.
     pub missing: Vec<KindId>,
     /// Those of the seats without a cap whose legend nobody knows. A knob needs no cap, and what is
     /// on another such key is not for a kit to guess.
     pub unknown: Vec<KindId>,
-    /// How many caps are sculpted for another row.
-    pub wrong_row: usize,
+    /// Those of the seats whose cap is sculpted for another row, each with its place in the offer.
+    pub wrong_row: Vec<(KindId, usize)>,
+    /// Those of the seats that have a cap with another legend, each with its place in the offer.
+    pub others: Vec<(KindId, usize)>,
+    /// Whether nobody knows the legend of some seat, with a cap or without.
+    pub has_unknown: bool,
+}
+
+impl Fit {
+    /// The kinds of the seats that need a cap which no kit has in their row, sorted.
+    pub fn lacks(&self) -> Vec<KindId> {
+        let wrong_row = self.wrong_row.iter().map(|(kind, _)| *kind);
+        let mut lacks: Vec<KindId> = self.missing.iter().copied().chain(wrong_row).collect();
+        lacks.sort_unstable();
+        lacks
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kit::keyset::Keyset;
     use crate::kit::templates::ProjectTemplate;
     use crate::layout::ExampleBoard;
     use crate::layout::coverage::Coverage;
-    use crate::layout::place::place;
+    use crate::layout::place::place_with_stand_ins;
     use crate::profile::ProfileId;
+    use crate::profile::SculptRow::R1;
     use crate::schema::LayoutRef;
 
     /// `fusio coverage` and the survey are to say the same about every seat.
@@ -152,18 +162,32 @@ mod tests {
                 let layout = LayoutRef::Example(*board);
                 Layout::load(&layout, keyset.rows()).unwrap()
             });
-            let layouts: Vec<Layout> = layouts.collect();
+            let mut layouts: Vec<Layout> = layouts.collect();
+            // One where nobody knows the legends of some keys, and others are in the row of the digits.
+            let mut other = layouts[1].clone();
+            for (place, seat) in other.seats.iter_mut().enumerate() {
+                let cap = seat.cap;
+                let size = [cap.width(), cap.height()];
+                let in_r1 = CapSpec::new(cap.profile(), R1, size, cap.shape(), None, false);
+                match place % 6 {
+                    0 => seat.legends = vec!["Blank".to_owned()],
+                    3 => seat.cap = in_r1.unwrap(),
+                    _ => {}
+                }
+            }
+            layouts.push(other);
             let mut patterns = Patterns::default();
             let of_layouts: Vec<PatternId> = layouts.iter().map(|l| patterns.add(l)).collect();
-            let fits = patterns.check(&keyset, &[], &of_layouts);
-            assert_eq!(fits.len(), ExampleBoard::ALL.len());
+            let fits = patterns.check(&Offer::with(&keyset, &[]), &of_layouts);
+            assert_eq!(fits.len(), ExampleBoard::ALL.len() + 1);
             for (layout, fit) in layouts.iter().zip(fits) {
-                let report = Coverage::new(&place(&keyset, layout, None));
+                let report = Coverage::new(&place_with_stand_ins(&keyset, layout, None));
                 let seats: Vec<SeatStatus> = report.seats.iter().map(|seat| seat.status).collect();
                 assert_eq!(fit.seats, seats, "{template} on {}", layout.name);
                 let missing = fit.missing.len() + fit.unknown.len();
                 assert_eq!(missing, report.totals.missing);
-                assert_eq!(fit.wrong_row, report.totals.wrong_row);
+                assert_eq!(fit.wrong_row.len(), report.totals.wrong_row);
+                assert_eq!(fit.others.len(), report.totals.could_fit);
             }
         }
     }

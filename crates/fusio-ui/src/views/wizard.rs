@@ -446,7 +446,7 @@ fn summary<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
     let reach = wizard.reach().map(|(reach, is_current)| {
         let tone = if is_current { Tone::Ok } else { Tone::Neutral };
         let share = match reach.percent() {
-            0 => reach.covered.to_string(),
+            0 => reach.fitting.to_string(),
             percent => format!("{percent}%"),
         };
         let words = format!(

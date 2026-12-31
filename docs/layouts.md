@@ -34,7 +34,7 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 | --- | --- | --- |
 | `x`, `y` | its left and back edge in units, from any origin | required |
 | `row` | the [row](profiles.md#rows) of the cap that belongs there. In [the bottom row](profiles.md#the-bottom-row), that of the keyset counts instead | required |
-| `accepted_legends` | the legends it takes, the first choice first | required |
+| `accepted_legends` | first the legend that the keyboard has there, then others that [could fit](#which-legends-could-fit) and that pictures can show | required |
 | `w`, `h` | the size of its cap in units | 1 |
 | `shape` | the [shape](profiles.md#shapes) of its cap | `convex` for a Space, else `plain` |
 | `homing` | the homing it prefers, if there is a choice | none |
@@ -105,18 +105,55 @@ fusio preview my-keyset --layout example:hhkb-7u -o previews
 
 ![A keyboard with letters and a few modifiers. The empty seats name the legend and the cap they need](images/coverage.webp)
 
-A cap can go on a seat if its foot has the same size and outline, and its legend is accepted or
-prints the same as one that is. Every key of a kit is one cap, so two Shifts need two keys.
+A cap can go on a seat if its foot has the same size and outline. Every key of a kit is one cap, so
+two Shifts need two keys.
 
 | Status | Meaning |
 | --- | --- |
-| `covered` | a kit has the cap |
-| `wrong-row` | a kit has one that fits but is sculpted for another row. It counts as covered |
+| `as-designed` | a kit has a cap in the right row with the keyboard's own legend |
+| `could-fit` | a kit has a cap in the right row with another legend. The report names both: `Fn, the board has Lower` |
+| `wrong-row` | a kit has one with a legend that the seat accepts, but sculpted for another row. It does not count, and the exit code is 2 |
 | `filled` | the placement made it up, see `fill` below |
-| `missing` | no kit has one. The exit code is 2 |
+| `missing` | no kit has one that fits. The exit code is 2 |
 
-Where there is a choice, Fusio covers as many seats as possible, then follows `swap`, then takes
-caps of the right row, and then the first kits.
+Where there is a choice, as many seats as possible have a cap that fits. Then Fusio follows `swap`,
+then takes the keyboard's own legends, then the closest others, and then the first kits. A key whose
+legend nobody knows comes after all of this.
+
+### Which legends could fit
+
+The keyboard's own legend is the first in `accepted_legends`, also under another name of the same key:
+Win, Super and Command are one key, and so are Alt and Option, and Enter and Num Enter. The others in
+the list could fit. So could these, whatever the list says:
+
+| The keyboard has | What could go there |
+| --- | --- |
+| a modifier | any other modifier of its size: Ctrl, Win, Alt, AltGr, Fn, Menu, Lower, Raise and so on |
+| a key left of A, over 1u and up to 1.75u | Caps Lock, Ctrl, Fn, Tab, Esc or Backspace |
+| a Space over 1u and under 2u | a modifier, Backspace, Enter or Shift |
+| any 1u key with a word on it, a modifier too, or a 1u Space | any 1u cap with a word on it, also with a legend of your own |
+| a key whose legend nobody knows, of any size | any cap with a word on it that no other key needs |
+
+A blank cap could go to all of these but the last, if nothing else could. Letters, digits, signs,
+function keys, arrows and a numpad's keys only go where the keyboard has them, and so do larger keys,
+such as a Shift of 2.25u.
+
+A key for the volume, a knob, or one that the keymap leaves out has no legend that anybody knows. An
+import writes `Blank` for it, and in the report it has `unknown`. If you know the legend, write it into
+the layout. A knob needs no cap at all, but QMK seldom says that it is one: take its seat out of the
+layout, or it is missing there. A blank cap of the right row is `as-designed` on such a key, and one of
+another row is no cap for it. Fusio cannot tell whether you want a blank there, so other keys go first.
+
+A legend of your own that prints the same as another counts as that one.
+
+### What pictures show
+
+Previews, exports and renders only take the legends in `accepted_legends`, and they do show a cap of a
+wrong row. So they have the fewest empty seats that this allows. Then they follow `swap`, then they take
+caps of the right row, then the keyboard's own legends, and then the first kits.
+
+A seat that only another cap could fit stays empty there, and `fusio validate` says which of the caps
+that are left over could go on it. To have one on the picture, add its legend to the list.
 
 ### All keyboards of QMK
 
@@ -128,29 +165,36 @@ fusio coverage my-keyset --qmk
 
 This checks all keyboards that [QMK](#importing-from-qmk) knows with 30 keys or more, by the same
 rules, in about a second. All kits are used, in the keyset's order. All revisions of a board are one
-keyboard, and it is covered if the kits cover one of its layouts. The report has
+keyboard, and the kits fit it if they fit one of its layouts. The report has
 
-- **how many are covered**, by kind of keyboard. The kind goes by the shape: how many rows there are
-  and how wide they are. A split is what QMK calls one, or has a layout for halves. The standard
-  layouts are listed apart.
+- **how many the kits fit**, and with which legends. A keyboard is as designed if every key has the
+  keyboard's own legend, and it could fit if some keys have another one. One that has a cap of a wrong
+  row somewhere is neither, and is counted apart.
+- **the same by kind of keyboard.** The kind goes by the shape: how many rows there are and how wide
+  they are. A split is what QMK calls one, or has a layout for halves. The standard layouts are listed
+  apart.
 - **which ones the kits just miss**: what keyboards lack that lack one to three caps, the most
-  frequent first.
-- **what to add**, in up to eight steps. A step has up to six caps, and is the one that wins the most
-  keyboards for its size, so that one cap that wins many goes before a whole row that wins a few more.
-  Caps that have nothing to do with each other are steps of their own. Each step adds to those
-  before.
+  frequent first. A key with a cap of a wrong row lacks one of its own row.
+- **what to add**, in up to eight steps. A step has up to six caps, and is the one that makes the most
+  keyboards fit for its size, so that one cap that wins many goes before a whole row that wins a few
+  more. Caps that have nothing to do with each other are steps of their own. Each step adds to those
+  before. If several legends would do, it names the one that the most keyboards in reach were designed
+  with: those that fit, or lack no more than six caps.
+- **which legends others stand in for**, on the keyboards that fit: up to twelve caps that would make
+  one more key as designed on the most of them. A kit without caps for 40% boards sees its Lower and
+  Raise here, and not among what to add, as an Fn could go there.
 
 Read the numbers with care:
 
 - They count designs and not units sold. A keyboard that many people have counts as much as one that
   was never made.
 - Legends and rows are worked out as for an import. A knob or a key for the volume has no legend, so
-  nobody knows which cap it needs, if any. Keyboards that are covered but for such keys are counted
-  apart, and the advice leaves the keys out.
+  nobody knows which cap it needs, if any. If no cap is left over for it, the keyboard is counted apart,
+  and the advice leaves the key out.
 - Some boards have layouts with keys on each other only. They cannot be checked and count nowhere.
 
-The report has the date of QMK's data. With `--json` it has every keyboard by name, and what it
-lacks.
+The report has the date of QMK's data. With `--json` it has every keyboard by name, with the caps that
+stand in for others and what it lacks.
 
 ## Placements
 

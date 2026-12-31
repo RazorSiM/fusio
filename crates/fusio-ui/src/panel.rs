@@ -1,6 +1,7 @@
 //! What can be open over the kit sheet.
 
 use fusio_core::Diagnostic;
+use fusio_core::layout::coverage::Totals;
 use fusio_studio::compiled::{Advisory, Compiled, MissingCap};
 
 use crate::hsv::Hsv;
@@ -37,8 +38,8 @@ pub enum Entry<'a> {
     /// A cap that this keyboard needs and no kit has.
     Missing(&'a str, &'a MissingCap),
     Hint(&'a Advisory),
-    /// A keyboard on which everything is right, with how many seats it has.
-    Covered(&'a str, usize),
+    /// A keyboard with a cap that fits on every seat, and how these fare.
+    Fitting(&'a str, Totals),
     /// The files are all right.
     Valid,
 }
@@ -48,7 +49,7 @@ impl Entry<'_> {
         match self {
             Self::Failed(_) | Self::Error(_) | Self::Missing(..) => Shelf::Errors,
             Self::Hint(_) => Shelf::Hints,
-            Self::Covered(..) | Self::Valid => Shelf::Passed,
+            Self::Fitting(..) | Self::Valid => Shelf::Passed,
         }
     }
 
@@ -61,10 +62,10 @@ impl Entry<'_> {
             caps.map(|cap| Entry::Missing(&board.name, cap))
         });
         let hints = compiled.advisories.iter().map(Entry::Hint);
-        let covered = boards.filter(|board| {
+        let fitting = boards.filter(|board| {
             board.layout.is_some() && board.totals.missing == 0 && board.totals.wrong_row == 0
         });
-        let covered = covered.map(|board| Entry::Covered(&board.name, board.totals.seats));
+        let fitting = fitting.map(|board| Entry::Fitting(&board.name, board.totals));
         let errors: Vec<_> = errors.map(Entry::Error).collect();
         let valid = errors.is_empty().then_some(Entry::Valid);
         let failed = failed.map(Entry::Failed).into_iter();
@@ -73,7 +74,7 @@ impl Entry<'_> {
             .chain(missing)
             .chain(hints)
             .chain(valid)
-            .chain(covered)
+            .chain(fitting)
             .collect()
     }
 }

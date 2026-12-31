@@ -3,7 +3,7 @@
 use super::latin::{self, Key};
 use super::numpad::{self, DIGITS, SIGNS};
 use super::words::{ARROWS, WORDS, function_keys};
-use super::{ALIASES, BLANK, hangul, japanese};
+use super::{ALIASES, BLANK, TEXT, hangul, japanese};
 
 /// A standard legend's name, and what it prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +90,48 @@ pub fn names() -> Vec<LegendName> {
         add(name, format!("The same as {id}."));
     }
     names
+}
+
+/// The standard legend that this one is another name of, or else the legend itself: `Enter` for
+/// `Return` and for `text:Enter`.
+#[must_use]
+pub fn own_name(id: &str) -> &str {
+    let id = id.strip_prefix(TEXT).unwrap_or(id);
+    let alias = ALIASES.iter().find(|(alias, _)| *alias == id);
+    alias.map_or(id, |(_, id)| id)
+}
+
+/// Whether a legend, by its [own name](own_name), is a sign that its key types, a function key, an
+/// arrow or a key of a numpad. The others are words for what a key does, or a keyset's own. A
+/// numpad's Enter is one of the words. A text is a sign too if it has one character on each line, such
+/// as `/` over `7`.
+#[must_use]
+pub fn is_literal(id: &str) -> bool {
+    const TABLES: [&[Key]; 6] = [
+        latin::NUMBER_ROW,
+        latin::PUNCTUATION_KEYS,
+        latin::INTERNATIONAL_NUMBER_ROW,
+        latin::INTERNATIONAL_PUNCTUATION_KEYS,
+        latin::JIS_NUMBER_ROW,
+        latin::JIS_PUNCTUATION_KEYS,
+    ];
+    let is_typed = |sign: char| {
+        let is_latin = matches!(sign, '\u{a1}'..='\u{bf}' | '€');
+        sign.is_alphanumeric() || sign.is_ascii_punctuation() || is_latin
+    };
+    let lines = || id.lines().map(str::trim);
+    if !id.is_empty() && lines().all(|line| line.chars().count() == 1) {
+        return lines().flat_map(str::chars).any(is_typed);
+    }
+    let is_on_numpad = |key: &str| {
+        let mut signs = SIGNS.iter();
+        DIGITS.contains(&key) || key == "Lock" || signs.any(|sign| key == sign.to_string())
+    };
+    TABLES.iter().copied().flatten().any(|key| key.id == id)
+        || latin::ALTGR_LETTERS.iter().any(|(name, ..)| *name == id)
+        || ARROWS.iter().any(|(name, ..)| *name == id)
+        || (id.starts_with('F') && function_keys().any(|name| name == id))
+        || id.strip_prefix("Num ").is_some_and(is_on_numpad)
 }
 
 /// What a key prints: `/ over 7, { with AltGr`.

@@ -104,6 +104,76 @@ fn every_problem_is_in_one_report() {
 }
 
 #[test]
+fn a_seat_that_another_cap_could_fit_is_empty_and_a_wrong_row_is_no_problem() {
+    let folder = tempfile::tempdir().unwrap();
+    let fusio = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fusio"));
+        command.current_dir(folder.path()).args(args);
+        command.output().expect("fusio runs")
+    };
+    assert!(
+        fusio(&["init", "keys", "--template", "minimal"])
+            .status
+            .success()
+    );
+    let edit = |file: &str, change: &dyn Fn(&mut Value)| {
+        let file = folder.path().join("keys").join(file);
+        let mut json = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        change(&mut json);
+        std::fs::write(file, json.to_string()).unwrap();
+    };
+    let key = |json: &mut Value, legend: &str, field: &str, value: &str| {
+        let mut keys = json["keys"].as_array_mut().unwrap().iter_mut();
+        keys.find(|key| key["legend"] == legend).unwrap()[field] = json!(value);
+    };
+    edit("keyset.json", &|keyset| {
+        keyset["placements"] = json!({"desk": {"layout": "example:hhkb-7u", "kits": ["base"]}});
+    });
+    edit("kits/base.json", &|kit| key(kit, "Esc", "row", "R2"));
+    let out = fusio(&["validate", "keys", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "a picture can have it");
+
+    edit("kits/base.json", &|kit| key(kit, "Fn", "legend", "Lower"));
+    let out = fusio(&["validate", "keys", "--json"]);
+    assert_eq!(out.status.code(), Some(2));
+    let report = json(&out);
+    let [error] = &report["errors"].as_array().unwrap()[..] else {
+        panic!("{report:#}")
+    };
+    assert_eq!(error["code"], "missing-cap");
+    let message = error["message"].as_str().unwrap();
+    let expected =
+        ". What is left over could go there, in a layout file of your own that accepts it: 'Lower'";
+    assert!(message.ends_with(expected), "{message}");
+
+    // With one, that is where to write it.
+    let seat = |x: f64| json!({"x": x, "y": 0, "row": "R4", "accepted_legends": ["Win"]});
+    let seats: Vec<Value> = (0..3).map(|x| seat(f64::from(x))).collect();
+    let board = json!({"schema_version": 1, "name": "Own", "seats": seats});
+    std::fs::write(folder.path().join("keys/own.json"), board.to_string()).unwrap();
+    edit("keyset.json", &|keyset| {
+        keyset["placements"]["desk"]["layout"] = json!("own.json");
+    });
+    let out = json(&fusio(&["validate", "keys", "--json"]));
+    let message = out["errors"][0]["message"].as_str().unwrap();
+    let expected = ". What is left over could go on them, if it is in their `accepted_legends`: \
+                    'Alt', 'Lower'";
+    assert!(message.ends_with(expected), "{message}");
+
+    // A knob needs none.
+    let knob = json!({"schema_version": 1, "name": "Own", "seats": [
+        {"x": 0, "y": 0, "row": "R4", "accepted_legends": ["Blank"]},
+    ]});
+    std::fs::write(folder.path().join("keys/own.json"), knob.to_string()).unwrap();
+    let out = json(&fusio(&["validate", "keys", "--json"]));
+    let message = out["errors"][0]["message"].as_str().unwrap();
+    assert!(
+        message.contains("take the seat out if it is a knob. What is left over"),
+        "{message}"
+    );
+}
+
+#[test]
 fn empty_seats_are_the_problems_that_coverage_lists() {
     let keys = json!([key(0.0, "A"), key(1.0, "B")]);
     let placements = json!({"desk": {"layout": "example:hhkb-7u", "kits": ["base"]}});

@@ -10,6 +10,8 @@ pub enum Tone {
     Neutral,
     Brand,
     Ok,
+    /// Another legend than a keyboard has, which could fit.
+    StandIn,
     Warn,
     Error,
 }
@@ -22,6 +24,7 @@ impl Tone {
             Self::Neutral => [tokens.elevated, tokens.divider, tokens.muted],
             Self::Brand => tinted(tokens.brand_soft, tokens.brand),
             Self::Ok => tinted(tokens.ok_soft, tokens.ok),
+            Self::StandIn => tinted(tokens.stand_in_soft, tokens.stand_in),
             Self::Warn => tinted(tokens.warn_soft, tokens.warn),
             Self::Error => tinted(tokens.error_soft, tokens.error),
         }

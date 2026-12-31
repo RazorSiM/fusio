@@ -43,16 +43,36 @@ QMK's becomes a file in `layouts/`, and the right side says what had to be guess
 keyboards are fetched only when you ask for that. *+ QMK / KLE* opens the
 [import](#new-keysets-and-imports), which shows a keyboard before you take it.
 
-**What a keyboard lacks:** a seat without a cap has a red line, and one with a cap of another row an
-orange one. The pointer over a seat shows what it needs and has. Click one of these to add the cap to
-a kit, or to have all missing ones made up in a style. A click on any other seat leads to its key.
+**What a keyboard lacks:** a line round a seat says that it does not have the cap that the keyboard was
+designed with. How a seat fares is what [`fusio coverage`](layouts.md#coverage) says about it, and the
+line below the keyboard counts these results.
+
+| Line | What it means |
+| --- | --- |
+| none | As designed, or made up in the style that the placement names. |
+| blue | [Could fit](layouts.md#which-legends-could-fit): the cap has another legend than the keyboard. |
+| orange | Wrong row: the right legend, sculpted for another row. It does not count. |
+| red | Missing: no kit has a cap that could go there. |
+
+A dashed line says that pictures have something else there, or nothing: they only take [legends that the
+layout accepts](layouts.md#what-pictures-show), fill as many seats as they can with these, and follow the
+swaps of the placement. It is green if the right cap is in the kits but not in pictures.
+
+Click a seat with a line, or with a made-up cap, to see what is so and what can be done. *Add* puts the
+right cap into a kit. *Put the End There* has the layout accept that legend, if pictures show the cap
+then. It makes a file of a built-in keyboard first. Missing caps can also be made up in a style, all at
+once. A click on any other seat leads to its key. The pointer over a seat shows what it needs, what fits
+it and what pictures show.
 
 **What it is:** its name, the cameras that take its pictures, the kits that dress it and which one is
 first, and caps that are from another kit first. The angle and the [case](layouts.md#cases) are in
 the layout's file. A built-in keyboard has none: *Copy to layouts/* makes one.
 
-**QMK Audit** says [how many of QMK's keyboards the kits cover](layouts.md#all-keyboards-of-qmk), by
-kind of keyboard, and which few caps would win the most. *Add* puts all caps of a step into a kit, and
+**QMK Audit** says [how many of QMK's keyboards the kits fit](layouts.md#all-keyboards-of-qmk), as
+designed or with other legends, for all of them and by kind of keyboard. There are two lists of caps to
+add. *For More Keyboards to Fit* has the few caps that win the most keyboards, step by step. *For More
+Keys as Designed* has the legends that another cap stands in for the most often. The number says on how
+many of the keyboards that fit that is so. A click adds the caps to the kit that you choose, and
 it is counted again. The keyboards at the bottom lack next to nothing: click one to have it among
 yours. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to `coverage.json`.
 

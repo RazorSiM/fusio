@@ -115,18 +115,21 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::coverage::Coverage;
 use fusio_core::layout::model::Layout;
-use fusio_core::layout::place::place;
+use fusio_core::layout::place::place_with_stand_ins;
 use fusio_core::schema::LayoutRef;
 
 fn main() -> Result<(), FusioError> {
     let keyset = Keyset::load(Path::new("my-keyset"))?;
     let board = LayoutRef::Example(ExampleBoard::Hhkb7u);
     let layout = Layout::load(&board, keyset.rows())?;
-    let coverage = Coverage::new(&place(&keyset, &layout, None));
+    let coverage = Coverage::new(&place_with_stand_ins(&keyset, &layout, None));
     println!("{} seats have no cap", coverage.totals.missing);
     Ok(())
 }
 ```
+
+`place` in the same module gives out the caps for a picture, which only shows [what the layout
+accepts](layouts.md#which-legends-could-fit).
 
 `None` takes caps from all kits. With one of the keyset's placements, `place` follows its kits,
 `swap` and `fill`.

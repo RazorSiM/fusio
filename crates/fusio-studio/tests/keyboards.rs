@@ -7,17 +7,19 @@ use std::sync::Arc;
 
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
-use fusio_core::layout::coverage::SeatStatus;
+use fusio_core::layout::coverage::{Coverage, SeatStatus};
+use fusio_core::layout::model::Layout;
+use fusio_core::layout::place::place_with_stand_ins;
 use fusio_core::layout::survey::Family;
-use fusio_core::profile::ProfileId;
+use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::qmk::survey::Keyboards;
 use fusio_core::schema::{CaseEntry, CaseOptions, LayoutRef};
-use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands};
+use fusio_studio::audit::{Audit, family_name, mark, percent, share, thousands, whole_share};
 use fusio_studio::catalogue::Catalogue;
 use fusio_studio::compiled::{Compiled, Looks, MissingCap};
 use fusio_studio::edit::{Edit, EditError, KeyChange, KeyRef};
 use fusio_studio::keyboards::{
-    Matches, New, adding, copying, examples, harm, origin, search, take,
+    Matches, New, accepting, adding, copying, examples, harm, origin, search, take,
 };
 use fusio_studio::project::Project;
 use fusio_studio::seats::Seats;
@@ -338,6 +340,152 @@ fn a_seat_says_what_it_needs_and_leads_to_its_key() {
     );
 }
 
+/// The seats of a keyboard are told as `fusio coverage` does, and what pictures have there beside it.
+#[test]
+fn a_seat_tells_what_could_fit_and_what_pictures_have() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+    project.edit(&edit).unwrap();
+    let state = compiled(&project);
+    let keyset = state.keyset.as_ref().unwrap();
+    let board = &state.boards[1];
+    let layout = Layout::load(
+        &LayoutRef::Example(ExampleBoard::SixtyFiveAnsi),
+        keyset.rows(),
+    )
+    .unwrap();
+    let placement = Some(&keyset.placements[1]);
+    let told = Coverage::new(&place_with_stand_ins(keyset, &layout, placement));
+    assert_eq!(board.fit, told.totals);
+    assert_eq!((board.totals.missing, board.totals.wrong_row), (0, 4));
+    assert_eq!((board.fit.could_fit, board.fit.wrong_row), (5, 0));
+    let all = seats(&project, &name);
+    let count = |status, is_shown| {
+        let mut all = all.0.iter();
+        all.by_ref()
+            .filter(|seat| seat.status() == status && seat.is_shown() == is_shown)
+            .count()
+    };
+    assert_eq!(count(SeatStatus::CouldFit, true), 1);
+    assert_eq!(count(SeatStatus::CouldFit, false), 4);
+    let mut put = 0;
+    for (n, seat) in all.0.iter().enumerate() {
+        // What pictures do not have there they get as soon as the layout accepts it.
+        let cap = all.to_put(keyset, &keyset.placements[1], n);
+        assert_eq!(cap.is_some(), !seat.is_shown(), "{}", seat.report.seat);
+        if let Some(cap) = cap {
+            assert!(all.is_left_over(n));
+            let edit = accepting(&project, &name, n, &cap.legend).unwrap();
+            let mut copy = Project::open(folder.path());
+            copy.edit(
+                &adding(&copy, New::Example(ExampleBoard::SixtyFiveAnsi))
+                    .unwrap()
+                    .1,
+            )
+            .unwrap();
+            copy.edit(&edit).unwrap();
+            let after = seats(&copy, &name);
+            assert_eq!(after.0[n].shown.as_ref().unwrap().legend, cap.legend);
+            put += 1;
+        }
+        // A click leads to the key that shows.
+        let key = seat.key(keyset).unwrap();
+        let shown = seat.shown.as_ref().unwrap();
+        assert_eq!(keyset.kits[key.kit].keys[key.key].legend, shown.legend);
+    }
+    assert_eq!(put, 4);
+    assert_eq!(all.to_put(keyset, &keyset.placements[1], 1000), None);
+    assert!(!all.is_left_over(1000));
+}
+
+/// A legend that is accepted already is no way to have pictures show the cap.
+#[test]
+fn nothing_can_be_put_that_the_layout_accepts_already() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let (name, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+    project.edit(&edit).unwrap();
+    let keyset = compiled(&project).keyset.unwrap();
+    let mut all = seats(&project, &name);
+    let placement = &keyset.placements[1];
+    let mut hidden = 0..all.0.len();
+    let hidden = hidden.find(|n| all.to_put(&keyset, placement, *n).is_some());
+    let hidden = hidden.unwrap();
+    let legend = all.0[hidden].report.has.as_ref().unwrap().legend.clone();
+    all.0[hidden].report.accepts.push(legend);
+    assert_eq!(all.to_put(&keyset, placement, hidden), None);
+}
+
+/// Pictures follow a swap to a cap of another row, whatever else the layout accepts.
+#[test]
+fn nothing_can_be_put_where_a_swap_says_what_pictures_have() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    let kits = project.now().kits.iter();
+    let escs = kits.flat_map(|(kit, own)| {
+        let keys = own.keys.iter().enumerate();
+        let escs = keys.filter(|(_, key)| key.legend == "Esc");
+        escs.map(|(key, _)| KeyRef {
+            kit: kit.clone(),
+            key,
+        })
+    });
+    let edit = Edit::ChangeKeys {
+        keys: escs.collect(),
+        change: KeyChange {
+            row: Some(SculptRow::R2),
+            ..KeyChange::default()
+        },
+    };
+    project.edit(&edit).unwrap();
+    let state = compiled(&project);
+    let keyset = state.keyset.unwrap();
+    let all = seats(&project, "hhkb");
+    let mut esc = all.0.iter();
+    let esc = esc
+        .position(|seat| seat.report.accepts[0] == "Esc")
+        .unwrap();
+    let seat = &all.0[esc];
+    assert_eq!(
+        (seat.status(), seat.is_shown()),
+        (SeatStatus::CouldFit, false)
+    );
+    assert!(all.is_left_over(esc));
+    assert_eq!(all.to_put(&keyset, &keyset.placements[0], esc), None);
+}
+
+#[test]
+fn a_seat_accepts_one_more_legend() {
+    let folder = demo();
+    let mut project = Project::open(folder.path());
+    for _ in 0..2 {
+        let (_, edit) = adding(&project, New::Example(ExampleBoard::SixtyFiveAnsi)).unwrap();
+        project.edit(&edit).unwrap();
+    }
+    assert_eq!(accepting(&project, "nothing", 0, "End"), None);
+    assert_eq!(accepting(&project, "65-ansi", 1000, "End"), None);
+    // A built-in keyboard becomes a file, and other placements of it stay as they are.
+    let edit = accepting(&project, "65-ansi", 14, "End").unwrap();
+    project.edit(&edit).unwrap();
+    let mut expected = ExampleBoard::SixtyFiveAnsi.layout();
+    expected.seats[14].accepted_legends.push("End".to_owned());
+    let path = "layouts/65-ansi.json";
+    assert_eq!(*project.now().layouts[path], expected);
+    let layout = |project: &Project, name: &str| {
+        let keyset = project.now().keyset.as_deref().unwrap();
+        keyset.placements.get(name).unwrap().layout.to_string()
+    };
+    assert_eq!(layout(&project, "65-ansi"), path);
+    assert_eq!(layout(&project, "65-ansi-2"), "example:65-ansi");
+    // A file is changed where it is.
+    let edit = accepting(&project, "65-ansi", 14, "Home").unwrap();
+    project.edit(&edit).unwrap();
+    expected.seats[14].accepted_legends.push("Home".to_owned());
+    assert_eq!(*project.now().layouts[path], expected);
+    assert_eq!(project.now().layouts.len(), 1);
+}
+
 #[test]
 fn a_picture_is_out_of_date_only_for_what_shows_in_it() {
     let folder = demo();
@@ -397,11 +545,11 @@ fn an_audit_counts_what_the_kits_cover() {
     let folder = demo();
     let mut project = Project::open(folder.path());
     let before = audit(&project);
-    assert_eq!((before.date(), before.caps), ("2026-12-21", 215));
+    assert_eq!(before.date(), "2026-12-21");
     assert_eq!(before.kits.len(), 6);
     let totals = before.survey.totals;
     assert_eq!(
-        (totals.keyboards, totals.covered, totals.unchecked),
+        (totals.keyboards, totals.fitting(), totals.unchecked),
         (4, 2, 1)
     );
     assert_eq!(before.near(), 1, "one only lacks its spacebar");
@@ -435,7 +583,7 @@ fn an_audit_counts_what_the_kits_cover() {
     let keys = others.into_iter().flatten().chain([q]).collect();
     project.edit(&Edit::DeleteKeys(keys)).unwrap();
     let after = audit(&project);
-    assert_eq!((after.survey.totals.covered, after.near()), (0, 3));
+    assert_eq!((after.survey.totals.fitting(), after.near()), (0, 3));
     let nearest = after.nearest(5);
     let lacks: Vec<usize> = nearest.iter().map(|(_, lacks)| *lacks).collect();
     assert_eq!(lacks, [1, 2], "one for each of what they lack");
@@ -524,6 +672,15 @@ fn shares_and_numbers_as_people_read_them() {
         (7, 7, "100%"),
     ] {
         assert_eq!(share(part, all), text);
+    }
+    for (part, all, text) in [
+        (0, 9, "0%"),
+        (1, 300, "<1%"),
+        (1, 8, "13%"),
+        (299, 300, "99%"),
+        (7, 7, "100%"),
+    ] {
+        assert_eq!(whole_share(part, all), text);
     }
     assert!((percent(1, 8) - 12.5).abs() < 1e-9);
     let numbers = [0, 7, 384, 3014, 12_345, 1_234_567].map(thousands);

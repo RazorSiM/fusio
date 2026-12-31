@@ -26,7 +26,7 @@ mod words;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-pub use self::names::{LegendName, names};
+pub use self::names::{LegendName, is_literal, names, own_name};
 
 use self::typeset::Type;
 use self::words::{WORDS, Word};

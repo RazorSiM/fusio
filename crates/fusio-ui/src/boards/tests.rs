@@ -1,7 +1,9 @@
 use std::path::Path;
 
 use fusio_core::kit::templates::KitPreset;
+use fusio_core::layout::coverage::SeatStatus;
 use fusio_core::profile::SculptRow;
+use fusio_studio::seats::SeatAt;
 use fusio_studio::watch::Change;
 use iced::{Point, mouse};
 use serde_json::{Value, json};
@@ -90,7 +92,7 @@ fn point_at(studio: &mut Studio, seat: usize, clicks: bool) {
     let own = &studio.boards.seats.as_ref().unwrap().0[seat];
     let at = on_screen.to_screen(own.area.center());
     let mut ui = window(studio);
-    let below = ui.find("Covered").unwrap().bounds();
+    let below = ui.find("As designed").unwrap().bounds();
     // The picture is in the middle between the two sides, and this line is below its card.
     let middle = (288.0 + 1.0 + 1440.0 - 312.0 - 1.0) / 2.0;
     let under = below.center_y() - 19.0 - 18.0 - 8.0;
@@ -229,7 +231,7 @@ fn a_seat_says_what_it_is_and_gets_its_cap() {
     send(&mut studio, Message::AddExample(ExampleBoard::Alice));
     let missing = seats(&studio, SeatStatus::Missing);
     assert!(missing.len() > 1);
-    let covered = seats(&studio, SeatStatus::Covered)[20];
+    let covered = seats(&studio, SeatStatus::AsDesigned)[20];
     point_at(&mut studio, covered, false);
     assert_eq!(studio.boards.over, Some(covered));
     window(&studio).find("Needs").unwrap();
@@ -270,7 +272,7 @@ fn a_seat_says_what_it_is_and_gets_its_cap() {
 fn a_covered_seat_leads_to_its_key() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    let seat = seats(&studio, SeatStatus::Covered)[17];
+    let seat = seats(&studio, SeatStatus::AsDesigned)[17];
     let legend = {
         let seat = &studio.boards.seats.as_ref().unwrap().0[seat];
         seat.report.has.clone().unwrap().legend
@@ -284,22 +286,198 @@ fn a_covered_seat_leads_to_its_key() {
     assert!(!studio.is_changed());
 }
 
+/// Change the keys with this legend in all kits of a project.
+fn change_keys(folder: &Path, legend: &str, field: &str, value: &str) {
+    for kit in std::fs::read_dir(folder.join("kits")).unwrap() {
+        let file = kit.unwrap().path();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let mut json: Value = serde_json::from_str(&text).unwrap();
+        for key in json["keys"].as_array_mut().unwrap() {
+            if key["legend"] == legend {
+                key[field] = json!(value);
+            }
+        }
+        std::fs::write(file, json.to_string()).unwrap();
+    }
+}
+
+fn seat(studio: &Studio, seat: usize) -> &SeatAt {
+    &studio.boards.seats.as_ref().unwrap().0[seat]
+}
+
 #[test]
-fn a_cap_of_another_row_can_be_replaced() {
+fn a_cap_with_another_legend_is_not_called_covered() {
+    let folder = copy();
+    // Right of the space, a seat for Menu also accepts an Fn.
+    change_keys(folder.path(), "Menu", "legend", "Fn");
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::SixtyAnsi));
+    let [other] = seats(&studio, SeatStatus::CouldFit)[..] else {
+        panic!("one has another legend");
+    };
+    assert!(seat(&studio, other).is_shown());
+    assert_eq!(seats(&studio, SeatStatus::AsDesigned).len(), 60);
+    window(&studio).find("1 could fit").unwrap();
+    window(&studio).find("Could fit").unwrap();
+    assert!(window(&studio).find("All as designed").is_err());
+    studio.change(app::Message::Open(Panel::Problems(Shelf::Passed)));
+    let words =
+        "Every one of its 61 seats has a cap, 1 of them with another legend than the keyboard has.";
+    window(&studio).find(words).unwrap();
+    studio.change(app::Message::ClosePanel);
+    // The box beside it says so, and leads to its key.
+    point_at(&mut studio, other, true);
+    assert_eq!(studio.boards.open, Some(other));
+    window(&studio)
+        .find("It has Fn from base. The board has Menu.")
+        .unwrap();
+    window(&studio).find("+ Add Menu to base").unwrap();
+    picture(&studio, "seat-stands-in.png");
+    click(&mut studio, "Show Its Key");
+    assert_eq!(studio.tab, Tab::Kits);
+    let [only] = studio.selected[..] else {
+        panic!("one key is selected");
+    };
+    assert_eq!(studio.key(only).1.legend, "Fn");
+}
+
+/// Pictures have a cap of another row there, and one of the right row is left over.
+#[test]
+fn a_cap_that_could_fit_is_put_there() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
     send(
         &mut studio,
         Message::AddExample(ExampleBoard::SixtyFiveAnsi),
     );
+    let hints = studio.compiled.advisories.len();
+    let could_fit = seats(&studio, SeatStatus::CouldFit);
+    let mut hidden = could_fit.iter().filter(|n| !seat(&studio, **n).is_shown());
+    let other = *hidden.next().unwrap();
+    let legend = |studio: &Studio| {
+        let has = &seat(studio, other).report.has;
+        has.as_ref().unwrap().legend.clone()
+    };
+    let new = legend(&studio);
+    point_at(&mut studio, other, false);
+    window(&studio).find("Shows").unwrap();
+    picture(&studio, "seat-could-fit-hint.png");
+    point_at(&mut studio, other, true);
+    picture(&studio, "seat-could-fit.png");
+    click(&mut studio, &format!("Put the {new} There"));
+    settle(&mut studio);
+    // The built-in keyboard is a file now, in which only this seat accepts one more.
+    assert_eq!(studio.refused, None);
+    save(&mut studio);
+    let file = json_of(folder.path(), "layouts/65-ansi.json");
+    let accepted = file["seats"][other]["accepted_legends"].as_array().unwrap();
+    assert_eq!(accepted.last().unwrap(), &json!(new));
+    let mut before = ExampleBoard::SixtyFiveAnsi.layout();
+    before.seats[other].accepted_legends.push(new.clone());
+    assert_eq!(studio.own_layout().unwrap().1, &before);
+    // Pictures have it, and it still is not what the keyboard was designed with.
+    assert_eq!(
+        (legend(&studio), seat(&studio, other).status()),
+        (new, SeatStatus::CouldFit)
+    );
+    assert!(seat(&studio, other).is_shown());
+    assert_eq!(studio.compiled.advisories.len(), hints - 1);
+    assert_eq!(studio.boards.open, Some(other), "it says what is so now");
+    window(&studio).find("Show Its Key").unwrap();
+    picture(&studio, "seat-put-there.png");
+    // Again there is nothing to do, and it is one step.
+    send(&mut studio, Message::PutThere);
+    assert_eq!(studio.own_layout().unwrap().1, &before);
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert!(studio.own_layout().is_none());
+    assert_eq!(studio.compiled.advisories.len(), hints);
+}
+
+/// A swap takes the cap of its kit, also one of another row, and pictures follow it.
+#[test]
+fn a_cap_that_a_swap_hides_is_told() {
+    let folder = copy();
+    let extras = folder.path().join("kits/extras.json");
+    let text = std::fs::read_to_string(&extras).unwrap();
+    let mut json: Value = serde_json::from_str(&text).unwrap();
+    let mut keys = json["keys"].as_array_mut().unwrap().iter_mut();
+    keys.find(|key| key["legend"] == "Esc").unwrap()["row"] = json!("R2");
+    std::fs::write(extras, json.to_string()).unwrap();
+    let mut studio = at_boards(folder.path());
+    let hint = studio.compiled.advisories[0].clone();
+    assert_eq!(studio.compiled.boards[0].fit.as_designed, 60);
+    window(&studio).find("1 not shown").unwrap();
+    window(&studio).find("As designed, not shown").unwrap();
+    assert!(window(&studio).find("100% ok").is_err());
+    // Whoever is led to the seat sees what is so.
+    studio.change(app::Message::ShowSeat(hint.board, Some(hint.seat)));
+    settle(&mut studio);
+    let words = "The right cap is in base. Pictures fill as many seats as they can first, and then follow \
+                 the swaps. Pictures have Esc of R2 from extras here.";
+    window(&studio).find(words).unwrap();
+    assert!(window(&studio).find("+ Add to base").is_err(), "it has one");
+    picture(&studio, "seat-swap.png");
+    send(&mut studio, Message::Unswap("Esc".to_owned()));
+    assert_eq!(studio.boards.open, None);
+    window(&studio).find("100% ok").unwrap();
+}
+
+/// An Alice has two keys for B, and most kits have one.
+#[test]
+fn a_kit_that_has_the_cap_for_another_seat_is_not_said_to_lack_it() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    for kit in ["numpad", "kana", "hhkb", "forty", "extras"] {
+        send(&mut studio, Message::LeaveOut(kit.to_owned()));
+    }
+    let mut missing = seats(&studio, SeatStatus::Missing).into_iter();
+    let second = missing.find(|n| seat(&studio, *n).report.accepts[0] == "B");
+    send(&mut studio, Message::Press(second.unwrap()));
+    let words = "Its kits have no R4 1u B left for it.";
+    assert!(window(&studio).find(words).is_ok());
+}
+
+/// The card says what stops an export, and the line below the keyboard how the kits fit it.
+#[test]
+fn an_empty_seat_that_a_cap_could_fit_is_not_called_missing() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    send(&mut studio, Message::AddExample(ExampleBoard::Ortho4x12));
+    for kit in ["numpad", "kana", "hhkb", "forty"] {
+        send(&mut studio, Message::LeaveOut(kit.to_owned()));
+    }
+    let empty = studio.compiled.boards[1].totals.missing;
+    let missing = seats(&studio, SeatStatus::Missing);
+    assert!(empty > missing.len(), "{empty}");
+    window(&studio).find(format!("{empty} empty")).unwrap();
+    let words = format!("{empty} empty seats");
+    window(&studio).find(words).unwrap();
+    window(&studio).find("Could fit, not shown").unwrap();
+    let mut could_fit = seats(&studio, SeatStatus::CouldFit).into_iter();
+    let open = could_fit.find(|n| seat(&studio, *n).shown.is_none());
+    point_at(&mut studio, open.unwrap(), true);
+    picture(&studio, "seat-empty.png");
+}
+
+#[test]
+fn a_cap_of_another_row_can_be_replaced() {
+    let folder = copy();
+    // Nothing can stand in for a letter.
+    for letter in ["Q", "W"] {
+        change_keys(folder.path(), letter, "row", "R3");
+    }
+    let mut studio = at_boards(folder.path());
     let wrong = seats(&studio, SeatStatus::WrongRow);
+    assert_eq!(wrong.len(), 2);
     point_at(&mut studio, wrong[0], true);
     picture(&studio, "seat-wrong-row.png");
     window(&studio).find("Show Its Key").unwrap();
     send(&mut studio, Message::AddCap);
-    assert_eq!(seats(&studio, SeatStatus::WrongRow).len(), wrong.len() - 1);
-    let next = seats(&studio, SeatStatus::WrongRow)[0];
-    point_at(&mut studio, next, true);
+    let next = seats(&studio, SeatStatus::WrongRow);
+    assert_eq!(next, wrong[1..]);
+    point_at(&mut studio, next[0], true);
     // Escape closes what is open, and then what is looked for.
     studio.boards.search = "x".to_owned();
     studio.change(app::Message::Leave);
@@ -640,7 +818,10 @@ fn the_audit_counts_again_when_the_kits_change() {
     settle(&mut studio);
     picture(&studio, "audit.png");
     let totals = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.totals;
-    assert_eq!((totals(&studio).covered, totals(&studio).keyboards), (2, 4));
+    assert_eq!(
+        (totals(&studio).fitting(), totals(&studio).keyboards),
+        (2, 4)
+    );
     let steps = studio.boards.counting.audit().unwrap().survey.advice.len();
     assert_eq!(steps, 2);
 
@@ -660,18 +841,18 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_eq!(studio.compiled.errors, [], "they lie on nothing");
     settle(&mut studio);
     assert!(!studio.boards.counting.is_old());
-    assert_eq!(totals(&studio).covered, 3);
+    assert_eq!(totals(&studio).fitting(), 3);
     audit(&mut studio, audit::Message::Into("numpad".to_owned()));
     click(&mut studio, "+ Add to numpad");
     settle(&mut studio);
-    assert_eq!(totals(&studio).covered, 4);
+    assert_eq!(totals(&studio).fitting(), 4);
     window(&studio)
-        .find("There is nothing to add that would win another keyboard.")
+        .find("There is nothing to add: all keyboards fit.")
         .unwrap();
     picture(&studio, "audit-all.png");
     studio.change(app::Message::Undo);
     settle(&mut studio);
-    assert_eq!(totals(&studio).covered, 3);
+    assert_eq!(totals(&studio).fitting(), 3);
 
     // Another colour is no reason to count, and neither is another keyboard.
     let last = Arc::as_ptr(studio.boards.counting.audit().unwrap());
@@ -686,6 +867,72 @@ fn the_audit_counts_again_when_the_kits_change() {
     studio.change(app::Message::Go(Tab::Boards));
     settle(&mut studio);
     assert_ne!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
+}
+
+/// QMK with one keyboard: numbers and letters, and an Insert right of the numbers.
+fn qmk_with_an_insert() -> Arc<Archive> {
+    let rows = [
+        "1 2 3 4 5 6 7 8 9 0 INS",
+        "Q W E R T Y U I O P",
+        "A S D F G H J K L SCLN",
+        "Z X C V B N M COMM DOT SLSH",
+    ];
+    let keys = rows.iter().enumerate().flat_map(|(y, row)| {
+        let codes = row.split(' ').enumerate();
+        codes.map(move |(x, code)| (json!({"x": x, "y": y}), format!("KC_{code}")))
+    });
+    let (keys, codes): (Vec<Value>, Vec<String>) = keys.unzip();
+    let info = json!({"layouts": {"LAYOUT": {"layout": keys}}});
+    let keymap = json!({"layout": "LAYOUT", "layers": [codes]});
+    let files = [
+        ("keyboards/maker/fir/keyboard.json", info),
+        ("keyboards/maker/fir/keymaps/default/keymap.json", keymap),
+    ];
+    let files = files.map(|(path, json)| (path.to_owned(), json.to_string().into_bytes()));
+    Arc::new(Archive::from_files("0123abc", "2026-12-21", files))
+}
+
+#[test]
+fn a_cap_is_added_that_has_another_one_in_its_place() {
+    let folder = copy();
+    change_keys(folder.path(), "Insert", "legend", "Page Up");
+    let mut studio = opened_in(folder.path(), &DARK);
+    studio.qmk = Qmk::Here(qmk_with_an_insert());
+    click(&mut studio, "Boards & Coverage");
+    settle(&mut studio);
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    picture(&studio, "audit-could-fit.png");
+    let survey = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.clone();
+    let before = survey(&studio);
+    assert_eq!((before.totals.as_designed, before.totals.could_fit), (0, 1));
+    assert_eq!(before.own_legends.len(), 1);
+    // A second click adds nothing.
+    let caps = |studio: &Studio| studio.keyset.kits[0].keys.len();
+    let count = caps(&studio);
+    click(&mut studio, "R1 1u Insert");
+    studio.change(tell(Message::InAudit(audit::Message::AddOwn(0))));
+    assert_eq!(caps(&studio), count + 1);
+    let last = studio.keyset.kits[0].keys.last().unwrap();
+    assert_eq!((&*last.legend, last.cap.width()), ("Insert", 1.0));
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    // If it cannot be added, that is told, also where no keyboard is a near miss.
+    assert_eq!(survey(&studio).near_misses, []);
+    save(&mut studio);
+    let file = folder.path().join("kits/base.json");
+    let good = std::fs::read_to_string(&file).unwrap();
+    write(&mut studio, folder.path(), "kits/base.json", "{");
+    click(&mut studio, "R1 1u Insert");
+    let why = studio.refused.clone().unwrap();
+    window(&studio).find(why.as_str()).unwrap();
+    write(&mut studio, folder.path(), "kits/base.json", &good);
+    click(&mut studio, "R1 1u Insert");
+    settle(&mut studio);
+    let after = survey(&studio);
+    assert_eq!((after.totals.as_designed, after.totals.could_fit), (1, 0));
+    assert_eq!(after.own_legends, []);
+    assert!(window(&studio).find("FOR MORE KEYS AS DESIGNED").is_err());
 }
 
 /// QMK's keyboards are read for the rows of a profile, which takes the longest.
@@ -771,7 +1018,7 @@ fn a_report_is_written_and_nothing_is_written_over_without_asking() {
     let text = std::fs::read_to_string(&report).unwrap();
     let json: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(json["source"]["date"], "2026-12-21");
-    assert_eq!(json["totals"]["covered"], 2);
+    assert_eq!(json["totals"]["as_designed"], 2);
     // The same again is no reason to ask.
     click(&mut studio, "Export JSON Report");
     settle(&mut studio);
@@ -832,7 +1079,8 @@ fn a_problem_leads_to_its_seat() {
         (
             "Jump to Seat",
             (hint.board, hint.seat),
-            SeatStatus::WrongRow,
+            // A cap of its own row is left over for it.
+            SeatStatus::CouldFit,
         ),
     ] {
         studio.change(app::Message::Go(Tab::Kits));
@@ -842,7 +1090,7 @@ fn a_problem_leads_to_its_seat() {
         };
         studio.change(app::Message::Open(Panel::Problems(shelf)));
         settle(&mut studio);
-        picture(&studio, &format!("problems-{board}.png"));
+        picture(&studio, &format!("problems-{status}.png"));
         click(&mut studio, words);
         settle(&mut studio);
         assert_eq!((studio.tab, studio.panel.is_none()), (Tab::Boards, true));
@@ -872,7 +1120,7 @@ fn without_kits_nothing_dresses_a_keyboard_and_nothing_breaks() {
     send(&mut studio, Message::See(View::Audit));
     audit(&mut studio, audit::Message::Add(0));
     let totals = studio.boards.counting.audit().unwrap().survey.totals;
-    assert_eq!((totals.covered, studio.failed.as_ref()), (0, None));
+    assert_eq!((totals.fitting(), studio.failed.as_ref()), (0, None));
 }
 
 /// While another part of the studio shows, nobody asks for a count of what the kits are by then.
@@ -884,7 +1132,7 @@ fn a_count_is_of_the_kits_that_it_was_asked_for() {
     settle(&mut studio);
     let covered = |studio: &Studio| {
         let audit = studio.boards.counting.audit().unwrap();
-        audit.survey.totals.covered
+        audit.survey.totals.fitting()
     };
     let answers = |studio: &mut Studio| {
         let mut told = Vec::new();

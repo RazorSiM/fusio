@@ -1,5 +1,6 @@
 //! The keyboards of a keyset's placements, on a desk and wearing the kits' caps.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use glam::{DAffine3, DVec3};
@@ -8,11 +9,11 @@ use rayon::prelude::*;
 use super::caps::Cap;
 use super::flow::Moulded;
 use super::{CapUvs, ExportFile, view};
-use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement};
+use crate::kit::keyset::{KEYSET_FILE, Keyset, Placement, PlacementLayout};
 use crate::layout::body::Body;
 use crate::layout::coverage::{Coverage, Lacking};
-use crate::layout::model::Layout;
-use crate::layout::place::{Placed, Worn, place};
+use crate::layout::model::{Layout, Seat};
+use crate::layout::place::{Placed, Worn, left_over_for, place};
 use crate::layout::scene;
 use crate::layout::stand::rows;
 use crate::material::Grain;
@@ -47,10 +48,16 @@ pub fn wearing<'a>(
     let mut problems = ValidationError::new();
     let placed = layouts.iter().map(|(placement, layout)| {
         let placed = place(keyset, layout, Some(placement));
-        for lacking in Coverage::new(&placed).missing {
-            let path = path_of(placement);
-            let message = no_cap(&lacking);
-            problems.push(Diagnostic::new(KEYSET_FILE, path, "missing-cap", message));
+        if !placed.missing.is_empty() {
+            let left_over = left_over_for(keyset, &placed).into_iter();
+            let left_over = left_over.map(|(seat, key)| (placed.missing[seat].seat, &*key.legend));
+            let left_over: Vec<(&Seat, &str)> = left_over.collect();
+            for lacking in Coverage::new(&placed).missing {
+                let path = path_of(placement);
+                let others = could_go_there(&lacking, &left_over, &placement.layout);
+                let message = no_cap(&lacking) + &others;
+                problems.push(Diagnostic::new(KEYSET_FILE, path, "missing-cap", message));
+            }
         }
         placed
     });
@@ -69,11 +76,48 @@ fn no_cap(lacking: &Lacking) -> String {
         [seat] => format!("the seat '{seat}'"),
         seats => format!("the seats '{}'", seats.join("', '")),
     };
+    if lacking.unknown {
+        return format!(
+            "nobody knows the legend of {seats} ({cap}): write it into the layout, or take the seat out \
+             if it is a knob"
+        );
+    }
     let help = lacking.not_filled.as_ref().map_or_else(
         || "add one to a kit, or name the style of made-up caps as `fill`".to_owned(),
         |why| format!("it cannot be made up: {why}"),
     );
     format!("its kits have no '{legend}' ({cap}) for {seats}: {help}")
+}
+
+/// What else could go on these seats, of the caps that are left over: the legends of these, each with a
+/// seat. Nothing if there is none.
+fn could_go_there(
+    lacking: &Lacking,
+    left_over: &[(&Seat, &str)],
+    layout: &PlacementLayout,
+) -> String {
+    let left_over = left_over.iter();
+    let left_over = left_over.filter(|(seat, _)| lacking.seats.contains(&seat.id));
+    let legends: Vec<&str> = left_over.map(|(_, legend)| *legend).collect();
+    let seats = match (legends.len(), lacking.seats.len()) {
+        (0, _) => return String::new(),
+        (_, 1) => "there".to_owned(),
+        (count, all) if count == all => "on them".to_owned(),
+        (count, _) => format!("on {count} of them"),
+    };
+    let different: BTreeSet<&str> = legends.into_iter().collect();
+    let different: Vec<String> = different
+        .iter()
+        .map(|legend| format!("'{legend}'"))
+        .collect();
+    let how = match layout {
+        PlacementLayout::File { .. } => "if it is in their `accepted_legends`",
+        PlacementLayout::Example(_) => "in a layout file of your own that accepts it",
+    };
+    format!(
+        ". What is left over could go {seats}, {how}: {}",
+        different.join(", ")
+    )
 }
 
 /// The body round the keys of each keyboard, if it has one. Those on the same layout share it.

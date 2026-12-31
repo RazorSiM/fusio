@@ -1,4 +1,4 @@
-//! How many of QMK's keyboards the kits cover, for people who watch the number while they work.
+//! How many of QMK's keyboards the kits fit, for people who watch the number while they work.
 //!
 //! The numbers are those of `fusio coverage --qmk`. Finding them takes about a second, of which most
 //! goes into reading the keyboards. These stay the same as long as the archive and the rows of the
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use fusio_core::FusioError;
 use fusio_core::kit::keyset::Keyset;
-use fusio_core::layout::survey::{Family, KeyboardReport, NeededCap, Survey};
+use fusio_core::layout::survey::{Family, KeyboardReport, NeededCap, OwnLegend, Survey};
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::qmk::survey::{Keyboards, Report};
@@ -28,8 +28,6 @@ pub struct Audit {
     archive: Arc<Archive>,
     /// The names of the kits, in their order.
     pub kits: Vec<String>,
-    /// How many caps they have.
-    pub caps: usize,
 }
 
 impl Audit {
@@ -44,7 +42,6 @@ impl Audit {
         Self {
             survey: Survey::new(keyset, &keyboards.keyboards, &keyboards.standard),
             archive: Arc::clone(archive),
-            caps: kits.clone().map(|kit| kit.keys.len()).sum(),
             kits: kits.map(name).collect(),
         }
     }
@@ -123,6 +120,18 @@ impl From<&NeededCap> for MissingCap {
     }
 }
 
+/// One of it is enough: the number of keyboards says nothing about how many each of them has.
+impl From<&OwnLegend> for MissingCap {
+    fn from(own: &OwnLegend) -> Self {
+        Self {
+            cap: own.cap,
+            legend: own.legend.clone(),
+            count: 1,
+            seats: Vec::new(),
+        }
+    }
+}
+
 /// What tells whether a survey has to be made again. Colours, and where keys lie, make no difference.
 #[must_use]
 pub fn mark(keyset: &Keyset, own: &KeysetFile) -> u64 {
@@ -155,6 +164,16 @@ pub fn share(part: usize, all: usize) -> String {
         "100.0" if part < all => "99.9%".to_owned(),
         "0.0" => "0%".to_owned(),
         "100.0" => "100%".to_owned(),
+        percent => format!("{percent}%"),
+    }
+}
+
+/// The same in whole numbers, for many of them below each other: `37%`.
+#[must_use]
+pub fn whole_share(part: usize, all: usize) -> String {
+    match percent(part, all).round() {
+        0.0 if part > 0 => "<1%".to_owned(),
+        100.0 if part < all => "99%".to_owned(),
         percent => format!("{percent}%"),
     }
 }

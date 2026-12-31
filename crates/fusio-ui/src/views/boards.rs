@@ -10,6 +10,7 @@ use fusio_core::schema::{LayoutRef, Placement};
 use fusio_core::{JsonPath, kit::kit::usual_shape};
 use fusio_studio::audit::share;
 use fusio_studio::catalogue::Listed;
+use fusio_studio::compiled::Board;
 use fusio_studio::keyboards::{examples, search};
 use iced::widget::{
     Column, button, canvas, column, container, pin, responsive, row, scrollable, space, stack,
@@ -25,7 +26,7 @@ use crate::canvas::dots::Dots;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::canvas::seats_canvas::{OnScreen, SeatsCanvas};
 use crate::components::{
-    BoardCard, Tone, badge, badge_mono, board_card, card, hairline, input_style, label, link,
+    BoardCard, Tone, badge, badge_mono, board_card, card, dot, hairline, input_style, label, link,
     list_row, primary, secondary, section_header, segments, tag_button, tags, thin_scrollbar,
 };
 use crate::icons::colour;
@@ -83,20 +84,33 @@ pub fn cap_words(cap: &CapSpec, legend: &str) -> String {
     format!("{} {} {shape}{legend}", cap.row(), cap.size())
 }
 
-/// What a keyboard lacks in a few words, or that it lacks nothing.
-fn state_of(totals: Totals) -> (Tone, String) {
+/// What a keyboard lacks in a few words, or that it lacks nothing. Empty seats go first: pictures have
+/// them, and an export stops there.
+fn state_of(board: &Board) -> (Tone, String) {
     let Totals {
+        could_fit,
         wrong_row,
         filled,
         missing,
         ..
-    } = totals;
-    match (missing, wrong_row, filled) {
-        (0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
-        (0, 0, filled) => (Tone::Neutral, format!("{filled} made up")),
-        (0, 1, _) => (Tone::Warn, "1 wrong row".to_owned()),
-        (0, wrong, _) => (Tone::Warn, format!("{wrong} wrong rows")),
-        (missing, ..) => (Tone::Error, format!("{missing} missing")),
+    } = board.fit;
+    let wrong_rows = |wrong| {
+        if wrong == 1 {
+            "wrong row"
+        } else {
+            "wrong rows"
+        }
+    };
+    // A swap can have pictures take another cap than the right one.
+    let hidden = board.totals.seats - board.totals.as_designed;
+    match (board.totals.missing, missing, wrong_row, filled, could_fit) {
+        (0, 0, 0, 0, 0) if hidden > 0 => (Tone::Warn, format!("{hidden} not shown")),
+        (0, 0, 0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
+        (0, 0, 0, 0, others) => (Tone::StandIn, format!("{others} could fit")),
+        (0, 0, 0, filled, _) => (Tone::Neutral, format!("{filled} made up")),
+        (0, 0, wrong, ..) => (Tone::Warn, format!("{wrong} {}", wrong_rows(wrong))),
+        (0, missing, ..) => (Tone::Error, format!("{missing} missing")),
+        (empty, ..) => (Tone::Error, format!("{empty} empty")),
     }
 }
 
@@ -323,9 +337,7 @@ fn card_of<'a>(
             LayoutRef::File(_) => "File",
         },
         about,
-        state: board.map_or((Tone::Error, "Problem".to_owned()), |board| {
-            state_of(board.totals)
-        }),
+        state: board.map_or((Tone::Error, "Problem".to_owned()), state_of),
         is_chosen,
         press: tell(Message::Choose(name.to_owned())),
     };
@@ -344,17 +356,17 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (None, _) => None,
         (Some(_), None) => Some(badge(tokens, Tone::Error, "Has a problem")),
         (Some(_), Some(board)) => {
-            let (tone, words) = match (board.totals.missing, state_of(board.totals)) {
-                (0, (Tone::Ok, _)) => (Tone::Ok, "All covered".to_owned()),
+            let (tone, words) = match (board.totals.missing, state_of(board)) {
+                (0, (Tone::Ok, _)) => (Tone::Ok, "All as designed".to_owned()),
                 (0, state) => state,
-                (missing, (tone, _)) => (tone, count(missing, "missing cap")),
+                (empty, (tone, _)) => (tone, count(empty, "empty seat")),
             };
             Some(badge(tokens, tone, words))
         }
     };
     let audit = studio.boards.counting.audit().map(|audit| {
         let totals = audit.survey.totals;
-        let share = share(totals.covered, totals.keyboards);
+        let share = share(totals.fitting(), totals.keyboards);
         let badge = badge_mono(tokens, Tone::Neutral, format!("{share} of QMK"));
         let badge = button(badge).padding(0);
         let badge = badge.on_press(tell(Message::See(View::Audit)));
@@ -368,7 +380,7 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (None, _) => nothing_yet(tokens),
         (Some((name, own)), None) => problems(studio, name, own),
         (Some((name, _)), Some(board)) => {
-            let totals = board.totals;
+            let totals = board.fit;
             responsive(move |area| large(studio, name, totals, area)).into()
         }
     };
@@ -501,13 +513,8 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
 fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let part = |ink: Color, number: usize, name: &'static str| {
-        let dot = container(space().width(8).height(8)).style(move |_| container::Style {
-            background: Some(ink.into()),
-            border: line(ink, 4.0),
-            ..container::Style::default()
-        });
         let part = row![
-            dot,
+            dot(ink),
             label(number.to_string(), SANS_SEMIBOLD, SM, tokens.ink),
             label(name, SANS_MEDIUM, SM, tokens.muted),
         ];
@@ -521,7 +528,8 @@ fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
         kits.align_x(alignment::Horizontal::Right)
     });
     let content = row![
-        part(tokens.ok, totals.covered, "Covered"),
+        part(tokens.ok, totals.as_designed, "As designed"),
+        part(tokens.stand_in, totals.could_fit, "Could fit"),
         part(tokens.warn, totals.wrong_row, "Wrong row"),
         made_up,
         part(tokens.error, totals.missing, "Missing"),

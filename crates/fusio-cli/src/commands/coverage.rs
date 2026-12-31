@@ -1,4 +1,4 @@
-//! `fusio coverage`: which seats of a keyboard layout the kits cover, or which of QMK's keyboards.
+//! `fusio coverage`: how the kits fit a keyboard layout seat by seat, or which of QMK's keyboards.
 
 use std::path::{Path, PathBuf};
 
@@ -6,7 +6,7 @@ use clap::Args as ClapArgs;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::coverage::Coverage;
 use fusio_core::layout::model::Layout;
-use fusio_core::layout::place::{place, placements_on};
+use fusio_core::layout::place::{place_with_stand_ins, placements_on};
 use fusio_core::layout::survey::Survey;
 use fusio_core::qmk::survey::{Keyboards, LEAST_KEYS, Report};
 use fusio_core::schema::LayoutRef;
@@ -21,14 +21,18 @@ const ABOUT: &str = "\
 If the keyset has placements on this layout, each of them is checked as it is: with its own kits, \
 `swap` and `fill`. If it has none, all of its kits are, in the keyset's order.
 
-A seat takes a cap of the same size with a legend that it accepts. One that is sculpted for another \
-row covers it all the same, and is listed as such.
+A seat is as designed with a cap of its size and row that has the keyboard's own legend. Another \
+legend could fit, such as an Fn where the keyboard has Lower, and the report names both. A cap that is \
+sculpted for another row is listed, and does not count. Pictures only take the legends that a layout \
+accepts, so a seat that another cap could fit can be empty there.
 
-Exit code 0 says that every seat has a cap, 2 that some have none. The report is there either way.
+Exit code 0 says that every seat has a cap that fits, 2 that some have none or one of a wrong row. The \
+report is there either way.
 
-With --qmk it is a survey of all keyboards that QMK knows: how many the kits cover, which ones they \
-just miss, and which caps would win the most. All kits are used, in the keyset's order. A keyboard is \
-covered if one of its layouts is. The exit code is 0 then, however few are.";
+With --qmk it is a survey of all keyboards that QMK knows: how many the kits fit, with the keyboards' \
+own legends or with others, which ones they just miss, and which caps would win the most. All kits are \
+used, in the keyset's order. The kits fit a keyboard if they fit one of its layouts. The exit code is \
+0 then, however few they fit.";
 
 #[derive(Debug, ClapArgs)]
 #[command(after_help = ABOUT)]
@@ -68,7 +72,7 @@ fn on_layout(project: &Path, layout: &str) -> CommandResult {
     };
     let reports = placements.into_iter();
     let reports: Vec<Coverage> = reports
-        .map(|placement| Coverage::new(&place(&keyset, &layout, placement)))
+        .map(|placement| Coverage::new(&place_with_stand_ins(&keyset, &layout, placement)))
         .collect();
     outcome(&reports)
 }

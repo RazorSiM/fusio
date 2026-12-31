@@ -1,10 +1,10 @@
-//! What lies over the picture of a keyboard: which seats have no cap or one of another row, and the
-//! seat under the pointer. It is also what the pointer works on.
+//! What lies over the picture of a keyboard: which seats do not have the cap that it was designed with,
+//! and the seat under the pointer. It is also what the pointer works on.
 
 use fusio_core::layout::coverage::SeatStatus;
 use fusio_studio::seats::{SeatAt, Seats};
 use iced::mouse::{self, Button, Interaction};
-use iced::widget::canvas::{self, Action, Event, Frame, Geometry, Stroke};
+use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 
 use super::picture_canvas::fit;
@@ -49,6 +49,76 @@ impl OnScreen {
         let corners = seat.outline().into_iter().map(|at| self.to_screen(at));
         let boxes = corners.map(|at| Rectangle::new(at, Size::ZERO));
         boxes.reduce(|a, b| a.union(&b)).unwrap_or_default()
+    }
+}
+
+/// The line round a seat that is not as the keyboard was designed, or not in pictures.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Sign {
+    pub ink: Color,
+    /// Whether pictures do not have the cap there that it is about.
+    is_dashed: bool,
+}
+
+impl Sign {
+    /// That of a seat which fares like this. One that is right has none, and neither has a made-up cap.
+    pub fn of(tokens: &Tokens, status: SeatStatus, is_shown: bool) -> Option<Self> {
+        let ink = match status {
+            SeatStatus::AsDesigned if !is_shown => tokens.ok,
+            SeatStatus::CouldFit => tokens.stand_in,
+            SeatStatus::WrongRow => tokens.warn,
+            SeatStatus::Missing => tokens.error,
+            SeatStatus::AsDesigned | SeatStatus::Filled => return None,
+        };
+        let is_dashed = !is_shown;
+        Some(Self { ink, is_dashed })
+    }
+
+    fn stroke(self, width: f32) -> Stroke<'static> {
+        let line = Stroke::default().with_color(self.ink).with_width(width);
+        let segments: &[f32] = if self.is_dashed { &[4.0, 3.0] } else { &[] };
+        Stroke {
+            line_dash: LineDash {
+                segments,
+                offset: 0,
+            },
+            ..line
+        }
+    }
+}
+
+/// A sign by itself, on a small cap or an empty seat, for people to see what it means.
+pub struct Sample {
+    pub tokens: &'static Tokens,
+    pub sign: Option<Sign>,
+    pub has_cap: bool,
+}
+
+impl canvas::Program<app::Message> for Sample {
+    type State = ();
+
+    fn draw(
+        &self,
+        (): &(),
+        renderer: &Renderer,
+        _: &Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, bounds.size());
+        let edge = 1.5;
+        let size = bounds.size() - Size::new(2.0 * edge, 2.0 * edge);
+        let cap = Path::rounded_rectangle(Point::new(edge, edge), size, SMALL.into());
+        let ground = if self.has_cap {
+            self.tokens.border
+        } else {
+            self.tokens.canvas
+        };
+        frame.fill(&cap, ground);
+        if let Some(sign) = self.sign {
+            frame.stroke(&cap, sign.stroke(1.5));
+        }
+        vec![frame.into_geometry()]
     }
 }
 
@@ -105,13 +175,14 @@ impl canvas::Program<app::Message> for SeatsCanvas<'_> {
             rounded(&corners, SMALL)
         };
         let line = |colour: Color, width| Stroke::default().with_color(colour).with_width(width);
+        let sign = |seat: &SeatAt| Sign::of(self.tokens, seat.status(), seat.is_shown());
         for seat in &self.seats.0 {
-            let ink = match seat.status() {
-                SeatStatus::Missing => self.tokens.error,
-                SeatStatus::WrongRow => self.tokens.warn,
-                SeatStatus::Covered | SeatStatus::Filled => continue,
-            };
-            frame.stroke(&ring(seat), line(ink.scale_alpha(0.75), 1.5));
+            if let Some(sign) = sign(seat) {
+                let ring = ring(seat);
+                // Caps can have any colour, also that of the line.
+                frame.stroke(&ring, line(self.tokens.surface.scale_alpha(0.7), 3.5));
+                frame.stroke(&ring, sign.stroke(1.5));
+            }
         }
         let of = |seat: Option<usize>| self.seats.0.get(seat?);
         if let Some(seat) = of(self.over).filter(|_| self.over != self.open) {
@@ -120,11 +191,7 @@ impl canvas::Program<app::Message> for SeatsCanvas<'_> {
             frame.stroke(&ring, line(self.tokens.brand, 1.5));
         }
         if let Some(seat) = of(self.open) {
-            let ink = match seat.status() {
-                SeatStatus::Missing => self.tokens.error,
-                SeatStatus::WrongRow => self.tokens.warn,
-                _ => self.tokens.brand,
-            };
+            let ink = sign(seat).map_or(self.tokens.brand, |sign| sign.ink);
             let ring = ring(seat);
             frame.stroke(&ring, line(ink.scale_alpha(0.35), 5.0));
             frame.stroke(&ring, line(ink, 2.0));

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::ANGLES;
-use fusio_core::layout::coverage::SeatStatus;
+use fusio_core::layout::coverage::WornCap;
 use fusio_core::layout::model::TYPING_ANGLES;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::{
@@ -66,6 +66,8 @@ pub enum Message {
     Into(String),
     /// Add the cap that the open seat wants.
     AddCap,
+    /// Have the layout accept what could go on the open seat, so that pictures show it there.
+    PutThere,
 
     /// Have this camera take a picture or not.
     Turn(KeyboardCamera),
@@ -144,6 +146,8 @@ pub struct Boards {
     /// The seat that something is open beside.
     pub open: Option<usize>,
     pub offers_styles: bool,
+    /// What can be put on the open seat.
+    to_put: Option<ToPut>,
     /// The kit that caps go to, if somebody has chosen one.
     pub kit: Option<String>,
     /// A new entry of `swap`, while somebody makes it.
@@ -154,6 +158,14 @@ pub struct Boards {
     /// What tells whether QMK's keyboards have to be counted again.
     mark: Option<u64>,
     pub counting: Counting,
+}
+
+/// The cap that pictures would have on a seat if the layout accepted its legend, if there is one.
+#[derive(Debug)]
+struct ToPut {
+    seats: Arc<Seats>,
+    seat: usize,
+    cap: Option<WornCap>,
 }
 
 /// A legend whose caps are to be from another kit first. The kit is chosen last.
@@ -177,6 +189,11 @@ impl Boards {
     /// Bring the card of the keyboard that is looked at into view.
     pub fn seek(&mut self) {
         self.is_sought = true;
+    }
+
+    /// The cap that can be put on the open seat, so that pictures have it there.
+    pub fn to_put(&self) -> Option<&WornCap> {
+        self.to_put.as_ref()?.cap.as_ref()
     }
 
     /// The picture of a keyboard, if it is drawn.
@@ -258,6 +275,7 @@ impl Studio {
             Message::OfferStyles => self.boards.offers_styles = true,
             Message::Into(kit) => self.boards.kit = Some(kit),
             Message::AddCap => self.add_cap(),
+            Message::PutThere => self.put_there(),
 
             Message::Turn(camera) => self.turn(camera),
             Message::Fill(style) => {
@@ -444,15 +462,14 @@ impl Studio {
 
     // ----------------------------------------------------------------------------- its seats
 
-    /// A covered seat leads to its key. Beside any other there is what can be done about it.
+    /// A seat that is right leads to its key. Beside any other there is what can be done about it.
     fn press(&mut self, seat: usize) {
         let own = self.boards.seats.as_ref().and_then(|all| all.0.get(seat));
         let Some(own) = own else { return };
-        let key = own.key(&self.keyset);
-        if own.status() == SeatStatus::Covered
-            && let Some(key) = key
-        {
-            self.change(app::Message::ShowKey(key));
+        if own.is_right() {
+            if let Some(key) = own.key(&self.keyset) {
+                self.change(app::Message::ShowKey(key));
+            }
             return;
         }
         self.boards.open = Some(seat);
@@ -465,6 +482,18 @@ impl Studio {
         let wanted = wanted.and_then(|(seat, seats)| seats.wanted(seat));
         if let (Some(cap), Some(kit)) = (wanted, self.kit_for_board()) {
             self.add_missing(&kit, &cap);
+        }
+    }
+
+    fn put_there(&mut self) {
+        let own = self.own_board().map(|(name, _)| name.to_owned());
+        let open = self.boards.open.zip(self.boards.to_put());
+        let Some(((seat, cap), name)) = open.zip(own) else {
+            return;
+        };
+        match keyboards::accepting(&self.project, &name, seat, &cap.legend) {
+            Some(edit) => self.edit(false, |_| edit),
+            None => self.refused = Some(format!("the layout of {name} cannot be changed")),
         }
     }
 
@@ -580,6 +609,7 @@ impl Studio {
         }
         self.list_qmk();
         self.follow_keyset();
+        self.follow_open();
         self.draw_cards();
         self.count_again();
     }
@@ -606,10 +636,11 @@ impl Studio {
             let placement = &self.keyset.placements[place];
             Seats::of(&self.keyset, placement).map(Arc::new)
         });
-        let status = |seat: usize| Some(seats.as_ref()?.0.get(seat)?.status());
-        let is_open = |seat: &usize| status(*seat).is_some_and(|own| own != SeatStatus::Covered);
-        boards.open = boards.open.filter(is_open);
-        boards.over = boards.over.filter(|seat| status(*seat).is_some());
+        let own = |seat: &usize| seats.as_ref()?.0.get(*seat);
+        boards.open = boards
+            .open
+            .filter(|n| own(n).is_some_and(|seat| !seat.is_right()));
+        boards.over = boards.over.filter(|n| own(n).is_some());
         boards.seats = seats;
         let own = self.project.now().keyset.as_deref();
         boards.mark = own.map(|own| mark(&self.keyset, own));
@@ -622,6 +653,25 @@ impl Studio {
             card.look = (look, self.assets);
             boards.cards.insert(placement.name.clone(), card);
         }
+    }
+
+    /// Find out what can be put on the seat that something is open beside. That takes as long as a
+    /// picture's caps do, so it is done once for each.
+    fn follow_open(&mut self) {
+        let of = self.boards.open.zip(self.boards.seats.clone());
+        let Some((seat, seats)) = of else {
+            self.boards.to_put = None;
+            return;
+        };
+        let known = self.boards.to_put.as_ref();
+        if known.is_some_and(|known| known.seat == seat && Arc::ptr_eq(&known.seats, &seats)) {
+            return;
+        }
+        let placement = self.board_place();
+        let placement = placement.map(|place| &self.keyset.placements[place]);
+        let cap = placement.and_then(|own| seats.to_put(&self.keyset, own, seat));
+        let cap = cap.cloned();
+        self.boards.to_put = Some(ToPut { seats, seat, cap });
     }
 
     /// Begin with pictures of keyboards that are not there yet, or not as they should be.

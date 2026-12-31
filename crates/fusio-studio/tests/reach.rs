@@ -29,7 +29,7 @@ fn designs_that_have_all_their_caps_are_counted() {
     let keyset = start.outlook("X").unwrap().keyset;
     let reach = designs.reach(&keyset);
     let expected = Reach {
-        covered: 0,
+        fitting: 0,
         keyboards: 1,
         date: "2026-12-21".to_owned(),
     };
@@ -44,10 +44,10 @@ fn designs_that_have_all_their_caps_are_counted() {
 
 #[test]
 fn a_share_is_rounded_and_none_of_none_is_none() {
-    let percent = |covered, keyboards| {
+    let percent = |fitting, keyboards| {
         let date = String::new();
         let reach = Reach {
-            covered,
+            fitting,
             keyboards,
             date,
         };

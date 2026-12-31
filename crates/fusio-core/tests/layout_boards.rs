@@ -512,7 +512,7 @@ fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
         let seats = board.seats.len();
         let all = Totals {
             seats,
-            covered: seats,
+            as_designed: seats,
             ..Totals::default()
         };
         let usual = ProfileId::ALL.iter().map(|profile| Rows::from(*profile));
@@ -531,7 +531,7 @@ fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
             fewer.remove(left_out);
             if !fewer.is_empty() {
                 let totals = coverage(ProfileId::Cherry, &fewer, &board);
-                assert!(totals.covered < seats, "{} with {fewer:?}", board.name);
+                assert!(totals.as_designed < seats, "{} with {fewer:?}", board.name);
             }
         }
     }

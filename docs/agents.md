@@ -73,8 +73,9 @@ A project can be valid and still be wrong. Look for
 - `fusio import qmk` with a board that has several layouts lists them. Take the one that the
   keyboard has, and not `LAYOUT_all`, which has all options at once. If `loads` is `false` in the
   answer, take one of its `layouts_that_load`.
-- `fusio coverage` without `--json` lists only what is missing. With it, every seat is listed. With
-  `--qmk --json` it is over a megabyte, with every keyboard: take the fields that you need.
+- `fusio coverage` without `--json` lists only what is not as the keyboard was designed. With it,
+  every seat is listed. With `--qmk --json` it is over a megabyte, with every keyboard: take the
+  fields that you need.
 - `fusio list legends` has some 200 lines. Search it for the key that you need.
 - `fusio cap template` writes an SVG that explains in a comment how to draw on it.
 

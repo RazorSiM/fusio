@@ -174,7 +174,8 @@ pub struct SeatEntry {
     /// The sculpt row of the cap that belongs here. In front of the lower letters, a keyset's own
     /// `bottom_row` counts instead.
     pub row: SculptRow,
-    /// The legend ids it accepts, the first choice first: `["Win", "Super"]`.
+    /// The legend ids it accepts: first that of the keyboard, then others that pictures can show there,
+    /// such as `["Lower", "Fn"]`.
     #[serde(deserialize_with = "at_least_one")]
     #[schemars(length(min = 1))]
     pub accepted_legends: Vec<String>,

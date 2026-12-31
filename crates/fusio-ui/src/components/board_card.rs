@@ -25,6 +25,7 @@ pub fn board_card<'a, M: Clone + 'a>(
 ) -> Element<'a, M> {
     let ink = match card.state.0 {
         Tone::Ok => tokens.ok,
+        Tone::StandIn => tokens.stand_in,
         Tone::Warn => tokens.warn,
         Tone::Error => tokens.error,
         Tone::Neutral | Tone::Brand => tokens.muted,

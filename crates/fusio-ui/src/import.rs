@@ -12,7 +12,7 @@ use fusio_core::FusioError;
 use fusio_core::kit::import::LayoutImport;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kle::KitImport;
-use fusio_core::layout::coverage::{Coverage, Totals};
+use fusio_core::layout::coverage::Totals;
 use fusio_core::layout::model::{Layout, TYPING_ANGLES};
 use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::Subject;
@@ -21,6 +21,7 @@ use fusio_studio::compiled::compile;
 use fusio_studio::draft::ProjectDraft;
 use fusio_studio::incoming::{self, Told};
 use fusio_studio::scaffold::said;
+use fusio_studio::seats::fit;
 use iced::widget::{operation, text_editor};
 use iced::{Size, Task};
 
@@ -128,8 +129,10 @@ pub struct Seen {
     pub found: Option<Result<Found, Vec<String>>>,
     pub notes: Vec<Told>,
     pub picture: Option<Picture>,
-    /// How many seats the keyset's kits cover.
+    /// How the keyset's kits fit it.
     pub totals: Option<Totals>,
+    /// How many of its seats have no cap in pictures.
+    pub empty: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -435,7 +438,8 @@ impl Look {
     fn draw_layout(&self, import: &LayoutImport, seen: &mut Seen) -> Result<(), FusioError> {
         let layout = Layout::new(&import.layout, "", self.keyset.rows())?;
         let placed = place(&self.keyset, &layout, None);
-        seen.totals = Some(Coverage::new(&placed).totals);
+        seen.totals = Some(fit(&self.keyset, &placed).totals);
+        seen.empty = placed.missing.len();
         seen.picture = Some(self.draw(&self.keyset, Subject::Keyboard(&placed))?);
         Ok(())
     }

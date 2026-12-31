@@ -399,6 +399,7 @@ fn save(args: &Args, entry: &Entry<'_>, preview: &Preview) -> Result<(Value, Str
 fn describe(totals: Totals) -> String {
     let Totals {
         seats,
+        could_fit,
         wrong_row,
         filled,
         missing,
@@ -408,6 +409,9 @@ fn describe(totals: Totals) -> String {
         0 => format!("all {seats} seats have a cap"),
         _ => format!("{} of {seats} seats have a cap", seats - missing),
     };
+    if could_fit > 0 {
+        text = format!("{text}, {could_fit} of them with another legend than the keyboard has");
+    }
     if wrong_row > 0 {
         text = format!("{text}, {wrong_row} of them sculpted for another row");
     }

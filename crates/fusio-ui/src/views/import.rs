@@ -478,8 +478,8 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
     };
     let mut lines: Vec<Piece> = Vec::new();
     lines.extend(same(studio, found).map(|same| line_of(tokens, "twice", Tone::Warn, same)));
-    if let Some(totals) = seen.and_then(|seen| seen.totals) {
-        let (code, tone, words) = covered(totals, studio.import.is_placed);
+    if let Some((totals, empty)) = seen.and_then(|seen| Some((seen.totals?, seen.empty))) {
+        let (code, tone, words) = fitting(totals, empty, studio.import.is_placed);
         lines.push(line_of(tokens, code, tone, words));
     }
     lines.extend(notes.iter().map(|told| of_note(tokens, told)));
@@ -503,35 +503,53 @@ fn notes<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
 /// How high the notes are.
 const NOTES: f32 = 138.0;
 
-/// Whether the keyset's kits have the caps for it.
-fn covered(totals: Totals, is_placed: bool) -> (&'static str, Tone, String) {
+/// Whether the keyset's kits have the caps for it, and how many seats are empty in pictures.
+fn fitting(totals: Totals, empty: usize, is_placed: bool) -> (&'static str, Tone, String) {
     let Totals {
         seats,
+        could_fit,
         missing,
         wrong_row,
         ..
     } = totals;
-    match (missing, wrong_row) {
-        (0, 0) => {
-            let words = format!("The kits have the right cap for each of its {seats} keys.");
-            ("covered", Tone::Ok, words)
-        }
-        (0, wrong) => {
+    let (code, tone, words) = match (missing, wrong_row, could_fit) {
+        (0, 0, 0) => (
+            "as-designed",
+            Tone::Ok,
+            format!("The kits have the right cap for each of its {seats} keys."),
+        ),
+        (0, 0, others) => (
+            "could-fit",
+            Tone::StandIn,
+            format!(
+                "The kits have a cap that fits each of its {seats} keys, {others} of them with another \
+                 legend than the keyboard has."
+            ),
+        ),
+        (0, wrong, _) => {
+            let is = if wrong == 1 { "is" } else { "are" };
             let words = format!(
-                "The kits have a cap for each of its {seats} keys, but {wrong} of these are made for another row."
+                "The kits have a cap for each of its {seats} keys, but {wrong} of these {is} made for \
+                 another row."
             );
-            ("covered", Tone::Warn, words)
+            ("wrong-row", Tone::Warn, words)
         }
-        (missing, _) => {
-            let more = if is_placed {
-                " Until they have, that is on the list of problems."
-            } else {
-                ""
-            };
-            let words = format!("The kits do not have {missing} of its {seats} caps.{more}");
-            ("missing-cap", Tone::Warn, words)
-        }
+        (missing, ..) => (
+            "missing-cap",
+            Tone::Warn,
+            format!("The kits do not have {missing} of its {seats} caps."),
+        ),
+    };
+    if empty == 0 {
+        return (code, tone, words);
     }
+    let problem = match (is_placed, empty) {
+        (false, _) => "",
+        (true, 1) => ", which is on the list of problems until it has a cap",
+        (true, _) => ", which is on the list of problems until they have a cap",
+    };
+    let words = format!("{words} Pictures leave {empty} of its seats empty{problem}.");
+    (code, tone, words)
 }
 
 /// Whether the project has it already.

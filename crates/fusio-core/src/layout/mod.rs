@@ -2,6 +2,7 @@
 //!
 //! - [`model`]: a [`Layout`](model::Layout) and its seats, checked.
 //! - [`place`](mod@place): which cap of a keyset's kits each seat takes.
+//! - [`stand_in`]: which legends can go on a seat besides its own.
 //! - [`coverage`]: what that says about the kits, for people and programs.
 //! - [`survey`]: how many of many keyboards the kits cover, and which caps would win the most.
 //! - [`stand`]: where seats are in space, and how a keyboard stands on the desk.
@@ -18,14 +19,16 @@
 //! use fusio_core::kit::keyset::Keyset;
 //! use fusio_core::layout::coverage::Coverage;
 //! use fusio_core::layout::model::Layout;
-//! use fusio_core::layout::place::place;
+//! use fusio_core::layout::place::{place, place_with_stand_ins};
 //! use fusio_core::layout::scene;
 //! use fusio_core::mesh::Detail;
 //!
 //! let keyset = Keyset::load(Path::new("my-keyset"))?;
 //! let layout = Layout::load(&"example:hhkb-7u".parse()?, keyset.rows())?;
+//! // Do the kits fit the keyboard?
+//! println!("{}", Coverage::new(&place_with_stand_ins(&keyset, &layout, None)));
+//! // What does it look like?
 //! let placed = place(&keyset, &layout, None);
-//! println!("{}", Coverage::new(&placed));
 //! let stand = layout.stand(layout.pins());
 //! std::fs::write("caps.glb", scene::glb(&placed, stand, Detail::Normal)?)?;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
@@ -41,6 +44,7 @@ pub mod names;
 pub mod place;
 pub mod scene;
 pub mod stand;
+pub mod stand_in;
 pub mod survey;
 
 mod assign;

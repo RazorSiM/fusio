@@ -286,7 +286,7 @@ fn load(keyset: &KeysetFile, kits: &[(KitPreset, KitFile)]) -> Result<Keyset, Fu
     }
 }
 
-/// The keyset loaded, and the example boards that it has every cap for in the right row: those first
+/// The keyset loaded, and the example boards that it has the right cap for on every seat: those first
 /// that take caps from most of its kits, and of these the largest.
 fn covered(
     file: &KeysetFile,
@@ -298,7 +298,7 @@ fn covered(
         let layout = Layout::load(&LayoutRef::Example(board), keyset.rows())?;
         let placed = place(&keyset, &layout, None);
         let totals = Coverage::new(&placed).totals;
-        if totals.missing == 0 && totals.wrong_row == 0 {
+        if totals.as_designed == totals.seats {
             let kits = placed.caps.iter().filter_map(|cap| cap.from);
             let kits: BTreeSet<&str> = kits.map(|(kit, _)| &*kit.id).collect();
             found.push((kits.len(), totals.seats, board));

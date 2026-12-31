@@ -55,7 +55,8 @@ fn a_project_that_covers_the_board_is_ok() {
     assert_eq!(report["layout"], "HHKB 7u");
     assert_eq!(
         report["totals"],
-        json!({"seats": 60, "covered": 60, "wrong_row": 0, "filled": 0, "missing": 0})
+        json!({"seats": 60, "as_designed": 60, "could_fit": 0, "wrong_row": 0, "filled": 0,
+            "missing": 0})
     );
     let out = fusio(
         folder.path(),
@@ -64,7 +65,7 @@ fn a_project_that_covers_the_board_is_ok() {
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
-        "HHKB 7u: all 60 seats have a cap.\n\nCaps left over: 0 of 60 in base.\n"
+        "HHKB 7u: all 60 seats as designed.\n\nCaps left over: 0 of 60 in base.\n"
     );
 }
 
@@ -75,9 +76,9 @@ fn missing_caps_are_a_whole_report_and_exit_code_2() {
     assert_eq!((exit, &report["ok"]), (Some(2), &json!(false)));
     let report = &report["reports"][0];
     assert_eq!(report["seats"].as_array().unwrap().len(), 60);
-    assert_eq!(report["totals"]["missing"], 10);
+    assert_eq!(report["totals"]["missing"], 9);
     assert_eq!(
-        report["missing"][6],
+        report["missing"][5],
         json!({"legend": "Win", "or": ["Super"], "cap": "cherry R4 1.5u", "count": 2,
             "seats": ["Win", "Win.2"]})
     );
@@ -91,20 +92,50 @@ fn missing_caps_are_a_whole_report_and_exit_code_2() {
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
         "\
-HHKB 7u: 50 of 60 seats have a cap.
+HHKB 7u: 50 of 60 seats as designed, 1 could fit, 9 missing.
 
 Missing:
   1 x \\             cherry R1 1u
   1 x Backspace     cherry R2 1.5u
-  1 x Ctrl          cherry R3 1.75u
   1 x Shift         cherry R4 1.75u
   1 x Fn            cherry R4 1u
   2 x Alt           cherry R4 1u
   2 x Win or Super  cherry R4 1.5u
   1 x Space         cherry R4 7u convex
 
-Caps left over: 37 of 87 in base, 17 of 17 in numpad.
+Could fit:
+  1 x Caps Lock, the board has Ctrl  cherry R3 1.75u
+
+Caps left over: 36 of 87 in base, 17 of 17 in numpad.
 "
+    );
+}
+
+#[test]
+fn another_legend_is_ok_and_another_row_is_not() {
+    let folder = init("minimal");
+    let kit = folder.path().join("keys/kits/base.json");
+    let change = |legend: &str, change: &dyn Fn(&mut Value)| {
+        edit(&kit, |kit| {
+            let mut keys = kit["keys"].as_array_mut().unwrap().iter_mut();
+            change(keys.find(|key| key["legend"] == legend).unwrap());
+        });
+    };
+    change("Fn", &|key| key["legend"] = json!("Lower"));
+    let (exit, report) = coverage(folder.path(), "example:hhkb-7u");
+    assert_eq!((exit, &report["ok"]), (Some(0), &json!(true)));
+    assert_eq!(
+        report["reports"][0]["could_fit"],
+        json!([{"legend": "Fn", "cap": "cherry R4 1u", "count": 1, "seats": ["Fn"],
+            "has": {"legend": "Lower", "cap": "cherry R4 1u"}}])
+    );
+    change("Esc", &|key| key["row"] = json!("R2"));
+    let (exit, report) = coverage(folder.path(), "example:hhkb-7u");
+    assert_eq!((exit, &report["ok"]), (Some(2), &json!(false)));
+    let totals = &report["reports"][0]["totals"];
+    assert_eq!(
+        (&totals["wrong_row"], &totals["missing"]),
+        (&json!(1), &json!(0))
     );
 }
 
@@ -146,7 +177,8 @@ fn placements_on_the_layout_say_where_its_caps_are_from() {
     assert_eq!(
         reports,
         [
-            (json!("filled"), json!(true), json!(10), json!(0)),
+            // The Caps Lock could go where the board has a Ctrl.
+            (json!("filled"), json!(true), json!(9), json!(0)),
             (json!("pad"), json!(false), json!(0), json!(60)),
         ]
     );

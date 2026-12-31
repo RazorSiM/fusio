@@ -37,9 +37,11 @@ pub use inputs::{
 pub use kit_list_row::kit_list_row;
 pub use link::{link, sign};
 pub use list_row::list_row;
-pub use section_header::{section_header, section_header_with, section_header_with_two};
-pub use share_bar::{number_card, share_bar};
-pub use tag::{tag, tag_button, tags};
+pub use section_header::{
+    section_header, section_header_beside, section_header_with, section_header_with_two,
+};
+pub use share_bar::{dot, number_card, share_bar};
+pub use tag::{tag, tag_button, tag_to_add, tags};
 
 use iced::widget::{Scrollable, Text, container, scrollable, space, text, text_input};
 use iced::{Color, Element, Font, Length};
