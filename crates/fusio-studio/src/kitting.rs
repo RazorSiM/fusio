@@ -449,6 +449,127 @@ pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
     (id.clone(), Edit::AddKit { id, kit, at })
 }
 
+/// Functional keycap group inferred from a cap's legend ID (independent of its style).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum KeyGroup {
+    Alphas,
+    Numbers,
+    Punctuation,
+    Modifiers,
+    FRow,
+    Numpad,
+}
+
+impl KeyGroup {
+    pub const ALL: [Self; 6] = [
+        Self::Alphas,
+        Self::Numbers,
+        Self::Punctuation,
+        Self::Modifiers,
+        Self::FRow,
+        Self::Numpad,
+    ];
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Alphas => "Alphas",
+            Self::Numbers => "Numbers",
+            Self::Punctuation => "Punctuation",
+            Self::Modifiers => "Modifiers",
+            Self::FRow => "F row",
+            Self::Numpad => "Numpad",
+        }
+    }
+}
+
+/// Classify a keycap legend into its functional group.
+#[must_use]
+pub fn classify_legend(legend: &str) -> KeyGroup {
+    let trimmed = legend.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("num ")
+        || lower.starts_with("kp ")
+        || lower.starts_with("numpad")
+        || matches!(lower.as_str(), "numlock" | "num lock")
+    {
+        return KeyGroup::Numpad;
+    }
+    if let Some(rest) = trimmed
+        .strip_prefix('F')
+        .or_else(|| trimmed.strip_prefix('f'))
+        && !rest.is_empty()
+        && rest.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = rest.parse::<u8>()
+        && (1..=24).contains(&n)
+    {
+        return KeyGroup::FRow;
+    }
+    let mut chars = trimmed.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        if ch.is_ascii_alphabetic() {
+            return KeyGroup::Alphas;
+        }
+        if ch.is_ascii_digit() {
+            return KeyGroup::Numbers;
+        }
+        if ch.is_ascii_punctuation() {
+            return KeyGroup::Punctuation;
+        }
+    }
+    if matches!(
+        lower.as_str(),
+        "grave"
+            | "minus"
+            | "equal"
+            | "lbracket"
+            | "rbracket"
+            | "backslash"
+            | "semicolon"
+            | "quote"
+            | "comma"
+            | "period"
+            | "slash"
+            | "iso hash"
+            | "iso backslash"
+            | "non-us #"
+            | "non-us \\"
+    ) {
+        return KeyGroup::Punctuation;
+    }
+    KeyGroup::Modifiers
+}
+
+/// Non-empty functional groups in `kit`, in display order, with the key indices belonging to each.
+#[must_use]
+pub fn kit_groups(kit: &fusio_core::kit::kit::Kit) -> Vec<(KeyGroup, Vec<usize>)> {
+    let mut buckets: BTreeMap<KeyGroup, Vec<usize>> = BTreeMap::new();
+    for (idx, key) in kit.keys.iter().enumerate() {
+        buckets
+            .entry(classify_legend(&key.legend))
+            .or_default()
+            .push(idx);
+    }
+    KeyGroup::ALL
+        .into_iter()
+        .filter_map(|group| {
+            let indices = buckets.remove(&group)?;
+            (!indices.is_empty()).then_some((group, indices))
+        })
+        .collect()
+}
+
+/// If `selected` (sorted key indices within `kit`) equals one exact non-empty group, return it.
+#[must_use]
+pub fn matching_group(kit: &fusio_core::kit::kit::Kit, selected: &[usize]) -> Option<KeyGroup> {
+    if selected.is_empty() {
+        return None;
+    }
+    kit_groups(kit)
+        .into_iter()
+        .find_map(|(group, indices)| (indices == selected).then_some(group))
+}
+
 /// Shift kits positioned below `grown_id` downward in `draft` so growing `grown_id` never creates
 /// cross-kit sheet overlaps (`overlapping-kits`).
 pub fn push_kits_below(draft: &mut ProjectDraft, grown_id: &str) {

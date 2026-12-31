@@ -611,6 +611,25 @@ fn options<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
         .iter()
         .map(|&script| Choice::new(Some(script), script_name(script)));
     let scripts = [Choice::new(None, "None")].into_iter().chain(scripts);
+    let latin_toggle = start.script.is_some().then(|| {
+        let choices = [
+            (
+                "Beside".to_owned(),
+                !start.script_only,
+                Some(Message::ScriptOnly(false)),
+            ),
+            (
+                "Replaced".to_owned(),
+                start.script_only,
+                Some(Message::ScriptOnly(true)),
+            ),
+        ];
+        column![
+            label("Latin", SANS_MEDIUM, XS, tokens.muted),
+            owned_segments(tokens, &choices),
+        ]
+        .spacing(4)
+    });
     row![
         select(
             tokens,
@@ -633,6 +652,7 @@ fn options<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
             Some(&start.script),
             Message::Script
         ),
+        latin_toggle,
     ]
     .spacing(8)
     .into()

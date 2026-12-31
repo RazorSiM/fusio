@@ -15,6 +15,7 @@ use fusio_core::preview::render2d::{CapLayers, Subject, draw_rgba, draw_sprites,
 use fusio_studio::compiled::Looks;
 use fusio_studio::edit::KeyRef;
 use fusio_studio::image::Image;
+use fusio_studio::seats::{SeatAt, Seats};
 use iced::Size;
 use iced::widget::image::Handle;
 
@@ -60,6 +61,8 @@ pub struct Board {
     /// What its placement calls its layout.
     pub layout: String,
     pub totals: Totals,
+    /// Interactive seat hit targets in layout units.
+    pub seats: Seats,
 }
 
 /// Something to draw, for a screen with so many pixels to a millimetre of cap.
@@ -259,10 +262,26 @@ impl Board {
     ) -> Result<Self, FusioError> {
         let layout = Layout::for_placement(placement, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
+        let cov = Coverage::new(&placed);
+        let totals = cov.totals;
+        let seats = Seats(
+            layout
+                .seats
+                .iter()
+                .zip(cov.seats)
+                .map(|(seat, report)| SeatAt {
+                    area: seat.rect,
+                    rotation_deg: seat.rotation_deg,
+                    shown: report.has.clone(),
+                    report,
+                })
+                .collect(),
+        );
         Ok(Self {
             picture: Picture::draw(keyset, Subject::Keyboard(&placed), px_per_mm, look)?,
             layout: layout.name.clone(),
-            totals: Coverage::new(&placed).totals,
+            totals,
+            seats,
         })
     }
 }

@@ -181,7 +181,10 @@ pub fn inspector(studio: &Studio) -> Element<'_, Message> {
     let none = (count == 0).then(|| {
         says("Nothing yet. Change a colour on the left: it changes here and nowhere else.")
     });
-    let changes = changes.into_iter().map(|it| colour_change(tokens, it));
+    let changes = changes.into_iter().map(|it| {
+        let on_revert = it.revert.clone().map(Message::Edit);
+        colour_change(tokens, it, on_revert)
+    });
     let changes = column![
         section_header(tokens, "What Differs", Some(count)),
         none,

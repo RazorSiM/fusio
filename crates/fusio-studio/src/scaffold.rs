@@ -75,6 +75,8 @@ pub struct Start {
     pub modifiers: ModifierForm,
     /// A second script on the letters.
     pub script: Option<Script>,
+    /// Whether the second script replaces Latin (`true`) or sits beside it (`false`, default).
+    pub script_only: bool,
     pub keyboard: FirstKeyboard,
 }
 
@@ -131,6 +133,7 @@ impl Scaffold {
             palette: &PALETTES[0],
             modifiers: ModifierForm::default(),
             script: None,
+            script_only: false,
             keyboard: FirstKeyboard::default(),
         }
     }
@@ -268,6 +271,7 @@ impl Start {
             kit.legends = LegendOptions {
                 mods: self.modifiers,
                 script: self.script,
+                script_only: self.script_only && self.script.is_some(),
                 ..LegendOptions::default()
             };
             (preset, kit)
@@ -331,9 +335,10 @@ impl Start {
                 plan.kits.into_iter().map(|k| (k.id, k.kit)).collect()
             };
 
-        // Ensure every key's style exists in the dressed palette.
+        // Ensure every key's style exists in the dressed palette and apply script_only preference.
         let fallback_style = keyset.styles.names().next().map(str::to_owned);
         for (_, kit) in &mut named_kits {
+            kit.legends.script_only = self.script_only && self.script.is_some();
             for key in &mut kit.keys {
                 if !keyset.styles.contains(&key.style)
                     && let Some(ref fallback) = fallback_style

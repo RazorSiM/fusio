@@ -672,3 +672,120 @@ pub(crate) fn check_free(draft: &ProjectDraft, id: &str) -> Done {
         })
     })
 }
+
+/// Choose a font face that covers every non-whitespace character in `text`:
+/// - `Ok(None)` when the keyset's default face already covers all characters,
+/// - `Ok(Some(family))` when a project or bundled font covers them,
+/// - `Err(missing)` listing the characters that no bundled or project font has.
+pub fn font_for_text(
+    context: &fusio_core::surface::legends::context::LegendContext,
+    project_faces: &[&str],
+    text: &str,
+) -> Result<Option<String>, Vec<char>> {
+    const ORDER: [BundledFont; 6] = [
+        BundledFont::FusioSans,
+        BundledFont::NotoSansJp,
+        BundledFont::NotoSansKr,
+        BundledFont::RoundedMplus,
+        BundledFont::FusioGorton,
+        BundledFont::Jost,
+    ];
+    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    if chars.is_empty() {
+        return Ok(None);
+    }
+    if let Ok(default) = context.face(None)
+        && chars.iter().all(|&c| default.has(c))
+    {
+        return Ok(None);
+    }
+    let fonts = context.fonts();
+    for &name in project_faces {
+        if let Ok(face) = fonts.face(name)
+            && chars.iter().all(|&c| face.has(c))
+        {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    for font in ORDER {
+        let face = fonts.bundled(font);
+        if chars.iter().all(|&c| face.has(c)) {
+            return Ok(Some(font.as_str().to_owned()));
+        }
+    }
+    let missing: Vec<char> = chars
+        .into_iter()
+        .filter(|&c| {
+            let in_project = project_faces
+                .iter()
+                .any(|name| fonts.face(name).is_ok_and(|f| f.has(c)));
+            let in_bundled = BundledFont::ALL
+                .iter()
+                .any(|&font| fonts.bundled(font).has(c));
+            !in_project && !in_bundled
+        })
+        .collect();
+    Err(if missing.is_empty() {
+        text.chars().filter(|c| !c.is_whitespace()).collect()
+    } else {
+        missing
+    })
+}
+
+/// Split text into extended grapheme-like clusters for 1-character-per-cap assignment: keeps
+/// combining marks, variation selectors, skin-tone modifiers, and ZWJ sequences together with
+/// their base character, while skipping bare newlines/carriage returns.
+#[must_use]
+pub fn split_graphemes(text: &str) -> Vec<String> {
+    let mut clusters: Vec<String> = Vec::new();
+    let mut join_next = false;
+    for ch in text.chars() {
+        if matches!(ch, '\r' | '\n') {
+            join_next = false;
+            continue;
+        }
+        let is_combining = is_combining_or_extend(ch);
+        if (is_combining || join_next)
+            && let Some(last) = clusters.last_mut()
+        {
+            last.push(ch);
+            join_next = ch == '\u{200D}';
+            continue;
+        }
+        join_next = ch == '\u{200D}';
+        clusters.push(ch.to_string());
+    }
+    clusters
+}
+
+fn is_combining_or_extend(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0300..=0x036F      // Combining Diacritical Marks
+            | 0x1AB0..=0x1AFF // Combining Diacritical Marks Extended
+            | 0x1DC0..=0x1DFF // Combining Diacritical Marks Supplement
+            | 0x200D          // Zero Width Joiner
+            | 0x20D0..=0x20FF // Combining Diacritical Marks for Symbols
+            | 0x3099..=0x309A // Combining Katakana-Hiragana Voiced/Semi-Voiced Sound Marks
+            | 0xFE00..=0xFE0F // Variation Selectors
+            | 0xFE20..=0xFE2F // Combining Half Marks
+            | 0x1F3FB..=0x1F3FF // Emoji Fitzpatrick Modifiers
+            | 0xE0100..=0xE01EF // Variation Selectors Supplement
+    )
+}
+
+#[cfg(test)]
+mod grapheme_tests {
+    use super::*;
+
+    #[test]
+    fn split_graphemes_keeps_combining_and_zwj_sequences_together() {
+        assert_eq!(split_graphemes("ASDF"), ["A", "S", "D", "F"]);
+        assert_eq!(split_graphemes("ㅂㅈㄷㄱ"), ["ㅂ", "ㅈ", "ㄷ", "ㄱ"]);
+        assert_eq!(split_graphemes("e\u{0301}a"), ["e\u{0301}", "a"]);
+        assert_eq!(split_graphemes("か\u{3099}き"), ["か\u{3099}", "き"]);
+        assert_eq!(split_graphemes("A\nB"), ["A", "B"]);
+        assert_eq!(split_graphemes("❤\u{FE0F}★"), ["❤\u{FE0F}", "★"]);
+    }
+}

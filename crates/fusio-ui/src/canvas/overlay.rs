@@ -6,10 +6,11 @@
 //! keys go anywhere.
 
 use std::cmp::Reverse;
+use std::time::{Duration, Instant};
 
 use fusio_core::kit::kit::Kit;
 use fusio_core::profile::SculptRow;
-use fusio_studio::spatial::{self, KeyAt, key_at, keys_in, snapped};
+use fusio_studio::spatial::{self, KeyAt, key_at, keys_centered_in, snapped};
 use iced::keyboard::{self, Modifiers};
 use iced::mouse::{self, Button, Interaction, ScrollDelta};
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke, Text};
@@ -18,13 +19,16 @@ use kurbo::{Rect, Vec2};
 
 use super::camera::{Camera, from_middle};
 use super::{distance, rounded};
-use crate::app::{DIVIDER, Grip, Message, Shown, Studio};
+use crate::app::{ColourTarget, DIVIDER, Grip, Message, SheetMode, Shown, Studio};
+use crate::icons::colour;
 use crate::theme::{MONO, MONO_MEDIUM, SMALL};
 
 pub struct Overlay<'a>(pub &'a Studio);
 
 /// How far the pointer goes, in pixels, before a click is a drag.
 const SLACK: f32 = 3.0;
+/// Maximum interval between two left clicks on the same cap to count as a double-click.
+const DOUBLE_CLICK: Duration = Duration::from_millis(450);
 
 #[derive(Debug, Default)]
 pub struct Pointer {
@@ -33,6 +37,7 @@ pub struct Pointer {
     does: Does,
     over: Option<KeyAt>,
     modifiers: Modifiers,
+    last_click: Option<(KeyAt, Instant)>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -41,8 +46,19 @@ enum Does {
     Nothing,
     /// Move the sheet, from here.
     Pan(Point),
+    /// Right button down: pans once dragged past SLACK, opens context menu on click.
+    RightHold {
+        origin: Point,
+        last: Point,
+        panned: bool,
+    },
     /// The button is down on this key, since here.
-    Hold(KeyAt, Point),
+    Hold {
+        key: KeyAt,
+        from: Point,
+        adds: bool,
+        was_selected: bool,
+    },
     /// Move the selected keys, by this one.
     Drag {
         key: KeyAt,
@@ -149,7 +165,9 @@ impl canvas::Program<Message> for Overlay<'_> {
         cursor: mouse::Cursor,
     ) -> Interaction {
         match pointer.does {
-            Does::Pan(_) | Does::Drag { .. } => Interaction::Grabbing,
+            Does::Pan(_) | Does::RightHold { panned: true, .. } | Does::Drag { .. } => {
+                Interaction::Grabbing
+            }
             Does::Box(_) => Interaction::Crosshair,
             _ if !cursor.is_over(bounds) => Interaction::None,
             _ if self.over(pointer).is_some() => Interaction::Pointer,
@@ -163,8 +181,9 @@ impl Does {
     fn is_with(self, button: Button) -> bool {
         match self {
             Self::Nothing => false,
-            Self::Pan(_) => matches!(button, Button::Middle | Button::Right),
-            Self::Hold(..) | Self::Drag { .. } | Self::Box(_) => button == Button::Left,
+            Self::Pan(_) => button == Button::Middle,
+            Self::RightHold { .. } => button == Button::Right,
+            Self::Hold { .. } | Self::Drag { .. } | Self::Box(_) => button == Button::Left,
         }
     }
 }
@@ -191,18 +210,28 @@ impl Overlay<'_> {
             Button::Middle | Button::Right if pointer.does.is_with(Button::Left) => {
                 Some(Action::capture())
             }
-            Button::Middle | Button::Right => {
+            Button::Middle => {
                 pointer.does = Does::Pan(at);
+                Some(Action::capture())
+            }
+            Button::Right => {
+                pointer.does = Does::RightHold {
+                    origin: at,
+                    last: at,
+                    panned: false,
+                };
                 Some(Action::capture())
             }
             // It was let go where nobody heard it.
             Button::Left if matches!(pointer.does, Does::Drag { .. }) => {
+                pointer.last_click = None;
                 self.release(pointer, Some(at), camera, size)
             }
             Button::Left => {
                 let adds = pointer.modifiers.shift();
                 let place = camera.to_sheet(at, size);
                 let Some(key) = key_at(studio.keys_on_sheet(), &studio.selected, place) else {
+                    pointer.last_click = None;
                     pointer.does = Does::Box(at);
                     let none = Action::publish(Message::Select(Vec::new()));
                     return Some(if adds {
@@ -211,8 +240,28 @@ impl Overlay<'_> {
                         none.and_capture()
                     });
                 };
+                if !adds
+                    && let Some((prev, when)) = pointer.last_click
+                    && prev == key
+                    && when.elapsed() <= DOUBLE_CLICK
+                {
+                    pointer.last_click = None;
+                    pointer.does = Does::Nothing;
+                    return Some(Action::publish(Message::StartInlineType(key)).and_capture());
+                }
+                pointer.last_click = (!adds).then(|| (key, Instant::now()));
                 let is_selected = studio.selected.contains(&key);
-                pointer.does = Does::Hold(key, at);
+                pointer.does = Does::Hold {
+                    key,
+                    from: at,
+                    adds,
+                    was_selected: is_selected,
+                };
+                if adds && studio.sheet_mode == SheetMode::Select {
+                    // Defer Shift toggle until mouse-up so Shift-dragging from a cap draws a box
+                    // cleanly without prematurely toggling the cap underneath.
+                    return Some(Action::capture());
+                }
                 let selected = match (adds, is_selected) {
                     (false, true) => return Some(Action::capture()),
                     (false, false) => vec![key],
@@ -250,11 +299,34 @@ impl Overlay<'_> {
                 let by = Vec2::new((at.x - from.x).into(), (at.y - from.y).into());
                 Some(Action::publish(Message::Look(camera.moved(by))).and_capture())
             }
-            Does::Hold(key, _) if !spatial::has(&self.0.keyset, key) => {
+            Does::RightHold {
+                origin,
+                last,
+                panned,
+            } => {
+                let now_panned = panned || distance(at, origin) > SLACK;
+                pointer.does = Does::RightHold {
+                    origin,
+                    last: at,
+                    panned: now_panned,
+                };
+                if now_panned {
+                    let by = Vec2::new((at.x - last.x).into(), (at.y - last.y).into());
+                    Some(Action::publish(Message::Look(camera.moved(by))).and_capture())
+                } else {
+                    Some(Action::capture())
+                }
+            }
+            Does::Hold { key, .. } if !spatial::has(&self.0.keyset, key) => {
                 pointer.does = Does::Nothing;
                 None
             }
-            Does::Hold(key, from) if distance(at, from) > SLACK => {
+            Does::Hold { key, from, .. } if distance(at, from) > SLACK => {
+                pointer.last_click = None;
+                if self.0.sheet_mode == SheetMode::Select {
+                    pointer.does = Does::Box(from);
+                    return Some(Action::request_redraw().and_capture());
+                }
                 let (kit, found) = self.0.key(key);
                 let start = spatial::rect(kit, found).origin();
                 let grip = self.0.grip;
@@ -266,7 +338,7 @@ impl Overlay<'_> {
                 };
                 self.drag(pointer, at, camera, size, is_over)
             }
-            Does::Hold(..) => None,
+            Does::Hold { .. } => None,
             Does::Drag {
                 from, start, grip, ..
             } => {
@@ -289,11 +361,40 @@ impl Overlay<'_> {
     ) -> Option<Action<Message>> {
         match std::mem::take(&mut pointer.does) {
             Does::Nothing => None,
-            // A click on one of several selected keys leaves only that one.
-            Does::Hold(key, _) if !pointer.modifiers.shift() => {
-                Some(Action::publish(Message::Select(vec![key])).and_capture())
+            Does::Hold {
+                key,
+                adds,
+                was_selected,
+                ..
+            } => {
+                if adds && self.0.sheet_mode == SheetMode::Select {
+                    let selected = if was_selected {
+                        self.0
+                            .selected
+                            .iter()
+                            .copied()
+                            .filter(|other| *other != key)
+                            .collect()
+                    } else {
+                        [&self.0.selected[..], &[key]].concat()
+                    };
+                    return Some(Action::publish(Message::Select(selected)).and_capture());
+                }
+                if pointer.modifiers.shift() {
+                    Some(Action::capture())
+                } else {
+                    Some(Action::publish(Message::Select(vec![key])).and_capture())
+                }
             }
-            Does::Pan(_) | Does::Hold(..) => Some(Action::capture()),
+            Does::Pan(_) => Some(Action::capture()),
+            Does::RightHold { origin, panned, .. } => {
+                if panned {
+                    return Some(Action::capture());
+                }
+                let place = camera.to_sheet(origin, size);
+                let key = key_at(self.0.keys_on_sheet(), &self.0.selected, place);
+                Some(Action::publish(Message::OpenContextMenu { at: origin, key }).and_capture())
+            }
             Does::Drag { .. } => Some(Action::publish(Message::Drop).and_capture()),
             Does::Box(from) => {
                 let Some(at) = at.filter(|at| distance(*at, from) > SLACK) else {
@@ -301,7 +402,7 @@ impl Overlay<'_> {
                 };
                 let corners = [from, at].map(|corner| camera.to_sheet(corner, size));
                 let area = Rect::from_points(corners[0], corners[1]);
-                let mut keys = keys_in(self.0.keys_on_sheet(), area);
+                let mut keys = keys_centered_in(self.0.keys_on_sheet(), area);
                 if pointer.modifiers.shift() {
                     keys.extend(&self.0.selected);
                 }
@@ -324,36 +425,85 @@ impl Overlay<'_> {
         }
     }
 
-    /// Every kit's name and place, below its front left corner, as far as there is room for them.
+    /// Subtle kit boundary frames and crisp kit headers, visible even at Fit zoom.
     fn kits(&self, frame: &mut Frame, camera: Camera) {
         const SIZE: f32 = 9.5;
-        // Kits usually lie half a unit apart.
-        if camera.zoom / 2.0 < f64::from(SIZE) * 1.4 {
-            return;
-        }
         let backdrop = self.0.keyset.backdrop.hex.to_lab().l;
         let ink = if backdrop > 55.0 {
             Color::BLACK
         } else {
             Color::WHITE
         };
+        let tokens = self.0.tokens;
+        let size = frame.size();
         let kits = self.0.keyset.kits.iter().enumerate();
         for (n, kit) in kits.filter(|(_, kit)| !self.0.hidden.contains(&kit.id)) {
-            let area = kit.bounds() + kit.at.to_vec2();
-            let at = camera.to_screen(kurbo::Point::new(area.x0, area.y1), frame.size());
-            let (x, y) = (kit.at.x, kit.at.y);
-            let mut label = format!("{} ({x:.2}u, {y:.2}u)", kit.id);
-            if label.len() as f64 * f64::from(SIZE) * 0.6 > area.width() * camera.zoom {
-                label.clone_from(&kit.id);
+            if kit.keys.is_empty() {
+                continue;
             }
-            let strength = if n == self.0.kit { 0.85 } else { 0.5 };
-            let ink = ink.scale_alpha(strength);
-            frame.fill_text(Self::text(
-                label,
-                Point::new(at.x + 2.0, at.y + 2.0),
-                SIZE,
-                ink,
-            ));
+            let area = kit.bounds() + kit.at.to_vec2();
+            let tl = camera.to_screen(kurbo::Point::new(area.x0, area.y0), size);
+            let br = camera.to_screen(kurbo::Point::new(area.x1, area.y1), size);
+            let is_active = n == self.0.kit;
+
+            // Subtle frame around each kit so separate kits read clearly at Fit zoom.
+            let pad = 4.0_f32;
+            let box_tl = Point::new(tl.x - pad, tl.y - pad);
+            let box_sz = Size::new(
+                (br.x - tl.x + pad * 2.0).max(8.0),
+                (br.y - tl.y + pad * 2.0).max(8.0),
+            );
+            let frame_path = Path::rounded_rectangle(box_tl, box_sz, 5.0.into());
+            let edge_color = if is_active {
+                tokens.brand_line
+            } else {
+                ink.scale_alpha(0.18)
+            };
+            frame.stroke(
+                &frame_path,
+                Stroke::default()
+                    .with_color(edge_color)
+                    .with_width(if is_active { 1.25 } else { 1.0 }),
+            );
+
+            // Header label above the top-left of the kit (always visible, never bails out at Fit zoom).
+            let title = if kit.name.is_empty() {
+                kit.id.to_uppercase()
+            } else {
+                kit.name.to_uppercase()
+            };
+            let full = format!("{title} · {} caps", kit.keys.len());
+            let compact = format!("{title} · {}", kit.keys.len());
+            let span_w = (br.x - tl.x).max(0.0);
+            let text_str = if (full.len() as f32) * SIZE * 0.6 <= span_w + 24.0 {
+                full
+            } else if (compact.len() as f32) * SIZE * 0.6 <= span_w + 24.0 {
+                compact
+            } else {
+                title
+            };
+            let pill_h = SIZE + 4.0;
+            let pill_w = (text_str.chars().count() as f32) * SIZE * 0.6 + 8.0;
+            let pill_y = (box_tl.y - pill_h - 1.0).max(2.0);
+            let pill_tl = Point::new(box_tl.x, pill_y);
+            let pill = Path::rounded_rectangle(pill_tl, Size::new(pill_w, pill_h), 3.0.into());
+            frame.fill(
+                &pill,
+                tokens
+                    .surface
+                    .scale_alpha(if is_active { 0.90 } else { 0.78 }),
+            );
+            let label_color = if is_active { tokens.ink } else { tokens.muted };
+            frame.fill_text(Text {
+                font: if is_active { MONO_MEDIUM } else { MONO },
+                align_y: alignment::Vertical::Center,
+                ..Self::text(
+                    text_str,
+                    Point::new(pill_tl.x + 4.0, pill_tl.y + pill_h / 2.0),
+                    SIZE,
+                    label_color,
+                )
+            });
         }
     }
 
@@ -415,8 +565,36 @@ impl Overlay<'_> {
         if let Some(over) = over.filter(|over| !studio.selected.contains(over)) {
             frame.stroke(&ring(over), line(tokens.brand_line, 1.5));
         }
+        let preview_colour = studio
+            .hover_colour
+            .as_deref()
+            .and_then(|name| studio.seen()?.colour(name).map(|c| c.hex));
+        let preview_style = studio.hover_style.as_deref().and_then(|name| {
+            let seen = studio.seen()?;
+            let s = seen.style(name)?;
+            Some((seen.colour(&s.cap)?.hex, seen.colour(&s.legend)?.hex))
+        });
         for &at in &studio.selected {
             let ring = ring(at);
+            if let Some((cap_hex, ink_hex)) = preview_style {
+                frame.fill(&ring, colour(cap_hex).scale_alpha(0.60));
+                let (kit, key) = studio.key(at);
+                let center = camera.to_screen(spatial::rect(kit, key).center(), size);
+                let badge = Path::circle(center, (camera.zoom as f32 * 0.20).clamp(3.0, 8.0));
+                frame.fill(&badge, colour(ink_hex));
+            } else if let Some(hex) = preview_colour {
+                let c = colour(hex);
+                match studio.colour_target {
+                    ColourTarget::Caps => frame.fill(&ring, c.scale_alpha(0.55)),
+                    ColourTarget::Letters => {
+                        let (kit, key) = studio.key(at);
+                        let center = camera.to_screen(spatial::rect(kit, key).center(), size);
+                        let badge =
+                            Path::circle(center, (camera.zoom as f32 * 0.22).clamp(3.0, 9.0));
+                        frame.fill(&badge, c);
+                    }
+                }
+            }
             frame.stroke(&ring, line(tokens.brand_line, 5.0));
             frame.stroke(&ring, line(tokens.brand, 2.0));
         }

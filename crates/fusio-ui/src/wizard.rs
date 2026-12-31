@@ -47,6 +47,7 @@ pub enum Message {
     Palette(&'static Palette),
     Modifiers(ModifierForm),
     Script(Option<Script>),
+    ScriptOnly(bool),
     Keyboard(Option<ExampleBoard>),
     Git(bool),
     Schemas(bool),
@@ -289,7 +290,13 @@ impl Wizard {
             Message::BottomRow(row) => self.start.bottom_row = row,
             Message::Palette(palette) => self.start.palette = palette,
             Message::Modifiers(form) => self.start.modifiers = form,
-            Message::Script(script) => self.start.script = script,
+            Message::Script(script) => {
+                self.start.script = script;
+                if script.is_none() {
+                    self.start.script_only = false;
+                }
+            }
+            Message::ScriptOnly(only) => self.start.script_only = only,
             Message::Keyboard(board) => {
                 self.start.keyboard = board.map_or(FirstKeyboard::None, FirstKeyboard::This);
             }

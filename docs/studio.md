@@ -22,10 +22,37 @@ a Mac, press `Cmd` wherever these pages say `Ctrl`.
 
 ## Kits and colours
 
-Drag keys on the kit sheet, and see the keyboard below it wear them. The left side has the colours,
-the styles and the kits, and the right side has all that a selected key, a kit or the keyset can be.
-The square before a kit hides it on the sheet, to have the others for yourself. Nothing else changes.
+Select keys on the kit sheet, and see the keyboard below it wear them. The left side has the
+colourways, the palette, the styles and the kits, and the right side has all that a selected key,
+group, case, kit, colour, style or the keyset can be. The square before a kit hides it on the sheet,
+to have the others for yourself. Nothing else changes.
 
+- **Select and Arrange modes:** the kit sheet defaults to **Select** mode — dragging anywhere (even
+  starting on a cap) draws a selection box picking caps whose centres lie inside, and arrow keys step
+  selection to the nearest neighbour. Switch to **Arrange** mode to drag caps on the sheet (with
+  optional grid snap) or nudge them with arrow keys. Kit headers and subtle frames remain visible
+  even at Fit zoom, and sheet-only controls hide automatically in **Keyboard** view.
+- **Group chips and `+ Cap`:** chips above the sheet (*Alphas*, *Numbers*, *Punctuation*,
+  *Modifiers*, *F row*, *Numpad*, *All*) select functional groups by legend (`Shift` adds). Click
+  *+ Cap* to add a cap from ranked missing-cap or usual-size suggestions with `Enter`.
+- **Click colour or style to apply:** when caps are selected, choose *Caps* or *Letters* above the
+  palette and click a colour or style to apply it in one `Ctrl Z` step (hovering previews it live,
+  matching styles are reused or split cleanly per colourway, unused styles are pruned, and *Edit*
+  still opens the docked editor). Colour and Style editors always dock in the right inspector column
+  with a live WCAG 2.1 legend contrast check and one-click high-contrast fix.
+- **Prints, inline typing and 1-char-per-cap paste:** the Inspector's unified *Prints* block lets you
+  switch selected caps (or a whole kit) between Latin, Hangul, Hiragana, Katakana, Cyrillic, Greek,
+  modifier forms (*Word*, *Icon*, *Both*), *Your own*, or *Blank* — keeping Latin beside the script
+  or replacing it — without breaking layout coverage. Double-click any cap on the sheet to type its
+  legend inline (`Enter` commits, `Tab` jumps to the next cap, `Escape` cancels; bundled or project
+  fonts covering the characters are chosen automatically). With multiple caps selected, *Your own*
+  splits typed or pasted text one grapheme cluster per cap across the selection in reading order as
+  one `Ctrl Z` step.
+- **Right-click menu and keyboard preview:** right-click caps on the sheet (without dragging to pan)
+  for *Print*, *Style*, *Keep Only*, *Select the Same*, *Move to Kit*, *Duplicate* and *Delete*.
+  Click any cap on the Live Keyboard Preview to select its key on the sheet, or click the keyboard
+  case (or *Case* pill) to open the Case Inspector and recolour the placement's case directly in
+  `keyset.json` without copying built-in layouts.
 - **Organising kits:** *+ Empty* adds an empty kit, and arrows beside each kit change kit priority.
   When caps are selected, drag or click any other kit row (or *+ Drop N caps here to create a new
   kit*), use the floating selection bar, or change *Belongs to Kit* in the Inspector to move them as
@@ -37,9 +64,11 @@ The square before a kit hides it on the sheet, to have the others for yourself. 
 - **+ Scaffold:** defaults to *Only missing caps* so adding a preset kit never duplicates alphas or
   modifiers already in your set, with a switch for a *Full standalone kit*.
 
-**Compare** shows [colourways](format.md#colourways) beside each other. *Try Another* begins one that
-looks like the one that shows, and from then on a colour that you change is changed there alone. *Use
-This One* makes its colours the keyset's own. Those that it had stay as the colourway `earlier`.
+**Colourways** (always visible in the left sidebar and toolbar) shows
+[colourways](format.md#colourways) beside each other. *Try Another* begins one that looks like the
+one that shows, and from then on a colour that you change is changed there alone, with one-click
+revert back to `default` per overridden colour, style or backdrop. *Use This One* makes its colours
+the keyset's own. Those that it had stay as the colourway `earlier`.
 
 ## Boards and coverage
 

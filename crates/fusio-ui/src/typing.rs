@@ -1,7 +1,7 @@
 //! What is typed into fields, and the edit that it is.
 
 use fusio_core::colour::HexColour;
-use fusio_core::schema::PaletteColour;
+use fusio_core::schema::{ColourRef, PaletteColour};
 use fusio_core::surface::legends::ModifierForm;
 use fusio_studio::edit::{Edit, KeyChange, KeyRef};
 
@@ -36,6 +36,7 @@ pub enum Field {
     BoardName,
     TypingAngle,
     CaseColour,
+    PlacementCaseHex,
     InLegends(crate::legends::fields::Field),
 }
 
@@ -101,7 +102,36 @@ impl Studio {
         })
     }
 
+    /// Another value for the active placement's case hex in Kits & Colours.
+    fn placement_case_edit(
+        &self,
+        keyset: &fusio_core::schema::KeysetFile,
+        text: &str,
+    ) -> Option<Edit> {
+        let placement = self.keyset.placements.get(self.placement)?;
+        let own = keyset.placements.get(&placement.name)?;
+        let trimmed = text.trim();
+        let case = if trimmed.is_empty() {
+            None
+        } else {
+            let hex: HexColour = format!("#{}", trimmed.trim_start_matches('#'))
+                .parse()
+                .ok()?;
+            Some(ColourRef::Hex(hex))
+        };
+        let mut updated = own.clone();
+        updated.case = case;
+        Some(Edit::SetPlacement {
+            name: placement.name.clone(),
+            placement: updated,
+        })
+    }
+
     /// The edit that a text in a field asks for. `None` if the field cannot be that.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "maps every editable UI Field variant to its typed Edit"
+    )]
     pub fn typed_edit(&self, field: Field, text: &str) -> Option<Edit> {
         let keyset = self.project.now().keyset.as_ref()?;
         // Only some fields are about a kit, and there may be none.
@@ -204,6 +234,7 @@ impl Studio {
             Field::BoardName | Field::TypingAngle | Field::CaseColour => {
                 self.typed_on_board(field, text)
             }
+            Field::PlacementCaseHex => self.placement_case_edit(keyset, text),
             Field::InLegends(field) => self.typed_in_legends(field, text),
         }
     }

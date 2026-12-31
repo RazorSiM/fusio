@@ -22,7 +22,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     let page = column![top_bar(studio), hairline(tokens), part];
     let page = container(page).style(|_| tokens.chrome.into());
     let panel = studio.panel.as_ref();
-    let panel = panel.filter(|_| kits::compared_editor(studio).is_none());
+    let panel = panel.filter(|_| kits::docked_editor(studio).is_none());
     let panel = panel.map(|panel| panels::view(studio, panel));
     stack![page, panel, export::view(studio), import::view(studio)].into()
 }

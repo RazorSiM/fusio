@@ -135,6 +135,81 @@ pub enum Message {
     IsolateByBoard(Option<BoardIsolation>),
     /// Jump to Boards & Coverage on a board with its one-question missing-caps card open.
     OpenBoardQuestion(String),
+    /// Switch kit sheet pointer mode between Select (default) and Arrange.
+    SetSheetMode(SheetMode),
+    /// Select all keys of a functional group in the active kit (Shift adds).
+    SelectGroup(fusio_studio::kitting::KeyGroup),
+    /// Select the active keyboard's case in Kits & Colours to edit its colour.
+    SelectCase,
+    /// Set the active placement's case colour (`None` restores `Usual`).
+    SetPlacementCase(Option<fusio_core::schema::ColourRef>),
+    /// Choose whether clicking a palette colour while caps are selected colours caps or letters.
+    SetColourTarget(ColourTarget),
+    /// Apply a palette colour directly to the currently selected caps.
+    ApplyColourToSelection(String),
+    /// Apply an existing style directly to the currently selected caps.
+    ApplyStyleToSelection(String),
+    /// Preview a hovered palette colour on the currently selected caps without an Undo step.
+    HoverColour(Option<String>),
+    /// Preview a hovered style on the currently selected caps without an Undo step.
+    HoverStyle(Option<String>),
+    /// Track keyboard modifiers for Shift-clicking group chips and overlays.
+    ModifiersChanged(keyboard::Modifiers),
+    /// Change what the selected caps print (script, Latin, modifier form, blank, reset, or promote to kit).
+    SetSelectedPrints(PrintChoice),
+    /// Open or close the `Your own` custom text box in the Inspector `Prints` block.
+    ToggleCustomPrint(bool),
+    /// Switch multi-cap custom text assignment between one grapheme per cap and same on all.
+    SetCustomPrintMode(CustomPrintMode),
+    /// Live-edit custom text for selected cap(s) in the Inspector `Prints` block.
+    CustomPrintChanged(String),
+    /// Commit live custom print typing.
+    CommitCustomPrint,
+    /// Open inline typing popover under a double-clicked cap on the kit sheet.
+    StartInlineType(KeyAt),
+    /// Update inline typing text draft and re-check font coverage.
+    InlineTypeChanged(String),
+    /// Commit inline typing (`Enter` closes; `Tab` advances to the next cap in reading order).
+    CommitInlineType {
+        advance: bool,
+    },
+    /// Cancel inline typing without creating an Undo step.
+    CancelInlineType,
+    /// Apply a quick script/Latin/Blank preset from the inline typing popover.
+    InlineTypePreset(PrintChoice),
+    /// Open floating right-click context menu on the kit sheet.
+    OpenContextMenu {
+        at: iced::Point,
+        key: Option<KeyAt>,
+    },
+    /// Expand a submenu inside the right-click context menu.
+    ContextMenuSub(Option<ContextSubmenu>),
+    /// Close the right-click context menu.
+    CloseContextMenu,
+    /// Filter current selection down to a single functional group.
+    KeepOnlyGroup(fusio_studio::kitting::KeyGroup),
+    /// Select all keys on the sheet matching the first selected key's style, row, or size.
+    SelectSame(SameKind),
+    /// Open or close the `+ Cap` quick-add popover on the kit sheet.
+    ToggleAddCap,
+    /// Update the legend text in the `+ Cap` popover.
+    AddCapLegend(String),
+    /// Pick a ranked `(width, height, row, shape)` candidate (and optional legend) in `+ Cap`.
+    AddCapCandidate {
+        legend: Option<String>,
+        w: f64,
+        h: f64,
+        row: fusio_core::profile::SculptRow,
+        shape: Option<fusio_core::profile::CapShape>,
+    },
+    /// Update custom width input in `+ Cap`.
+    AddCapWidth(String),
+    /// Change sculpt row in `+ Cap`.
+    AddCapRow(fusio_core::profile::SculptRow),
+    /// Change style in `+ Cap`.
+    AddCapStyle(String),
+    /// Commit the new cap in `+ Cap` (stays ready for the next cap).
+    CommitAddCap,
 
     /// The next one of the grids that keys stop on.
     Snap,
@@ -236,6 +311,122 @@ pub enum MoveDestination {
     NewKit,
 }
 
+/// How left-dragging and arrow keys behave on the kit sheet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SheetMode {
+    /// Dragging draws a selection box (even starting on a cap); arrow keys navigate selection.
+    #[default]
+    Select,
+    /// Dragging moves selected caps; arrow keys nudge selected caps.
+    Arrange,
+}
+
+/// What the right inspector shows when no keys are selected.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CaseFocus {
+    #[default]
+    None,
+    /// The active keyboard's case is selected in Kits & Colours.
+    Selected,
+}
+
+impl CaseFocus {
+    #[must_use]
+    pub const fn is_selected(self) -> bool {
+        matches!(self, Self::Selected)
+    }
+}
+
+/// Which part of selected caps a click on a palette colour modifies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ColourTarget {
+    #[default]
+    Caps,
+    Letters,
+}
+
+/// How custom text in the Inspector `Prints` block is distributed across multiple selected caps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CustomPrintMode {
+    #[default]
+    OnePerCap,
+    SameOnAll,
+}
+
+/// Action chosen in the Inspector `Prints` block or inline typing popover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrintChoice {
+    Latin,
+    Script(fusio_core::surface::legends::Script),
+    ScriptOnly(bool),
+    SmallKana(bool),
+    Modifier(fusio_core::surface::legends::ModifierForm),
+    Blank,
+    ResetToKit,
+    ApplyToWholeKit,
+}
+
+/// State of the `Your own` custom text entry in the Inspector `Prints` block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomPrintState {
+    pub open: bool,
+    pub text: String,
+    pub mode: CustomPrintMode,
+    pub warning: Option<String>,
+    /// Original `prints` values of the selected keys when custom typing began, so backspacing or
+    /// clearing restores trailing caps cleanly.
+    pub baseline: Vec<(KeyRef, Option<fusio_core::schema::KeyPrints>)>,
+}
+
+/// Floating inline typing popover anchored under a double-clicked cap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineType {
+    pub key: KeyAt,
+    pub text: String,
+    pub warning: Option<String>,
+}
+
+/// Widget ID for focusing the double-click inline text input.
+pub const INLINE_TYPE_ID: &str = "inline-cap-type-input";
+/// Widget ID for focusing the `+ Cap` quick-add legend input.
+pub const ADD_CAP_INPUT_ID: &str = "add-cap-legend-input";
+
+/// Submenus inside the right-click context menu on the kit sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextSubmenu {
+    Print,
+    Style,
+    SelectSame,
+    MoveToKit,
+}
+
+/// Property to match when choosing `Select the Same` from the right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SameKind {
+    Style,
+    Row,
+    Size,
+}
+
+/// Open right-click context menu anchored at a point on the kit sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextMenu {
+    pub at: iced::Point,
+    pub submenu: Option<ContextSubmenu>,
+}
+
+/// Open `+ Cap` quick-add popover state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddCapPopover {
+    pub legend: String,
+    pub w: f64,
+    pub h: f64,
+    pub row: fusio_core::profile::SculptRow,
+    pub shape: Option<fusio_core::profile::CapShape>,
+    pub style: String,
+    pub custom_w: String,
+}
+
 /// User preferences for kitting workflows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KittingPrefs {
@@ -314,6 +505,28 @@ pub struct Studio {
     pub hidden: BTreeSet<String>,
     /// User preferences for kitting workflows (dedup presets, auto-tidy on move).
     pub kitting: KittingPrefs,
+    /// Whether dragging on the sheet selects (`Select`, default) or moves caps (`Arrange`).
+    pub sheet_mode: SheetMode,
+    /// Whether clicking a palette colour while caps are selected colours caps or letters.
+    pub colour_target: ColourTarget,
+    /// Whether the active keyboard's case is selected in Kits & Colours.
+    pub selected_case: CaseFocus,
+    /// Palette colour currently hovered while caps are selected (live preview without Undo).
+    pub hover_colour: Option<String>,
+    /// Style currently hovered while caps are selected (live preview without Undo).
+    pub hover_style: Option<String>,
+    /// Current keyboard modifier state (for Shift-clicking group chips).
+    pub modifiers: keyboard::Modifiers,
+    /// State of the `Your own` custom text input inside the Inspector `Prints` block.
+    pub custom_print: CustomPrintState,
+    /// Floating inline typing popover opened by double-clicking a cap on the sheet.
+    pub inline_type: Option<InlineType>,
+    /// Floating right-click context menu on the kit sheet.
+    pub context_menu: Option<ContextMenu>,
+    /// Floating `+ Cap` quick-add popover on the kit sheet.
+    pub add_cap: Option<AddCapPopover>,
+    /// Widget ID to focus on the next frame (such as the inline typing input).
+    pub(crate) pending_focus: Option<&'static str>,
     /// Active board-usage isolation filter on the kit sheet.
     pub isolation: Option<BoardIsolation>,
     /// Precomputed shared-core and per-board exclusive caps, refreshed only when `keyset` changes.
@@ -334,7 +547,7 @@ pub struct Studio {
     /// Whether that is the usual way, which goes on when the window changes its size.
     fitted: bool,
     pub scale: f32,
-    sheet_size: Size,
+    pub sheet_size: Size,
     board_size: Size,
     pub sheet: Option<Arc<Sheet>>,
     pub board: Option<Arc<Board>>,
@@ -400,6 +613,17 @@ impl Studio {
             kit: 0,
             hidden: BTreeSet::new(),
             kitting: KittingPrefs::default(),
+            sheet_mode: SheetMode::default(),
+            colour_target: ColourTarget::default(),
+            selected_case: CaseFocus::None,
+            hover_colour: None,
+            hover_style: None,
+            modifiers: keyboard::Modifiers::default(),
+            custom_print: CustomPrintState::default(),
+            inline_type: None,
+            context_menu: None,
+            add_cap: None,
+            pending_focus: None,
             isolation: None,
             board_usage,
             move_target: None,
@@ -442,7 +666,13 @@ impl Studio {
         let work = work.map(beside_with_news);
         let begin = self.import.begin();
         let dialog = self.dialog.take().unwrap_or_else(Task::none);
-        let rest = load.into_iter().chain([seek, begin, dialog, self.jobs()]);
+        let focus = self
+            .pending_focus
+            .take()
+            .map_or_else(Task::none, |id| operation::focus(iced::widget::Id::new(id)));
+        let rest = load
+            .into_iter()
+            .chain([seek, begin, dialog, focus, self.jobs()]);
         Task::batch(waits.chain(work).chain(rest))
     }
 
@@ -657,7 +887,13 @@ impl Studio {
     /// Where somebody does this.
     fn used_by(&self, message: &Message) -> Used {
         match message {
-            Message::Type(..) | Message::Submit => Used::Field,
+            Message::Type(..)
+            | Message::Submit
+            | Message::CustomPrintChanged(_)
+            | Message::CommitCustomPrint
+            | Message::InlineTypeChanged(_)
+            | Message::AddCapLegend(_)
+            | Message::AddCapWidth(_) => Used::Field,
             Message::Select(_)
             | Message::SelectKit(_)
             | Message::ShowKey(_)
@@ -686,6 +922,10 @@ impl Studio {
             | Message::InLegends(legends::Message::Drag(grip, _)) if *grip != self.grip)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "top-level UI message dispatch delegates to focused handlers"
+    )]
     fn make(&mut self, mut message: Message) {
         if self.is_late(&message) {
             return;
@@ -718,6 +958,57 @@ impl Studio {
             }
             Message::IsolateByBoard(isolation) => self.isolate_by_board(isolation),
             Message::OpenBoardQuestion(board) => self.open_board_question(&board),
+            Message::SetSheetMode(mode) => self.sheet_mode = mode,
+            Message::SelectGroup(group) => self.select_group(group),
+            Message::SelectCase => {
+                self.selected.clear();
+                self.move_target = None;
+                self.hovered_kit_drop = None;
+                self.hover_colour = None;
+                self.panel = None;
+                self.selected_case = if self.keyset.placements.is_empty() {
+                    CaseFocus::None
+                } else {
+                    CaseFocus::Selected
+                };
+                self.caps.clear();
+            }
+            Message::SetPlacementCase(case) => self.set_placement_case(case),
+            Message::SetColourTarget(target) => self.colour_target = target,
+            Message::ApplyColourToSelection(name) => self.apply_colour_to_selection(&name),
+            Message::ApplyStyleToSelection(name) => {
+                self.context_menu = None;
+                self.apply_style_to_selection(&name);
+            }
+            Message::HoverColour(name) => {
+                self.hover_colour = name.filter(|_| !self.selected.is_empty());
+            }
+            Message::HoverStyle(name) => {
+                self.hover_style = name.filter(|_| !self.selected.is_empty());
+            }
+            Message::ModifiersChanged(mods) => self.modifiers = mods,
+            Message::SetSelectedPrints(_)
+            | Message::ToggleCustomPrint(_)
+            | Message::SetCustomPrintMode(_)
+            | Message::CustomPrintChanged(_)
+            | Message::CommitCustomPrint
+            | Message::StartInlineType(_)
+            | Message::InlineTypeChanged(_)
+            | Message::CommitInlineType { .. }
+            | Message::CancelInlineType
+            | Message::InlineTypePreset(_)
+            | Message::OpenContextMenu { .. }
+            | Message::ContextMenuSub(_)
+            | Message::CloseContextMenu
+            | Message::KeepOnlyGroup(_)
+            | Message::SelectSame(_)
+            | Message::ToggleAddCap
+            | Message::AddCapLegend(_)
+            | Message::AddCapCandidate { .. }
+            | Message::AddCapWidth(_)
+            | Message::AddCapRow(_)
+            | Message::AddCapStyle(_)
+            | Message::CommitAddCap => self.make_sheet_popover(message),
             // Whoever types goes on with that, and it is kept after a while.
             Message::LetGo if self.typing.is_none() => self.let_go(),
             Message::Save(change) if change == self.changes => self.save(),
@@ -772,7 +1063,102 @@ impl Studio {
         }
     }
 
-    fn select_keys(&mut self, mut keys: Vec<KeyAt>) {
+    fn make_sheet_popover(&mut self, message: Message) {
+        match message {
+            Message::SetSelectedPrints(choice) => self.set_selected_prints(choice),
+            Message::ToggleCustomPrint(open) => {
+                self.context_menu = None;
+                self.custom_print.open = open;
+                self.custom_print.warning = None;
+                if open {
+                    self.capture_custom_print_baseline();
+                    self.custom_print.text = if self.selected.len() == 1 {
+                        self.entry(self.selected[0])
+                            .and_then(|e| e.prints.as_ref()?.text.clone())
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                }
+            }
+            Message::SetCustomPrintMode(mode) => {
+                self.custom_print.mode = mode;
+                if !self.custom_print.text.is_empty() {
+                    let text = self.custom_print.text.clone();
+                    self.apply_custom_print_text(text);
+                }
+            }
+            Message::CustomPrintChanged(text) => self.apply_custom_print_text(text),
+            Message::CommitCustomPrint => self.keep_going_on(),
+            Message::StartInlineType(key) => self.start_inline_type(key),
+            Message::InlineTypeChanged(text) => self.inline_type_changed(text),
+            Message::CommitInlineType { advance } => self.commit_inline_type(advance),
+            Message::CancelInlineType => self.inline_type = None,
+            Message::InlineTypePreset(choice) => {
+                self.inline_type = None;
+                self.context_menu = None;
+                self.set_selected_prints(choice);
+            }
+            Message::OpenContextMenu { at, key } => self.open_context_menu(at, key),
+            Message::ContextMenuSub(sub) => {
+                if let Some(menu) = &mut self.context_menu {
+                    menu.submenu = if menu.submenu == sub { None } else { sub };
+                }
+            }
+            Message::CloseContextMenu => self.context_menu = None,
+            Message::KeepOnlyGroup(group) => {
+                self.context_menu = None;
+                self.keep_only_group(group);
+            }
+            Message::SelectSame(kind) => {
+                self.context_menu = None;
+                self.select_same(kind);
+            }
+            Message::ToggleAddCap => self.toggle_add_cap(),
+            Message::AddCapLegend(legend) => self.add_cap_legend_changed(legend),
+            Message::AddCapCandidate {
+                legend,
+                w,
+                h,
+                row,
+                shape,
+            } => {
+                if let Some(pop) = &mut self.add_cap {
+                    if let Some(l) = legend {
+                        pop.legend = l;
+                    }
+                    pop.w = w;
+                    pop.h = h;
+                    pop.row = row;
+                    pop.shape = shape;
+                    pop.custom_w = format!("{w}");
+                }
+            }
+            Message::AddCapWidth(text) => {
+                if let Some(pop) = &mut self.add_cap {
+                    if let Some(w) = crate::typing::number(&text).filter(|&v| v > 0.0 && v <= 12.0)
+                    {
+                        pop.w = w;
+                    }
+                    pop.custom_w = text;
+                }
+            }
+            Message::AddCapRow(row) => {
+                if let Some(pop) = &mut self.add_cap {
+                    pop.row = row;
+                }
+            }
+            Message::AddCapStyle(style) => {
+                if let Some(pop) = &mut self.add_cap {
+                    pop.style = style;
+                }
+            }
+            Message::CommitAddCap => self.commit_add_cap(),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn select_keys(&mut self, mut keys: Vec<KeyAt>) {
         self.see_keys();
         keys.retain(|&at| spatial::has(&self.keyset, at));
         keys.sort_unstable();
@@ -785,14 +1171,54 @@ impl Studio {
             self.reveal(kit);
         }
         self.selected = keys;
+        self.selected_case = CaseFocus::None;
         self.move_target = None;
         self.hovered_kit_drop = None;
+        self.inline_type = None;
+        self.context_menu = None;
+        self.custom_print = CustomPrintState::default();
+        if self.selected.len() == 1
+            && let Some(text) = self
+                .entry(self.selected[0])
+                .and_then(|e| e.prints.as_ref()?.text.clone())
+                .filter(|t| !t.is_empty())
+        {
+            self.custom_print.open = true;
+            self.custom_print.text = text;
+            self.capture_custom_print_baseline();
+        }
+        if self.selected.is_empty() {
+            self.hover_colour = None;
+            self.hover_style = None;
+        }
         self.caps.clear();
+    }
+
+    fn capture_custom_print_baseline(&mut self) {
+        self.custom_print.baseline = self
+            .selected
+            .iter()
+            .map(|&at| {
+                (
+                    at.in_file(&self.keyset),
+                    self.entry(at).and_then(|e| e.prints.clone()),
+                )
+            })
+            .collect();
     }
 
     fn leave(&mut self) {
         self.hovered_kit_drop = None;
         if crate::components::take_escape_closed_list() {
+            return;
+        }
+        if self.inline_type.take().is_some() {
+            return;
+        }
+        if self.context_menu.take().is_some() {
+            return;
+        }
+        if self.add_cap.take().is_some() {
             return;
         }
         if self.import.is_open {
@@ -809,7 +1235,10 @@ impl Studio {
         if self.panel.take().is_none() {
             self.isolation = None;
             self.selected.clear();
+            self.selected_case = CaseFocus::None;
             self.move_target = None;
+            self.hover_colour = None;
+            self.hover_style = None;
             self.caps.clear();
         }
     }
@@ -907,7 +1336,10 @@ impl Studio {
             }
             Message::AddEmptyKit => self.add_empty_kit(),
             Message::ReorderKit(index, delta) => self.reorder_kit(index, delta),
-            Message::MoveSelectedTo(dest) => self.move_selected_to(dest),
+            Message::MoveSelectedTo(dest) => {
+                self.context_menu = None;
+                self.move_selected_to(dest);
+            }
             Message::Drag(_, by) => self.edit(true, |keys| Edit::MoveKeys {
                 keys,
                 by: [by.x, by.y],
@@ -932,18 +1364,26 @@ impl Studio {
             Message::SelectAll | Message::Duplicate | Message::Delete | Message::Nudge(_)
                 if self.tab != Tab::Kits => {}
             Message::SelectAll if self.shown != Shown::Compare => {
-                self.selected = self.keys_on_sheet().map(|(at, _, _)| at).collect();
-                self.caps.clear();
+                let all = self.keys_on_sheet().map(|(at, _, _)| at).collect();
+                self.select_keys(all);
             }
-            Message::Duplicate if !self.selected.is_empty() => self.duplicate(),
+            Message::Duplicate if !self.selected.is_empty() => {
+                self.context_menu = None;
+                self.duplicate();
+            }
             Message::Delete if !self.selected.is_empty() => {
+                self.context_menu = None;
                 if self.edited(false, Edit::DeleteKeys) {
                     self.selected.clear();
                 }
             }
-            Message::Nudge(by) if !self.selected.is_empty() => {
-                self.edit(false, |keys| Edit::MoveKeys { keys, by });
-            }
+            Message::Nudge(by) if self.shown != Shown::Compare => match self.sheet_mode {
+                SheetMode::Select => self.step_selection(by),
+                SheetMode::Arrange if !self.selected.is_empty() => {
+                    self.edit(false, |keys| Edit::MoveKeys { keys, by });
+                }
+                SheetMode::Arrange => {}
+            },
             Message::Undo => {
                 if let Some(reloaded) = self.project.undo() {
                     self.legends.leave_art();
@@ -1337,6 +1777,17 @@ impl Studio {
         self.selected.retain(|&at| spatial::has(keyset, at));
         if self.selected.is_empty() {
             self.move_target = None;
+            self.hover_colour = None;
+            self.hover_style = None;
+            self.context_menu = None;
+        }
+        if let Some(inline) = &self.inline_type
+            && !spatial::has(keyset, inline.key)
+        {
+            self.inline_type = None;
+        }
+        if keyset.placements.is_empty() {
+            self.selected_case = CaseFocus::None;
         }
         if let Some(BoardIsolation::BoardOnly(board)) = &self.isolation
             && !keyset.placements.iter().any(|p| p.name == *board)
@@ -1354,9 +1805,17 @@ impl Studio {
 
     fn show(&mut self, shown: Shown) {
         self.shown = shown;
+        if matches!(shown, Shown::Keyboard | Shown::Compare) {
+            self.inline_type = None;
+            self.context_menu = None;
+            self.add_cap = None;
+        }
         if shown == Shown::Compare {
             // Nobody sees which keys are selected there, so nothing can happen to them.
             self.selected.clear();
+            self.selected_case = CaseFocus::None;
+            self.hover_colour = None;
+            self.hover_style = None;
             self.caps.clear();
             self.follow_attempts();
             self.attempts.is_sought = true;
@@ -1366,9 +1825,16 @@ impl Studio {
     /// See a part of the studio.
     pub fn go(&mut self, tab: Tab) {
         self.tab = tab;
-        // The editors are about what only the first part shows.
-        if tab != Tab::Kits && !matches!(self.panel, Some(Panel::Problems(_))) {
-            self.panel = None;
+        // The editors and sheet popovers belong to Kits & Colours only.
+        if tab != Tab::Kits {
+            self.inline_type = None;
+            self.context_menu = None;
+            self.add_cap = None;
+            self.hover_colour = None;
+            self.hover_style = None;
+            if !matches!(self.panel, Some(Panel::Problems(_))) {
+                self.panel = None;
+            }
         }
         self.look_for_pictures();
     }
@@ -1638,6 +2104,9 @@ impl Message {
             | Self::Follow(_)
             | Self::Asked(_)
             | Self::HoverKitDrop(_)
+            | Self::HoverColour(_)
+            | Self::HoverStyle(_)
+            | Self::ModifiersChanged(_)
             | Self::InQmk(_)
             | Self::InImport(import::Message::Came(_) | import::Message::Sized(_)) => true,
             Self::InBoards(message) => message.is_passive(),
@@ -1660,7 +2129,10 @@ impl Message {
     fn is_a_move(&self) -> bool {
         matches!(
             self,
-            Self::Drag(..) | Self::PickColour(..) | Self::InLegends(legends::Message::Drag(..))
+            Self::Drag(..)
+                | Self::PickColour(..)
+                | Self::CustomPrintChanged(_)
+                | Self::InLegends(legends::Message::Drag(..))
         )
     }
 
@@ -1668,8 +2140,18 @@ impl Message {
     fn follow(&mut self, renaming: &Edit) {
         match (renaming, self) {
             (_, Self::Edit(edit)) => edit.follow(renaming),
-            (Edit::RenameColour { name, new }, Self::OpenColour(own))
-            | (Edit::RenameStyle { name, new }, Self::OpenStyle(own))
+            (
+                Edit::RenameColour { name, new },
+                Self::OpenColour(own)
+                | Self::ApplyColourToSelection(own)
+                | Self::HoverColour(Some(own)),
+            )
+            | (
+                Edit::RenameStyle { name, new },
+                Self::OpenStyle(own)
+                | Self::ApplyStyleToSelection(own)
+                | Self::HoverStyle(Some(own)),
+            )
             | (
                 Edit::RenameColourway { name, new },
                 Self::ShowColourway(own) | Self::FindColourway(own),
@@ -1708,6 +2190,10 @@ pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> 
         Subscription::none()
     } else if studio.is_covered() {
         event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
+    } else if studio.inline_type.is_some() {
+        event::listen_with(event_in_inline_type)
+    } else if studio.add_cap.is_some() {
+        event::listen_with(event_in_add_cap)
     } else if studio.keys_are_for_sheet() {
         keyboard::listen().filter_map(shortcut)
     } else {
@@ -1783,6 +2269,44 @@ pub fn is_escape(event: &Event) -> bool {
     matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if *key == escape)
 }
 
+/// Events handled while the double-click inline typing popover is open (even when its
+/// `text_input` is focused): Escape cancels, Tab commits and jumps to the next cap.
+fn event_in_inline_type(
+    event: Event,
+    _: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    let Event::Keyboard(event) = event else {
+        return None;
+    };
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(Named::Escape) => Some(Message::CancelInlineType),
+        keyboard::Key::Named(Named::Tab) => Some(Message::CommitInlineType { advance: true }),
+        _ => None,
+    }
+}
+
+/// Events handled while the `+ Cap` popover is open: Escape closes an open Row/Style dropdown
+/// first (via `Leave`), or closes the popover itself.
+fn event_in_add_cap(event: Event, _: iced::event::Status, _: iced::window::Id) -> Option<Message> {
+    let Event::Keyboard(event) = event else {
+        return None;
+    };
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    matches!(key.as_ref(), keyboard::Key::Named(Named::Escape)).then_some(Message::Leave)
+}
+
 /// The same without what is for the keys on the sheet.
 fn shortcut_in_panel(event: keyboard::Event) -> Option<Message> {
     shortcut(event).filter(|message| {
@@ -1794,6 +2318,9 @@ fn shortcut_in_panel(event: keyboard::Event) -> Option<Message> {
 }
 
 fn shortcut(event: keyboard::Event) -> Option<Message> {
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
     };
@@ -1955,10 +2482,16 @@ mod tests {
         let camera = studio.camera.unwrap();
         let size = studio.sheet_size;
         let mut ui = window(studio);
-        let title = format!("KIT SHEET · {}", studio.keyset.kits[studio.kit].file);
-        let title = ui.find(title.as_str()).unwrap().bounds();
-        // The sheet is below the title, in the same column.
-        let corner = Vector::new(269.0, title.center_y() + 19.0);
+        let top = if let Ok(found) = ui.find("Select:") {
+            let b = found.bounds();
+            b.y + b.height + 12.0
+        } else {
+            let title = format!("KIT SHEET · {}", studio.keyset.kits[studio.kit].file);
+            let title = ui.find(title.as_str()).unwrap().bounds();
+            title.center_y() + 19.0
+        };
+        // The sheet is below the header (and group chips strip), in the same column.
+        let corner = Vector::new(269.0, top);
         ui.simulate([iced::Event::Window(windows::Event::Focused)]);
         for (n, &place) in places.iter().enumerate() {
             let at = camera.to_screen(place, size) + corner;
@@ -2009,8 +2542,24 @@ mod tests {
         assert_eq!(studio.selected, [escape]);
         assert!(!studio.is_changed());
 
-        // It stops on the grid, whatever the pointer does.
+        // In default Select mode, dragging even from a cap draws a box instead of moving it.
         let start = studio.key(escape).1.rect;
+        point(&mut studio, left, &[place, Point::new(3.6, 2.0)]);
+        assert_eq!(
+            studio.key(escape).1.rect,
+            start,
+            "Select mode never moves caps"
+        );
+        assert!(
+            studio.selected.len() >= 4,
+            "box from cap selects caps whose centers lie inside"
+        );
+        assert!(!studio.is_changed());
+
+        // In Arrange mode, dragging moves selected caps and stops on the grid.
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
+        point(&mut studio, left, &[place]);
+        assert_eq!(studio.selected, [escape]);
         point(
             &mut studio,
             left,
@@ -2028,7 +2577,7 @@ mod tests {
         point(
             &mut studio,
             left,
-            &[Point::new(-0.3, 1.4), Point::new(3.5, 2.0)],
+            &[Point::new(-0.3, 1.4), Point::new(3.6, 2.0)],
         );
         assert_eq!(studio.selected.len(), 4);
         point(&mut studio, left, &[Point::new(-0.3, 1.4)]);
@@ -2049,6 +2598,14 @@ mod tests {
         let mut studio = opened(&DARK);
         let count = |studio: &Studio| studio.keyset.kits[0].keys.len();
         let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        // In Select mode, arrows step selection to the nearest neighbour without moving caps.
+        studio.change(Message::Nudge([0.25, 0.0]));
+        assert_eq!(studio.selected, [named(&studio, "F2")]);
+        assert!(!studio.is_changed());
+
+        // In Arrange mode, arrows nudge the selected caps.
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         studio.change(Message::Select(vec![at]));
         studio.change(Message::Nudge([0.0, -2.0]));
         studio.change(Message::Duplicate);
@@ -2165,11 +2722,11 @@ mod tests {
         let [ctrl, shift, space, home] =
             ["Ctrl", "Shift", "Space", "Home"].map(|legend| named(&studio, legend));
         let form = |studio: &Studio, at| studio.entry(at).unwrap().form;
-        let is_offered = |studio: &Studio| window(studio).find("Modifier Form").is_ok();
+        let is_offered = |studio: &Studio| window(studio).find("Word").is_ok();
 
         studio.change(Message::Select(vec![space, ctrl, home, shift]));
         for (words, own) in [
-            ("Text", ModifierForm::Text),
+            ("Word", ModifierForm::Text),
             ("Icon", ModifierForm::Icon),
             ("Both", ModifierForm::Both),
         ] {
@@ -2298,6 +2855,7 @@ mod tests {
     #[test]
     fn a_button_that_is_let_go_outside_the_window_is_up() {
         let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let place = Point::new(0.4, 0.6);
         let far = place + Vec2::new(1.0, 0.0);
         let (left, moved) = (
@@ -2578,6 +3136,7 @@ mod tests {
         let folder = copy();
         let read = |file: &str| std::fs::read_to_string(folder.path().join(file)).unwrap();
         let mut studio = opened_in(folder.path(), &DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let at = named(&studio, "Caps Lock");
         studio.change(Message::Select(vec![at]));
         let before = read("kits/base.json");
@@ -2776,6 +3335,7 @@ mod tests {
     #[test]
     fn a_problem_leads_to_its_key() {
         let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let at = named(&studio, "F2");
         studio.change(Message::Select(vec![at]));
         studio.change(Message::Nudge([-0.5, 0.0]));
@@ -2793,8 +3353,13 @@ mod tests {
         picture(&studio, "style.png");
         studio.change(Message::AddStyle);
         settle(&mut studio);
-        assert!(window(&studio).find("On 0 caps in 0 kits").is_ok());
+        assert!(window(&studio).find("On 1 cap in 1 kit").is_ok());
         picture(&studio, "style-new.png");
+        studio.change(Message::Undo);
+        studio.change(Message::Select(Vec::new()));
+        studio.change(Message::AddStyle);
+        settle(&mut studio);
+        assert!(window(&studio).find("On 0 caps in 0 kits").is_ok());
         studio.change(Message::Undo);
         studio.change(Message::OpenColour("Ember".to_owned()));
         settle(&mut studio);
@@ -2819,7 +3384,9 @@ mod tests {
         let styles = studio.keyset.styles.iter().filter(|style| legends(style));
         let words = format!("In {} styles, on {} caps", styles.count(), caps.len());
         studio.change(Message::OpenColour("Ink".to_owned()));
-        click(&mut studio, &words);
+        assert!(window(&studio).find(words.as_str()).is_ok());
+        let select_btn = format!("Select {} caps →", caps.len());
+        click(&mut studio, &select_btn);
         assert_eq!(studio.selected, caps);
     }
 
@@ -2839,7 +3406,7 @@ mod tests {
     #[test]
     fn attempts_are_compared_and_one_is_chosen() {
         let mut studio = opened(&DARK);
-        click(&mut studio, "Compare");
+        click(&mut studio, "Colourways");
         settle(&mut studio);
         picture(&studio, "compare-first.png");
         click(&mut studio, "Try Another");
@@ -3249,6 +3816,7 @@ mod tests {
     #[test]
     fn the_pointer_drags_nothing_twice_and_other_buttons_do_not_matter() {
         let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let at = named(&studio, "Esc");
         let start = studio.key(at).1.rect;
         let (left, right) = (mouse::Button::Left, mouse::Button::Right);
@@ -3316,7 +3884,8 @@ mod tests {
     /// A key is pressed, and the button goes up in another window.
     #[test]
     fn a_key_does_not_follow_a_pointer_that_has_let_it_go_elsewhere() {
-        let studio = opened(&DARK);
+        let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let place = Point::new(0.4, 0.6);
         let moved = mouse::Event::CursorMoved {
             position: iced::Point::ORIGIN,
@@ -3511,6 +4080,7 @@ mod tests {
         assert!(window(&studio).find("exit code 0").is_err());
         assert!(window(&studio).find("exit code 1").is_ok());
         studio.change(Message::DrawAgain);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         studio.change(Message::Nudge([0.0, 0.0]));
         studio.change(Message::Select(vec![named(&studio, "F2")]));
         studio.change(Message::Nudge([-0.5, 0.0]));
@@ -3659,5 +4229,249 @@ mod tests {
             kits_before,
             "sheet drag did not accidentally create a new kit"
         );
+    }
+
+    #[test]
+    fn group_chips_colour_apply_prints_inline_paste_case_and_context_menu() {
+        let mut studio = opened(&DARK);
+
+        // 1. Group chips select functional groups by legend and label the inspector heading.
+        studio.change(Message::SelectGroup(
+            fusio_studio::kitting::KeyGroup::Alphas,
+        ));
+        assert_eq!(studio.selected.len(), 26);
+        assert!(window(&studio).find("Alphas").is_ok());
+
+        // 2. Clicking a palette colour with selection applies it in 1 Undo step (Caps & Letters)
+        //    and works in Colourways without altering `default`.
+        studio.change(Message::Select(vec![
+            named(&studio, "A"),
+            named(&studio, "S"),
+        ]));
+        studio.change(Message::ApplyColourToSelection("Ember".to_owned()));
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Ember")
+        );
+        assert_eq!(
+            studio.key(named(&studio, "S")).1.style.cap.name.as_deref(),
+            Some("Ember")
+        );
+        assert_eq!(studio.compiled.errors, []);
+        studio.change(Message::Undo);
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Plaster")
+        );
+
+        // Letters target
+        studio.change(Message::Select(vec![named(&studio, "A")]));
+        studio.change(Message::SetColourTarget(ColourTarget::Letters));
+        studio.change(Message::ApplyColourToSelection("Ember".to_owned()));
+        assert_eq!(
+            studio
+                .key(named(&studio, "A"))
+                .1
+                .style
+                .inks
+                .legend
+                .colour
+                .name
+                .as_deref(),
+            Some("Ember")
+        );
+        studio.change(Message::Undo);
+        studio.change(Message::SetColourTarget(ColourTarget::Caps));
+
+        // Colourway isolation when splitting a style on selected caps:
+        studio.change(Message::TryAnother);
+        let cw = studio.colourway.clone();
+        studio.change(Message::Select(vec![named(&studio, "A")]));
+        studio.change(Message::ApplyColourToSelection("Ember".to_owned()));
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Ember")
+        );
+        studio.change(Message::ShowColourway(DEFAULT_COLOURWAY.to_owned()));
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Plaster"),
+            "default colourway stays visually unchanged when applying colour in another colourway"
+        );
+        studio.change(Message::ShowColourway(cw));
+        studio.change(Message::Undo);
+        studio.change(Message::Undo);
+
+        // 3. Docked colour editor shows live contrast check (including sub channels) & Keyboard mode hides sheet-only tools.
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        assert!(window(&studio).find("LEGEND READABILITY").is_ok());
+        assert!(window(&studio).find("LOW CONTRAST").is_ok());
+        assert!(window(&studio).find("← Back").is_ok());
+        studio.change(Message::ClosePanel);
+        studio.change(Message::Show(Shown::Keyboard));
+        assert!(window(&studio).find("Fit").is_err());
+        studio.change(Message::Show(Shown::Split));
+    }
+
+    #[test]
+    fn prints_inline_paste_case_and_context_menu_work() {
+        let mut studio = opened(&DARK);
+
+        // 4. Unified Prints block: script override keeps `legend` identity & 1-per-cap paste.
+        let keys_abc = vec![
+            named(&studio, "A"),
+            named(&studio, "S"),
+            named(&studio, "D"),
+        ];
+        studio.change(Message::Select(keys_abc.clone()));
+        studio.change(Message::SetSelectedPrints(PrintChoice::Script(
+            fusio_core::surface::legends::Script::Hangul,
+        )));
+        for &at in &keys_abc {
+            let entry = studio.entry(at).unwrap();
+            assert_eq!(
+                entry.prints.as_ref().and_then(|p| p.script),
+                Some(fusio_core::surface::legends::Script::Hangul)
+            );
+        }
+        assert_eq!(studio.entry(keys_abc[0]).unwrap().legend, "A");
+        studio.change(Message::Undo);
+        assert_eq!(studio.entry(keys_abc[0]).unwrap().prints, None);
+
+        // Multi-cap 1-grapheme-per-cap paste + live backspace restores trailing caps in 1 Undo step:
+        studio.change(Message::Select(keys_abc.clone()));
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("あいう".to_owned()));
+        assert_eq!(
+            studio
+                .entry(keys_abc[0])
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("あ")
+        );
+        assert_eq!(
+            studio
+                .entry(keys_abc[1])
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("い")
+        );
+        assert_eq!(
+            studio
+                .entry(keys_abc[2])
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("う")
+        );
+        studio.change(Message::CustomPrintChanged("あい".to_owned()));
+        assert_eq!(studio.entry(keys_abc[2]).unwrap().prints, None);
+        studio.change(Message::CommitCustomPrint);
+        assert_eq!(studio.compiled.errors, []);
+        studio.change(Message::Undo);
+        assert_eq!(studio.entry(keys_abc[0]).unwrap().prints, None);
+
+        // 5. Double-click inline typing: Tab commits and jumps to next cap; switching tab clears popover.
+        let key_q = named(&studio, "Q");
+        studio.change(Message::StartInlineType(key_q));
+        assert!(studio.inline_type.is_some());
+        studio.change(Message::InlineTypeChanged("ㅂ".to_owned()));
+        studio.change(Message::CommitInlineType { advance: true });
+        assert_eq!(
+            studio
+                .entry(key_q)
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("ㅂ")
+        );
+        assert!(
+            studio
+                .inline_type
+                .as_ref()
+                .is_some_and(|i| i.key == named(&studio, "W")),
+            "Tab advances inline typing to the next cap (W)"
+        );
+        // Clicking "Size, Place & Ink…" (Go(Tab::Legends)) clears inline_type so shortcuts never trap.
+        studio.change(Message::Go(Tab::Legends));
+        assert!(studio.inline_type.is_none());
+        studio.change(Message::Go(Tab::Kits));
+        // Re-selecting Q pre-populates its custom text and allows collapsing the input.
+        studio.change(Message::Select(vec![key_q]));
+        assert_eq!(studio.custom_print.text, "ㅂ");
+        studio.change(Message::ToggleCustomPrint(false));
+        assert!(!studio.custom_print.open);
+        studio.change(Message::Undo);
+    }
+
+    #[test]
+    fn case_inspector_context_menu_and_add_cap_work() {
+        let mut studio = opened(&DARK);
+
+        // 6. Case Inspector sets Placement.case without copying built-in layouts.
+        studio.change(Message::SelectCase);
+        assert!(studio.selected_case.is_selected());
+        assert!(window(&studio).find("CASE COLOUR").is_ok());
+        assert!(window(&studio).find("Usual").is_ok());
+        studio.change(Message::SetPlacementCase(Some(
+            fusio_core::schema::ColourRef::Name("Damson".to_owned()),
+        )));
+        let hhkb = studio
+            .project
+            .now()
+            .keyset
+            .as_deref()
+            .unwrap()
+            .placements
+            .get("hhkb")
+            .unwrap();
+        assert_eq!(
+            hhkb.case,
+            Some(fusio_core::schema::ColourRef::Name("Damson".to_owned()))
+        );
+        assert!(
+            matches!(hhkb.layout, fusio_core::schema::LayoutRef::Example(_)),
+            "recolouring case keeps built-in layout reference without copying"
+        );
+        studio.change(Message::Undo);
+
+        // 7. Right-click context menu & `+ Cap` quick adder work cleanly in 1 Undo step.
+        let key_f = named(&studio, "F");
+        studio.change(Message::OpenContextMenu {
+            at: iced::Point::new(100.0, 100.0),
+            key: Some(key_f),
+        });
+        assert!(studio.context_menu.is_some());
+        assert_eq!(studio.selected, [key_f]);
+        studio.change(Message::SelectSame(SameKind::Style));
+        assert!(studio.context_menu.is_none());
+        assert!(studio.selected.len() > 20);
+
+        let before_keys = studio.keyset.kits[0].keys.len();
+        studio.change(Message::ToggleAddCap);
+        studio.change(Message::AddCapLegend("Fn".to_owned()));
+        studio.change(Message::CommitAddCap);
+        assert_eq!(studio.keyset.kits[0].keys.len(), before_keys + 1);
+        let added_key = studio.keyset.kits[0].keys.last().unwrap();
+        assert!(
+            added_key.rect.y0 <= 6.5,
+            "+ Cap places directly below Base's rows (y={}), not past lower kits",
+            added_key.rect.y0
+        );
+        assert_eq!(studio.compiled.errors, []);
+        assert!(
+            studio.add_cap.is_some(),
+            "popover stays ready for the next cap"
+        );
+        studio.change(Message::Leave);
+        assert!(studio.add_cap.is_none());
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits[0].keys.len(), before_keys);
     }
 }

@@ -1,25 +1,32 @@
 //! Kits and colours: the kit sheet over the keyboard that wears it, between the keyset's lists and
 //! the inspector.
 
+use fusio_core::profile::SculptRow;
+use fusio_core::surface::legends::Script;
+use fusio_core::surface::legends::standard::script_sample;
+use fusio_studio::spatial;
+use fusio_studio::typography::script_name;
 use iced::widget::pane_grid::{self, PaneGrid};
 use iced::widget::{
-    Column, Row, button, canvas, column, container, mouse_area, row, scrollable, space, stack,
+    Column, Row, button, canvas, column, container, mouse_area, opaque, row, scrollable, space,
+    stack, text_input,
 };
 use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
 use super::project::{side, vertical};
 use super::{compare, inspector, panels};
 use crate::app::{
-    BoardIsolation, DIVIDER, Message, MoveDestination, Part, Shown, Studio, Tab, UNIT_MM,
+    ADD_CAP_INPUT_ID, BoardIsolation, ColourTarget, ContextSubmenu, DIVIDER, INLINE_TYPE_ID,
+    Message, MoveDestination, Part, PrintChoice, SameKind, SheetMode, Shown, Studio, Tab, UNIT_MM,
 };
 use crate::attempts::Compared;
 use crate::canvas::kit_canvas::KitCanvas;
 use crate::canvas::overlay::Overlay;
-use crate::canvas::picture_canvas::PictureCanvas;
+use crate::canvas::picture_canvas::{KeyboardOverlay, PictureCanvas};
 use crate::components::{
-    Choice, KitRowArgs, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, kit_list_row,
-    label, link, list, list_row, primary, secondary, section_header_with, segments, select,
-    thin_scrollbar,
+    Choice, KitRowArgs, Tone, badge, badge_mono, color_swatch_row, ghost, hairline, input_style,
+    kit_list_row, label, link, list, list_row, note, primary, secondary, section_header_with,
+    segments, select, thin_scrollbar,
 };
 use crate::icons::colour;
 use crate::import;
@@ -31,11 +38,10 @@ use crate::theme::{
 /// The part of the studio for kits and colours, below the bar at the top.
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    let right = match compared_editor(studio) {
+    let right = match docked_editor(studio) {
         Some(editor) => {
-            let editor = thin_scrollbar(tokens, scrollable(editor).height(Length::Fill));
             let footer = inspector::footer(studio, inspector::file(studio));
-            let content = column![editor, space().height(10), footer];
+            let content = column![container(editor).height(Length::Fill), footer];
             side(tokens, content.into(), panels::EDITOR)
         }
         None => side(tokens, inspector::view(studio), 304.0),
@@ -50,31 +56,47 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     body.into()
 }
 
-/// An editor that is beside the colourways: over them, it would hide some of what it is there to
-/// compare.
-pub fn compared_editor(studio: &Studio) -> Option<Element<'_, Message>> {
-    let compares = studio.tab == Tab::Kits && studio.shown == Shown::Compare;
-    compares.then(|| panels::editor(studio)).flatten()
+/// Colour and Style editors dock inside the right inspector column across all Kits & Colours views
+/// so the canvas and live keyboard preview remain unobstructed while editing.
+pub fn docked_editor(studio: &Studio) -> Option<Element<'_, Message>> {
+    (studio.tab == Tab::Kits)
+        .then(|| panels::editor(studio))
+        .flatten()
 }
 
 // -------------------------------------------------------------------------------- the lists
 
-/// Which colourway the colours below are of, once there are several.
-fn colourways(studio: &Studio) -> Option<Element<'_, Message>> {
+/// Active colourway selector, always visible so colourways remain discoverable from the first keyset.
+fn colourways(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let names = studio.keyset.colourway_names();
-    if names.len() < 2 {
-        return None;
-    }
     let title = section_header_with(
         tokens,
-        "Colourway",
+        "Colourways",
         names.len(),
         "+ Try Another",
         Message::TryAnother,
     );
-    let names = names.into_iter();
-    let names = names.map(|name| Choice::new(name.to_owned(), name));
+    if names.len() < 2 {
+        let only = row![
+            label(&studio.colourway, SANS_MEDIUM, BASE, tokens.ink),
+            space::horizontal(),
+            badge(tokens, Tone::Ok, "In Use"),
+        ]
+        .spacing(6)
+        .align_y(alignment::Vertical::Center);
+        let row_btn = list_row(
+            tokens,
+            only,
+            [6, 8],
+            studio.shown == Shown::Compare,
+            Message::Show(Shown::Compare),
+        );
+        return column![title, row_btn].spacing(4).into();
+    }
+    let names = names
+        .into_iter()
+        .map(|name| Choice::new(name.to_owned(), name));
     let choose = select(
         tokens,
         "Changes go to",
@@ -82,9 +104,13 @@ fn colourways(studio: &Studio) -> Option<Element<'_, Message>> {
         Some(&studio.colourway),
         Message::FindColourway,
     );
-    Some(column![title, choose].spacing(4).into())
+    column![title, choose].spacing(4).into()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "sidebar lists colourways, selection-aware palette, styles and kits"
+)]
 fn lists(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let keyset = &studio.keyset;
@@ -100,21 +126,39 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
         chosen(|style| Some(&style.name)),
     );
 
+    let has_selection = !studio.selected.is_empty();
     let colours = keyset.palette.iter().map(|(name, of)| {
         let is_open =
             matches!(&studio.panel, Some(Panel::Colour { name: open, .. }) if open == name);
         let is_chosen = is_open || chosen_colours.contains(&name);
-        color_swatch_row(
-            tokens,
-            name,
-            of,
-            is_chosen,
-            Message::OpenColour(name.to_owned()),
-        )
+        let press = if has_selection {
+            Message::ApplyColourToSelection(name.to_owned())
+        } else {
+            Message::OpenColour(name.to_owned())
+        };
+        let swatch = color_swatch_row(tokens, name, of, is_chosen, press);
+        if has_selection {
+            let row_with_edit = row![
+                container(swatch).width(Length::Fill),
+                link(tokens, "Edit", Message::OpenColour(name.to_owned())),
+            ]
+            .spacing(4)
+            .align_y(alignment::Vertical::Center);
+            mouse_area(row_with_edit)
+                .on_enter(Message::HoverColour(Some(name.to_owned())))
+                .on_exit(Message::HoverColour(None))
+                .into()
+        } else {
+            swatch
+        }
     });
     let colours = Column::with_children(colours).spacing(2);
     let styles = keyset.styles.iter().map(|style| {
-        let press = Message::OpenStyle(style.name.clone());
+        let press = if has_selection {
+            Message::ApplyStyleToSelection(style.name.clone())
+        } else {
+            Message::OpenStyle(style.name.clone())
+        };
         let (cap, ink) = (colour(style.cap.hex), colour(style.inks.legend.colour.hex));
         let first = style.name.chars().next().unwrap_or_default().to_uppercase();
         let chip = container(label(first.to_string(), SANS_SEMIBOLD, XS, ink));
@@ -138,9 +182,51 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
             label(process, MONO, TINY, ink),
         ];
         let content = content.spacing(8).align_y(alignment::Vertical::Center);
-        list_row(tokens, content, [6, 8], is_chosen, press)
+        let style_row = list_row(tokens, content, [6, 8], is_chosen, press);
+        if has_selection {
+            let row_with_edit = row![
+                container(style_row).width(Length::Fill),
+                link(tokens, "Edit", Message::OpenStyle(style.name.clone())),
+            ]
+            .spacing(4)
+            .align_y(alignment::Vertical::Center);
+            mouse_area(row_with_edit)
+                .on_enter(Message::HoverStyle(Some(style.name.clone())))
+                .on_exit(Message::HoverStyle(None))
+                .into()
+        } else {
+            style_row
+        }
     });
     let styles = Column::with_children(styles).spacing(2);
+
+    let colour_target_bar = has_selection.then(|| {
+        let n = studio.selected.len();
+        let choices = [
+            (
+                "Caps",
+                studio.colour_target == ColourTarget::Caps,
+                Some(Message::SetColourTarget(ColourTarget::Caps)),
+            ),
+            (
+                "Letters",
+                studio.colour_target == ColourTarget::Letters,
+                Some(Message::SetColourTarget(ColourTarget::Letters)),
+            ),
+        ];
+        row![
+            label(
+                format!("{n} cap{}:", if n == 1 { "" } else { "s" }),
+                SANS_MEDIUM,
+                XS,
+                tokens.brand
+            ),
+            space::horizontal(),
+            segments(tokens, choices, Length::Shrink),
+        ]
+        .spacing(6)
+        .align_y(alignment::Vertical::Center)
+    });
 
     let upper = column![
         colourways(studio),
@@ -152,8 +238,10 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
                 "+ Colour",
                 Message::AddColour
             ),
+            colour_target_bar,
             colours
-        ],
+        ]
+        .spacing(4),
         column![
             section_header_with(
                 tokens,
@@ -163,7 +251,8 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
                 Message::AddStyle
             ),
             styles
-        ],
+        ]
+        .spacing(4),
     ];
     let upper = container(upper.spacing(10)).padding([8, 14]);
     let upper = thin_scrollbar(tokens, scrollable(upper).height(Length::Fill));
@@ -223,12 +312,12 @@ fn kits_sidebar(studio: &Studio) -> Element<'_, Message> {
             tokens.subtle,
         )
     });
-    // However many kits there are, some of the palette shows.
+    // However many kits there are, palette and styles stay comfortably visible above.
     let kits = container(thin_scrollbar(
         tokens,
         scrollable(column![kits, drop_new].spacing(6)),
     ))
-    .max_height(300);
+    .max_height(if has_selection { 210 } else { 280 });
     let kits_head = row![
         label("KITS", SANS_SEMIBOLD, XS, tokens.muted),
         label(keyset.kits.len().to_string(), MONO, TINY, tokens.subtle),
@@ -299,7 +388,7 @@ fn middle(studio: &Studio) -> Element<'_, Message> {
         show("Split View", Shown::Split),
         show("Kit Sheet", Shown::Sheet),
         show("Keyboard", Shown::Keyboard),
-        show("Compare", Shown::Compare),
+        show("Colourways", Shown::Compare),
     ];
     let zoom = studio.camera.map_or(0.0, |camera| camera.zoom);
     // At 100% a cap is as large as on paper, at the usual 96 pixels to an inch.
@@ -308,22 +397,41 @@ fn middle(studio: &Studio) -> Element<'_, Message> {
         .snap
         .map_or_else(|| "Snap off".to_owned(), |snap| format!("Snap {snap}u"));
     let shown = segments(tokens, shown, Length::Shrink);
-    let bar = if studio.shown == Shown::Compare {
-        let boards = (studio.compared == Compared::Keyboard).then(|| boards(studio));
-        row![
-            shown,
-            space::horizontal(),
-            boards.flatten(),
-            compare::bar(studio)
-        ]
-    } else {
-        row![
-            shown,
-            ghost(tokens, snap, Some(Message::Snap)),
-            space::horizontal(),
-            ghost(tokens, "Fit", Some(Message::Fit)),
-            badge_mono(tokens, Tone::Neutral, format!("{zoom:.0}%")),
-        ]
+    let bar = match studio.shown {
+        Shown::Compare => {
+            let boards = (studio.compared == Compared::Keyboard).then(|| boards(studio));
+            row![
+                shown,
+                space::horizontal(),
+                boards.flatten(),
+                compare::bar(studio)
+            ]
+        }
+        Shown::Keyboard => row![shown, space::horizontal()],
+        Shown::Split | Shown::Sheet => {
+            let modes = [
+                (
+                    "Select",
+                    studio.sheet_mode == SheetMode::Select,
+                    Some(Message::SetSheetMode(SheetMode::Select)),
+                ),
+                (
+                    "Arrange",
+                    studio.sheet_mode == SheetMode::Arrange,
+                    Some(Message::SetSheetMode(SheetMode::Arrange)),
+                ),
+            ];
+            let snap_btn = (studio.sheet_mode == SheetMode::Arrange)
+                .then(|| ghost(tokens, snap, Some(Message::Snap)));
+            row![
+                shown,
+                segments(tokens, modes, Length::Shrink),
+                snap_btn,
+                space::horizontal(),
+                ghost(tokens, "Fit", Some(Message::Fit)),
+                badge_mono(tokens, Tone::Neutral, format!("{zoom:.0}%")),
+            ]
+        }
     };
     let bar = container(bar.spacing(10).align_y(alignment::Vertical::Center));
     let bar = bar.padding([8, 14]).style(|_| tokens.surface.into());
@@ -385,8 +493,12 @@ fn sheet(studio: &Studio) -> Element<'_, Message> {
         count,
     ];
     let title = title.spacing(8).align_y(alignment::Vertical::Center);
+    let group_bar = group_chips(studio, kit);
     let isolation_bar = isolation_chips(studio);
     let floating_bar = floating_selection_bar(studio);
+    let inline_popover = inline_type_popover(studio);
+    let context_popover = context_menu_popover(studio);
+    let add_cap_pop = add_cap_popover(studio);
     let canvases = stack![
         canvas(KitCanvas(studio))
             .width(Length::Fill)
@@ -395,15 +507,86 @@ fn sheet(studio: &Studio) -> Element<'_, Message> {
             .width(Length::Fill)
             .height(Length::Fill),
         floating_bar,
+        inline_popover,
+        context_popover,
+        add_cap_pop,
     ];
     // Without a graphics card, nothing else keeps pictures inside a canvas.
     let canvases = container(canvases).clip(true);
-    let header: Element<'_, Message> = if let Some(iso_bar) = isolation_bar {
-        column![title, iso_bar].spacing(6).into()
-    } else {
-        title.into()
-    };
+    let header = column![title, group_bar, isolation_bar].spacing(6);
     column![container(header).padding([8, 14]), canvases].into()
+}
+
+/// Functional group selection strip above the kit sheet (`Alphas`, `Numbers`, `Punctuation`,
+/// `Modifiers`, `F row`, `Numpad`, `All`), inferred from cap legends.
+fn group_chips<'a>(studio: &'a Studio, kit: &'a fusio_core::kit::kit::Kit) -> Element<'a, Message> {
+    let groups = fusio_studio::kitting::kit_groups(kit);
+    let tokens = studio.tokens;
+    let active_indices: Vec<usize> = studio
+        .selected
+        .iter()
+        .filter(|at| at.kit == studio.kit)
+        .map(|at| at.key)
+        .collect();
+    let all_in_kit = studio.selected.iter().all(|at| at.kit == studio.kit);
+    let matched = all_in_kit
+        .then(|| fusio_studio::kitting::matching_group(kit, &active_indices))
+        .flatten();
+    let all_selected = all_in_kit && active_indices.len() == kit.keys.len() && !kit.keys.is_empty();
+
+    let chip_btn = |text_label: String, is_on: bool, press: Message| -> Element<'a, Message> {
+        button(label(
+            text_label,
+            SANS_MEDIUM,
+            TINY,
+            if is_on { tokens.brand } else { tokens.muted },
+        ))
+        .padding([3, 8])
+        .on_press(press)
+        .style(move |_, status| {
+            let ground = if is_on {
+                tokens.brand_soft
+            } else if status == button::Status::Hovered {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            button::Style {
+                background: Some(ground.into()),
+                border: line(if is_on { tokens.brand } else { tokens.divider }, 999.0),
+                ..button::Style::default()
+            }
+        })
+        .into()
+    };
+
+    let mut chips: Vec<Element<'a, Message>> =
+        vec![label("Select:", SANS, XS, tokens.muted).into()];
+    for (group, indices) in groups {
+        chips.push(chip_btn(
+            format!("{} {}", group.label(), indices.len()),
+            matched == Some(group),
+            Message::SelectGroup(group),
+        ));
+    }
+    if !kit.keys.is_empty() {
+        chips.push(chip_btn(
+            format!("All {}", kit.keys.len()),
+            all_selected,
+            Message::SelectKit(studio.kit),
+        ));
+    }
+    chips.push(chip_btn(
+        "+ Cap".to_owned(),
+        studio.add_cap.is_some(),
+        Message::ToggleAddCap,
+    ));
+    Row::with_children(chips)
+        .spacing(5)
+        .align_y(alignment::Vertical::Center)
+        .wrap()
+        .vertical_spacing(4)
+        .into()
 }
 
 /// Board-usage filter chips above the kit sheet (`All`, `Shared`, `<board>-only`), using cached
@@ -477,6 +660,597 @@ fn isolation_chips(studio: &Studio) -> Option<Element<'_, Message>> {
             .align_y(alignment::Vertical::Center)
             .wrap()
             .vertical_spacing(4)
+            .into(),
+    )
+}
+
+/// Floating right-click context menu anchored at the click position on the kit sheet.
+#[expect(
+    clippy::too_many_lines,
+    reason = "right-click context menu builds primary actions and nested submenus"
+)]
+fn context_menu_popover(studio: &Studio) -> Option<Element<'_, Message>> {
+    let menu = studio.context_menu?;
+    if studio.selected.is_empty() {
+        return None;
+    }
+    let tokens = studio.tokens;
+    let first = studio.selected[0];
+    let first_key = studio.key(first).1;
+
+    let item =
+        |text_label: String, hot: bool, danger_tone: bool, msg: Message| -> Element<'_, Message> {
+            let ink = if danger_tone {
+                tokens.error
+            } else if hot {
+                tokens.brand
+            } else {
+                tokens.ink
+            };
+            button(label(text_label, SANS_MEDIUM, XS, ink))
+                .width(Length::Fill)
+                .padding([6, 10])
+                .on_press(msg)
+                .style(move |_, status| button::Style {
+                    background: if hot {
+                        Some(tokens.brand_soft.into())
+                    } else if status == button::Status::Hovered {
+                        Some(tokens.hover.into())
+                    } else {
+                        None
+                    },
+                    border: line(Color::TRANSPARENT, SMALL),
+                    text_color: ink,
+                    ..button::Style::default()
+                })
+                .into()
+        };
+
+    // Detect if selection spans multiple functional groups to offer "Keep Only the N {Group}".
+    let mut group_counts: std::collections::BTreeMap<fusio_studio::kitting::KeyGroup, usize> =
+        std::collections::BTreeMap::new();
+    for &at in &studio.selected {
+        let g = fusio_studio::kitting::classify_legend(&studio.key(at).1.legend);
+        *group_counts.entry(g).or_default() += 1;
+    }
+    let keep_only = (group_counts.len() > 1).then(|| {
+        let (&best_group, &count) = group_counts
+            .iter()
+            .max_by_key(|(_, c)| *c)
+            .expect("non-empty");
+        item(
+            format!("Keep Only the {count} {}", best_group.label()),
+            false,
+            false,
+            Message::KeepOnlyGroup(best_group),
+        )
+    });
+
+    let mut rows: Vec<Element<'_, Message>> = vec![
+        item(
+            "Print ▸".to_owned(),
+            menu.submenu == Some(ContextSubmenu::Print),
+            false,
+            Message::ContextMenuSub(Some(ContextSubmenu::Print)),
+        ),
+        item(
+            "Style ▸".to_owned(),
+            menu.submenu == Some(ContextSubmenu::Style),
+            false,
+            Message::ContextMenuSub(Some(ContextSubmenu::Style)),
+        ),
+    ];
+    if let Some(keep) = keep_only {
+        rows.push(keep);
+    }
+    rows.push(item(
+        "Select the Same ▸".to_owned(),
+        menu.submenu == Some(ContextSubmenu::SelectSame),
+        false,
+        Message::ContextMenuSub(Some(ContextSubmenu::SelectSame)),
+    ));
+    rows.push(item(
+        "Move to Kit ▸".to_owned(),
+        menu.submenu == Some(ContextSubmenu::MoveToKit),
+        false,
+        Message::ContextMenuSub(Some(ContextSubmenu::MoveToKit)),
+    ));
+    rows.push(hairline(tokens));
+    rows.push(item(
+        "Duplicate".to_owned(),
+        false,
+        false,
+        Message::Duplicate,
+    ));
+    rows.push(item("Delete".to_owned(), false, true, Message::Delete));
+
+    let sub_panel: Option<Element<'_, Message>> = menu.submenu.map(|sub| {
+        let sub_rows: Vec<Element<'_, Message>> = match sub {
+            ContextSubmenu::Print => {
+                let mut list = vec![
+                    item(
+                        "Latin".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Latin),
+                    ),
+                    item(
+                        "Hangul".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Script(Script::Hangul)),
+                    ),
+                    item(
+                        "Hiragana".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Script(Script::Hiragana)),
+                    ),
+                    item(
+                        "Katakana".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Script(Script::Katakana)),
+                    ),
+                    item(
+                        "Cyrillic".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Script(Script::Cyrillic)),
+                    ),
+                    item(
+                        "Greek".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Script(Script::Greek)),
+                    ),
+                    item(
+                        "Your own…".to_owned(),
+                        false,
+                        false,
+                        if studio.selected.len() == 1 {
+                            Message::StartInlineType(first)
+                        } else {
+                            Message::ToggleCustomPrint(true)
+                        },
+                    ),
+                    item(
+                        "Blank".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::Blank),
+                    ),
+                    item(
+                        "Back to Kit's".to_owned(),
+                        false,
+                        false,
+                        Message::InlineTypePreset(PrintChoice::ResetToKit),
+                    ),
+                ];
+                list.shrink_to_fit();
+                list
+            }
+            ContextSubmenu::Style => studio
+                .keyset
+                .styles
+                .iter()
+                .map(|s| {
+                    item(
+                        s.name.clone(),
+                        first_key.style.name == s.name,
+                        false,
+                        Message::ApplyStyleToSelection(s.name.clone()),
+                    )
+                })
+                .collect(),
+            ContextSubmenu::SelectSame => vec![
+                item(
+                    format!("Style ({})", first_key.style.name),
+                    false,
+                    false,
+                    Message::SelectSame(SameKind::Style),
+                ),
+                item(
+                    format!("Row ({})", first_key.cap.row()),
+                    false,
+                    false,
+                    Message::SelectSame(SameKind::Row),
+                ),
+                item(
+                    format!("Size ({})", first_key.cap.size()),
+                    false,
+                    false,
+                    Message::SelectSame(SameKind::Size),
+                ),
+            ],
+            ContextSubmenu::MoveToKit => {
+                let mut dests: Vec<Element<'_, Message>> = studio
+                    .keyset
+                    .kits
+                    .iter()
+                    .enumerate()
+                    .filter(|(idx, _)| studio.selected.iter().any(|at| at.kit != *idx))
+                    .map(|(_, kit)| {
+                        let name = if kit.name.is_empty() {
+                            &kit.id
+                        } else {
+                            &kit.name
+                        };
+                        item(
+                            name.to_owned(),
+                            false,
+                            false,
+                            Message::MoveSelectedTo(MoveDestination::Kit(kit.id.clone())),
+                        )
+                    })
+                    .collect();
+                dests.push(item(
+                    "+ New kit…".to_owned(),
+                    false,
+                    false,
+                    Message::MoveSelectedTo(MoveDestination::NewKit),
+                ));
+                dests
+            }
+        };
+        container(opaque(Column::with_children(sub_rows).spacing(2)))
+            .width(172.0)
+            .padding(6)
+            .style(move |_| container::Style {
+                background: Some(tokens.surface.into()),
+                border: line(tokens.border, MEDIUM),
+                shadow: Shadow {
+                    color: Color::BLACK.scale_alpha(0.4),
+                    offset: Vector::new(0.0, 6.0),
+                    blur_radius: 18.0,
+                },
+                ..container::Style::default()
+            })
+            .into()
+    });
+
+    let main_card = container(opaque(Column::with_children(rows).spacing(2)))
+        .width(196.0)
+        .padding(6)
+        .style(move |_| container::Style {
+            background: Some(tokens.surface.into()),
+            border: line(tokens.border, MEDIUM),
+            shadow: Shadow {
+                color: Color::BLACK.scale_alpha(0.45),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 22.0,
+            },
+            ..container::Style::default()
+        });
+
+    let total_w = if sub_panel.is_some() { 376.0 } else { 200.0 };
+    let est_h = 250.0_f32;
+    let size = studio.sheet_size;
+    let left = menu.at.x.clamp(8.0, (size.width - total_w - 8.0).max(8.0));
+    let top = menu.at.y.clamp(8.0, (size.height - est_h - 8.0).max(8.0));
+
+    let body = row![main_card, sub_panel].spacing(4);
+    let backdrop = mouse_area(
+        container(body)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(iced::padding::left(left).top(top)),
+    )
+    .on_press(Message::CloseContextMenu);
+    Some(backdrop.into())
+}
+
+/// Floating `+ Cap` quick-add popover anchored at the top-right of the kit sheet.
+#[expect(
+    clippy::too_many_lines,
+    reason = "quick-add cap popover shows legend input, ranked candidates, custom geometry and footer"
+)]
+fn add_cap_popover(studio: &Studio) -> Option<Element<'_, Message>> {
+    let pop = studio.add_cap.as_ref()?;
+    let tokens = studio.tokens;
+    let candidates = studio.add_cap_candidates(&pop.legend);
+
+    let legend_input = text_input("Legend (e.g. Shift, Fn, A, Space)…", &pop.legend)
+        .id(iced::widget::Id::new(ADD_CAP_INPUT_ID))
+        .on_input(Message::AddCapLegend)
+        .on_submit(Message::CommitAddCap)
+        .font(SANS)
+        .size(BASE)
+        .padding([6, 8])
+        .style(move |_, status| input_style(tokens, status, true));
+
+    let cand_chips: Vec<Element<'_, Message>> = candidates
+        .into_iter()
+        .map(|cand| {
+            let is_on = (pop.w - cand.w).abs() < 1e-4
+                && (pop.h - cand.h).abs() < 1e-4
+                && pop.row == cand.row
+                && pop.shape == cand.shape;
+            let size_text = if (cand.h - 1.0).abs() > 1e-4 {
+                format!("{}×{}u", cand.w, cand.h)
+            } else {
+                format!("{}u", cand.w)
+            };
+            let title = match (&cand.legend, &cand.reason) {
+                (Some(l), Some(r)) => format!("{l} · {size_text} {} ({r})", cand.row),
+                (Some(l), None) => format!("{l} · {size_text} {}", cand.row),
+                (None, _) => format!("{size_text} {}", cand.row),
+            };
+            button(label(
+                title,
+                SANS_MEDIUM,
+                TINY,
+                if is_on { tokens.brand } else { tokens.ink },
+            ))
+            .padding([4, 8])
+            .on_press(Message::AddCapCandidate {
+                legend: cand.legend,
+                w: cand.w,
+                h: cand.h,
+                row: cand.row,
+                shape: cand.shape,
+            })
+            .style(move |_, status| button::Style {
+                background: Some(
+                    if is_on {
+                        tokens.brand_soft
+                    } else if status == button::Status::Hovered {
+                        tokens.hover
+                    } else {
+                        tokens.elevated
+                    }
+                    .into(),
+                ),
+                border: line(if is_on { tokens.brand } else { tokens.divider }, SMALL),
+                ..button::Style::default()
+            })
+            .into()
+        })
+        .collect();
+    let cand_row = Row::with_children(cand_chips)
+        .spacing(4)
+        .wrap()
+        .vertical_spacing(4);
+
+    let profile = studio.keyset.profile.profile();
+    let row_choices: Vec<Choice<SculptRow>> = SculptRow::ALL
+        .iter()
+        .copied()
+        .filter(|r| profile.row(*r).is_some())
+        .map(|r| Choice::new(r, r.as_str()))
+        .collect();
+    let style_choices: Vec<Choice<String>> = studio
+        .keyset
+        .styles
+        .iter()
+        .map(|s| Choice::new(s.name.clone(), s.name.clone()))
+        .collect();
+    let width_input = text_input("1", &pop.custom_w)
+        .on_input(Message::AddCapWidth)
+        .on_submit(Message::CommitAddCap)
+        .font(MONO)
+        .size(XS)
+        .padding([5, 7])
+        .width(58)
+        .style(move |_, status| input_style(tokens, status, true));
+
+    let custom_row = row![
+        column![
+            label("Width (u)", SANS_MEDIUM, TINY, tokens.muted),
+            width_input,
+        ]
+        .spacing(3),
+        container(select(
+            tokens,
+            "Row",
+            row_choices,
+            Some(&pop.row),
+            Message::AddCapRow
+        ))
+        .width(86),
+        container(select(
+            tokens,
+            "Style",
+            style_choices,
+            Some(&pop.style),
+            Message::AddCapStyle
+        ))
+        .width(Length::Fill),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Bottom);
+
+    let footer = row![
+        label("Enter adds & stays ready", SANS, TINY, tokens.subtle),
+        space::horizontal(),
+        ghost(tokens, "Done", Some(Message::ToggleAddCap)),
+        primary(tokens, "Add Cap", "", Some(Message::CommitAddCap)),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+
+    let card = container(opaque(
+        column![
+            row![
+                label("Add a Cap", SANS_SEMIBOLD, BASE, tokens.ink),
+                space::horizontal(),
+                label(
+                    studio.kit().map_or("", |k| k.id.as_str()),
+                    MONO,
+                    TINY,
+                    tokens.muted
+                ),
+            ]
+            .align_y(alignment::Vertical::Center),
+            legend_input,
+            cand_row,
+            custom_row,
+            footer,
+        ]
+        .spacing(8),
+    ))
+    .width(340.0)
+    .padding(12)
+    .style(move |_| container::Style {
+        background: Some(tokens.surface.into()),
+        border: line(tokens.brand_line, MEDIUM),
+        shadow: Shadow {
+            color: Color::BLACK.scale_alpha(0.45),
+            offset: Vector::new(0.0, 8.0),
+            blur_radius: 24.0,
+        },
+        ..container::Style::default()
+    });
+
+    Some(
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(alignment::Horizontal::Right)
+            .padding(iced::padding::top(8).right(14))
+            .into(),
+    )
+}
+
+/// Floating inline typing popover anchored under a double-clicked cap on the kit sheet.
+#[expect(
+    clippy::too_many_lines,
+    reason = "inline typing popover anchors below cap with input, script presets and actions"
+)]
+fn inline_type_popover(studio: &Studio) -> Option<Element<'_, Message>> {
+    let inline = studio.inline_type.as_ref()?;
+    if !spatial::has(&studio.keyset, inline.key) {
+        return None;
+    }
+    let camera = studio.camera?;
+    let tokens = studio.tokens;
+    let (kit, key) = studio.key(inline.key);
+    let rect = spatial::rect(kit, key);
+    let size = studio.sheet_size;
+    let bl = camera.to_screen(kurbo::Point::new(rect.x0, rect.y1), size);
+    let tl = camera.to_screen(kurbo::Point::new(rect.x0, rect.y0), size);
+    let pop_w = 276.0_f32;
+    let pop_h = 160.0_f32;
+    let left = bl.x.clamp(10.0, (size.width - pop_w - 10.0).max(10.0));
+    let top = if bl.y + pop_h + 12.0 <= size.height {
+        bl.y + 8.0
+    } else {
+        (tl.y - pop_h - 8.0).max(10.0)
+    };
+
+    let input = text_input("Type what this cap prints…", &inline.text)
+        .id(iced::widget::Id::new(INLINE_TYPE_ID))
+        .on_input(Message::InlineTypeChanged)
+        .on_submit(Message::CommitInlineType { advance: false })
+        .font(SANS)
+        .size(BASE)
+        .padding([6, 8])
+        .style(move |_, status| input_style(tokens, status, inline.warning.is_none()));
+
+    let warn = inline
+        .warning
+        .as_deref()
+        .map(|w| note(w, tokens.warn, tokens.elevated));
+
+    let preset_pill = |text_label: String, choice: PrintChoice| -> Element<'_, Message> {
+        button(label(text_label, SANS_MEDIUM, TINY, tokens.ink))
+            .padding([3, 7])
+            .on_press(Message::InlineTypePreset(choice))
+            .style(move |_, status| button::Style {
+                background: Some(
+                    if status == button::Status::Hovered {
+                        tokens.brand_soft
+                    } else {
+                        tokens.elevated
+                    }
+                    .into(),
+                ),
+                border: line(tokens.divider, SMALL),
+                ..button::Style::default()
+            })
+            .into()
+    };
+    let mut presets: Vec<Element<'_, Message>> = vec![preset_pill(
+        format!("{} Latin", key.legend),
+        PrintChoice::Latin,
+    )];
+    for &(script, fallback) in &[
+        (Script::Hangul, '한'),
+        (Script::Hiragana, 'あ'),
+        (Script::Katakana, 'ア'),
+        (Script::Cyrillic, 'Ф'),
+        (Script::Greek, 'Ω'),
+    ] {
+        if let Some(ch) = script_sample(&key.legend, script) {
+            let shown_ch = if ch.is_ascii_punctuation() {
+                fallback
+            } else {
+                ch
+            };
+            presets.push(preset_pill(
+                format!("{shown_ch} {}", script_name(script)),
+                PrintChoice::Script(script),
+            ));
+        }
+    }
+    presets.push(preset_pill("— Blank".to_owned(), PrintChoice::Blank));
+    let presets_row = Row::with_children(presets)
+        .spacing(4)
+        .wrap()
+        .vertical_spacing(4);
+
+    let footer = row![
+        link(tokens, "Size, Place & Ink…", Message::Go(Tab::Legends)),
+        space::horizontal(),
+        ghost(tokens, "Cancel", Some(Message::CancelInlineType)),
+        primary(
+            tokens,
+            "Apply",
+            "",
+            Some(Message::CommitInlineType { advance: false })
+        ),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+
+    let card_body = column![
+        row![
+            label(
+                format!("Print on {}", key.legend),
+                SANS_SEMIBOLD,
+                XS,
+                tokens.ink
+            ),
+            space::horizontal(),
+            label("Tab → next cap", MONO, TINY, tokens.subtle),
+        ]
+        .align_y(alignment::Vertical::Center),
+        input,
+        warn,
+        presets_row,
+        footer,
+    ]
+    .spacing(8);
+
+    let card = container(opaque(card_body))
+        .width(pop_w)
+        .padding(10)
+        .style(move |_| container::Style {
+            background: Some(tokens.surface.into()),
+            border: line(tokens.brand_line, MEDIUM),
+            shadow: Shadow {
+                color: Color::BLACK.scale_alpha(0.45),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 20.0,
+            },
+            ..container::Style::default()
+        });
+
+    Some(
+        container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(iced::padding::left(left).top(top))
             .into(),
     )
 }
@@ -598,6 +1372,59 @@ fn keyboard(studio: &Studio) -> Element<'_, Message> {
             tone,
             format!("{has}/{} have a cap", totals.seats),
         ));
+        let case_label = studio
+            .keyset
+            .placements
+            .get(studio.placement)
+            .and_then(|p| {
+                studio
+                    .project
+                    .now()
+                    .keyset
+                    .as_deref()?
+                    .placements
+                    .get(&p.name)?
+                    .case
+                    .as_ref()
+            })
+            .map_or_else(|| "Case · Usual".to_owned(), |c| format!("Case · {c}"));
+        let case_btn = button(label(
+            case_label,
+            SANS_MEDIUM,
+            TINY,
+            if studio.selected_case.is_selected() {
+                tokens.brand
+            } else {
+                tokens.muted
+            },
+        ))
+        .padding([3, 8])
+        .on_press(Message::SelectCase)
+        .style(move |_, status| {
+            let hot = studio.selected_case.is_selected() || status == button::Status::Hovered;
+            button::Style {
+                background: Some(
+                    if studio.selected_case.is_selected() {
+                        tokens.brand_soft
+                    } else if hot {
+                        tokens.hover
+                    } else {
+                        tokens.elevated
+                    }
+                    .into(),
+                ),
+                border: line(
+                    if studio.selected_case.is_selected() {
+                        tokens.brand
+                    } else {
+                        tokens.divider
+                    },
+                    999.0,
+                ),
+                ..button::Style::default()
+            }
+        });
+        title = title.push(case_btn);
     }
     let title = title.spacing(8).align_y(alignment::Vertical::Center);
     let backdrop = colour(studio.keyset.backdrop.hex);
@@ -607,7 +1434,12 @@ fn keyboard(studio: &Studio) -> Element<'_, Message> {
         scale: studio.scale,
         sized: Message::BoardSized,
     };
-    let picture = canvas(picture).width(Length::Fill).height(Length::Fill);
+    let picture = stack![
+        canvas(picture).width(Length::Fill).height(Length::Fill),
+        canvas(KeyboardOverlay(studio))
+            .width(Length::Fill)
+            .height(Length::Fill),
+    ];
     let picture = container(picture)
         .padding(1)
         .style(move |_| container::Style {

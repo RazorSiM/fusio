@@ -81,6 +81,28 @@ pub fn usual_script_face(profile: ProfileId, script: Script) -> Option<BundledFo
     }
 }
 
+/// The primary character that a standard legend prints in `script`, if that script maps it.
+#[must_use]
+pub fn script_sample(legend: &str, script: Script) -> Option<char> {
+    match script {
+        Script::Hiragana | Script::Katakana => {
+            let (_, ch, _) = kana::KEYS.iter().find(|&&(id, _, _)| id == legend)?;
+            if script == Script::Katakana && ('\u{3041}'..='\u{3096}').contains(ch) {
+                char::from_u32(*ch as u32 + 0x60)
+            } else {
+                Some(*ch)
+            }
+        }
+        Script::Hangul => hangul::KEYS
+            .iter()
+            .find(|&&(id, _, _)| id == legend)
+            .map(|&(_, ch, _)| ch),
+        Script::Cyrillic | Script::Greek | Script::GreekFull => {
+            alphabets::of(script)?.on_key(legend)
+        }
+    }
+}
+
 /// The standard legends as a kit prints them on caps of a profile, or what is wrong with its options,
 /// in `file`.
 ///

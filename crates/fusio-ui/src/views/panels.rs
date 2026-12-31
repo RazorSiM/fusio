@@ -1,6 +1,8 @@
 //! What opens over the kit sheet: the editors of a colour and a style, the list of problems, and the
 //! kits that can be added.
 
+use fusio_core::colour::HexColour;
+use fusio_core::kit::keyset::DEFAULT_COLOURWAY;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::coverage::{SeatStatus, Totals};
 use fusio_core::material::{Finish, InkProcess};
@@ -34,7 +36,7 @@ use crate::theme::{
 };
 use crate::typing::Field;
 
-/// How wide the editors are.
+/// How wide the docked editors are.
 pub const EDITOR: f32 = 420.0;
 
 /// The editor that is open, if one is, for a column of its own.
@@ -117,7 +119,7 @@ fn frame<'a>(
         Some(room) => container(thin_scrollbar(tokens, scrollable(content)))
             .max_height(room)
             .into(),
-        None => content.into(),
+        None => thin_scrollbar(tokens, scrollable(content).height(Length::Fill)),
     };
     column![
         bar(title),
@@ -139,8 +141,225 @@ fn centred(row: iced::widget::Row<'_, Message>, spacing: f32) -> Element<'_, Mes
         .into()
 }
 
+// ----------------------------------------------------------------------------------- contrast
+
+fn relative_luminance(hex: HexColour) -> f64 {
+    let [r, g, b] = hex.to_linear();
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG 2.1 contrast ratio between two sRGB colours, in `[1.0, 21.0]`.
+#[must_use]
+pub fn contrast_ratio(a: HexColour, b: HexColour) -> f64 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Highest-contrast palette colour against `against`, excluding `exclude`.
+fn best_contrast_colour(
+    seen: Seen<'_>,
+    against: HexColour,
+    exclude: &str,
+) -> Option<(String, f64)> {
+    seen.colours()
+        .filter(|&name| name != exclude)
+        .filter_map(|name| {
+            let hex = seen.colour(name)?.hex;
+            Some((name.to_owned(), contrast_ratio(against, hex)))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+fn contrast_row<'a>(
+    tokens: &'static Tokens,
+    heading: String,
+    cap_hex: HexColour,
+    ink_hex: HexColour,
+    fix: Option<(String, Message)>,
+) -> Element<'a, Message> {
+    let ratio = contrast_ratio(cap_hex, ink_hex);
+    let (tone, verdict) = if ratio >= 4.5 {
+        (Tone::Ok, "PASS")
+    } else if ratio >= 3.0 {
+        (Tone::Warn, "LOW")
+    } else {
+        (Tone::Error, "LOW CONTRAST")
+    };
+    let sample = container(label("Aa", SANS_SEMIBOLD, XS, colour(ink_hex)))
+        .center(22)
+        .style(move |_| container::Style {
+            background: Some(colour(cap_hex).into()),
+            border: line(tokens.divider, 4.0),
+            ..container::Style::default()
+        });
+    let top = row![
+        sample,
+        label(heading, SANS_MEDIUM, XS, tokens.ink),
+        space::horizontal(),
+        label(format!("{ratio:.1}:1"), MONO, MONO_SMALL, tokens.muted),
+        badge_mono(tokens, tone, verdict),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+    let fix_row = (ratio < 4.5)
+        .then(|| {
+            fix.map(|(best_name, msg)| {
+                row![
+                    label("Hard to read on this plastic", SANS, XS, tokens.muted),
+                    space::horizontal(),
+                    secondary(tokens, format!("Use {best_name}"), msg),
+                ]
+                .spacing(6)
+                .align_y(alignment::Vertical::Center)
+            })
+        })
+        .flatten();
+    let edge = if ratio < 3.0 {
+        tokens.error
+    } else if ratio < 4.5 {
+        tokens.warn
+    } else {
+        tokens.divider
+    };
+    let bg = if ratio < 3.0 {
+        tokens.error_soft
+    } else {
+        tokens.canvas
+    };
+    container(column![top, fix_row].spacing(6))
+        .padding([7, 9])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(bg.into()),
+            border: line(edge, SMALL),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Live contrast check for every style referencing `colour_name` as cap or legend ink.
+fn colour_contrast_section<'a>(
+    studio: &'a Studio,
+    colour_name: &str,
+) -> Option<Element<'a, Message>> {
+    let seen = studio.seen()?;
+    let tokens = studio.tokens;
+    let mut rows = Vec::new();
+    for (style_name, style) in seen.styles() {
+        let Some(cap_c) = seen.colour(&style.cap) else {
+            continue;
+        };
+        for &ink in InkChannel::ALL {
+            let ink_name = style.ink(ink);
+            if ink != InkChannel::Legend && ink_name == style.legend {
+                continue;
+            }
+            if style.cap != colour_name && ink_name != colour_name {
+                continue;
+            }
+            let Some(ink_c) = seen.colour(ink_name) else {
+                continue;
+            };
+            let fix = best_contrast_colour(seen, cap_c.hex, &style.cap)
+                .filter(|(best, _)| best != ink_name)
+                .map(|(best, _)| {
+                    let mut updated = style.clone();
+                    match ink {
+                        InkChannel::Legend => updated.legend.clone_from(&best),
+                        InkChannel::Sub => updated.sub = Some(best.clone()),
+                        InkChannel::Sub2 => updated.sub2 = Some(best.clone()),
+                    }
+                    (
+                        best,
+                        Message::Edit(Edit::SetStyle {
+                            name: style_name.to_owned(),
+                            style: updated,
+                        }),
+                    )
+                });
+            let heading = if ink == InkChannel::Legend {
+                format!("{style_name} ({} / {ink_name})", style.cap)
+            } else {
+                format!(
+                    "{style_name} · {} ({ink_name} on {})",
+                    ink.as_str(),
+                    style.cap
+                )
+            };
+            rows.push(contrast_row(tokens, heading, cap_c.hex, ink_c.hex, fix));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        column![
+            section_header(tokens, "Legend Readability", Some(rows.len())),
+            Column::with_children(rows).spacing(6),
+        ]
+        .spacing(6)
+        .into(),
+    )
+}
+
+/// Live contrast check for the inks of one style against its cap plastic colour.
+fn style_contrast_section<'a>(
+    studio: &'a Studio,
+    style_name: &str,
+    own: &Style,
+) -> Option<Element<'a, Message>> {
+    let seen = studio.seen()?;
+    let cap_c = seen.colour(&own.cap)?;
+    let tokens = studio.tokens;
+    let mut rows = Vec::new();
+    for &ink in InkChannel::ALL {
+        let ink_name = own.ink(ink);
+        if ink != InkChannel::Legend && ink_name == own.legend {
+            continue;
+        }
+        let Some(ink_c) = seen.colour(ink_name) else {
+            continue;
+        };
+        let fix = best_contrast_colour(seen, cap_c.hex, &own.cap)
+            .filter(|(best, _)| best != ink_name)
+            .map(|(best, _)| {
+                let mut updated = own.clone();
+                match ink {
+                    InkChannel::Legend => updated.legend.clone_from(&best),
+                    InkChannel::Sub => updated.sub = Some(best.clone()),
+                    InkChannel::Sub2 => updated.sub2 = Some(best.clone()),
+                }
+                (
+                    best,
+                    Message::Edit(Edit::SetStyle {
+                        name: style_name.to_owned(),
+                        style: updated,
+                    }),
+                )
+            });
+        let heading = format!("{} ({ink_name} on {})", ink.as_str(), own.cap);
+        rows.push(contrast_row(tokens, heading, cap_c.hex, ink_c.hex, fix));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        column![
+            section_header(tokens, "Legend Readability", Some(rows.len())),
+            Column::with_children(rows).spacing(6),
+        ]
+        .spacing(6)
+        .into(),
+    )
+}
+
 // ----------------------------------------------------------------------------------- a colour
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "docked colour editor includes HSV picker, hex/swatch/Lab, contrast guard and finish"
+)]
 fn of_colour<'a>(
     studio: &'a Studio,
     name: &'a str,
@@ -167,7 +386,33 @@ fn of_colour<'a>(
         border: line(tokens.divider, SMALL),
         ..container::Style::default()
     });
+    let revert = (studio.colourway != DEFAULT_COLOURWAY)
+        .then(|| {
+            let keyset = studio.project.now().keyset.as_deref()?;
+            let usual = keyset.palette.get(name)?;
+            (*usual != own).then(|| {
+                let edit = Edit::SetColour {
+                    name: name.to_owned(),
+                    colour: usual.clone(),
+                };
+                row![
+                    label(
+                        format!("Overridden in {}", studio.colourway),
+                        SANS,
+                        XS,
+                        tokens.muted
+                    ),
+                    space::horizontal(),
+                    secondary(tokens, "↺ Revert to default", Message::Edit(edit)),
+                ]
+                .spacing(8)
+                .align_y(alignment::Vertical::Center)
+            })
+        })
+        .flatten();
+    let (used, caps) = colour_uses(studio, name);
     let content = column![
+        revert,
         colour_field(tokens, hsv, studio.grip),
         hue_line(tokens, hsv, studio.grip),
         field(studio, "Name", Field::ColourName, name, ""),
@@ -189,22 +434,27 @@ fn of_colour<'a>(
         ]
         .spacing(8),
         lab,
+        colour_contrast_section(studio, name),
         section_header(tokens, "Plastic Finish", None),
         plastics(studio, &own),
+        label(used, SANS, XS, tokens.muted),
     ];
-    let (used, caps) = colour_uses(studio, name);
     let head = row![
+        ghost(tokens, "← Back", Some(Message::ClosePanel)),
         chip(tokens, colour(own.hex), 18.0),
         title(tokens, "Edit Colour"),
         space::horizontal(),
         badge_mono(tokens, Tone::Ok, "sRGB · D65"),
     ];
-    let footer = row![
-        ghost(
+    let select_btn = (!caps.is_empty()).then(|| {
+        secondary(
             tokens,
-            used,
-            (!caps.is_empty()).then_some(Message::Select(caps))
-        ),
+            format!("Select {} →", count(caps.len(), "cap")),
+            Message::Select(caps),
+        )
+    });
+    let footer = row![
+        select_btn,
         space::horizontal(),
         danger(
             tokens,
@@ -343,6 +593,12 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str, room: Option<f32>) -> Element
     let inks = InkChannel::ALL
         .iter()
         .map(|&ink| ink_row(studio, own, ink, colours(), set.clone()));
+    let kits: std::collections::BTreeSet<usize> = caps.iter().map(|at| at.kit).collect();
+    let used = format!(
+        "On {} in {}",
+        count(caps.len(), "cap"),
+        count(kits.len(), "kit")
+    );
     let content = column![
         preview,
         row![
@@ -356,24 +612,24 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str, room: Option<f32>) -> Element
         .spacing(8),
         section_header(tokens, "Inks & Process", Some(3)),
         Column::with_children(inks).spacing(6),
+        style_contrast_section(studio, name, own),
+        label(used, SANS, XS, tokens.muted),
     ];
-    let kits: std::collections::BTreeSet<usize> = caps.iter().map(|at| at.kit).collect();
-    let used = format!(
-        "On {} in {}",
-        count(caps.len(), "cap"),
-        count(kits.len(), "kit")
-    );
     let head = row![
+        ghost(tokens, "← Back", Some(Message::ClosePanel)),
         title(tokens, "Edit Style"),
         space::horizontal(),
         badge_mono(tokens, Tone::Brand, format!("styles.{name}"))
     ];
-    let footer = row![
-        ghost(
+    let select_btn = (!caps.is_empty()).then(|| {
+        secondary(
             tokens,
-            used,
-            (!caps.is_empty()).then_some(Message::Select(caps))
-        ),
+            format!("Select {} →", count(caps.len(), "cap")),
+            Message::Select(caps),
+        )
+    });
+    let footer = row![
+        select_btn,
         space::horizontal(),
         danger(
             tokens,

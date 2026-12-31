@@ -1,26 +1,37 @@
 //! The inspector: whatever is selected, or else the kit that is worked on and the keyset.
 
+use std::collections::BTreeMap;
+
+use fusio_core::colour::HexColour;
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::kit::kit::{Key, Kit};
 use fusio_core::material::InkProcess;
 use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
-use fusio_core::schema::{ColourRef, KeyHoming, KeysetFile};
-use fusio_core::surface::legends::ModifierForm;
+use fusio_core::schema::{ColourRef, KeyHoming, KeysetFile, LegendOptions};
+use fusio_core::surface::legends::standard::script_sample;
+use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::surface::novelties::BundledNovelty;
 use fusio_studio::colourways::Seen;
 use fusio_studio::edit::{Edit, KeyChange};
 use fusio_studio::spatial::KeyAt;
-use fusio_studio::typography::takes_form;
-use iced::widget::{Column, column, container, row, scrollable, space, text};
+use fusio_studio::typography::{has_small, script_name, split_graphemes, takes_form, with_script};
+use iced::widget::{Column, button, column, container, row, scrollable, space, text, text_input};
 use iced::{Element, Length, alignment};
 
 use super::compare;
-use crate::app::{BoardIsolation, Message, MoveDestination, Shown, Studio};
-use crate::components::{
-    ALT, COMMAND, Choice, Tone, badge_mono, card, danger, field, hairline, label, note, primary,
-    secondary, section_header, segments, select, thin_scrollbar, toggle_row,
+use crate::app::{
+    BoardIsolation, CustomPrintMode, Message, MoveDestination, PrintChoice, SheetMode, Shown,
+    Studio, Tab,
 };
-use crate::theme::{MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, Tokens, XS};
+use crate::components::{
+    ALT, COMMAND, Choice, Tone, badge_mono, card, chip, danger, field, hairline, input_style,
+    label, link, list_row, note, primary, secondary, section_header, segments, select,
+    thin_scrollbar, toggle_row,
+};
+use crate::icons::colour;
+use crate::theme::{
+    BASE, MD, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, TINY, Tokens, XS, line,
+};
 use crate::typing::Field;
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
@@ -28,6 +39,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     let compares = studio.shown == Shown::Compare;
     let content = match studio.selected[..] {
         _ if compares => compare::inspector(studio),
+        [] if studio.selected_case.is_selected() => of_case(studio),
         [] => of_keyset(studio),
         [only] => of_key(studio, only),
         _ => of_keys(studio),
@@ -48,6 +60,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
 pub fn file(studio: &Studio) -> &str {
     match studio.shown {
         Shown::Compare => KEYSET_FILE,
+        _ if studio.selected_case.is_selected() => KEYSET_FILE,
         _ => studio.kit().map_or(KEYSET_FILE, |kit| &kit.file),
     }
 }
@@ -292,37 +305,311 @@ impl<'a> Keys<'a> {
         )
     }
 
-    /// The form of those that can have one, if there are any: the others stay as they are.
-    fn form(&self) -> Option<Element<'a, Message>> {
+    /// Unified `Prints` block for selected cap(s): visual script/modifier tiles, Latin placement,
+    /// `Your own` custom text (1-per-cap or same-on-all), mixed-selection breakdown, and kit sync.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "unified Prints block renders script/modifier tiles, options and custom text"
+    )]
+    fn prints(&self) -> Element<'a, Message> {
         let studio = self.studio;
-        let keyset = studio.project.now().keyset.as_deref()?;
-        let able = self.keys.iter().filter_map(|(at, kit, _)| {
-            let entry = studio.entry(*at)?;
-            let form = entry.form.unwrap_or(kit.options.mods);
-            takes_form(keyset, entry).then(|| (at.in_file(&studio.keyset), form))
-        });
-        let (able, forms): (Vec<_>, Vec<_>) = able.unzip();
-        if able.is_empty() {
-            return None;
-        }
-        let own = common(forms.into_iter());
         let tokens = studio.tokens;
-        let forms = form_choices().map(|(name, form)| {
-            let change = KeyChange {
-                form: Some(Some(form)),
-                ..KeyChange::default()
+        let keyset_file = studio.project.now().keyset.as_deref();
+
+        let mut counts: BTreeMap<EffectivePrint, usize> = BTreeMap::new();
+        let mut has_override = false;
+        let mut has_script_override = false;
+        let mut active_scripts: Vec<(Script, bool, bool)> = Vec::new();
+        let mut any_mod_capable = false;
+        let mut mod_able_forms: Vec<ModifierForm> = Vec::new();
+        let mut any_scriptable = false;
+
+        for (at, kit, key) in &self.keys {
+            let entry = studio.entry(*at);
+            if let Some(entry) = entry {
+                if entry.prints.is_some() || entry.form.is_some() || entry.art.is_some() {
+                    has_override = true;
+                }
+                if entry.prints.as_ref().is_some_and(|p| p.text.is_none()) {
+                    has_script_override = true;
+                }
+                if let Some(kf) = keyset_file
+                    && {
+                        let mut probe = entry.clone();
+                        probe.art = None;
+                        probe.prints = None;
+                        takes_form(kf, &probe)
+                    }
+                {
+                    any_mod_capable = true;
+                    if entry.prints.as_ref().is_none_or(|p| p.text.is_none()) && entry.art.is_none()
+                    {
+                        mod_able_forms.push(entry.form.unwrap_or(kit.options.mods));
+                    }
+                }
+            }
+            if Script::ALL
+                .iter()
+                .any(|&s| script_sample(&key.legend, s).is_some())
+            {
+                any_scriptable = true;
+            }
+            let (eff, script_info) = effective_print(kit, key, entry);
+            *counts.entry(eff).or_default() += 1;
+            if let Some(info) = script_info {
+                active_scripts.push(info);
+            }
+        }
+
+        let is_mixed = counts.len() > 1;
+        let only_mods = any_mod_capable && !any_scriptable;
+        let custom_open = studio.custom_print.open;
+
+        let sample_key = (self.keys.len() == 1).then(|| self.keys[0].2.legend.as_str());
+        let tiles = if only_mods {
+            let mod_common = (mod_able_forms.len() == self.keys.len())
+                .then(|| common(mod_able_forms.iter().copied()))
+                .flatten();
+            let mod_mixed = mod_common.is_none() && !mod_able_forms.is_empty();
+            let row1 = row![
+                print_tile(
+                    tokens,
+                    "Aa",
+                    "Word",
+                    mod_common == Some(ModifierForm::Text),
+                    mod_mixed && mod_able_forms.contains(&ModifierForm::Text),
+                    Message::SetSelectedPrints(PrintChoice::Modifier(ModifierForm::Text)),
+                ),
+                print_tile(
+                    tokens,
+                    "⌘",
+                    "Icon",
+                    mod_common == Some(ModifierForm::Icon),
+                    mod_mixed && mod_able_forms.contains(&ModifierForm::Icon),
+                    Message::SetSelectedPrints(PrintChoice::Modifier(ModifierForm::Icon)),
+                ),
+                print_tile(
+                    tokens,
+                    "⌘A",
+                    "Both",
+                    mod_common == Some(ModifierForm::Both),
+                    mod_mixed && mod_able_forms.contains(&ModifierForm::Both),
+                    Message::SetSelectedPrints(PrintChoice::Modifier(ModifierForm::Both)),
+                ),
+            ]
+            .spacing(4);
+            let row2 = row![
+                print_tile(
+                    tokens,
+                    "Abc",
+                    "Your own",
+                    custom_open || (!is_mixed && counts.contains_key(&EffectivePrint::Custom)),
+                    is_mixed && counts.contains_key(&EffectivePrint::Custom),
+                    Message::ToggleCustomPrint(!studio.custom_print.open),
+                ),
+                print_tile(
+                    tokens,
+                    "—",
+                    "Blank",
+                    !is_mixed && counts.contains_key(&EffectivePrint::Blank),
+                    is_mixed && counts.contains_key(&EffectivePrint::Blank),
+                    Message::SetSelectedPrints(PrintChoice::Blank),
+                ),
+            ]
+            .spacing(4);
+            column![row1, row2].spacing(4)
+        } else {
+            let tile_for =
+                |eff: EffectivePrint, glyph: String, name: &'static str, msg: Message| {
+                    let on = !is_mixed && counts.contains_key(&eff);
+                    let partial = is_mixed && counts.contains_key(&eff);
+                    print_tile(tokens, glyph, name, on, partial, msg)
+                };
+            let glyph_for = |script: Script, fallback: &'static str| {
+                sample_key
+                    .and_then(|l| script_sample(l, script))
+                    .filter(|c| !c.is_ascii_punctuation())
+                    .map_or_else(|| fallback.to_owned(), |c| c.to_string())
             };
-            let edit = Edit::ChangeKeys {
-                keys: able.clone(),
-                change,
-            };
-            (name, own == Some(form), Some(Message::Edit(edit)))
+            let row1 = row![
+                tile_for(
+                    EffectivePrint::Latin,
+                    "A".to_owned(),
+                    "Latin",
+                    Message::SetSelectedPrints(PrintChoice::Latin),
+                ),
+                tile_for(
+                    EffectivePrint::Script(Script::Hangul),
+                    glyph_for(Script::Hangul, "한"),
+                    "Hangul",
+                    Message::SetSelectedPrints(PrintChoice::Script(Script::Hangul)),
+                ),
+                tile_for(
+                    EffectivePrint::Script(Script::Hiragana),
+                    glyph_for(Script::Hiragana, "あ"),
+                    "Hiragana",
+                    Message::SetSelectedPrints(PrintChoice::Script(Script::Hiragana)),
+                ),
+                tile_for(
+                    EffectivePrint::Script(Script::Katakana),
+                    glyph_for(Script::Katakana, "ア"),
+                    "Katakana",
+                    Message::SetSelectedPrints(PrintChoice::Script(Script::Katakana)),
+                ),
+            ]
+            .spacing(4);
+            let row2 = row![
+                tile_for(
+                    EffectivePrint::Script(Script::Cyrillic),
+                    glyph_for(Script::Cyrillic, "Ф"),
+                    "Cyrillic",
+                    Message::SetSelectedPrints(PrintChoice::Script(Script::Cyrillic)),
+                ),
+                tile_for(
+                    EffectivePrint::Script(Script::Greek),
+                    glyph_for(Script::Greek, "Ω"),
+                    "Greek",
+                    Message::SetSelectedPrints(PrintChoice::Script(Script::Greek)),
+                ),
+                print_tile(
+                    tokens,
+                    "Abc",
+                    "Your own",
+                    custom_open && !is_mixed,
+                    is_mixed && counts.contains_key(&EffectivePrint::Custom),
+                    Message::ToggleCustomPrint(!studio.custom_print.open),
+                ),
+                tile_for(
+                    EffectivePrint::Blank,
+                    "—".to_owned(),
+                    "Blank",
+                    Message::SetSelectedPrints(PrintChoice::Blank),
+                ),
+            ]
+            .spacing(4);
+            column![row1, row2].spacing(4)
+        };
+
+        let mixed_note = is_mixed.then(|| {
+            let parts: Vec<String> = counts
+                .iter()
+                .map(|(eff, n)| format!("{} · {n}", eff.label()))
+                .collect();
+            label(
+                format!("Mixed: {}", parts.join(", ")),
+                MONO,
+                TINY,
+                tokens.warn,
+            )
         });
-        let form = column![
-            label("Modifier Form", SANS_MEDIUM, XS, tokens.muted),
-            segments(tokens, forms, Length::Fill),
-        ];
-        Some(form.spacing(4).into())
+
+        let mod_strip = (!only_mods && any_mod_capable).then(|| {
+            let own = common(mod_able_forms.iter().copied());
+            let choices = form_choices().map(|(name, form)| {
+                (
+                    name,
+                    own == Some(form),
+                    Some(Message::SetSelectedPrints(PrintChoice::Modifier(form))),
+                )
+            });
+            column![
+                label("Modifiers in selection", SANS_MEDIUM, XS, tokens.muted),
+                segments(tokens, choices, Length::Fill),
+            ]
+            .spacing(4)
+        });
+
+        let script_opts = (!active_scripts.is_empty()).then(|| {
+            let script_only = common(active_scripts.iter().map(|(_, only, _)| *only));
+            let latin_choices = [
+                (
+                    "Kept beside it",
+                    script_only == Some(false),
+                    Some(Message::SetSelectedPrints(PrintChoice::ScriptOnly(false))),
+                ),
+                (
+                    "Replaced",
+                    script_only == Some(true),
+                    Some(Message::SetSelectedPrints(PrintChoice::ScriptOnly(true))),
+                ),
+            ];
+            let kana_small = active_scripts
+                .iter()
+                .any(|(s, _, _)| has_small(*s))
+                .then(|| {
+                    let is_on = common(
+                        active_scripts
+                            .iter()
+                            .filter(|(s, _, _)| has_small(*s))
+                            .map(|(_, _, small)| *small),
+                    ) == Some(true);
+                    toggle_row(
+                        tokens,
+                        "Small kana",
+                        "Shifted ぁぃぅぇぉ beside kana",
+                        is_on,
+                        Message::SetSelectedPrints(PrintChoice::SmallKana(!is_on)),
+                    )
+                });
+            let unmapped_note = common(active_scripts.iter().map(|(s, _, _)| *s)).and_then(|s| {
+                let mapped = studio.script_mapped_count(s);
+                let unmapped = studio.selected.len().saturating_sub(mapped);
+                (unmapped > 0).then(|| {
+                    text(format!(
+                        "{unmapped} selected cap{} have no {} legend and stay Latin",
+                        if unmapped == 1 { "" } else { "s" },
+                        script_name(s)
+                    ))
+                    .font(SANS)
+                    .size(XS)
+                    .color(tokens.muted)
+                })
+            });
+            column![
+                column![
+                    label("Latin letters", SANS_MEDIUM, XS, tokens.muted),
+                    segments(tokens, latin_choices, Length::Fill),
+                ]
+                .spacing(4),
+                kana_small,
+                unmapped_note,
+            ]
+            .spacing(6)
+        });
+
+        let custom_box = custom_open.then(|| custom_print_box(studio));
+
+        let actions = (has_override || has_script_override).then(|| {
+            let promote = has_script_override.then(|| {
+                secondary(
+                    tokens,
+                    "Use for the Whole Kit",
+                    Message::SetSelectedPrints(PrintChoice::ApplyToWholeKit),
+                )
+            });
+            let reset = has_override.then(|| {
+                link(
+                    tokens,
+                    "Back to Kit's",
+                    Message::SetSelectedPrints(PrintChoice::ResetToKit),
+                )
+            });
+            row![promote, space::horizontal(), reset]
+                .spacing(6)
+                .align_y(alignment::Vertical::Center)
+        });
+
+        column![
+            section_header(tokens, "Prints", None),
+            tiles,
+            mixed_note,
+            mod_strip,
+            script_opts,
+            custom_box,
+            actions,
+        ]
+        .spacing(8)
+        .into()
     }
 
     fn novelty(&self) -> Element<'a, Message> {
@@ -371,10 +658,183 @@ fn change_of<T>(
 
 fn form_choices() -> [(&'static str, ModifierForm); 3] {
     [
-        ("Text", ModifierForm::Text),
+        ("Word", ModifierForm::Text),
         ("Icon", ModifierForm::Icon),
         ("Both", ModifierForm::Both),
     ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EffectivePrint {
+    Latin,
+    Script(Script),
+    Custom,
+    Blank,
+}
+
+impl EffectivePrint {
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Latin => "Latin",
+            Self::Script(s) => script_name(s),
+            Self::Custom => "Your own",
+            Self::Blank => "Blank",
+        }
+    }
+}
+
+fn effective_print(
+    kit: &Kit,
+    key: &Key,
+    entry: Option<&fusio_core::schema::KeyEntry>,
+) -> (EffectivePrint, Option<(Script, bool, bool)>) {
+    if let Some(prints) = entry.and_then(|e| e.prints.as_ref()) {
+        if let Some(t) = &prints.text {
+            return if t.is_empty() {
+                (EffectivePrint::Blank, None)
+            } else {
+                (EffectivePrint::Custom, None)
+            };
+        }
+        if let Some(script) = prints.script {
+            return (
+                EffectivePrint::Script(script),
+                Some((script, prints.script_only, prints.small_kana)),
+            );
+        }
+        return (EffectivePrint::Latin, None);
+    }
+    if key.legend == "Blank" {
+        return (EffectivePrint::Blank, None);
+    }
+    if let Some(script) = kit.options.script {
+        return (
+            EffectivePrint::Script(script),
+            Some((script, kit.options.script_only, kit.options.small_kana)),
+        );
+    }
+    (EffectivePrint::Latin, None)
+}
+
+fn print_tile<'a>(
+    tokens: &'static Tokens,
+    glyph: impl Into<String>,
+    name: &'a str,
+    is_on: bool,
+    is_mixed: bool,
+    press: Message,
+) -> Element<'a, Message> {
+    let glyph = glyph.into();
+    let content = column![
+        label(
+            glyph,
+            SANS_SEMIBOLD,
+            BASE,
+            if is_on { tokens.brand } else { tokens.ink }
+        ),
+        label(
+            name,
+            SANS,
+            TINY,
+            if is_on { tokens.brand } else { tokens.muted }
+        ),
+    ]
+    .spacing(2)
+    .align_x(alignment::Horizontal::Center);
+    button(container(content).center_x(Length::Fill))
+        .padding([6, 4])
+        .width(Length::Fill)
+        .on_press(press)
+        .style(move |_, status| {
+            let ground = if is_on {
+                tokens.brand_soft
+            } else if status == button::Status::Hovered {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            let edge = if is_on {
+                tokens.brand
+            } else if is_mixed {
+                tokens.warn
+            } else {
+                tokens.divider
+            };
+            button::Style {
+                background: Some(ground.into()),
+                border: line(edge, SMALL),
+                text_color: tokens.ink,
+                ..button::Style::default()
+            }
+        })
+        .into()
+}
+
+/// `Your own` custom text box inside the `Prints` section (single cap or 1-grapheme-per-cap paste).
+fn custom_print_box(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let ordered = studio.selected_in_reading_order();
+    let multi = ordered.len() > 1;
+    let mode_toggle = multi.then(|| {
+        let choices = [
+            (
+                "One per Cap",
+                studio.custom_print.mode == CustomPrintMode::OnePerCap,
+                Some(Message::SetCustomPrintMode(CustomPrintMode::OnePerCap)),
+            ),
+            (
+                "The Same on All",
+                studio.custom_print.mode == CustomPrintMode::SameOnAll,
+                Some(Message::SetCustomPrintMode(CustomPrintMode::SameOnAll)),
+            ),
+        ];
+        segments(tokens, choices, Length::Fill)
+    });
+    let placeholder = if multi && studio.custom_print.mode == CustomPrintMode::OnePerCap {
+        "Type or paste one character per cap…"
+    } else {
+        "Type what prints on the cap…"
+    };
+    let input = text_input(placeholder, &studio.custom_print.text)
+        .on_input(Message::CustomPrintChanged)
+        .on_submit(Message::CommitCustomPrint)
+        .font(SANS)
+        .size(BASE)
+        .padding([6, 8])
+        .style(move |_, status| input_style(tokens, status, studio.custom_print.warning.is_none()));
+    let progress = (multi && studio.custom_print.mode == CustomPrintMode::OnePerCap).then(|| {
+        let count = split_graphemes(&studio.custom_print.text)
+            .len()
+            .min(ordered.len());
+        let next_hint = ordered
+            .get(count)
+            .map(|&at| format!("The next one goes on {}", studio.key(at).1.legend));
+        row![
+            label(
+                format!("{count} of {}", ordered.len()),
+                MONO,
+                TINY,
+                tokens.brand
+            ),
+            space::horizontal(),
+            next_hint.map(|h| label(h, SANS, TINY, tokens.muted)),
+        ]
+        .align_y(alignment::Vertical::Center)
+    });
+    let warn = studio
+        .custom_print
+        .warning
+        .as_deref()
+        .map(|w| note(w, tokens.warn, tokens.elevated));
+    let more = row![
+        space::horizontal(),
+        link(tokens, "Size, Place & Ink…", Message::Go(Tab::Legends)),
+    ];
+    container(column![mode_toggle, input, progress, warn, more].spacing(6))
+        .padding([8, 10])
+        .width(Length::Fill)
+        .style(move |_| card(tokens.canvas, tokens.divider))
+        .into()
 }
 
 fn of_key(studio: &Studio, at: KeyAt) -> Element<'_, Message> {
@@ -406,22 +866,22 @@ fn of_key(studio: &Studio, at: KeyAt) -> Element<'_, Message> {
         keys.window(),
     ];
     let look = column![
-        section_header(tokens, "Style & Legend", None),
+        section_header(tokens, "Style & Identity", None),
         keys.style(),
         field(
             studio,
-            "Legend (id or text:…)",
+            "Key identity (coverage)",
             Field::Legend,
             &key.legend,
             ""
         ),
-        keys.form(),
         keys.novelty(),
     ];
     let path = format!("{}.{}", kit.id, key.path());
     let title = heading(tokens, &key.legend, path, key.cap.to_string());
     column![
         title,
+        keys.prints(),
         kit_membership(studio),
         geometry.spacing(8),
         look.spacing(8),
@@ -435,12 +895,26 @@ fn of_keys(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let keys = Keys::of(studio);
     let count = keys.keys.len();
-    let title = heading(
-        tokens,
-        format!("{count} keys"),
-        "selection",
-        "Changes go to all of them".into(),
-    );
+    let matched_group = studio
+        .kit()
+        .filter(|_| studio.selected.iter().all(|at| at.kit == studio.kit))
+        .and_then(|kit| {
+            let indices: Vec<usize> = studio.selected.iter().map(|at| at.key).collect();
+            fusio_studio::kitting::matching_group(kit, &indices)
+        });
+    let (head_title, head_badge, head_about) = match matched_group {
+        Some(group) => (
+            group.label().to_owned(),
+            "group",
+            format!("{count} keys · changes go to all of them"),
+        ),
+        None => (
+            format!("{count} keys"),
+            "selection",
+            "Changes go to all of them".into(),
+        ),
+    };
+    let title = heading(tokens, head_title, head_badge, head_about);
     let geometry = column![
         section_header(tokens, "Cap Geometry", None),
         row![keys.row(), keys.shape()].spacing(8),
@@ -448,13 +922,13 @@ fn of_keys(studio: &Studio) -> Element<'_, Message> {
         keys.window(),
     ];
     let look = column![
-        section_header(tokens, "Style & Legend", None),
+        section_header(tokens, "Style & Novelty", None),
         keys.style(),
-        keys.form(),
         keys.novelty(),
     ];
     column![
         title,
+        keys.prints(),
         kit_membership(studio),
         geometry.spacing(8),
         look.spacing(8),
@@ -617,6 +1091,145 @@ fn deeds(studio: &Studio) -> Element<'_, Message> {
     container(deeds).padding(iced::padding::top(4)).into()
 }
 
+/// Case Inspector opened by clicking the keyboard case or Case badge in Kits & Colours.
+/// Updates `Placement.case` in `keyset.json` without copying built-in layouts.
+#[expect(
+    clippy::too_many_lines,
+    reason = "case inspector displays swatches, custom hex, backdrop and layout link together"
+)]
+fn of_case(studio: &Studio) -> Element<'_, Message> {
+    let tokens = studio.tokens;
+    let Some(placement) = studio.keyset.placements.get(studio.placement) else {
+        return of_keyset(studio);
+    };
+    let own_keyset = studio.project.now().keyset.as_deref();
+    let own_case = own_keyset
+        .and_then(|ks| ks.placements.get(&placement.name))
+        .and_then(|p| p.case.clone());
+    let usual_hex = HexColour::new(0xCF, 0xCA, 0xC0);
+
+    let title = heading(
+        tokens,
+        format!("{} · Case", placement.name),
+        "case",
+        "Case colour on this keyboard".into(),
+    );
+
+    let usual_row = list_row(
+        tokens,
+        row![
+            chip(tokens, colour(usual_hex), 18.0),
+            label("Usual", SANS_MEDIUM, BASE, tokens.ink),
+            space::horizontal(),
+            label("#CFCAC0", MONO, MONO_SMALL, tokens.muted),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center),
+        [6, 8],
+        own_case.is_none(),
+        Message::SetPlacementCase(None),
+    );
+
+    let mut palette_rows = Vec::new();
+    if let Some(seen) = studio.seen() {
+        for name in seen.colours() {
+            if let Some(c) = seen.colour(name) {
+                let is_on = matches!(&own_case, Some(ColourRef::Name(n)) if n == name);
+                palette_rows.push(list_row(
+                    tokens,
+                    row![
+                        chip(tokens, colour(c.hex), 18.0),
+                        label(name, SANS_MEDIUM, BASE, tokens.ink),
+                        space::horizontal(),
+                        label(c.hex.to_string(), MONO, MONO_SMALL, tokens.muted),
+                    ]
+                    .spacing(8)
+                    .align_y(alignment::Vertical::Center),
+                    [6, 8],
+                    is_on,
+                    Message::SetPlacementCase(Some(ColourRef::Name(name.to_owned()))),
+                ));
+            }
+        }
+    }
+    let swatches = Column::with_children(std::iter::once(usual_row).chain(palette_rows)).spacing(3);
+
+    let hex_val = match &own_case {
+        Some(ColourRef::Hex(hex)) => hex.to_string(),
+        _ => String::new(),
+    };
+    let custom_hex = field(
+        studio,
+        "Custom Hex (optional)",
+        Field::PlacementCaseHex,
+        hex_val,
+        "",
+    );
+
+    let backdrop_select = own_keyset.map(|own| {
+        let seen = studio.seen();
+        let backdrops = seen.into_iter().flat_map(Seen::colours);
+        let backdrops = backdrops.map(|name| Choice::new(ColourRef::Name(name.to_owned()), name));
+        let backdrop = seen.map_or(&own.backdrop, Seen::backdrop);
+        let hex = match backdrop {
+            ColourRef::Hex(hex) => Some(Choice::new(backdrop.clone(), hex.to_string())),
+            ColourRef::Name(_) => None,
+        };
+        select(
+            tokens,
+            "Backdrop",
+            backdrops.chain(hex).collect(),
+            Some(backdrop),
+            |c| Message::Edit(Edit::SetBackdrop(c)),
+        )
+    });
+
+    let finish_card = container(
+        column![
+            label("CASE FINISH", SANS_SEMIBOLD, XS, tokens.muted),
+            label(
+                "Anodised aluminium (more finishes coming soon)",
+                SANS,
+                XS,
+                tokens.subtle
+            ),
+        ]
+        .spacing(3),
+    )
+    .padding([8, 10])
+    .width(Length::Fill)
+    .style(move |_| card(tokens.canvas, tokens.divider));
+
+    let more_btn = button(
+        container(label("Angle, Split & Layout…", SANS_MEDIUM, XS, tokens.ink))
+            .center_x(Length::Fill),
+    )
+    .width(Length::Fill)
+    .padding([8, 10])
+    .on_press(Message::Go(Tab::Boards))
+    .style(move |_, status| {
+        let hot = status == button::Status::Hovered;
+        button::Style {
+            background: Some(if hot { tokens.hover } else { tokens.elevated }.into()),
+            border: crate::theme::line(if hot { tokens.border } else { tokens.divider }, 6.0),
+            text_color: tokens.ink,
+            ..button::Style::default()
+        }
+    });
+
+    column![
+        title,
+        section_header(tokens, "Case Colour", None),
+        swatches,
+        custom_hex,
+        backdrop_select,
+        finish_card,
+        more_btn,
+    ]
+    .spacing(10)
+    .into()
+}
+
 // ------------------------------------------------------------------------- the kit and the keyset
 
 fn of_keyset(studio: &Studio) -> Element<'_, Message> {
@@ -627,15 +1240,29 @@ fn of_keyset(studio: &Studio) -> Element<'_, Message> {
     let title = heading(tokens, &keyset.name, "keyset.json", about);
     let own = studio.project.now().keyset.as_deref();
     let parts = own.map(|own| column![keyset_fields(studio, own), kit_fields(studio)].spacing(10));
-    let hints = [
-        "Click or draw a box to select keys".to_owned(),
-        format!("Shift adds, {ALT} lets keys go anywhere"),
-        "Wheel zooms, middle button moves".to_owned(),
-        "Arrows move by the grid, with Shift by 1u".to_owned(),
-        format!("{COMMAND} D copies, Delete deletes"),
-        format!("{COMMAND} Z undoes, {COMMAND} 0 fits"),
-    ];
-    let hints = hints.map(|hint| label(hint, SANS, XS, tokens.subtle).into());
+    let hints: Vec<String> = match (studio.shown, studio.sheet_mode) {
+        (Shown::Keyboard, _) => vec![
+            "Click any cap on the keyboard to select it".to_owned(),
+            "Click the keyboard case to change its colour".to_owned(),
+            format!("{COMMAND} Z undoes"),
+        ],
+        (_, SheetMode::Select) => vec![
+            "Drag anywhere to draw a selection box; Shift adds".to_owned(),
+            "Double-click a cap to type what it prints".to_owned(),
+            "Arrows step selection; switch to Arrange to move caps".to_owned(),
+            format!("{COMMAND} D copies, Delete deletes, {COMMAND} Z undoes"),
+        ],
+        (_, SheetMode::Arrange) => vec![
+            format!("Drag caps to move; {ALT} lets keys go anywhere"),
+            "Wheel zooms, middle button or right-drag moves sheet".to_owned(),
+            "Arrows nudge by the grid, with Shift by 1u".to_owned(),
+            format!("{COMMAND} D copies, Delete deletes, {COMMAND} Z undoes"),
+        ],
+    };
+    let hints: Vec<Element<'_, Message>> = hints
+        .into_iter()
+        .map(|hint| label(hint, SANS, XS, tokens.subtle).into())
+        .collect();
     column![
         title,
         parts,
@@ -706,6 +1333,10 @@ fn keyset_fields<'a>(studio: &'a Studio, own: &'a KeysetFile) -> Element<'a, Mes
     .into()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "kit inspector includes metadata, kit-level print tiles, modifiers and override counts"
+)]
 fn kit_fields(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let files = &studio.project.now().kits;
@@ -716,7 +1347,7 @@ fn kit_fields(studio: &Studio) -> Element<'_, Message> {
         return space().into();
     };
     let forms = form_choices().map(|(name, form)| {
-        let options = fusio_core::schema::LegendOptions {
+        let options = LegendOptions {
             mods: form,
             ..own.legends.clone()
         };
@@ -725,6 +1356,152 @@ fn kit_fields(studio: &Studio) -> Element<'_, Message> {
             options,
         };
         (name, own.legends.mods == form, Some(Message::Edit(edit)))
+    });
+    let set_kit_script = |script: Option<Script>| {
+        Message::Edit(Edit::SetKitLegends {
+            id: kit.id.clone(),
+            options: with_script(&own.legends, script),
+        })
+    };
+    let script_tiles = column![
+        row![
+            print_tile(
+                tokens,
+                "A",
+                "Latin",
+                own.legends.script.is_none(),
+                false,
+                set_kit_script(None),
+            ),
+            print_tile(
+                tokens,
+                "한",
+                "Hangul",
+                own.legends.script == Some(Script::Hangul),
+                false,
+                set_kit_script(Some(Script::Hangul)),
+            ),
+            print_tile(
+                tokens,
+                "あ",
+                "Hiragana",
+                own.legends.script == Some(Script::Hiragana),
+                false,
+                set_kit_script(Some(Script::Hiragana)),
+            ),
+        ]
+        .spacing(4),
+        row![
+            print_tile(
+                tokens,
+                "ア",
+                "Katakana",
+                own.legends.script == Some(Script::Katakana),
+                false,
+                set_kit_script(Some(Script::Katakana)),
+            ),
+            print_tile(
+                tokens,
+                "Ф",
+                "Cyrillic",
+                own.legends.script == Some(Script::Cyrillic),
+                false,
+                set_kit_script(Some(Script::Cyrillic)),
+            ),
+            print_tile(
+                tokens,
+                "Ω",
+                "Greek",
+                own.legends.script == Some(Script::Greek),
+                false,
+                set_kit_script(Some(Script::Greek)),
+            ),
+        ]
+        .spacing(4),
+    ]
+    .spacing(4);
+    let kit_script_opts = own.legends.script.map(|script| {
+        let latin_choices = [
+            (
+                "Kept beside it",
+                !own.legends.script_only,
+                Some(Message::Edit(Edit::SetKitLegends {
+                    id: kit.id.clone(),
+                    options: LegendOptions {
+                        script_only: false,
+                        ..own.legends.clone()
+                    },
+                })),
+            ),
+            (
+                "Replaced",
+                own.legends.script_only,
+                Some(Message::Edit(Edit::SetKitLegends {
+                    id: kit.id.clone(),
+                    options: LegendOptions {
+                        script_only: true,
+                        ..own.legends.clone()
+                    },
+                })),
+            ),
+        ];
+        let small = has_small(script).then(|| {
+            toggle_row(
+                tokens,
+                "Small kana",
+                "Shifted ぁぃぅぇぉ beside kana",
+                own.legends.small_kana,
+                Message::Edit(Edit::SetKitLegends {
+                    id: kit.id.clone(),
+                    options: LegendOptions {
+                        small_kana: !own.legends.small_kana,
+                        ..own.legends.clone()
+                    },
+                }),
+            )
+        });
+        column![
+            column![
+                label("Latin letters", SANS_MEDIUM, XS, tokens.muted),
+                segments(tokens, latin_choices, Length::Fill),
+            ]
+            .spacing(4),
+            small,
+        ]
+        .spacing(6)
+    });
+    let overridden: Vec<KeyAt> = kit
+        .keys
+        .iter()
+        .enumerate()
+        .filter(|(_, k)| {
+            own.keys
+                .get(k.index)
+                .is_some_and(|e| e.prints.is_some() || e.form.is_some() || e.art.is_some())
+        })
+        .map(|(key, _)| KeyAt {
+            kit: studio.kit,
+            key,
+        })
+        .collect();
+    let overridden_row = (!overridden.is_empty()).then(|| {
+        let n = overridden.len();
+        row![
+            label(
+                format!(
+                    "{n} cap{} say{} otherwise",
+                    if n == 1 { "" } else { "s" },
+                    if n == 1 { "s" } else { "" }
+                ),
+                SANS,
+                XS,
+                tokens.muted
+            ),
+            space::horizontal(),
+            secondary(tokens, "Select Them", Message::Select(overridden)),
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center)
     });
     let title = format!("Kit · {}", kit.id);
     column![
@@ -735,11 +1512,15 @@ fn kit_fields(studio: &Studio) -> Element<'_, Message> {
             field(studio, "Y on Sheet", Field::KitY, units(kit.at.y), "u"),
         ]
         .spacing(8),
+        section_header(tokens, "Prints", None),
+        script_tiles,
+        kit_script_opts,
         column![
             label("Modifiers print as", SANS_MEDIUM, XS, tokens.muted),
             segments(tokens, forms, Length::Fill),
         ]
         .spacing(4),
+        overridden_row,
         row![
             secondary(tokens, "Select all", Message::SelectKit(studio.kit)),
             space::horizontal(),
