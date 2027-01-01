@@ -61,12 +61,26 @@ registry! {
         Hhkb7u = "hhkb-7u",
         /// A 60% board, ANSI: 61 keys.
         SixtyAnsi = "60-ansi",
+        /// A 60% winkeyless board with a 7u spacebar: 58 keys.
+        SixtyWkl = "60-wkl",
         /// A 65% board with a gap before the arrows, ANSI: 67 keys.
         SixtyFiveAnsi = "65-ansi",
+        /// A 65% winkeyless board with a 7u spacebar and a gap before the arrows: 65 keys.
+        SixtyFiveWkl = "65-wkl",
         /// A 75% board with a function row and the arrows set apart, ANSI: 83 keys.
         SeventyFiveAnsi = "75-ansi",
+        /// A 75% winkeyless board with a function row, a 7u spacebar and dropped arrows: 80 keys.
+        SeventyFiveWkl = "75-wkl",
         /// A tenkeyless board, ANSI: 87 keys.
         TklAnsi = "tkl-ansi",
+        /// A tenkeyless board, ISO: 88 keys.
+        TklIso = "tkl-iso",
+        /// A tenkeyless board with a 7u Tsangan bottom row, ANSI: 86 keys.
+        TklTsangan = "tkl-tsangan",
+        /// A tenkeyless winkeyless board with a 7u spacebar: 84 keys.
+        TklWkl = "tkl-wkl",
+        /// A compact 1800 board with a numpad and dropped arrows, ANSI: 98 keys.
+        Compact1800 = "1800-ansi",
         /// A full-size board, ANSI: 104 keys.
         FullAnsi = "full-ansi",
         /// A 40% board of 12 by 4 with a 2u spacebar: 47 keys.
@@ -91,9 +105,16 @@ impl ExampleBoard {
         match self {
             Self::Hhkb7u => hhkb::layout(),
             Self::SixtyAnsi => boards::sixty(),
+            Self::SixtyWkl => boards::sixty_wkl(),
             Self::SixtyFiveAnsi => boards::sixty_five(),
+            Self::SixtyFiveWkl => boards::sixty_five_wkl(),
             Self::SeventyFiveAnsi => boards::seventy_five(),
+            Self::SeventyFiveWkl => boards::seventy_five_wkl(),
             Self::TklAnsi => boards::tenkeyless(),
+            Self::TklIso => boards::tenkeyless_iso(),
+            Self::TklTsangan => boards::tenkeyless_tsangan(),
+            Self::TklWkl => boards::tenkeyless_wkl(),
+            Self::Compact1800 => boards::compact_1800(),
             Self::FullAnsi => boards::full(),
             Self::Ortho4x12 => boards::ortho(),
             Self::FortyStaggered => boards::forty_staggered(),

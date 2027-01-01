@@ -49,13 +49,17 @@ pub enum KitGrouping {
 }
 
 /// Featured target keyboards in the board-first wizard, ordered primary-first.
-pub const WIZARD_BOARDS: [ExampleBoard; 8] = [
+pub const WIZARD_BOARDS: [ExampleBoard; 12] = [
     ExampleBoard::TklAnsi,
+    ExampleBoard::SeventyFiveAnsi,
     ExampleBoard::SixtyFiveAnsi,
     ExampleBoard::Hhkb7u,
-    ExampleBoard::Alice,
+    ExampleBoard::TklIso,
+    ExampleBoard::TklTsangan,
     ExampleBoard::FullAnsi,
-    ExampleBoard::AliceArrowsIso,
+    ExampleBoard::Compact1800,
+    ExampleBoard::Alice,
+    ExampleBoard::FortyStaggered,
     ExampleBoard::Ortho4x12,
     ExampleBoard::Split3x6,
 ];
@@ -123,7 +127,7 @@ impl Scaffold {
             Self::Alice => &[
                 ExampleBoard::TklAnsi,
                 ExampleBoard::Alice,
-                ExampleBoard::Hhkb7u,
+                ExampleBoard::TklTsangan,
             ],
             Self::Forty => &[ExampleBoard::Ortho4x12, ExampleBoard::Split3x6],
         };

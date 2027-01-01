@@ -58,8 +58,8 @@ fn it_writes_the_files_and_says_so() {
             "fingerprint": fingerprint(&folder.path().join("demo"), Target::Kits, Underside::Closed).unwrap(),
             "files": [size("legends.png"), size("caps.glb"), size("manifest.json")],
             "distinct_caps": 16,
-            "legend_drawings": 100,
-            "kit_sheet": {"caps": 104, "cameras": ["Base", "Numpad", "Overview"], "probes": 104},
+            "legend_drawings": 101,
+            "kit_sheet": {"caps": 105, "cameras": ["Base", "Numpad", "Overview"], "probes": 105},
             "placements": [],
         })
     );
@@ -71,7 +71,7 @@ fn it_writes_the_files_and_says_so() {
     let text = String::from_utf8(out.stdout).unwrap();
     let print = report["fingerprint"].as_str().unwrap();
     for part in [
-        "104 caps",
+        "105 caps",
         "16 different caps",
         "caps.glb",
         "Overview",

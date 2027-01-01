@@ -20,7 +20,7 @@ fn json(out: &Output) -> Value {
 
 #[test]
 fn every_template_is_a_valid_project() {
-    for (template, kits, keys) in [("minimal", 1, 60), ("tkl", 2, 104)] {
+    for (template, kits, keys) in [("minimal", 1, 60), ("tkl", 2, 105)] {
         let parent = tempfile::tempdir().unwrap();
         let folder = parent.path().join("my-keyset");
         let out = fusio(&["init", "--template", template, "--json"], &folder);

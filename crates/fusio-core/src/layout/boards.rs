@@ -11,7 +11,7 @@ mod split;
 
 use super::body::Design;
 use crate::kit::import::{accepted, accepted_right_of_space};
-use crate::kit::templates::{KitPreset, sixty_five_board};
+use crate::kit::templates::{KitPreset, numpad_board, sixty_five_board};
 use crate::profile::SculptRow::{self, R1, R2, R3, R4};
 use crate::schema::{KeyEntry, LayoutFile, SchemaVersion, SeatEntry};
 
@@ -188,6 +188,14 @@ pub(super) fn sixty() -> LayoutFile {
     board.build()
 }
 
+/// Five rows of 15u, winkeyless with a 7u spacebar.
+pub(super) fn sixty_wkl() -> LayoutFile {
+    let mut board = LayoutBuilder::new("60 WKL");
+    letters(&mut board, 0.0, "Esc", 2.75);
+    wkl_bottom_row(&mut board, 4.0).gap(1.0).wide(1.5, "Ctrl");
+    board.build()
+}
+
 /// Five rows of 16u, with a gap before the arrows.
 pub(super) fn sixty_five() -> LayoutFile {
     let mut board = LayoutBuilder::new("65 ANSI");
@@ -196,9 +204,37 @@ pub(super) fn sixty_five() -> LayoutFile {
     board.build()
 }
 
+/// Five rows of 16u, winkeyless with a 7u spacebar and a gap before the arrows.
+pub(super) fn sixty_five_wkl() -> LayoutFile {
+    let mut board = LayoutBuilder::new("65 WKL");
+    let top: Vec<_> = sixty_five_board()
+        .build()
+        .keys
+        .into_iter()
+        .filter(|key| key.y < 4.0)
+        .collect();
+    board.keys_of_kit(top, [0.0, 0.0]);
+    wkl_bottom_row(&mut board, 4.0).gap(0.5).keys(ARROWS);
+    board.build()
+}
+
 /// Six rows. The arrows and the keys at the right stand by themselves.
 pub(super) fn seventy_five() -> LayoutFile {
     let mut board = LayoutBuilder::new("75 ANSI");
+    seventy_five_upper(&mut board);
+    bottom_row(&mut board, 5.25).keys(["Alt", "Fn", "Ctrl"]);
+    board.build()
+}
+
+/// Six rows, winkeyless with a 7u spacebar and dropped arrows.
+pub(super) fn seventy_five_wkl() -> LayoutFile {
+    let mut board = LayoutBuilder::new("75 WKL");
+    seventy_five_upper(&mut board);
+    wkl_bottom_row(&mut board, 5.25);
+    board.build()
+}
+
+fn seventy_five_upper(board: &mut LayoutBuilder) {
     board
         .row(0.0, 0.0, R1)
         .keys(["Esc"])
@@ -212,15 +248,13 @@ pub(super) fn seventy_five() -> LayoutFile {
         .keys(["Print Screen"])
         .gap(0.5)
         .keys(["Delete"]);
-    letters(&mut board, 1.25, "`", 1.75);
-    bottom_row(&mut board, 5.25).keys(["Alt", "Fn", "Ctrl"]);
+    letters(board, 1.25, "`", 1.75);
     board.row(15.5, 1.25, R1).keys(["Home"]);
     board.row(15.5, 2.25, R2).keys(["Page Up"]);
     board.row(15.5, 3.25, R3).keys(["Page Down"]);
     board.row(15.5, 4.25, R4).keys(["End"]);
     board.row(14.25, 4.5, R4).keys(["Up"]);
     board.row(13.25, 5.5, R4).keys(ARROWS);
-    board.build()
 }
 
 /// Six rows, with the navigation keys at the right.
@@ -228,13 +262,93 @@ pub(super) fn tenkeyless() -> LayoutFile {
     of_kits("TKL ANSI", &[(KitPreset::TklBase, [0.0, 0.0])])
 }
 
+/// Six rows, ISO, with the navigation keys at the right.
+pub(super) fn tenkeyless_iso() -> LayoutFile {
+    of_kits("TKL ISO", &[(KitPreset::Iso, [0.0, 0.0])])
+}
+
+/// Six rows, ANSI, with a 7u Tsangan bottom row and the navigation keys at the right.
+pub(super) fn tenkeyless_tsangan() -> LayoutFile {
+    let mut board = LayoutBuilder::new("TKL Tsangan");
+    let top: Vec<_> = KitPreset::TklBase
+        .kit()
+        .keys
+        .into_iter()
+        .filter(|key| key.y < 5.0)
+        .collect();
+    board.keys_of_kit(top, [0.0, 0.0]);
+    board
+        .row(0.0, 5.25, R4)
+        .wide(1.5, "Ctrl")
+        .keys(["Win"])
+        .wide(1.5, "Alt")
+        .wide(7.0, "Space")
+        .wide(1.5, "Alt")
+        .keys(["Win"])
+        .wide(1.5, "Ctrl")
+        .gap(0.25)
+        .keys(ARROWS);
+    board.build()
+}
+
+/// Six rows, winkeyless with a 7u spacebar and the navigation keys at the right.
+pub(super) fn tenkeyless_wkl() -> LayoutFile {
+    let mut board = LayoutBuilder::new("TKL WKL");
+    let top: Vec<_> = KitPreset::TklBase
+        .kit()
+        .keys
+        .into_iter()
+        .filter(|key| key.y < 5.0)
+        .collect();
+    board.keys_of_kit(top, [0.0, 0.0]);
+    wkl_bottom_row(&mut board, 5.25)
+        .gap(1.0)
+        .wide(1.5, "Ctrl")
+        .gap(0.25)
+        .keys(ARROWS);
+    board.build()
+}
+
+/// Compact 1800 layout with a numpad and dropped arrow cluster.
+pub(super) fn compact_1800() -> LayoutFile {
+    let mut board = LayoutBuilder::new("1800 ANSI");
+    board
+        .row(0.0, 0.0, R1)
+        .keys(["Esc"])
+        .gap(0.5)
+        .keys(["F1", "F2", "F3", "F4"])
+        .gap(0.25)
+        .keys(["F5", "F6", "F7", "F8"])
+        .gap(0.25)
+        .keys(["F9", "F10", "F11", "F12"])
+        .gap(1.5)
+        .keys(["Insert", "Home", "Page Up", "Delete"]);
+    letters(&mut board, 1.25, "`", 1.75);
+    bottom_row(&mut board, 5.25).keys(["Alt", "Fn", "Ctrl"]);
+    board.row(14.25, 4.5, R4).keys(["Up"]);
+    board.row(13.25, 5.5, R4).keys(ARROWS);
+    board
+        .row(15.5, 1.25, R1)
+        .keys(["Num Lock", "Num /", "Num *", "Num -"]);
+    board
+        .row(15.5, 2.25, R2)
+        .keys(["Num 7", "Num 8", "Num 9"])
+        .add("Num +", |seat| (seat.h, seat.row) = (2.0, R3));
+    board.row(15.5, 3.25, R3).keys(["Num 4", "Num 5", "Num 6"]);
+    board
+        .row(15.5, 4.25, R4)
+        .keys(["Num 1", "Num 2", "Num 3"])
+        .add("Num Enter", |seat| seat.h = 2.0);
+    board.row(16.5, 5.25, R4).keys(["Num 0", "Num ."]);
+    board.build()
+}
+
 /// The same with a numpad.
 pub(super) fn full() -> LayoutFile {
-    let kits = [
-        (KitPreset::TklBase, [0.0, 0.0]),
-        (KitPreset::Numpad, [18.5, 1.25]),
-    ];
-    of_kits("Full ANSI", &kits)
+    let mut board = LayoutBuilder::new("Full ANSI");
+    board.keys_of_kit(KitPreset::TklBase.kit().keys, [0.0, 0.0]);
+    board.keys_of_kit(numpad_board().build().keys, [18.5, 1.25]);
+    board.build()
 }
 
 /// Four rows of twelve, in line from front to back.
@@ -292,5 +406,16 @@ fn bottom_row(board: &mut LayoutBuilder, y: f64) -> SeatRow<'_> {
         .wide(1.25, "Win")
         .wide(1.25, "Alt")
         .wide(6.25, "Space");
+    row
+}
+
+/// A winkeyless 7u bottom row through the right Alt (leaving a 1u blocked gap for Win).
+fn wkl_bottom_row(board: &mut LayoutBuilder, y: f64) -> SeatRow<'_> {
+    let mut row = board.row(0.0, y, R4);
+    row.wide(1.5, "Ctrl")
+        .gap(1.0)
+        .wide(1.5, "Alt")
+        .wide(7.0, "Space")
+        .wide(1.5, "Alt");
     row
 }

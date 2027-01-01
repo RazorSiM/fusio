@@ -185,13 +185,18 @@ fn form<'a>(
 fn wizard_board_info(board: ExampleBoard) -> (&'static str, &'static str, &'static str) {
     match board {
         ExampleBoard::TklAnsi => ("TKL (80%)", "TKL", "Alphas, F-row, nav"),
+        ExampleBoard::SeventyFiveAnsi => ("75% ANSI", "75%", "F-row, 1.75u Shift, 1u mods"),
         ExampleBoard::SixtyFiveAnsi => ("65% ANSI", "65%", "1.75u Shift + nav col"),
-        ExampleBoard::Hhkb7u => ("HHKB / 60%", "HHKB", "7u space, split BS"),
-        ExampleBoard::Alice => ("Alice / Arisu", "Alice", "2.25/2.75u, extra B"),
-        ExampleBoard::FullAnsi => ("Full Size", "Full", "Adds Numpad block"),
-        ExampleBoard::AliceArrowsIso => ("Alice ISO", "ISO", "ISO Enter, short LShift"),
-        ExampleBoard::Ortho4x12 => ("40% Ortho", "40%", "1u mods, 2u space"),
+        ExampleBoard::Hhkb7u => ("HHKB", "HHKB", "7u space, split BS, R3 Ctrl"),
+        ExampleBoard::TklIso => ("TKL ISO", "ISO", "ISO Enter, short LShift, AltGr"),
+        ExampleBoard::TklTsangan => ("TKL WKL / Tsangan", "WKL / 7u", "7u space, 1.5u/1u mods"),
+        ExampleBoard::FullAnsi => ("Full Size", "Full", "Adds Numpad (2u 0)"),
+        ExampleBoard::Compact1800 => ("1800 Compact", "1800", "Compact numpad (1u 0)"),
+        ExampleBoard::Alice => ("Alice / Arisu", "Alice", "2u/2.75u spaces, extra B"),
+        ExampleBoard::FortyStaggered => ("40% Staggered", "40%", "4-row staggered, 6.25u"),
+        ExampleBoard::Ortho4x12 => ("40% Ortho", "Ortho", "1u grid, 2u space"),
         ExampleBoard::Split3x6 => ("Split 3x6", "Split", "Thumb 1.5u keys"),
+        ExampleBoard::AliceArrowsIso => ("Alice ISO", "Alice ISO", "Turned Alice + ISO Enter"),
         _ => (board_name(board), board.as_str(), ""),
     }
 }
@@ -274,12 +279,19 @@ fn board_first_section<'a>(
     });
 
     let group_row = grouping_card(tokens, start, drawn, total_caps);
+    let qmk_hint = label(
+        "Need another board? You can add any QMK keyboard later in Boards & Coverage.",
+        SANS,
+        TINY,
+        tokens.subtle,
+    );
     column![
         column![head, crate::components::hairline(tokens)]
             .spacing(6)
             .padding([4, 0]),
         grid(cards, board_cols),
         group_row,
+        qmk_hint,
     ]
     .spacing(8)
     .into()
@@ -771,9 +783,16 @@ pub fn board_name(board: ExampleBoard) -> &'static str {
     match board {
         ExampleBoard::Hhkb7u => "HHKB, 7u spacebar",
         ExampleBoard::SixtyAnsi => "60%, ANSI",
+        ExampleBoard::SixtyWkl => "60%, Winkeyless",
         ExampleBoard::SixtyFiveAnsi => "65%, ANSI",
+        ExampleBoard::SixtyFiveWkl => "65%, Winkeyless",
         ExampleBoard::SeventyFiveAnsi => "75%, ANSI",
+        ExampleBoard::SeventyFiveWkl => "75%, Winkeyless",
         ExampleBoard::TklAnsi => "Tenkeyless, ANSI",
+        ExampleBoard::TklIso => "Tenkeyless, ISO",
+        ExampleBoard::TklTsangan => "Tenkeyless, WKL / Tsangan 7u",
+        ExampleBoard::TklWkl => "Tenkeyless, Winkeyless",
+        ExampleBoard::Compact1800 => "1800 compact, ANSI",
         ExampleBoard::FullAnsi => "Full size, ANSI",
         ExampleBoard::Ortho4x12 => "40%, straight 4 x 12",
         ExampleBoard::FortyStaggered => "40%, staggered",

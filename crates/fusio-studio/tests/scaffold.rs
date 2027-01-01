@@ -333,10 +333,22 @@ fn board_first_scaffolds_match_caps_and_produce_valid_projects() {
         Scaffold::Alice
             .board_first()
             .boards
-            .contains(&ExampleBoard::Hhkb7u)
+            .contains(&ExampleBoard::TklTsangan)
     );
     assert_eq!(
         Start::board_first().boards,
         [ExampleBoard::TklAnsi].into_iter().collect()
     );
+
+    let mut extra = Start::board_first();
+    extra.boards = [
+        ExampleBoard::TklIso,
+        ExampleBoard::TklTsangan,
+        ExampleBoard::Compact1800,
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(problems(&extra), [] as [String; 0]);
+    let outlook = extra.outlook("Expanded").unwrap();
+    assert_eq!(extra.caps(), outlook.keyset.keys().count());
 }

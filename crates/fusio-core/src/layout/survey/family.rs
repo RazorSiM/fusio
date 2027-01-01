@@ -143,3 +143,25 @@ fn is_straight_alice(keys: &[Rect], width: f64) -> bool {
         .any(|pair| pair[1].x0 - pair[0].x1 >= 0.4);
     is_bar(first) && is_bar(second) && has_gap
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::layout::ExampleBoard;
+    use crate::profile::ProfileId;
+
+    #[test]
+    fn new_example_boards_classify_into_expected_families() {
+        let of = |board: ExampleBoard| {
+            let layout = Layout::new(&board.layout(), "test.json", ProfileId::Cherry).unwrap();
+            family(&layout, false)
+        };
+        assert_eq!(of(ExampleBoard::SixtyWkl), Family::Sixty);
+        assert_eq!(of(ExampleBoard::SixtyFiveWkl), Family::SixtyFive);
+        assert_eq!(of(ExampleBoard::SeventyFiveWkl), Family::SeventyFive);
+        assert_eq!(of(ExampleBoard::TklIso), Family::Tkl);
+        assert_eq!(of(ExampleBoard::TklTsangan), Family::Tkl);
+        assert_eq!(of(ExampleBoard::TklWkl), Family::Tkl);
+        assert_eq!(of(ExampleBoard::Compact1800), Family::NinetySix);
+    }
+}

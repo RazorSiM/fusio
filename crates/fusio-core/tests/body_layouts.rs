@@ -424,8 +424,14 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
         .into_iter()
         .map(|(name, seats, openings, islands)| (layout(name, seats), openings, islands));
     let openings = |board: ExampleBoard| match board {
-        ExampleBoard::SeventyFiveAnsi | ExampleBoard::FullAnsi => (9, 0),
-        ExampleBoard::TklAnsi => (8, 0),
+        ExampleBoard::SeventyFiveAnsi | ExampleBoard::SeventyFiveWkl | ExampleBoard::FullAnsi => {
+            (9, 0)
+        }
+        ExampleBoard::TklAnsi
+        | ExampleBoard::TklIso
+        | ExampleBoard::TklTsangan
+        | ExampleBoard::TklWkl
+        | ExampleBoard::Compact1800 => (8, 0),
         // One for each half, and one for the arrows. The islands are beside the column, and on the
         // ISO one beside the Enter.
         ExampleBoard::Alice => (2, 2),

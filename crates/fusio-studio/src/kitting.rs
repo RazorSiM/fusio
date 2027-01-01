@@ -716,10 +716,17 @@ fn compute_cascade_shifts(boxes: &mut [(String, [f64; 4])], root: &str) -> Vec<(
 fn board_kit_label(board: ExampleBoard) -> (&'static str, &'static str) {
     match board {
         ExampleBoard::FullAnsi => ("numpad", "Numpad"),
+        ExampleBoard::Compact1800 => ("1800", "1800 Compact"),
         ExampleBoard::TklAnsi => ("tkl", "TKL Extras"),
+        ExampleBoard::TklIso => ("iso", "ISO"),
+        ExampleBoard::TklTsangan => ("tsangan", "Tsangan"),
+        ExampleBoard::TklWkl => ("tkl-wkl", "TKL WKL"),
         ExampleBoard::SeventyFiveAnsi => ("75", "75% Extras"),
+        ExampleBoard::SeventyFiveWkl => ("75-wkl", "75% WKL"),
         ExampleBoard::SixtyFiveAnsi => ("65", "65% Extras"),
+        ExampleBoard::SixtyFiveWkl => ("65-wkl", "65% WKL"),
         ExampleBoard::SixtyAnsi => ("60", "60% Extras"),
+        ExampleBoard::SixtyWkl => ("60-wkl", "60% WKL"),
         ExampleBoard::Hhkb7u => ("hhkb", "HHKB"),
         ExampleBoard::Ortho4x12 => ("ortho", "40% Ortho"),
         ExampleBoard::FortyStaggered => ("forty", "40% Staggered"),
@@ -840,6 +847,7 @@ fn initial_base_kit(
 ) -> Result<KitFile, FusioError> {
     let exact_single = match boards[0] {
         ExampleBoard::TklAnsi => Some(KitPreset::TklBase),
+        ExampleBoard::TklIso => Some(KitPreset::Iso),
         ExampleBoard::Hhkb7u => Some(KitPreset::Hhkb),
         ExampleBoard::Ortho4x12 => Some(KitPreset::Forty),
         ExampleBoard::FortyStaggered => Some(KitPreset::FortyStaggered),

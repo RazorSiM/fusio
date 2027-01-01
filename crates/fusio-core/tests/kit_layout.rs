@@ -193,9 +193,9 @@ fn presets_are_the_usual_boards() {
         ),
         (
             KitPreset::Numpad,
-            17,
-            [4.0, 5.0],
-            &[(4.0, 4), (4.0, 4), (3.0, 3), (4.0, 4), (3.0, 2)],
+            18,
+            [4.0, 6.25],
+            &[(4.0, 4), (4.0, 4), (3.0, 3), (4.0, 4), (3.0, 2), (1.0, 1)],
         ),
         (
             KitPreset::Iso,
@@ -298,9 +298,10 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
 fn presets_have_every_legend_once_but_modifiers() {
     for preset in KitPreset::ALL {
         let kit = preset.kit();
-        // An Alice has a spacebar for each thumb, in several sizes.
+        // An Alice has a spacebar for each thumb in several sizes; a Numpad has 2u and 1u Num 0.
         let repeated: &[&str] = match preset {
             KitPreset::Alice => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Space"],
+            KitPreset::Numpad => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Num 0"],
             _ => &["Shift", "Ctrl", "Alt", "Win", "Fn"],
         };
         let mut legends: Vec<&str> = kit.keys.iter().map(|key| key.legend.as_str()).collect();

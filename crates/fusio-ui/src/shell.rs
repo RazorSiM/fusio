@@ -1114,7 +1114,7 @@ mod tests {
             );
             click(&mut shell, "Pick Raw Kit Presets");
             let caps = |shell: &Shell| new(shell).start.caps();
-            assert_eq!(caps(&shell), 87 + 17);
+            assert_eq!(caps(&shell), 87 + 18);
             click(&mut shell, "Numpad");
             click(&mut shell, "Alice extras");
             for words in ["SA", "Peat & Bone"] {
@@ -2156,7 +2156,7 @@ mod tests {
             ("HHKB 60%", "60 keys"),
             ("40% 12x4", "47 keys"),
             ("40% staggered", "43 keys"),
-            ("Numpad", "17 keys"),
+            ("Numpad", "18 keys"),
             ("Tsangan bottom row", "7 keys"),
         ];
         let widest = all.map(|(name, keys)| {
@@ -2376,7 +2376,7 @@ mod tests {
         );
         // Add 65% ANSI, HHKB, and Alice on top of TKL — zero duplicate alphas!
         click(&mut shell, "65% ANSI");
-        click(&mut shell, "HHKB / 60%");
+        click(&mut shell, "HHKB");
         click(&mut shell, "Alice / Arisu");
         let drawn = new(&shell).drawn().unwrap();
         assert!(drawn.outlook.deduped_count > 100);

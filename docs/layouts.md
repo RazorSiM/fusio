@@ -1,7 +1,7 @@
 # Keyboards
 
 A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
-kits cover the keyboard and what it looks like. Fusio has twelve [example boards](#the-example-boards)
+kits cover the keyboard and what it looks like. Fusio has nineteen [example boards](#the-example-boards)
 of common shapes, such as `example:tkl-ansi`. Any other keyboard is a file, which Fusio can write if
 [QMK](#importing-from-qmk) knows the board or [KLE](#importing-from-kle) has a drawing of it.
 
@@ -275,9 +275,16 @@ scaffold`](cli.md#fusio-kit-scaffold) writes them.
 | --- | --- | --- | --- |
 | `hhkb-7u` | 60 | `hhkb` | ![A 60% board without its two front corners, and a 7u spacebar](images/board-hhkb-7u.webp) |
 | `60-ansi` | 61 | `tkl-base` | ![A 60% board of five full rows](images/board-60-ansi.webp) |
+| `60-wkl` | 58 | `tkl-base` and `tsangan` | ![A 60% winkeyless board with a 7u spacebar and blocked 1u bottom corners](images/board-60-wkl.webp) |
 | `65-ansi` | 67 | `65` | ![A 65% board with a column at its right and a gap before the arrows](images/board-65-ansi.webp) |
+| `65-wkl` | 65 | `65` and `tsangan` | ![A 65% winkeyless board with a 7u spacebar, blocked Win key and a gap before the arrows](images/board-65-wkl.webp) |
 | `75-ansi` | 83 | `tkl-base` and `65` | ![A 75% board with a function row, a column at its right and the arrows a little lower](images/board-75-ansi.webp) |
+| `75-wkl` | 80 | `tkl-base`, `65` and `tsangan` | ![A 75% winkeyless board with a function row, a 7u spacebar and dropped arrows](images/board-75-wkl.webp) |
 | `tkl-ansi` | 87 | `tkl-base` | ![A tenkeyless board with the navigation keys and the arrows at its right](images/board-tkl-ansi.webp) |
+| `tkl-iso` | 88 | `iso` | ![A tenkeyless board with an ISO Enter, a short left Shift and AltGr](images/board-tkl-iso.webp) |
+| `tkl-tsangan` | 86 | `tkl-base` and `tsangan` | ![A tenkeyless board with a 7u spacebar and 1.5u and 1u modifiers in the bottom row](images/board-tkl-tsangan.webp) |
+| `tkl-wkl` | 84 | `tkl-base` and `tsangan` | ![A tenkeyless winkeyless board with a 7u spacebar and blocked Win keys](images/board-tkl-wkl.webp) |
+| `1800-ansi` | 98 | `tkl-base`, `65` and `numpad` | ![A compact 1800 board with a numpad, dropped arrows and a 1u 0](images/board-1800-ansi.webp) |
 | `full-ansi` | 104 | `tkl-base` and `numpad` | ![A full-size board with a numpad](images/board-full-ansi.webp) |
 | `ortho-4x12` | 47 | `40` | ![A 40% board of twelve straight columns with a 2u spacebar](images/board-ortho-4x12.webp) |
 | `40-staggered` | 43 | `40-staggered` | ![A 40% board with staggered rows and a 6.25u spacebar](images/board-40-staggered.webp) |
@@ -288,6 +295,6 @@ scaffold`](cli.md#fusio-kit-scaffold) writes them.
 
 Which row the caps on thumb keys have is a choice, as there is no usual one. The split has R4 there.
 
-There is one for each shape. For its variants, such as ISO or another bottom row, [import a
-standard layout of QMK](#importing-from-qmk): `60_iso`, or `60_ansi_tsangan`. Only the Alice is here
-in ISO as well, because QMK does not have its angles.
+There is one for each shape, plus `tkl-iso`, `tkl-tsangan`, `1800-ansi`, `alice-arrows-iso` and
+the winkeyless variants `60-wkl`, `65-wkl`, `75-wkl` and `tkl-wkl`. For other variants, such as
+`60_iso` or `60_ansi_tsangan`, [import a standard layout of QMK](#importing-from-qmk).

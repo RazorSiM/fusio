@@ -1055,7 +1055,7 @@ pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
         KitPreset::TklBase => ("TKL base", "ANSI, 87 keys"),
         KitPreset::SixtyFive => ("65%", "ANSI with a gap before the arrows, 71 keys"),
         KitPreset::Hhkb => ("HHKB 60%", "With a 7u spacebar, 60 keys"),
-        KitPreset::Numpad => ("Numpad", "17 keys"),
+        KitPreset::Numpad => ("Numpad", "18 keys"),
         KitPreset::Iso => ("TKL ISO", "ISO, 88 keys"),
         KitPreset::Forty => ("40% 12x4", "With a 2u spacebar, 47 keys"),
         KitPreset::FortyStaggered => ("40% staggered", "With a 6.25u spacebar, 43 keys"),
