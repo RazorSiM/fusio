@@ -49,7 +49,7 @@ sha2 = "0.11"
 # Reading a `.tar.gz`. flate2 is all Rust by default, and tar needs its features only to unpack.
 flate2 = "1"
 tar = { version = "0.4", default-features = false }
-jsonschema = { version = "0.67", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
 tempfile = "3"
 # Fusio Studio's window. "web-colors" mixes colours as browsers do, and leaves those of caps alone.
 iced = { version = "0.14", default-features = false, features = [
