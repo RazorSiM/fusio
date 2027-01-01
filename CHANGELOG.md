@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/RazorSiM/fusio/compare/v0.11.0...v0.11.1) (2027-01-01)
+
+
+### Bug Fixes
+
+* **ui:** keep focus and widen hit target in searchable key picker ([660024a](https://github.com/RazorSiM/fusio/commit/660024a3d9435a36ac776911f6890e246fd9fcd0))
+
 ## [0.11.0](https://github.com/RazorSiM/fusio/compare/v0.10.1...v0.11.0) (2027-01-01)
 
 
