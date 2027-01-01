@@ -68,7 +68,7 @@ pub fn previews(project: &Path, keyset: &Keyset) -> Result<Exported, FusioError>
     });
     let seen = seen.collect::<Result<Vec<_>, _>>()?;
     let layouts = keyset.placements.iter();
-    let layouts = layouts.map(|own| Layout::of(&own.layout, keyset.rows()));
+    let layouts = layouts.map(|own| Layout::for_placement(own, keyset.rows()));
     let layouts = layouts.collect::<Result<Vec<_>, _>>()?;
     let placed: Vec<Vec<Placed>> = seen
         .iter()
@@ -181,5 +181,72 @@ impl Counts {
                 })
                 .collect(),
         }
+    }
+
+    /// Format the BOM cap counts table as RFC 4180 CSV (`CapSpec,<kit1>,...,All`).
+    #[must_use]
+    pub fn to_csv(&self) -> String {
+        fn escape(field: &str) -> String {
+            let neutralized = if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                std::borrow::Cow::Owned(format!("'{field}"))
+            } else {
+                std::borrow::Cow::Borrowed(field)
+            };
+            if neutralized.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", neutralized.replace('"', "\"\""))
+            } else {
+                neutralized.into_owned()
+            }
+        }
+        let mut out = String::from("CapSpec");
+        for kit in &self.kits {
+            out.push(',');
+            out.push_str(&escape(kit));
+        }
+        out.push_str(",All\n");
+        for (cap, counts) in &self.caps {
+            let cap_str = cap.to_string();
+            let short = cap_str.split_once(' ').map_or(&*cap_str, |(_, s)| s);
+            out.push_str(&escape(short));
+            let mut total = 0usize;
+            for &n in counts {
+                total += n;
+                out.push(',');
+                out.push_str(&n.to_string());
+            }
+            out.push(',');
+            out.push_str(&total.to_string());
+            out.push('\n');
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_csv_neutralizes_formula_injection_in_kit_names() {
+        let counts = Counts {
+            kits: vec![
+                "=SUM(1,2)".to_owned(),
+                "+cmd|' /C calc'!A0".to_owned(),
+                "-1+2".to_owned(),
+                "@foo".to_owned(),
+                "\tbar".to_owned(),
+                "\rbaz".to_owned(),
+                "Base, \"1\"".to_owned(),
+            ],
+            caps: Vec::new(),
+            keys: 0,
+            legends: 0,
+            plastics: Vec::new(),
+        };
+        let csv = counts.to_csv();
+        assert_eq!(
+            csv,
+            "CapSpec,\"'=SUM(1,2)\",'+cmd|' /C calc'!A0,'-1+2,'@foo,'\tbar,\"'\rbaz\",\"Base, \"\"1\"\"\",All\n"
+        );
     }
 }

@@ -51,6 +51,23 @@ A font of yours takes the same places and sizes, but its own weight.
 
 ![Q to Y with hiragana, katakana, hangul, Cyrillic and Greek letters beside the Latin ones](images/scripts.webp)
 
+### What a single cap prints
+
+A key's `legend` says which key it is for [coverage](layouts.md#coverage) and layout matching. Add
+`prints` to a key when that single cap should print something else than the kit's `legends` options
+without changing which key it is:
+
+- `script`, `script_only` and `small_kana` override the kit's script on that key alone (an empty
+  `{}` overrides a kit's script back to plain Latin).
+- `text` prints literal text instead of the standard legend, with an optional `family` naming a
+  bundled font or one of `fonts.faces`.
+- `blank` prints nothing on the cap while keeping `legend` as the key's identity.
+
+`prints` cannot be combined with `art`, and `blank` cannot be combined with any other `prints`
+field. `script_only` and `small_kana` cannot be combined with `text`. `family` cannot be used
+without `text`, and `text` cannot be empty or whitespace only. `form` cannot be combined with
+`prints.text` or `prints.blank`.
+
 ### Words, icons or a mix
 
 Shift, Tab, Enter and the other modifiers can print as a word, as an icon, or as both:

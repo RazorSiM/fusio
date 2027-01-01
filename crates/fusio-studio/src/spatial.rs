@@ -84,6 +84,21 @@ pub fn keys_in<'a>(
     touched.map(|(at, _, _)| at).collect()
 }
 
+/// Which of these [`keys`] have their centre inside an upright selection box on the kit sheet.
+#[must_use]
+pub fn keys_centered_in<'a>(
+    keys: impl Iterator<Item = (KeyAt, &'a Kit, &'a Key)>,
+    area: Rect,
+) -> Vec<KeyAt> {
+    let area = area.abs();
+    keys.filter(|(_, kit, key)| {
+        let c = rect(kit, key).center();
+        c.x >= area.x0 && c.x <= area.x1 && c.y >= area.y0 && c.y <= area.y1
+    })
+    .map(|(at, _, _)| at)
+    .collect()
+}
+
 /// Whether two rectangles have some area in common. If not, one of their sides has all of the
 /// other beyond it.
 fn touch(a: &[Point; 4], b: &[Point; 4]) -> bool {
@@ -158,6 +173,25 @@ pub fn free_place(keyset: &Keyset, kit: &str, size: [f64; 2]) -> Point {
     let taken: Vec<Rect> = keys(keyset)
         .map(|(_, kit, key)| key.footprint().bounds() + kit.at.to_vec2())
         .collect();
+    free_place_against(kit, &taken, size, FAR)
+}
+
+/// A place inside `kit` (in kit-local coordinates) avoiding only `kit`'s own keys — used when
+/// lower kits on the sheet will be shifted down to make room for `kit`'s growth.
+#[must_use]
+pub fn free_place_in_kit(kit: &Kit, size: [f64; 2]) -> Point {
+    let taken: Vec<Rect> = kit
+        .keys
+        .iter()
+        .map(|key| key.footprint().bounds() + kit.at.to_vec2())
+        .collect();
+    free_place_against(kit, &taken, size, 200.0)
+}
+
+fn free_place_against(kit: &Kit, taken: &[Rect], size: [f64; 2], far: f64) -> Point {
+    if kit.keys.is_empty() {
+        return Point::ZERO;
+    }
     let own = kit.bounds();
     let steps = |from: f64, to: f64| {
         (0..=((to - from) / 0.25).round() as i32).map(move |n| from + f64::from(n) * 0.25)
@@ -169,7 +203,7 @@ pub fn free_place(keyset: &Keyset, kit: &str, size: [f64; 2]) -> Point {
         .map(|key| key.rect.y0)
         .fold(own.y0, f64::max);
     let right = (own.x1 - size[0]).max(own.x0);
-    let places = steps(lowest, own.y1 + FAR)
+    let places = steps(lowest, own.y1 + far)
         .flat_map(|y| steps(own.x0, right).map(move |x| Point::new(x, y)));
     let is_free = |at: &Point| {
         let place = Rect::from_origin_size(*at + kit.at.to_vec2(), (size[0], size[1]));
@@ -248,6 +282,20 @@ mod tests {
         assert_eq!(
             keys_in(keys(&keyset), Rect::new(-1.0, 0.0, 0.4, 1.0)).len(),
             0
+        );
+    }
+
+    #[test]
+    fn keys_centered_in_normalizes_inverted_rect() {
+        let keyset = with("plain", 1.0, 1.0, 0.0);
+        // Key centre is (0.5, 0.5); inverted rect from (1, 1) to (0, 0) must still include it.
+        assert_eq!(
+            keys_centered_in(keys(&keyset), Rect::new(1.0, 1.0, 0.0, 0.0)),
+            vec![FIRST.unwrap()]
+        );
+        assert_eq!(
+            keys_centered_in(keys(&keyset), Rect::new(2.0, 2.0, 1.0, 1.0)),
+            vec![]
         );
     }
 

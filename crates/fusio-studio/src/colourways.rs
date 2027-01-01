@@ -97,7 +97,7 @@ impl<'a> Seen<'a> {
 }
 
 /// Something about a colourway that is not as in the keyset's own colours.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Difference {
     /// `Damson`, or what of a style: `mod · legend`.
     pub what: String,
@@ -106,6 +106,8 @@ pub struct Difference {
     pub now: HexColour,
     /// What is different, in a word.
     pub says: String,
+    /// An edit that restores this entry to the keyset's own (`default`) value, if possible.
+    pub revert: Option<Edit>,
 }
 
 /// All that differs, the colours first.
@@ -117,6 +119,7 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
     ) else {
         return Vec::new();
     };
+    let in_cw = |edit: Edit| edit.in_colourway(colourway);
     let colours = seen.colours().filter_map(|name| {
         let (before, now) = (usual.colour(name), seen.colour(name)?);
         if before == Some(now) {
@@ -131,17 +134,26 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
             Some(_) => now.swatch.clone().unwrap_or_else(|| "No ref".to_owned()),
             None => now.hex.to_string(),
         };
+        let revert = before.map(|before| {
+            let (name, colour) = (name.to_owned(), before.clone());
+            in_cw(Edit::SetColour { name, colour })
+        });
         Some(Difference {
             what: name.to_owned(),
             before: before.map(|before| before.hex),
             now: now.hex,
             says,
+            revert,
         })
     });
     let styles = seen.styles().flat_map(|(name, now)| {
         let before = usual.style(name).unwrap_or(now);
         let hex = |seen: Seen, colour: &str| seen.colour(colour).map(|colour| colour.hex);
-        let cap = (before.cap != now.cap).then(|| ("cap", &*before.cap, &*now.cap, None));
+        let cap = (before.cap != now.cap).then(|| {
+            let mut reverted = now.clone();
+            reverted.cap.clone_from(&before.cap);
+            ("cap", &*before.cap, &*now.cap, None, reverted)
+        });
         let inks = InkChannel::ALL.iter().filter_map(|&ink| {
             let own = |style: &Style| match ink {
                 InkChannel::Legend => Some(style.legend.clone()),
@@ -151,17 +163,38 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
             let process = now.process(ink);
             let process = (before.process(ink) != process).then(|| process.as_str());
             let is_other = own(before) != own(now);
-            (is_other || process.is_some())
-                .then(|| (ink.as_str(), before.ink(ink), now.ink(ink), process))
+            (is_other || process.is_some()).then(|| {
+                let mut reverted = now.clone();
+                match ink {
+                    InkChannel::Legend => reverted.legend.clone_from(&before.legend),
+                    InkChannel::Sub => reverted.sub.clone_from(&before.sub),
+                    InkChannel::Sub2 => reverted.sub2.clone_from(&before.sub2),
+                }
+                reverted.process.remove(&ink);
+                if let Some(&p) = before.process.get(&ink) {
+                    reverted.process.insert(ink, p);
+                }
+                (
+                    ink.as_str(),
+                    before.ink(ink),
+                    now.ink(ink),
+                    process,
+                    reverted,
+                )
+            })
         });
         let parts = cap.into_iter().chain(inks).collect::<Vec<_>>().into_iter();
-        parts.filter_map(move |(part, before, now, process)| {
+        parts.filter_map(move |(part, before, now, process, reverted)| {
             let says = if before == now { process? } else { now };
             Some(Difference {
                 what: format!("{name} · {part}"),
                 before: hex(usual, before),
                 now: hex(seen, now)?,
                 says: says.to_owned(),
+                revert: Some(in_cw(Edit::SetStyle {
+                    name: name.to_owned(),
+                    style: reverted,
+                })),
             })
         })
     });
@@ -171,6 +204,7 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
             before: usual.hex(usual.backdrop()),
             now: seen.hex(seen.backdrop())?,
             says: seen.backdrop().to_string(),
+            revert: Some(Edit::SetBackdrop(usual.backdrop().clone()).in_colourway(colourway)),
         })
     });
     let all = colours.chain(styles).chain(backdrop.flatten());

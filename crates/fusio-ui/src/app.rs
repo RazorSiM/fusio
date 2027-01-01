@@ -18,7 +18,7 @@ use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
 use fusio_studio::catalogue::Catalogue;
 use fusio_studio::colourways::Seen;
-use fusio_studio::compiled::{Compiled, Looks, MissingCap};
+use fusio_studio::compiled::{Compiled, Looks};
 use fusio_studio::draft::kit_path;
 use fusio_studio::edit::{Edit, KeyRef, free_name};
 use fusio_studio::project::{Project, Reloaded};
@@ -42,6 +42,7 @@ use crate::hsv::Hsv;
 use crate::import::{self, Import};
 use crate::jobs::{Board, Done, Job, Picture, Sheet};
 use crate::legends::{self, Legends};
+use crate::palette::{self, PaletteState};
 use crate::panel::Panel;
 use crate::qmk::{self, Qmk};
 use crate::render::{self, Render, Subject};
@@ -117,11 +118,105 @@ pub enum Message {
     AddColour,
     AddStyle,
     AddPreset(KitPreset),
-    /// Add a cap that a keyboard needs to a kit.
-    AddMissing {
-        kit: String,
-        cap: MissingCap,
+    /// Toggle whether `+ Scaffold` strips duplicate caps (`true`) or adds a full standalone kit.
+    PresetOnlyMissing(bool),
+    /// Create a new empty kit at a clean sheet position.
+    AddEmptyKit,
+    /// Move kit at `index` up (`-1`) or down (`+1`) in kit priority order.
+    ReorderKit(usize, isize),
+    /// Toggle auto-tidying source rows when moving caps between kits.
+    SetAutoTidy(bool),
+    /// Stage a destination kit in the Inspector `KIT MEMBERSHIP` dropdown to preview coverage impact.
+    SetMoveTarget(Option<MoveDestination>),
+    /// Move currently selected caps to an existing kit or a newly created kit in one Undo step.
+    MoveSelectedTo(MoveDestination),
+    /// Track sidebar kit drop target hover while dragging keys from the sheet.
+    HoverKitDrop(Option<MoveDestination>),
+    /// Clear sidebar kit drop target only if it still matches this destination.
+    LeaveKitDrop(MoveDestination),
+    /// Filter/isolate caps on the sheet by board usage (`None` = All).
+    IsolateByBoard(Option<BoardIsolation>),
+    /// Jump to Boards & Coverage on a board with its one-question missing-caps card open.
+    OpenBoardQuestion(String),
+    /// Switch kit sheet pointer mode between Select (default) and Arrange.
+    SetSheetMode(SheetMode),
+    /// Select all keys of a functional group in the active kit (Shift adds).
+    SelectGroup(fusio_studio::kitting::KeyGroup),
+    /// Select the active keyboard's case in Kits & Colours to edit its colour.
+    SelectCase,
+    /// Set the active placement's case colour (`None` restores `Usual`).
+    SetPlacementCase(Option<fusio_core::schema::ColourRef>),
+    /// Choose whether clicking a palette colour while caps are selected colours caps or letters.
+    SetColourTarget(ColourTarget),
+    /// Apply a palette colour directly to the currently selected caps.
+    ApplyColourToSelection(String),
+    /// Apply an existing style directly to the currently selected caps.
+    ApplyStyleToSelection(String),
+    /// Preview a hovered palette colour on the currently selected caps without an Undo step.
+    HoverColour(Option<String>),
+    /// Clear hovered palette colour only if it still matches this name.
+    LeaveColour(String),
+    /// Preview a hovered style on the currently selected caps without an Undo step.
+    HoverStyle(Option<String>),
+    /// Clear hovered style only if it still matches this name.
+    LeaveStyle(String),
+    /// Track keyboard modifiers for Shift-clicking group chips and overlays.
+    ModifiersChanged(keyboard::Modifiers),
+    /// Change what the selected caps print (script, Latin, modifier form, blank, reset, or promote to kit).
+    SetSelectedPrints(PrintChoice),
+    /// Open or close the `Your own` custom text box in the Inspector `Prints` block.
+    ToggleCustomPrint(bool),
+    /// Switch multi-cap custom text assignment between one grapheme per cap and same on all.
+    SetCustomPrintMode(CustomPrintMode),
+    /// Live-edit custom text for selected cap(s) in the Inspector `Prints` block.
+    CustomPrintChanged(String),
+    /// Commit live custom print typing.
+    CommitCustomPrint,
+    /// Open inline typing popover under a double-clicked cap on the kit sheet.
+    StartInlineType(KeyAt),
+    /// Update inline typing text draft and re-check font coverage.
+    InlineTypeChanged(String),
+    /// Commit inline typing (`Enter` closes; `Tab` advances to the next cap in reading order).
+    CommitInlineType {
+        advance: bool,
     },
+    /// Cancel inline typing without creating an Undo step.
+    CancelInlineType,
+    /// Apply a quick script/Latin/Blank preset from the inline typing popover.
+    InlineTypePreset(PrintChoice),
+    /// Open floating right-click context menu on the kit sheet.
+    OpenContextMenu {
+        at: iced::Point,
+        key: Option<KeyAt>,
+    },
+    /// Expand a submenu inside the right-click context menu.
+    ContextMenuSub(Option<ContextSubmenu>),
+    /// Close the right-click context menu.
+    CloseContextMenu,
+    /// Filter current selection down to a single functional group.
+    KeepOnlyGroup(fusio_studio::kitting::KeyGroup),
+    /// Select all keys on the sheet matching the first selected key's style, row, or size.
+    SelectSame(SameKind),
+    /// Open or close the `+ Cap` quick-add popover on the kit sheet.
+    ToggleAddCap,
+    /// Update the legend text in the `+ Cap` popover.
+    AddCapLegend(String),
+    /// Pick a ranked `(width, height, row, shape)` candidate (and optional legend) in `+ Cap`.
+    AddCapCandidate {
+        legend: Option<String>,
+        w: f64,
+        h: f64,
+        row: fusio_core::profile::SculptRow,
+        shape: Option<fusio_core::profile::CapShape>,
+    },
+    /// Update custom width input in `+ Cap`.
+    AddCapWidth(String),
+    /// Change sculpt row in `+ Cap`.
+    AddCapRow(fusio_core::profile::SculptRow),
+    /// Change style in `+ Cap`.
+    AddCapStyle(String),
+    /// Commit the new cap in `+ Cap` (stays ready for the next cap).
+    CommitAddCap,
 
     /// The next one of the grids that keys stop on.
     Snap,
@@ -169,6 +264,16 @@ pub enum Message {
     /// What the files came to after so many moves of the pointer.
     Loaded(u64, Arc<Result<Compiled, String>>),
     /// So many pixels of the screen are one of the window.
+    /// Open the `Ctrl+K` command palette.
+    OpenPalette,
+    ClosePalette,
+    PaletteQuery(String),
+    PaletteChip(String),
+    PaletteMove(isize),
+    PaletteRun(usize),
+    PaletteRunCurrent,
+    /// Open a documentation URL in the system browser.
+    OpenUrl(&'static str),
     Scaled(f32),
 }
 
@@ -205,6 +310,156 @@ struct Moves {
 pub enum Part {
     Sheet,
     Keyboard,
+}
+
+/// Active board-usage isolation filter above the kit sheet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoardIsolation {
+    /// Caps used by two or more placements.
+    SharedCore,
+    /// Caps used exclusively by this placement and no other.
+    BoardOnly(String),
+}
+
+/// Destination for moving selected caps between kits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveDestination {
+    Kit(String),
+    NewKit,
+}
+
+/// How left-dragging and arrow keys behave on the kit sheet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SheetMode {
+    /// Dragging draws a selection box (even starting on a cap); arrow keys navigate selection.
+    #[default]
+    Select,
+    /// Dragging moves selected caps; arrow keys nudge selected caps.
+    Arrange,
+}
+
+/// What the right inspector shows when no keys are selected.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CaseFocus {
+    #[default]
+    None,
+    /// The active keyboard's case is selected in Kits & Colours.
+    Selected,
+}
+
+impl CaseFocus {
+    #[must_use]
+    pub const fn is_selected(self) -> bool {
+        matches!(self, Self::Selected)
+    }
+}
+
+/// Which part of selected caps a click on a palette colour modifies.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ColourTarget {
+    #[default]
+    Caps,
+    Letters,
+}
+
+/// How custom text in the Inspector `Prints` block is distributed across multiple selected caps.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum CustomPrintMode {
+    #[default]
+    OnePerCap,
+    SameOnAll,
+}
+
+/// Action chosen in the Inspector `Prints` block or inline typing popover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrintChoice {
+    Latin,
+    Script(fusio_core::surface::legends::Script),
+    ScriptOnly(bool),
+    SmallKana(bool),
+    Modifier(fusio_core::surface::legends::ModifierForm),
+    Blank,
+    ResetToKit,
+    ApplyToWholeKit,
+}
+
+/// State of the `Your own` custom text entry in the Inspector `Prints` block.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CustomPrintState {
+    pub open: bool,
+    pub text: String,
+    pub mode: CustomPrintMode,
+    pub warning: Option<String>,
+    /// Original `prints` values of the selected keys when custom typing began, so backspacing or
+    /// clearing restores trailing caps cleanly.
+    pub baseline: Vec<(KeyRef, Option<fusio_core::schema::KeyPrints>)>,
+}
+
+/// Floating inline typing popover anchored under a double-clicked cap.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InlineType {
+    pub key: KeyAt,
+    pub text: String,
+    pub warning: Option<String>,
+}
+
+/// Widget ID for focusing the double-click inline text input.
+pub const INLINE_TYPE_ID: &str = "inline-cap-type-input";
+/// Widget ID for focusing the `+ Cap` quick-add legend input.
+pub const ADD_CAP_INPUT_ID: &str = "add-cap-legend-input";
+
+/// Submenus inside the right-click context menu on the kit sheet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContextSubmenu {
+    Print,
+    Style,
+    SelectSame,
+    MoveToKit,
+}
+
+/// Property to match when choosing `Select the Same` from the right-click menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SameKind {
+    Style,
+    Row,
+    Size,
+}
+
+/// Open right-click context menu anchored at a point on the kit sheet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextMenu {
+    pub at: iced::Point,
+    pub submenu: Option<ContextSubmenu>,
+}
+
+/// Open `+ Cap` quick-add popover state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AddCapPopover {
+    pub legend: String,
+    pub w: f64,
+    pub h: f64,
+    pub row: fusio_core::profile::SculptRow,
+    pub shape: Option<fusio_core::profile::CapShape>,
+    pub style: String,
+    pub custom_w: String,
+}
+
+/// User preferences for kitting workflows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KittingPrefs {
+    /// Whether `+ Scaffold` defaults to adding only missing caps (`true`) vs full standalone kits.
+    pub preset_only_missing: bool,
+    /// Whether moving caps between kits automatically closes gaps in the source kit.
+    pub auto_tidy_on_move: bool,
+}
+
+impl Default for KittingPrefs {
+    fn default() -> Self {
+        Self {
+            preset_only_missing: true,
+            auto_tidy_on_move: true,
+        }
+    }
 }
 
 pub struct Studio {
@@ -265,6 +520,44 @@ pub struct Studio {
     pub kit: usize,
     /// The ids of the kits that do not show on the sheet.
     pub hidden: BTreeSet<String>,
+    /// User preferences for kitting workflows (dedup presets, auto-tidy on move).
+    pub kitting: KittingPrefs,
+    /// Whether dragging on the sheet selects (`Select`, default) or moves caps (`Arrange`).
+    pub sheet_mode: SheetMode,
+    /// Whether clicking a palette colour while caps are selected colours caps or letters.
+    pub colour_target: ColourTarget,
+    /// Whether the active keyboard's case is selected in Kits & Colours.
+    pub selected_case: CaseFocus,
+    /// Palette colour currently hovered while caps are selected (live preview without Undo).
+    pub hover_colour: Option<String>,
+    /// Style currently hovered while caps are selected (live preview without Undo).
+    pub hover_style: Option<String>,
+    /// Current keyboard modifier state (for Shift-clicking group chips).
+    pub modifiers: keyboard::Modifiers,
+    /// State of the `Your own` custom text input inside the Inspector `Prints` block.
+    pub custom_print: CustomPrintState,
+    /// Floating inline typing popover opened by double-clicking a cap on the sheet.
+    pub inline_type: Option<InlineType>,
+    /// Floating right-click context menu on the kit sheet.
+    pub context_menu: Option<ContextMenu>,
+    /// Floating `+ Cap` quick-add popover on the kit sheet.
+    pub add_cap: Option<AddCapPopover>,
+    /// Widget ID to focus on the next frame (such as the inline typing input).
+    pub(crate) pending_focus: Option<&'static str>,
+    /// Relative scroll offset to snap the command palette list to on the next `update`.
+    pub(crate) pending_palette_scroll: Option<f32>,
+    /// Text queued to copy to the system clipboard on the next `update`.
+    pub(crate) pending_clipboard: Option<String>,
+    /// `Ctrl+K` command palette state.
+    pub palette: PaletteState,
+    /// Active board-usage isolation filter on the kit sheet.
+    pub isolation: Option<BoardIsolation>,
+    /// Precomputed shared-core and per-board exclusive caps, refreshed only when `keyset` changes.
+    pub board_usage: fusio_studio::kitting::BoardUsage,
+    /// Staged move destination in the Inspector `KIT MEMBERSHIP` section.
+    pub move_target: Option<MoveDestination>,
+    /// Sidebar kit drop target currently hovered during a sheet drag.
+    pub hovered_kit_drop: Option<MoveDestination>,
     /// The keys that lie on another one.
     pub overlapping: BTreeSet<KeyAt>,
     /// What was not possible, until something else is done.
@@ -277,7 +570,7 @@ pub struct Studio {
     /// Whether that is the usual way, which goes on when the window changes its size.
     fitted: bool,
     pub scale: f32,
-    sheet_size: Size,
+    pub sheet_size: Size,
     board_size: Size,
     pub sheet: Option<Arc<Sheet>>,
     pub board: Option<Arc<Board>>,
@@ -298,6 +591,7 @@ impl Studio {
         let Some(keyset) = compiled.keyset.clone() else {
             return Err(compiled.errors);
         };
+        let board_usage = fusio_studio::kitting::board_usage(&keyset);
         let mut studio = Self {
             tokens,
             project,
@@ -341,6 +635,25 @@ impl Studio {
             selected: Vec::new(),
             kit: 0,
             hidden: BTreeSet::new(),
+            kitting: KittingPrefs::default(),
+            sheet_mode: SheetMode::default(),
+            colour_target: ColourTarget::default(),
+            selected_case: CaseFocus::None,
+            hover_colour: None,
+            hover_style: None,
+            modifiers: keyboard::Modifiers::default(),
+            custom_print: CustomPrintState::default(),
+            inline_type: None,
+            context_menu: None,
+            add_cap: None,
+            pending_focus: None,
+            pending_palette_scroll: None,
+            pending_clipboard: None,
+            palette: PaletteState::default(),
+            isolation: None,
+            board_usage,
+            move_target: None,
+            hovered_kit_drop: None,
             overlapping: BTreeSet::new(),
             refused: None,
             news: None,
@@ -379,7 +692,29 @@ impl Studio {
         let work = work.map(beside_with_news);
         let begin = self.import.begin();
         let dialog = self.dialog.take().unwrap_or_else(Task::none);
-        let rest = load.into_iter().chain([seek, begin, dialog, self.jobs()]);
+        let focus = self
+            .pending_focus
+            .take()
+            .map_or_else(Task::none, |id| operation::focus(iced::widget::Id::new(id)));
+        let palette_scroll = self
+            .pending_palette_scroll
+            .take()
+            .map_or_else(Task::none, |y| {
+                operation::snap_to(palette::LIST_ID, RelativeOffset { x: 0.0, y })
+            });
+        let clipboard = self
+            .pending_clipboard
+            .take()
+            .map_or_else(Task::none, iced::clipboard::write);
+        let rest = load.into_iter().chain([
+            seek,
+            begin,
+            dialog,
+            focus,
+            palette_scroll,
+            clipboard,
+            self.jobs(),
+        ]);
         Task::batch(waits.chain(work).chain(rest))
     }
 
@@ -509,6 +844,7 @@ impl Studio {
 
     /// Leave what is dragged where it is, whatever the pointer still says about it.
     fn let_go(&mut self) {
+        self.hovered_kit_drop = None;
         self.legends.leave_art();
         if self.project.history().is_live() {
             self.keep_going_on();
@@ -518,7 +854,7 @@ impl Studio {
 
     /// Whether something lies over all of the project that has to be done with first.
     pub fn is_covered(&self) -> bool {
-        self.import.is_open || self.render.export.is_open
+        self.import.is_open || self.render.export.is_open || self.palette.open
     }
 
     /// Show the window in other colours.
@@ -593,7 +929,13 @@ impl Studio {
     /// Where somebody does this.
     fn used_by(&self, message: &Message) -> Used {
         match message {
-            Message::Type(..) | Message::Submit => Used::Field,
+            Message::Type(..)
+            | Message::Submit
+            | Message::CustomPrintChanged(_)
+            | Message::CommitCustomPrint
+            | Message::InlineTypeChanged(_)
+            | Message::AddCapLegend(_)
+            | Message::AddCapWidth(_) => Used::Field,
             Message::Select(_)
             | Message::SelectKit(_)
             | Message::ShowKey(_)
@@ -622,6 +964,10 @@ impl Studio {
             | Message::InLegends(legends::Message::Drag(grip, _)) if *grip != self.grip)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "top-level UI message dispatch delegates to focused handlers"
+    )]
     fn make(&mut self, mut message: Message) {
         if self.is_late(&message) {
             return;
@@ -644,28 +990,101 @@ impl Studio {
                 self.look_through(camera);
             }
             Message::Fit => self.fit(),
-            Message::Select(mut keys) => {
-                self.see_keys();
-                keys.retain(|&at| spatial::has(&self.keyset, at));
-                keys.sort_unstable();
-                keys.dedup();
-                if let Some(first) = keys.first() {
-                    self.kit = first.kit;
+            Message::Select(keys) => self.select_keys(keys),
+            Message::PresetOnlyMissing(only) => self.kitting.preset_only_missing = only,
+            Message::SetAutoTidy(tidy) => self.kitting.auto_tidy_on_move = tidy,
+            Message::SetMoveTarget(target) => self.move_target = target,
+            Message::HoverKitDrop(target) => {
+                // Only arm a sidebar drop target while an actual sheet drag is live.
+                self.hovered_kit_drop = target.filter(|_| self.project.history().is_live());
+            }
+            Message::LeaveKitDrop(dest) => {
+                if self.hovered_kit_drop.as_ref() == Some(&dest) {
+                    self.hovered_kit_drop = None;
                 }
-                // Nobody works on what does not show.
-                let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
-                for kit in kits {
-                    self.reveal(kit);
+            }
+            Message::IsolateByBoard(isolation) => self.isolate_by_board(isolation),
+            Message::OpenBoardQuestion(board) => self.open_board_question(&board),
+            Message::SetSheetMode(mode) => self.sheet_mode = mode,
+            Message::SelectGroup(group) => self.select_group(group),
+            Message::SelectCase => {
+                if self.custom_print.open && self.project.history().is_live() {
+                    self.keep_going_on();
                 }
-                self.selected = keys;
+                self.selected.clear();
+                self.move_target = None;
+                self.hovered_kit_drop = None;
+                self.hover_colour = None;
+                self.hover_style = None;
+                self.inline_type = None;
+                self.add_cap = None;
+                self.context_menu = None;
+                self.custom_print = CustomPrintState::default();
+                self.panel = None;
+                self.selected_case = if self.keyset.placements.is_empty() {
+                    CaseFocus::None
+                } else {
+                    CaseFocus::Selected
+                };
                 self.caps.clear();
             }
+            Message::SetPlacementCase(case) => self.set_placement_case(case),
+            Message::SetColourTarget(target) => self.colour_target = target,
+            Message::ApplyColourToSelection(name) => self.apply_colour_to_selection(&name),
+            Message::ApplyStyleToSelection(name) => {
+                self.context_menu = None;
+                self.apply_style_to_selection(&name);
+            }
+            Message::HoverColour(name) => {
+                self.hover_colour = name.filter(|_| !self.selected.is_empty());
+            }
+            Message::LeaveColour(name) => {
+                if self.hover_colour.as_deref() == Some(name.as_str()) {
+                    self.hover_colour = None;
+                }
+            }
+            Message::HoverStyle(name) => {
+                self.hover_style = name.filter(|_| !self.selected.is_empty());
+            }
+            Message::LeaveStyle(name) => {
+                if self.hover_style.as_deref() == Some(name.as_str()) {
+                    self.hover_style = None;
+                }
+            }
+            Message::ModifiersChanged(mods) => self.modifiers = mods,
+            Message::SetSelectedPrints(_)
+            | Message::ToggleCustomPrint(_)
+            | Message::SetCustomPrintMode(_)
+            | Message::CustomPrintChanged(_)
+            | Message::CommitCustomPrint
+            | Message::StartInlineType(_)
+            | Message::InlineTypeChanged(_)
+            | Message::CommitInlineType { .. }
+            | Message::CancelInlineType
+            | Message::InlineTypePreset(_)
+            | Message::OpenContextMenu { .. }
+            | Message::ContextMenuSub(_)
+            | Message::CloseContextMenu
+            | Message::KeepOnlyGroup(_)
+            | Message::SelectSame(_)
+            | Message::ToggleAddCap
+            | Message::AddCapLegend(_)
+            | Message::AddCapCandidate { .. }
+            | Message::AddCapWidth(_)
+            | Message::AddCapRow(_)
+            | Message::AddCapStyle(_)
+            | Message::CommitAddCap => self.make_sheet_popover(message),
             // Whoever types goes on with that, and it is kept after a while.
             Message::LetGo if self.typing.is_none() => self.let_go(),
             Message::Save(change) if change == self.changes => self.save(),
             // If somebody types no more, what goes on is something else, such as a drag.
-            Message::Rest(typed) if typed == self.typed && self.typing.is_some() => {
-                self.keep_going_on();
+            Message::Rest(typed) if typed == self.typed => {
+                if self.typing.is_some() {
+                    self.keep_going_on();
+                } else if self.custom_print.open && self.project.history().is_live() {
+                    self.keep_going_on();
+                    self.capture_custom_print_baseline();
+                }
             }
             Message::Snap => {
                 self.snap = match self.snap {
@@ -686,19 +1105,7 @@ impl Studio {
             }
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
             Message::ClosePanel => self.panel = None,
-            Message::Leave if self.import.is_open => self.import.is_open = false,
-            Message::Leave if self.render.export.is_open => {
-                self.in_render(render::Message::CloseExport);
-            }
-            // What lies over everything goes first.
-            Message::Leave
-                if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() => {}
-            Message::Leave => {
-                if self.panel.take().is_none() {
-                    self.selected.clear();
-                    self.caps.clear();
-                }
-            }
+            Message::Leave => self.leave(),
             Message::Follow(change) => {
                 let reloaded = self.project.follow(change);
                 self.told_of(&reloaded);
@@ -706,7 +1113,6 @@ impl Studio {
             Message::Drawn(done) => self.drawn(done),
             Message::Loaded(moves, compiled) => {
                 self.moves.is_loading = false;
-                // Everything may have been loaded since.
                 if moves > self.moves.loaded {
                     self.loaded(moves, Result::clone(&compiled));
                 }
@@ -723,7 +1129,334 @@ impl Studio {
                 }
                 self.draw_view();
             }
+            Message::OpenPalette => {
+                self.inline_type = None;
+                self.add_cap = None;
+                self.context_menu = None;
+                self.palette.open = true;
+                self.palette.query.clear();
+                self.palette.cursor = 0;
+                self.pending_focus = Some(palette::SEARCH_ID);
+                self.pending_palette_scroll = Some(0.0);
+            }
+            Message::ClosePalette => {
+                self.palette.open = false;
+            }
+            Message::PaletteQuery(query) => {
+                self.palette.query = query;
+                self.palette.cursor = 0;
+                self.pending_palette_scroll = Some(0.0);
+            }
+            Message::PaletteChip(query) => {
+                self.palette.query = query;
+                self.palette.cursor = 0;
+                self.pending_focus = Some(palette::SEARCH_ID);
+                self.pending_palette_scroll = Some(0.0);
+            }
+            Message::PaletteMove(delta) => {
+                let len = palette::items_for(self, &self.palette.query).len();
+                if len > 0 {
+                    let cur = self.palette.cursor.min(len - 1).cast_signed();
+                    let next = (cur + delta).rem_euclid(len.cast_signed()).cast_unsigned();
+                    self.palette.cursor = next;
+                    let y = if len <= 1 {
+                        0.0
+                    } else {
+                        next as f32 / (len - 1) as f32
+                    };
+                    self.pending_palette_scroll = Some(y);
+                }
+            }
+            Message::PaletteRun(idx) => {
+                let action = palette::items_for(self, &self.palette.query)
+                    .get(idx)
+                    .map(|item| item.action.clone());
+                self.palette.open = false;
+                if let Some(action) = action {
+                    self.run_palette_action(action);
+                }
+            }
+            Message::PaletteRunCurrent => {
+                let items = palette::items_for(self, &self.palette.query);
+                let idx = self.palette.cursor.min(items.len().saturating_sub(1));
+                let action = items.get(idx).map(|item| item.action.clone());
+                self.palette.open = false;
+                if let Some(action) = action {
+                    self.run_palette_action(action);
+                }
+            }
+            Message::OpenUrl(url) => open_url_nonblocking(url),
             _ => self.change_files(message),
+        }
+    }
+
+    fn make_sheet_popover(&mut self, message: Message) {
+        match message {
+            Message::SetSelectedPrints(choice) => self.set_selected_prints(choice),
+            Message::ToggleCustomPrint(open) => {
+                self.context_menu = None;
+                if !open && self.custom_print.open && self.project.history().is_live() {
+                    self.keep_going_on();
+                }
+                self.custom_print.open = open;
+                self.custom_print.warning = None;
+                if open {
+                    self.panel = None;
+                    self.capture_custom_print_baseline();
+                    self.custom_print.text = if self.selected.len() == 1 {
+                        self.entry(self.selected[0])
+                            .and_then(|e| e.prints.as_ref()?.text.clone())
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                }
+            }
+            Message::SetCustomPrintMode(mode) => {
+                self.custom_print.mode = mode;
+                if !self.custom_print.text.is_empty() {
+                    let text = self.custom_print.text.clone();
+                    self.apply_custom_print_text(&text);
+                }
+            }
+            Message::CustomPrintChanged(text) => self.apply_custom_print_text(&text),
+            Message::CommitCustomPrint => {
+                self.keep_going_on();
+                self.capture_custom_print_baseline();
+            }
+            Message::StartInlineType(key) => self.start_inline_type(key),
+            Message::InlineTypeChanged(text) => self.inline_type_changed(text),
+            Message::CommitInlineType { advance } => self.commit_inline_type(advance),
+            Message::CancelInlineType => self.inline_type = None,
+            Message::InlineTypePreset(choice) => {
+                self.inline_type = None;
+                self.context_menu = None;
+                self.set_selected_prints(choice);
+            }
+            Message::OpenContextMenu { at, key } => self.open_context_menu(at, key),
+            Message::ContextMenuSub(sub) => {
+                if let Some(menu) = &mut self.context_menu {
+                    menu.submenu = if menu.submenu == sub { None } else { sub };
+                }
+            }
+            Message::CloseContextMenu => self.context_menu = None,
+            Message::KeepOnlyGroup(group) => {
+                self.context_menu = None;
+                self.keep_only_group(group);
+            }
+            Message::SelectSame(kind) => {
+                self.context_menu = None;
+                self.select_same(kind);
+            }
+            Message::ToggleAddCap => self.toggle_add_cap(),
+            Message::AddCapLegend(legend) => self.add_cap_legend_changed(legend),
+            Message::AddCapCandidate {
+                legend,
+                w,
+                h,
+                row,
+                shape,
+            } => {
+                if let Some(pop) = &mut self.add_cap {
+                    if let Some(l) = legend {
+                        pop.legend = l;
+                    }
+                    pop.w = w;
+                    pop.h = h;
+                    pop.row = row;
+                    pop.shape = shape;
+                    pop.custom_w = format!("{w}");
+                }
+            }
+            Message::AddCapWidth(text) => self.add_cap_width_changed(text),
+            Message::AddCapRow(row) => {
+                if let Some(pop) = &mut self.add_cap {
+                    pop.row = row;
+                }
+            }
+            Message::AddCapStyle(style) => {
+                if let Some(pop) = &mut self.add_cap {
+                    pop.style = style;
+                }
+            }
+            Message::CommitAddCap => self.commit_add_cap(),
+            _ => {}
+        }
+    }
+
+    fn add_cap_width_changed(&mut self, text: String) {
+        if let Some(pop) = &mut self.add_cap {
+            if let Some(w) = crate::typing::number(&text).filter(|&v| v > 0.0 && v <= 12.0) {
+                if (w - pop.w).abs() > 1e-6
+                    && matches!(
+                        pop.shape,
+                        Some(
+                            fusio_core::profile::CapShape::Iso
+                                | fusio_core::profile::CapShape::BigEnter
+                        )
+                    )
+                {
+                    pop.h = 1.0;
+                    pop.shape = None;
+                }
+                pop.w = w;
+            }
+            pop.custom_w = text;
+        }
+    }
+
+    pub(crate) fn select_keys(&mut self, keys: Vec<KeyAt>) {
+        self.see_keys();
+        self.set_selected_keys(keys);
+    }
+
+    pub(crate) fn set_selected_keys(&mut self, mut keys: Vec<KeyAt>) {
+        keys.retain(|&at| spatial::has(&self.keyset, at));
+        keys.sort_unstable();
+        keys.dedup();
+        if let Some(first) = keys.first() {
+            self.kit = first.kit;
+        }
+        let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
+        for kit in kits {
+            self.reveal(kit);
+        }
+        self.selected = keys;
+        self.selected_case = CaseFocus::None;
+        self.move_target = None;
+        self.hovered_kit_drop = None;
+        self.inline_type = None;
+        self.context_menu = None;
+        if self.custom_print.open && self.project.history().is_live() {
+            self.keep_going_on();
+        }
+        self.custom_print = CustomPrintState::default();
+        if self.selected.len() == 1
+            && let Some(text) = self
+                .entry(self.selected[0])
+                .and_then(|e| e.prints.as_ref()?.text.clone())
+                .filter(|t| !t.is_empty())
+        {
+            self.custom_print.open = true;
+            self.custom_print.text = text;
+            self.capture_custom_print_baseline();
+        }
+        if self.selected.is_empty() {
+            self.hover_colour = None;
+            self.hover_style = None;
+        }
+        self.caps.clear();
+    }
+
+    pub(crate) fn capture_custom_print_baseline(&mut self) {
+        self.custom_print.baseline = self
+            .selected
+            .iter()
+            .map(|&at| {
+                (
+                    at.in_file(&self.keyset),
+                    self.entry(at).and_then(|e| e.prints.clone()),
+                )
+            })
+            .collect();
+    }
+
+    fn run_palette_action(&mut self, action: Message) {
+        match &action {
+            Message::Duplicate | Message::Delete | Message::SetSelectedPrints(_)
+                if self.tab != Tab::Kits || self.shown == Shown::Keyboard =>
+            {
+                return;
+            }
+            Message::Show(_)
+            | Message::ShowBoard(_)
+            | Message::SelectCase
+            | Message::ToggleAddCap
+            | Message::SelectGroup(..)
+            | Message::SetSheetMode(_)
+            | Message::ShowKit(_)
+            | Message::AddEmptyKit
+            | Message::TryAnother
+            | Message::Open(Panel::Colour { .. }) => {
+                if self.tab != Tab::Kits {
+                    self.go(Tab::Kits);
+                }
+                match &action {
+                    Message::ToggleAddCap
+                    | Message::SetSheetMode(_)
+                    | Message::SelectGroup(..)
+                    | Message::ShowKit(_)
+                    | Message::AddEmptyKit
+                        if matches!(self.shown, Shown::Keyboard | Shown::Compare) =>
+                    {
+                        self.shown = if self.keyset.placements.is_empty() {
+                            Shown::Sheet
+                        } else {
+                            Shown::Split
+                        };
+                    }
+                    Message::SelectCase | Message::ShowBoard(_)
+                        if matches!(self.shown, Shown::Sheet | Shown::Compare) =>
+                    {
+                        self.shown = Shown::Split;
+                    }
+                    Message::Open(Panel::Colour { .. }) if self.shown == Shown::Compare => {
+                        self.shown = Shown::Split;
+                    }
+                    _ => {}
+                }
+            }
+            Message::InBoards(_) if self.tab != Tab::Boards => {
+                self.go(Tab::Boards);
+            }
+            Message::InLegends(_) if self.tab != Tab::Legends => {
+                self.go(Tab::Legends);
+            }
+            _ => {}
+        }
+        self.hear(action);
+    }
+
+    fn leave(&mut self) {
+        self.hovered_kit_drop = None;
+        if self.palette.open {
+            self.palette.open = false;
+            return;
+        }
+        if crate::components::take_escape_closed_list() {
+            return;
+        }
+        if self.inline_type.take().is_some() {
+            return;
+        }
+        if self.context_menu.take().is_some() {
+            return;
+        }
+        if self.add_cap.take().is_some() {
+            return;
+        }
+        if self.import.is_open {
+            self.import.is_open = false;
+            return;
+        }
+        if self.render.export.is_open {
+            self.in_render(render::Message::CloseExport);
+            return;
+        }
+        if self.tab == Tab::Boards && self.panel.is_none() && self.leave_boards() {
+            return;
+        }
+        if self.tab == Tab::Legends && self.panel.is_none() && self.leave_legends() {
+            return;
+        }
+        if self.panel.take().is_none() {
+            self.isolation = None;
+            self.selected.clear();
+            self.selected_case = CaseFocus::None;
+            self.move_target = None;
+            self.hover_colour = None;
+            self.hover_style = None;
+            self.caps.clear();
         }
     }
 
@@ -775,9 +1508,11 @@ impl Studio {
                 self.see_keys();
                 self.reveal(kit);
                 let own = self.keyset.kits.get(kit);
-                let keys = 0..own.map_or(0, |kit| kit.keys.len());
-                self.selected = keys.map(|key| KeyAt { kit, key }).collect();
-                self.caps.clear();
+                let keys = (0..own.map_or(0, |kit| kit.keys.len()))
+                    .map(|key| KeyAt { kit, key })
+                    .collect();
+                self.select_keys(keys);
+                self.kit = kit;
             }
             Message::ShowColourway(name) | Message::FindColourway(name) => {
                 self.colourway = name;
@@ -815,30 +1550,59 @@ impl Studio {
             Message::AddColour => self.add_colour(),
             Message::AddStyle => self.add_style(),
             Message::TryAnother => self.try_another(),
-            Message::AddPreset(preset) => self.add_preset(preset),
-            Message::AddMissing { kit, cap } => self.add_missing(&kit, &cap),
+            Message::AddPreset(preset) => {
+                self.add_preset(preset, self.kitting.preset_only_missing);
+            }
+            Message::AddEmptyKit => self.add_empty_kit(),
+            Message::ReorderKit(index, delta) => self.reorder_kit(index, delta),
+            Message::MoveSelectedTo(dest) => {
+                self.context_menu = None;
+                self.move_selected_to(dest);
+            }
             Message::Drag(_, by) => self.edit(true, |keys| Edit::MoveKeys {
                 keys,
                 by: [by.x, by.y],
             }),
-            Message::Drop | Message::KeepColour => self.keep_going_on(),
+            Message::Drop => {
+                if let Some(dest) = self.hovered_kit_drop.take() {
+                    // Discard the temporary live sheet-position drag so the move into `dest`
+                    // commits cleanly as a single Undo step from pre-drag positions.
+                    if self.project.history().is_live() {
+                        let _ = self.project.undo();
+                        self.grip += 1;
+                        self.recompile();
+                    }
+                    self.move_selected_to(dest);
+                } else {
+                    self.keep_going_on();
+                }
+            }
+            Message::KeepColour => self.keep_going_on(),
             Message::Edit(edit) => self.edit(false, |_| edit),
             // Nobody sees the keys anywhere else.
             Message::SelectAll | Message::Duplicate | Message::Delete | Message::Nudge(_)
                 if self.tab != Tab::Kits => {}
             Message::SelectAll if self.shown != Shown::Compare => {
-                self.selected = self.keys_on_sheet().map(|(at, _, _)| at).collect();
-                self.caps.clear();
+                let all = self.keys_on_sheet().map(|(at, _, _)| at).collect();
+                self.select_keys(all);
             }
-            Message::Duplicate if !self.selected.is_empty() => self.duplicate(),
+            Message::Duplicate if !self.selected.is_empty() => {
+                self.context_menu = None;
+                self.duplicate();
+            }
             Message::Delete if !self.selected.is_empty() => {
+                self.context_menu = None;
                 if self.edited(false, Edit::DeleteKeys) {
                     self.selected.clear();
                 }
             }
-            Message::Nudge(by) if !self.selected.is_empty() => {
-                self.edit(false, |keys| Edit::MoveKeys { keys, by });
-            }
+            Message::Nudge(by) if self.shown != Shown::Compare => match self.sheet_mode {
+                SheetMode::Select => self.step_selection(by),
+                SheetMode::Arrange if !self.selected.is_empty() => {
+                    self.edit(false, |keys| Edit::MoveKeys { keys, by });
+                }
+                SheetMode::Arrange => {}
+            },
             Message::Undo => {
                 if let Some(reloaded) = self.project.undo() {
                     self.legends.leave_art();
@@ -863,9 +1627,13 @@ impl Studio {
                 self.caps.clear();
                 sheet.map(|sheet| self.sheet = Some(sheet))
             }
-            Done::Board(board) => {
+            Done::Board(placement, board) => {
                 self.drawing_board = false;
-                board.map(|board| self.board = Some(board))
+                if placement == self.placement {
+                    board.map(|board| self.board = Some(board))
+                } else {
+                    Ok(())
+                }
             }
             Done::Attempt(name, picture) => {
                 let (picture, error) = match picture {
@@ -929,15 +1697,18 @@ impl Studio {
             let drawn = self.board.as_ref().map(|board| &board.picture);
             // How large the keyboard is shows when it is drawn for the first time.
             let wanted = drawn.map_or(1.0, |board| self.board_scale(board));
-            let is_right = |board: &Picture| board.look == self.board_look() && board.is_at(wanted);
+            let look = self.board_look();
+            let is_right = |board: &Picture| board.look == look && board.is_at(wanted);
             if !drawn.is_some_and(is_right) {
                 self.drawing_board = true;
                 let keyset = Arc::clone(&self.keyset);
+                let preview_fill = self.preview_fill_style();
                 return Some(Job::Board(
                     keyset,
                     self.placement,
                     wanted,
-                    self.board_look(),
+                    look,
+                    preview_fill,
                 ));
             }
         }
@@ -945,7 +1716,11 @@ impl Studio {
     }
 
     fn board_look(&self) -> (u64, u64) {
-        (self.looks.boards, self.assets)
+        let fill_tag = self.preview_fill_style().map_or(0_u64, |idx| {
+            (idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        });
+        let place_tag = (self.placement as u64 + 1).wrapping_mul(0x517C_C1B7_2722_0A95);
+        (self.looks.boards ^ fill_tag ^ place_tag, self.assets)
     }
 
     /// How many pixels a millimetre of the keyboard has, so that all of it is in its place.
@@ -970,9 +1745,9 @@ impl Studio {
             return;
         };
         let area = (own.bounds() + own.at.to_vec2()).inflate(1.75, 0.75);
+        self.set_selected_keys(Vec::new());
         self.reveal(kit);
         self.kit = kit;
-        self.selected.clear();
         self.look_at(Camera::on(area, self.sheet_size, self.scale));
     }
 
@@ -1219,13 +1994,51 @@ impl Studio {
             }
         }
         self.follow_panel();
+        if self.keyset.kits.is_empty() {
+            self.add_cap = None;
+        } else if let Some(pop) = &mut self.add_cap
+            && self.keyset.profile.profile().row(pop.row).is_none()
+        {
+            pop.row = self.keyset.bottom_row;
+        }
+        if self.custom_print.open && !self.project.history().is_live() {
+            if self.selected.len() == 1 {
+                self.custom_print.text = self
+                    .entry(self.selected[0])
+                    .and_then(|e| e.prints.as_ref()?.text.clone())
+                    .unwrap_or_default();
+                self.capture_custom_print_baseline();
+            } else if self.selected.is_empty() {
+                self.custom_print = CustomPrintState::default();
+            }
+        }
         self.placement = self
             .placement
             .min(self.keyset.placements.len().saturating_sub(1));
         let keyset = &self.keyset;
         self.selected.retain(|&at| spatial::has(keyset, at));
+        if self.selected.is_empty() {
+            self.move_target = None;
+            self.hover_colour = None;
+            self.hover_style = None;
+            self.context_menu = None;
+        }
+        if let Some(inline) = &self.inline_type
+            && !spatial::has(keyset, inline.key)
+        {
+            self.inline_type = None;
+        }
+        if keyset.placements.is_empty() {
+            self.selected_case = CaseFocus::None;
+        }
+        if let Some(BoardIsolation::BoardOnly(board)) = &self.isolation
+            && !keyset.placements.iter().any(|p| p.name == *board)
+        {
+            self.isolation = None;
+        }
         self.kit = self.kit.min(keyset.kits.len().saturating_sub(1));
         self.hidden.retain(|id| keyset.kit(id).is_some());
+        self.board_usage = fusio_studio::kitting::board_usage(keyset);
         self.caps.clear();
         self.find_overlaps();
         self.follow_attempts();
@@ -1234,9 +2047,17 @@ impl Studio {
 
     fn show(&mut self, shown: Shown) {
         self.shown = shown;
+        if matches!(shown, Shown::Keyboard | Shown::Compare) {
+            self.inline_type = None;
+            self.context_menu = None;
+            self.add_cap = None;
+        }
         if shown == Shown::Compare {
             // Nobody sees which keys are selected there, so nothing can happen to them.
             self.selected.clear();
+            self.selected_case = CaseFocus::None;
+            self.hover_colour = None;
+            self.hover_style = None;
             self.caps.clear();
             self.follow_attempts();
             self.attempts.is_sought = true;
@@ -1246,9 +2067,16 @@ impl Studio {
     /// See a part of the studio.
     pub fn go(&mut self, tab: Tab) {
         self.tab = tab;
-        // The editors are about what only the first part shows.
-        if tab != Tab::Kits && !matches!(self.panel, Some(Panel::Problems(_))) {
-            self.panel = None;
+        // The editors and sheet popovers belong to Kits & Colours only.
+        if tab != Tab::Kits {
+            self.inline_type = None;
+            self.context_menu = None;
+            self.add_cap = None;
+            self.hover_colour = None;
+            self.hover_style = None;
+            if !matches!(self.panel, Some(Panel::Problems(_))) {
+                self.panel = None;
+            }
         }
         self.look_for_pictures();
     }
@@ -1300,6 +2128,154 @@ impl Studio {
         Seen::of(keyset, &self.colourway)
     }
 
+    /// Keys currently highlighted by `self.isolation` (cached; empty when `self.isolation` is `None`).
+    pub fn isolated_keys(&self) -> &[KeyAt] {
+        match &self.isolation {
+            None => &[],
+            Some(BoardIsolation::SharedCore) => &self.board_usage.shared_core,
+            Some(BoardIsolation::BoardOnly(board)) => self
+                .board_usage
+                .board_only
+                .iter()
+                .find(|(name, _)| name == board)
+                .map_or(&[], |(_, keys)| keys.as_slice()),
+        }
+    }
+
+    fn isolate_by_board(&mut self, isolation: Option<BoardIsolation>) {
+        self.see_keys();
+        self.hovered_kit_drop = None;
+        let auto_stage_new = matches!(isolation, Some(BoardIsolation::BoardOnly(_)));
+        self.isolation = isolation;
+        let keys = self.isolated_keys().to_vec();
+        if self.isolation.is_some() {
+            self.select_keys(keys);
+        } else {
+            self.select_keys(Vec::new());
+        }
+        self.move_target =
+            (auto_stage_new && !self.selected.is_empty()).then_some(MoveDestination::NewKit);
+    }
+
+    fn add_empty_kit(&mut self) {
+        let (new_id, edit) = fusio_studio::kitting::empty_kit_edit(&self.keyset, "New Kit");
+        if self.edited(false, |_| edit)
+            && let Some(idx) = self.keyset.kits.iter().position(|k| k.id == new_id)
+        {
+            self.set_selected_keys(Vec::new());
+            self.kit = idx;
+            self.reveal(idx);
+        }
+    }
+
+    fn reorder_kit(&mut self, index: usize, delta: isize) {
+        let len = self.keyset.kits.len();
+        let Ok(target) = usize::try_from(index.cast_signed() + delta) else {
+            return;
+        };
+        if index >= len || target >= len || index == target {
+            return;
+        }
+        let mut order: Vec<String> = self.keyset.kits.iter().map(|k| k.id.clone()).collect();
+        let moved_id = order[index].clone();
+        order.swap(index, target);
+        if self.edited(false, |_| Edit::ReorderKits(order))
+            && let Some(pos) = self.keyset.kits.iter().position(|k| k.id == moved_id)
+        {
+            self.kit = pos;
+        }
+    }
+
+    /// Move `self.selected` into an existing kit or a brand-new kit in one single Undo step,
+    /// auto-packing into destination, optionally tidying source rows, and auto-wiring any
+    /// affected placement so renders stay 100% covered.
+    fn move_selected_to(&mut self, dest: MoveDestination) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let selected = self.selected.clone();
+        let key_refs = self.selected_keys();
+        let tidy = self.kitting.auto_tidy_on_move;
+
+        let (dest_id, mut edits, before_dest_len) = match dest {
+            MoveDestination::Kit(id) => {
+                if !key_refs.iter().any(|r| r.kit != id) {
+                    self.move_target = None;
+                    return;
+                }
+                let before_len = self
+                    .keyset
+                    .kits
+                    .iter()
+                    .find(|k| k.id == id)
+                    .map_or(0, |k| k.keys.len());
+                (id, Vec::new(), before_len)
+            }
+            MoveDestination::NewKit => {
+                let suggested = match &self.isolation {
+                    Some(BoardIsolation::BoardOnly(board)) => {
+                        format!("{} Extras", crate::views::inspector::capital(board))
+                    }
+                    _ => "New Kit".to_owned(),
+                };
+                let (new_id, mut add_edit) =
+                    fusio_studio::kitting::empty_kit_edit(&self.keyset, &suggested);
+                // Preserve the source kit's legend options (`mods`, `script`) on the new kit.
+                if let Some(first) = selected.first()
+                    && let Edit::AddKit { kit, .. } = &mut add_edit
+                {
+                    kit.legends = self.key(*first).0.options.clone();
+                }
+                (new_id, vec![add_edit], 0)
+            }
+        };
+
+        // Check live coverage impact before moving; auto-wire placements that would lose coverage
+        // so renders stay complete automatically.
+        let impacts = fusio_studio::kitting::move_impact(&self.keyset, &selected, &dest_id);
+        edits.push(Edit::MoveKeysToKit {
+            keys: key_refs,
+            to: dest_id.clone(),
+            tidy_source: tidy,
+        });
+        if let Some(keyset_file) = self.project.now().keyset.as_deref() {
+            for impact in impacts {
+                if impact.regressed()
+                    && let Some(placement) = keyset_file.placements.get(&impact.board)
+                    && !placement.kits.contains(&dest_id)
+                {
+                    let mut updated = placement.clone();
+                    updated.kits.push(dest_id.clone());
+                    edits.push(Edit::SetPlacement {
+                        name: impact.board,
+                        placement: updated,
+                    });
+                }
+            }
+        }
+
+        let edit = if edits.len() == 1 {
+            edits.remove(0)
+        } else {
+            Edit::Several(edits)
+        };
+
+        self.hovered_kit_drop = None;
+        if self.edited(false, |_| edit) {
+            self.isolation = None;
+            self.move_target = None;
+            if let Some(kit_idx) = self.keyset.kits.iter().position(|k| k.id == dest_id) {
+                let total = self.keyset.kits[kit_idx].keys.len();
+                let moved = (before_dest_len..total)
+                    .map(|key| KeyAt { kit: kit_idx, key })
+                    .collect();
+                self.set_selected_keys(moved);
+                self.reveal(kit_idx);
+                self.kit = kit_idx;
+            }
+        }
+    }
+
     /// Put copies of the selected keys beside them, as far as they reach themselves, and select those.
     fn duplicate(&mut self) {
         let mut copies: BTreeMap<String, Vec<KeyEntry>> = BTreeMap::new();
@@ -1326,10 +2302,11 @@ impl Studio {
         if !self.edited(false, |_| Edit::Several(edits)) {
             return;
         }
-        let new = spatial::keys(&self.keyset).map(|(at, _, _)| at);
-        self.selected = new
+        let new_keys = spatial::keys(&self.keyset)
+            .map(|(at, _, _)| at)
             .filter(|at| before.get(at.kit).is_none_or(|n| at.key >= *n))
             .collect();
+        self.set_selected_keys(new_keys);
     }
 
     fn find_overlaps(&mut self) {
@@ -1360,6 +2337,13 @@ impl Message {
             | Self::LetGo
             | Self::Follow(_)
             | Self::Asked(_)
+            | Self::HoverKitDrop(_)
+            | Self::LeaveKitDrop(_)
+            | Self::HoverColour(_)
+            | Self::LeaveColour(_)
+            | Self::HoverStyle(_)
+            | Self::LeaveStyle(_)
+            | Self::ModifiersChanged(_)
             | Self::InQmk(_)
             | Self::InImport(import::Message::Came(_) | import::Message::Sized(_)) => true,
             Self::InBoards(message) => message.is_passive(),
@@ -1382,16 +2366,31 @@ impl Message {
     fn is_a_move(&self) -> bool {
         matches!(
             self,
-            Self::Drag(..) | Self::PickColour(..) | Self::InLegends(legends::Message::Drag(..))
+            Self::Drag(..)
+                | Self::PickColour(..)
+                | Self::CustomPrintChanged(_)
+                | Self::InLegends(legends::Message::Drag(..))
         )
     }
 
     /// Be about the same thing after `renaming` has given it another name, see [`Edit::follow`].
-    fn follow(&mut self, renaming: &Edit) {
+    pub(crate) fn follow(&mut self, renaming: &Edit) {
         match (renaming, self) {
             (_, Self::Edit(edit)) => edit.follow(renaming),
-            (Edit::RenameColour { name, new }, Self::OpenColour(own))
-            | (Edit::RenameStyle { name, new }, Self::OpenStyle(own))
+            (
+                Edit::RenameColour { name, new },
+                Self::OpenColour(own)
+                | Self::ApplyColourToSelection(own)
+                | Self::HoverColour(Some(own))
+                | Self::LeaveColour(own),
+            )
+            | (
+                Edit::RenameStyle { name, new },
+                Self::OpenStyle(own)
+                | Self::ApplyStyleToSelection(own)
+                | Self::HoverStyle(Some(own))
+                | Self::LeaveStyle(own),
+            )
             | (
                 Edit::RenameColourway { name, new },
                 Self::ShowColourway(own) | Self::FindColourway(own),
@@ -1415,7 +2414,9 @@ impl Message {
             )
             | (
                 Edit::RenameLegend { id: name, new },
-                Self::InLegends(legends::Message::ChooseLegend(own)),
+                Self::InLegends(
+                    legends::Message::ChooseLegend(own) | legends::Message::PutLegendOn(own, _),
+                ),
             ) if own == name => new.clone_into(own),
             _ => {}
         }
@@ -1428,8 +2429,19 @@ pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> 
     // What is below a window that has to be done with first is not to be changed by keys.
     let keys = if is_covered {
         Subscription::none()
+    } else if studio.palette.open {
+        event::listen_with(event_in_palette)
     } else if studio.is_covered() {
-        event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
+        event::listen_with(|event, _, _| match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                Some(Message::ModifiersChanged(m))
+            }
+            _ => is_escape(&event).then_some(Message::Leave),
+        })
+    } else if studio.inline_type.is_some() {
+        event::listen_with(event_in_inline_type)
+    } else if studio.add_cap.is_some() {
+        event::listen_with(event_in_add_cap)
     } else if studio.keys_are_for_sheet() {
         keyboard::listen().filter_map(shortcut)
     } else {
@@ -1498,11 +2510,92 @@ fn changes_on_disk(folder: &PathBuf) -> impl Stream<Item = Change> + use<> {
     })
 }
 
-/// Whether somebody wants to get out of something. A field that is typed into takes that key for
-/// itself, so whoever listens to keys alone hears it only the second time.
+/// Whether somebody pressed Escape. Open lists and focused fields capture it first so only an
+/// uncaptured Escape closes the surrounding window.
 pub fn is_escape(event: &Event) -> bool {
     let escape = keyboard::Key::Named(Named::Escape);
     matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if *key == escape)
+}
+
+/// Events handled while the double-click inline typing popover is open (even when its
+/// `text_input` is focused): Escape cancels, Tab commits and jumps to the next cap.
+fn event_in_inline_type(
+    event: Event,
+    _: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    let Event::Keyboard(event) = event else {
+        return None;
+    };
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(Named::Escape) => Some(Message::CancelInlineType),
+        keyboard::Key::Named(Named::Tab) => Some(Message::CommitInlineType { advance: true }),
+        _ => None,
+    }
+}
+
+/// Events handled while the `+ Cap` popover is open: Escape closes an open Row/Style dropdown
+/// first (via `Leave`), or closes the popover itself.
+fn event_in_add_cap(event: Event, _: iced::event::Status, _: iced::window::Id) -> Option<Message> {
+    let Event::Keyboard(event) = event else {
+        return None;
+    };
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
+    let keyboard::Event::KeyPressed { key, .. } = event else {
+        return None;
+    };
+    matches!(key.as_ref(), keyboard::Key::Named(Named::Escape)).then_some(Message::Leave)
+}
+
+/// Events handled while the `Ctrl+K` command palette is open (even with search input focused).
+fn event_in_palette(event: Event, _: iced::event::Status, _: iced::window::Id) -> Option<Message> {
+    let Event::Keyboard(event) = event else {
+        return None;
+    };
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
+        return None;
+    };
+    match key.as_ref() {
+        keyboard::Key::Named(Named::Escape) => Some(Message::ClosePalette),
+        keyboard::Key::Named(Named::Enter) => Some(Message::PaletteRunCurrent),
+        keyboard::Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
+        keyboard::Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
+        keyboard::Key::Character(c) if modifiers.command() && c.eq_ignore_ascii_case("k") => {
+            Some(Message::ClosePalette)
+        }
+        _ => None,
+    }
+}
+
+/// Launch a documentation URL in the system browser without blocking the UI thread.
+fn open_url_nonblocking(url: &str) {
+    let mut program = if cfg!(windows) {
+        let mut cmd = fusio_core::process::quiet("cmd");
+        cmd.args(["/c", "start", ""]);
+        cmd
+    } else {
+        std::process::Command::new(if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        })
+    };
+    let _ = program
+        .arg(url)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
 }
 
 /// The same without what is for the keys on the sheet.
@@ -1516,6 +2609,9 @@ fn shortcut_in_panel(event: keyboard::Event) -> Option<Message> {
 }
 
 fn shortcut(event: keyboard::Event) -> Option<Message> {
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
     let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
     };
@@ -1534,6 +2630,7 @@ fn shortcut(event: keyboard::Event) -> Option<Message> {
         }
         keyboard::Key::Character(letter) if modifiers.command() => {
             match (&*letter.to_lowercase(), modifiers.shift()) {
+                ("k", false) => Some(Message::OpenPalette),
                 ("z", false) => Some(Message::Undo),
                 ("z", true) | ("y", false) => Some(Message::Redo),
                 ("0", _) => Some(Message::Fit),
@@ -1583,6 +2680,65 @@ mod tests {
             studio.change(Message::ShowKit(0));
             settle(&mut studio);
             picture(&studio, &format!("near-{name}"));
+            if tokens == &DARK {
+                // Under tiny-skia, zoomed Kit Sheet sprites must never bleed over the Inspector
+                // divider (x = 1136..1440) or the Live Keyboard Preview title bar.
+                let dir = tempfile::tempdir().unwrap();
+                let target = dir.path().join("near.png");
+                let snapshot = window(&studio).snapshot(&tokens.theme()).unwrap();
+                assert!(snapshot.matches_image(&target).unwrap());
+                let png_path = std::fs::read_dir(dir.path())
+                    .unwrap()
+                    .next()
+                    .unwrap()
+                    .unwrap()
+                    .path();
+                let decoder = png::Decoder::new(std::io::BufReader::new(
+                    std::fs::File::open(png_path).unwrap(),
+                ));
+                let mut reader = decoder.read_info().unwrap();
+                let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+                let info = reader.next_frame(&mut buf).unwrap();
+                let bpp = info.line_size / info.width as usize;
+                let scale = info.width as f32 / 1440.0;
+                let header = window(&studio)
+                    .find("LIVE KEYBOARD PREVIEW")
+                    .unwrap()
+                    .bounds();
+                let [sr, sg, sb, _] = tokens.surface.into_rgba8();
+                let [cr, cg, cb, _] = tokens.canvas.into_rgba8();
+                // Sample a patch to the right of the Live Keyboard Preview badges where sprites
+                // previously bled across the pane divider.
+                let y = ((header.center_y() * scale) as u32).min(info.height - 1);
+                let x0 = (880.0 * scale) as u32;
+                let x1 = (1120.0 * scale) as u32;
+                for x in x0..x1 {
+                    let i = (y as usize * info.width as usize + x as usize) * bpp;
+                    let px = &buf[i..i + 3];
+                    assert!(
+                        px[0].abs_diff(cr) <= 2
+                            && px[1].abs_diff(cg) <= 2
+                            && px[2].abs_diff(cb) <= 2,
+                        "sprite bled onto keyboard header at ({x}, {y}): got {px:?}, expected canvas {:?}",
+                        [cr, cg, cb]
+                    );
+                }
+                // Sample the empty right margin of the Inspector column.
+                let ix = (1432.0 * scale) as u32;
+                let y0 = (200.0 * scale) as u32;
+                let y1 = (700.0 * scale) as u32;
+                for y in y0..y1 {
+                    let i = (y as usize * info.width as usize + ix as usize) * bpp;
+                    let px = &buf[i..i + 3];
+                    assert!(
+                        px[0].abs_diff(sr) <= 2
+                            && px[1].abs_diff(sg) <= 2
+                            && px[2].abs_diff(sb) <= 2,
+                        "sprite bled onto inspector margin at ({ix}, {y}): got {px:?}, expected surface {:?}",
+                        [sr, sg, sb]
+                    );
+                }
+            }
             studio.change(Message::Fit);
 
             studio.change(Message::Select(vec![named(&studio, "Caps Lock")]));
@@ -1618,10 +2774,16 @@ mod tests {
         let camera = studio.camera.unwrap();
         let size = studio.sheet_size;
         let mut ui = window(studio);
-        let title = format!("KIT SHEET · {}", studio.keyset.kits[studio.kit].file);
-        let title = ui.find(title.as_str()).unwrap().bounds();
-        // The sheet is below the title, in the same column.
-        let corner = Vector::new(269.0, title.center_y() + 19.0);
+        let top = if let Ok(found) = ui.find("Select:") {
+            let b = found.bounds();
+            b.y + b.height + 12.0
+        } else {
+            let title = format!("KIT SHEET · {}", studio.keyset.kits[studio.kit].file);
+            let title = ui.find(title.as_str()).unwrap().bounds();
+            title.center_y() + 19.0
+        };
+        // The sheet is below the header (and group chips strip), in the same column.
+        let corner = Vector::new(269.0, top);
         ui.simulate([iced::Event::Window(windows::Event::Focused)]);
         for (n, &place) in places.iter().enumerate() {
             let at = camera.to_screen(place, size) + corner;
@@ -1672,8 +2834,24 @@ mod tests {
         assert_eq!(studio.selected, [escape]);
         assert!(!studio.is_changed());
 
-        // It stops on the grid, whatever the pointer does.
+        // In default Select mode, dragging even from a cap draws a box instead of moving it.
         let start = studio.key(escape).1.rect;
+        point(&mut studio, left, &[place, Point::new(3.6, 2.0)]);
+        assert_eq!(
+            studio.key(escape).1.rect,
+            start,
+            "Select mode never moves caps"
+        );
+        assert!(
+            studio.selected.len() >= 4,
+            "box from cap selects caps whose centers lie inside"
+        );
+        assert!(!studio.is_changed());
+
+        // In Arrange mode, dragging moves selected caps and stops on the grid.
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
+        point(&mut studio, left, &[place]);
+        assert_eq!(studio.selected, [escape]);
         point(
             &mut studio,
             left,
@@ -1691,7 +2869,7 @@ mod tests {
         point(
             &mut studio,
             left,
-            &[Point::new(-0.3, 1.4), Point::new(3.5, 2.0)],
+            &[Point::new(-0.3, 1.4), Point::new(3.6, 2.0)],
         );
         assert_eq!(studio.selected.len(), 4);
         point(&mut studio, left, &[Point::new(-0.3, 1.4)]);
@@ -1712,6 +2890,14 @@ mod tests {
         let mut studio = opened(&DARK);
         let count = |studio: &Studio| studio.keyset.kits[0].keys.len();
         let at = named(&studio, "F1");
+        studio.change(Message::Select(vec![at]));
+        // In Select mode, arrows step selection to the nearest neighbour without moving caps.
+        studio.change(Message::Nudge([0.25, 0.0]));
+        assert_eq!(studio.selected, [named(&studio, "F2")]);
+        assert!(!studio.is_changed());
+
+        // In Arrange mode, arrows nudge the selected caps.
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         studio.change(Message::Select(vec![at]));
         studio.change(Message::Nudge([0.0, -2.0]));
         studio.change(Message::Duplicate);
@@ -1828,11 +3014,11 @@ mod tests {
         let [ctrl, shift, space, home] =
             ["Ctrl", "Shift", "Space", "Home"].map(|legend| named(&studio, legend));
         let form = |studio: &Studio, at| studio.entry(at).unwrap().form;
-        let is_offered = |studio: &Studio| window(studio).find("Modifier Form").is_ok();
+        let is_offered = |studio: &Studio| window(studio).find("Word").is_ok();
 
         studio.change(Message::Select(vec![space, ctrl, home, shift]));
         for (words, own) in [
-            ("Text", ModifierForm::Text),
+            ("Word", ModifierForm::Text),
             ("Icon", ModifierForm::Icon),
             ("Both", ModifierForm::Both),
         ] {
@@ -1961,6 +3147,7 @@ mod tests {
     #[test]
     fn a_button_that_is_let_go_outside_the_window_is_up() {
         let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let place = Point::new(0.4, 0.6);
         let far = place + Vec2::new(1.0, 0.0);
         let (left, moved) = (
@@ -2220,7 +3407,7 @@ mod tests {
     #[test]
     fn a_cap_or_a_kit_that_cannot_be_loaded_is_added_all_the_same() {
         let mut studio = opened(&DARK);
-        let cap = MissingCap {
+        let cap = fusio_studio::compiled::MissingCap {
             cap: "cherry R3 1u".parse().unwrap(),
             legend: "No such legend".to_owned(),
             count: 2,
@@ -2228,7 +3415,7 @@ mod tests {
         };
         let before = studio.keyset.kits[0].keys.len();
         let kit = studio.keyset.kits[0].id.clone();
-        studio.change(Message::AddMissing { kit, cap });
+        studio.add_missing(&kit, &cap);
         let now = &studio.keyset.kits[0];
         let new = studio.selected.iter().map(|at| now.keys[at.key].index);
         assert!(new.clone().all(|index| index >= before));
@@ -2241,6 +3428,7 @@ mod tests {
         let folder = copy();
         let read = |file: &str| std::fs::read_to_string(folder.path().join(file)).unwrap();
         let mut studio = opened_in(folder.path(), &DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let at = named(&studio, "Caps Lock");
         studio.change(Message::Select(vec![at]));
         let before = read("kits/base.json");
@@ -2393,6 +3581,7 @@ mod tests {
     #[test]
     fn kits_and_what_a_keyboard_lacks_are_added() {
         let mut studio = opened(&DARK);
+        studio.change(Message::PresetOnlyMissing(false));
         for &preset in KitPreset::ALL {
             studio.change(Message::AddPreset(preset));
             assert_eq!(studio.refused, None);
@@ -2419,13 +3608,15 @@ mod tests {
                 Entry::all(&studio.compiled, None)
                     .into_iter()
                     .find_map(|entry| match entry {
-                        Entry::Missing(board, cap) => Some((board.to_owned(), cap.clone())),
+                        Entry::MissingBoard { board, missing } => {
+                            Some((board.to_owned(), missing.first()?.clone()))
+                        }
                         _ => None,
                     });
             let Some((board, cap)) = next else { break };
             let kit = studio.kit_for(&board).unwrap();
             assert_eq!(kit, "numpad");
-            studio.change(Message::AddMissing { kit, cap });
+            studio.add_missing(&kit, &cap);
         }
         assert_eq!(studio.compiled.errors, []);
         assert_eq!(studio.compiled.boards[1].totals.missing, 0);
@@ -2436,6 +3627,7 @@ mod tests {
     #[test]
     fn a_problem_leads_to_its_key() {
         let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let at = named(&studio, "F2");
         studio.change(Message::Select(vec![at]));
         studio.change(Message::Nudge([-0.5, 0.0]));
@@ -2453,8 +3645,13 @@ mod tests {
         picture(&studio, "style.png");
         studio.change(Message::AddStyle);
         settle(&mut studio);
-        assert!(window(&studio).find("On 0 caps in 0 kits").is_ok());
+        assert!(window(&studio).find("On 1 cap in 1 kit").is_ok());
         picture(&studio, "style-new.png");
+        studio.change(Message::Undo);
+        studio.change(Message::Select(Vec::new()));
+        studio.change(Message::AddStyle);
+        settle(&mut studio);
+        assert!(window(&studio).find("On 0 caps in 0 kits").is_ok());
         studio.change(Message::Undo);
         studio.change(Message::OpenColour("Ember".to_owned()));
         settle(&mut studio);
@@ -2479,7 +3676,9 @@ mod tests {
         let styles = studio.keyset.styles.iter().filter(|style| legends(style));
         let words = format!("In {} styles, on {} caps", styles.count(), caps.len());
         studio.change(Message::OpenColour("Ink".to_owned()));
-        click(&mut studio, &words);
+        assert!(window(&studio).find(words.as_str()).is_ok());
+        let select_btn = format!("Select {} caps →", caps.len());
+        click(&mut studio, &select_btn);
         assert_eq!(studio.selected, caps);
     }
 
@@ -2499,7 +3698,7 @@ mod tests {
     #[test]
     fn attempts_are_compared_and_one_is_chosen() {
         let mut studio = opened(&DARK);
-        click(&mut studio, "Compare");
+        click(&mut studio, "Colourways");
         settle(&mut studio);
         picture(&studio, "compare-first.png");
         click(&mut studio, "Try Another");
@@ -2909,6 +4108,7 @@ mod tests {
     #[test]
     fn the_pointer_drags_nothing_twice_and_other_buttons_do_not_matter() {
         let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let at = named(&studio, "Esc");
         let start = studio.key(at).1.rect;
         let (left, right) = (mouse::Button::Left, mouse::Button::Right);
@@ -2976,7 +4176,8 @@ mod tests {
     /// A key is pressed, and the button goes up in another window.
     #[test]
     fn a_key_does_not_follow_a_pointer_that_has_let_it_go_elsewhere() {
-        let studio = opened(&DARK);
+        let mut studio = opened(&DARK);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         let place = Point::new(0.4, 0.6);
         let moved = mouse::Event::CursorMoved {
             position: iced::Point::ORIGIN,
@@ -3171,6 +4372,7 @@ mod tests {
         assert!(window(&studio).find("exit code 0").is_err());
         assert!(window(&studio).find("exit code 1").is_ok());
         studio.change(Message::DrawAgain);
+        studio.change(Message::SetSheetMode(SheetMode::Arrange));
         studio.change(Message::Nudge([0.0, 0.0]));
         studio.change(Message::Select(vec![named(&studio, "F2")]));
         studio.change(Message::Nudge([-0.5, 0.0]));
@@ -3193,5 +4395,802 @@ mod tests {
             studio.change(Message::Dropped(PathBuf::from(file)));
             assert!(!studio.import.is_open && studio.tab == Tab::Kits, "{file}");
         }
+    }
+
+    #[test]
+    fn moving_caps_empty_kits_reordering_and_board_isolation_work_in_one_step() {
+        let mut studio = opened(&DARK);
+        let initial_kits = studio.keyset.kits.len();
+
+        // 1. Add an empty kit cleanly and reorder kit priority.
+        studio.change(Message::AddEmptyKit);
+        assert_eq!(studio.keyset.kits.len(), initial_kits + 1);
+        let empty_id = studio.keyset.kits.last().unwrap().id.clone();
+        assert_eq!(studio.keyset.kits.last().unwrap().keys.len(), 0);
+        studio.change(Message::ReorderKit(initial_kits, -1));
+        assert_eq!(studio.keyset.kits[initial_kits - 1].id, empty_id);
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits[initial_kits].id, empty_id);
+
+        // 2. Dragging a cap while hovering a sidebar drop target moves it in one Undo step.
+        let esc = named(&studio, "Esc");
+        let base_before = studio.keyset.kits[0].keys.len();
+        studio.change(Message::Select(vec![esc]));
+        studio.change(Message::Drag(studio.grip, Vec2::new(1.0, 0.0)));
+        studio.change(Message::HoverKitDrop(Some(MoveDestination::Kit(
+            empty_id.clone(),
+        ))));
+        studio.change(Message::Drop);
+        assert_eq!(studio.keyset.kits[0].keys.len(), base_before - 1);
+        assert_eq!(studio.keyset.kit(&empty_id).unwrap().keys.len(), 1);
+        // One Undo restores the cap cleanly back into `base`.
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits[0].keys.len(), base_before);
+        assert_eq!(studio.keyset.kit(&empty_id).unwrap().keys.len(), 0);
+
+        // 3. Add a second board so `Isolate by board` has Shared core + board-only chips, then
+        //    isolate HHKB-only caps and extract them into a new kit in one Undo step.
+        studio.change(Message::InBoards(boards::Message::AddExample(
+            fusio_core::layout::ExampleBoard::TklAnsi,
+        )));
+        studio.change(Message::Go(Tab::Kits));
+        studio.change(Message::IsolateByBoard(Some(BoardIsolation::BoardOnly(
+            "hhkb".to_owned(),
+        ))));
+        let isolated_count = studio.selected.len();
+        assert!(isolated_count > 0, "hhkb has exclusive caps vs tkl-ansi");
+        settle(&mut studio);
+        picture(&studio, "kits-isolated-board.png");
+
+        let kits_before_extract = studio.keyset.kits.len();
+        studio.change(Message::MoveSelectedTo(MoveDestination::NewKit));
+        assert_eq!(studio.refused, None);
+        assert_eq!(studio.keyset.kits.len(), kits_before_extract + 1);
+        let new_kit = studio.keyset.kits.last().unwrap();
+        assert_eq!(new_kit.keys.len(), isolated_count);
+        // HHKB placement was auto-wired to include the extracted kit so coverage stays 100%.
+        let hhkb_board = studio
+            .compiled
+            .boards
+            .iter()
+            .find(|b| b.name == "hhkb")
+            .unwrap();
+        assert_eq!(hhkb_board.totals.missing, 0);
+
+        // One Ctrl Z reverts extraction + placement wiring cleanly.
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits.len(), kits_before_extract);
+    }
+
+    #[test]
+    fn move_into_base_shifts_kits_preserves_script_and_never_sticks_hover() {
+        let mut studio = opened(&DARK);
+        let kits_before = studio.keyset.kits.len();
+        let hhkb_kit = studio
+            .keyset
+            .kits
+            .iter()
+            .position(|k| k.id == "hhkb")
+            .unwrap();
+        studio.change(Message::Select(vec![KeyAt {
+            kit: hhkb_kit,
+            key: 0,
+        }]));
+        studio.change(Message::MoveSelectedTo(MoveDestination::Kit(
+            "base".to_owned(),
+        )));
+        assert_eq!(
+            studio.compiled.errors,
+            [],
+            "moving into base must shift lower kits without overlaps"
+        );
+        studio.change(Message::Undo);
+
+        let kana_kit = studio
+            .keyset
+            .kits
+            .iter()
+            .position(|k| k.id == "kana")
+            .unwrap();
+        studio.change(Message::Select(vec![KeyAt {
+            kit: kana_kit,
+            key: 0,
+        }]));
+        studio.change(Message::MoveSelectedTo(MoveDestination::NewKit));
+        let extracted = studio.keyset.kits.last().unwrap();
+        assert_eq!(
+            extracted.options.script,
+            Some(fusio_core::surface::legends::Script::Hiragana),
+            "extracted kit inherits source kit script"
+        );
+        studio.change(Message::Undo);
+
+        let esc = named(&studio, "Esc");
+        studio.change(Message::Select(vec![esc]));
+        studio.change(Message::HoverKitDrop(Some(MoveDestination::NewKit)));
+        assert_eq!(
+            studio.hovered_kit_drop, None,
+            "hover without live drag must not arm drop"
+        );
+        studio.change(Message::Leave);
+        studio.change(Message::Select(vec![esc]));
+        studio.change(Message::Drag(studio.grip, Vec2::new(0.25, 0.0)));
+        studio.change(Message::Drop);
+        assert_eq!(
+            studio.keyset.kits.len(),
+            kits_before,
+            "sheet drag did not accidentally create a new kit"
+        );
+    }
+
+    #[test]
+    fn group_chips_colour_apply_prints_inline_paste_case_and_context_menu() {
+        let mut studio = opened(&DARK);
+
+        // 1. Group chips select functional groups by legend and label the inspector heading.
+        studio.change(Message::SelectGroup(
+            fusio_studio::kitting::KeyGroup::Alphas,
+        ));
+        assert_eq!(studio.selected.len(), 26);
+        assert!(window(&studio).find("Alphas").is_ok());
+
+        // 2. Clicking a palette colour with selection applies it in 1 Undo step (Caps & Letters)
+        //    and works in Colourways without altering `default`.
+        studio.change(Message::Select(vec![
+            named(&studio, "A"),
+            named(&studio, "S"),
+        ]));
+        studio.change(Message::ApplyColourToSelection("Ember".to_owned()));
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Ember")
+        );
+        assert_eq!(
+            studio.key(named(&studio, "S")).1.style.cap.name.as_deref(),
+            Some("Ember")
+        );
+        assert_eq!(studio.compiled.errors, []);
+        studio.change(Message::Undo);
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Plaster")
+        );
+
+        // Letters target
+        studio.change(Message::Select(vec![named(&studio, "A")]));
+        studio.change(Message::SetColourTarget(ColourTarget::Letters));
+        studio.change(Message::ApplyColourToSelection("Ember".to_owned()));
+        assert_eq!(
+            studio
+                .key(named(&studio, "A"))
+                .1
+                .style
+                .inks
+                .legend
+                .colour
+                .name
+                .as_deref(),
+            Some("Ember")
+        );
+        studio.change(Message::Undo);
+        studio.change(Message::SetColourTarget(ColourTarget::Caps));
+
+        // Colourway isolation when splitting a style on selected caps:
+        studio.change(Message::TryAnother);
+        let cw = studio.colourway.clone();
+        studio.change(Message::Select(vec![named(&studio, "A")]));
+        studio.change(Message::ApplyColourToSelection("Ember".to_owned()));
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Ember")
+        );
+        studio.change(Message::ShowColourway(DEFAULT_COLOURWAY.to_owned()));
+        assert_eq!(
+            studio.key(named(&studio, "A")).1.style.cap.name.as_deref(),
+            Some("Plaster"),
+            "default colourway stays visually unchanged when applying colour in another colourway"
+        );
+        studio.change(Message::ShowColourway(cw));
+        studio.change(Message::Undo);
+        studio.change(Message::Undo);
+
+        // 3. Docked colour editor shows live contrast check (including sub channels) & Keyboard mode hides sheet-only tools.
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        assert!(window(&studio).find("LEGEND READABILITY").is_ok());
+        assert!(window(&studio).find("LOW CONTRAST").is_ok());
+        assert!(window(&studio).find("← Back").is_ok());
+        studio.change(Message::ClosePanel);
+        studio.change(Message::Show(Shown::Keyboard));
+        assert!(window(&studio).find("Fit").is_err());
+        studio.change(Message::Show(Shown::Split));
+    }
+
+    #[test]
+    fn prints_inline_paste_case_and_context_menu_work() {
+        let mut studio = opened(&DARK);
+
+        // 4. Unified Prints block: script override keeps `legend` identity & 1-per-cap paste.
+        let keys_abc = vec![
+            named(&studio, "A"),
+            named(&studio, "S"),
+            named(&studio, "D"),
+        ];
+        studio.change(Message::Select(keys_abc.clone()));
+        studio.change(Message::SetSelectedPrints(PrintChoice::Script(
+            fusio_core::surface::legends::Script::Hangul,
+        )));
+        for &at in &keys_abc {
+            let entry = studio.entry(at).unwrap();
+            assert_eq!(
+                entry.prints.as_ref().and_then(|p| p.script),
+                Some(fusio_core::surface::legends::Script::Hangul)
+            );
+        }
+        assert_eq!(studio.entry(keys_abc[0]).unwrap().legend, "A");
+        studio.change(Message::Undo);
+        assert_eq!(studio.entry(keys_abc[0]).unwrap().prints, None);
+
+        // Multi-cap 1-grapheme-per-cap paste + live backspace restores trailing caps in 1 Undo step:
+        studio.change(Message::Select(keys_abc.clone()));
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("あいう".to_owned()));
+        assert_eq!(
+            studio
+                .entry(keys_abc[0])
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("あ")
+        );
+        assert_eq!(
+            studio
+                .entry(keys_abc[1])
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("い")
+        );
+        assert_eq!(
+            studio
+                .entry(keys_abc[2])
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("う")
+        );
+        studio.change(Message::CustomPrintChanged("あい".to_owned()));
+        assert_eq!(studio.entry(keys_abc[2]).unwrap().prints, None);
+        studio.change(Message::CommitCustomPrint);
+        assert_eq!(studio.compiled.errors, []);
+        studio.change(Message::Undo);
+        assert_eq!(studio.entry(keys_abc[0]).unwrap().prints, None);
+
+        // 5. Double-click inline typing: Tab commits and jumps to next cap; switching tab clears popover.
+        let key_q = named(&studio, "Q");
+        studio.change(Message::StartInlineType(key_q));
+        assert!(studio.inline_type.is_some());
+        studio.change(Message::InlineTypeChanged("ㅂ".to_owned()));
+        studio.change(Message::CommitInlineType { advance: true });
+        assert_eq!(
+            studio
+                .entry(key_q)
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("ㅂ")
+        );
+        assert!(
+            studio
+                .inline_type
+                .as_ref()
+                .is_some_and(|i| i.key == named(&studio, "W")),
+            "Tab advances inline typing to the next cap (W)"
+        );
+        // Clicking "Size, Place & Ink…" (Go(Tab::Legends)) clears inline_type so shortcuts never trap.
+        studio.change(Message::Go(Tab::Legends));
+        assert!(studio.inline_type.is_none());
+        studio.change(Message::Go(Tab::Kits));
+        // Re-selecting Q pre-populates its custom text and allows collapsing the input.
+        studio.change(Message::Select(vec![key_q]));
+        assert_eq!(studio.custom_print.text, "ㅂ");
+        studio.change(Message::ToggleCustomPrint(false));
+        assert!(!studio.custom_print.open);
+        studio.change(Message::Undo);
+    }
+
+    #[test]
+    fn case_inspector_context_menu_and_add_cap_work() {
+        let mut studio = opened(&DARK);
+
+        // 6. Case Inspector sets Placement.case without copying built-in layouts.
+        studio.change(Message::SelectCase);
+        assert!(studio.selected_case.is_selected());
+        assert!(window(&studio).find("CASE COLOUR").is_ok());
+        assert!(window(&studio).find("Usual").is_ok());
+        studio.change(Message::SetPlacementCase(Some(
+            fusio_core::schema::ColourRef::Name("Damson".to_owned()),
+        )));
+        let hhkb = studio
+            .project
+            .now()
+            .keyset
+            .as_deref()
+            .unwrap()
+            .placements
+            .get("hhkb")
+            .unwrap();
+        assert_eq!(
+            hhkb.case,
+            Some(fusio_core::schema::ColourRef::Name("Damson".to_owned()))
+        );
+        assert!(
+            matches!(hhkb.layout, fusio_core::schema::LayoutRef::Example(_)),
+            "recolouring case keeps built-in layout reference without copying"
+        );
+        studio.change(Message::Undo);
+
+        // 7. Right-click context menu & `+ Cap` quick adder work cleanly in 1 Undo step.
+        let key_f = named(&studio, "F");
+        studio.change(Message::OpenContextMenu {
+            at: iced::Point::new(100.0, 100.0),
+            key: Some(key_f),
+        });
+        assert!(studio.context_menu.is_some());
+        assert_eq!(studio.selected, [key_f]);
+        studio.change(Message::SelectSame(SameKind::Style));
+        assert!(studio.context_menu.is_none());
+        assert!(studio.selected.len() > 20);
+
+        let before_keys = studio.keyset.kits[0].keys.len();
+        studio.change(Message::ToggleAddCap);
+        studio.change(Message::AddCapLegend("Fn".to_owned()));
+        studio.change(Message::CommitAddCap);
+        assert_eq!(studio.keyset.kits[0].keys.len(), before_keys + 1);
+        let added_key = studio.keyset.kits[0].keys.last().unwrap();
+        assert!(
+            added_key.rect.y0 <= 6.5,
+            "+ Cap places directly below Base's rows (y={}), not past lower kits",
+            added_key.rect.y0
+        );
+        assert_eq!(studio.compiled.errors, []);
+        assert!(
+            studio.add_cap.is_some(),
+            "popover stays ready for the next cap"
+        );
+        studio.change(Message::Leave);
+        assert!(studio.add_cap.is_none());
+        studio.change(Message::Undo);
+        assert_eq!(studio.keyset.kits[0].keys.len(), before_keys);
+    }
+
+    #[test]
+    fn ctrl_k_palette_finds_by_synonyms_and_dispatches_undoable_actions() {
+        let mut studio = opened(&DARK);
+        let key_a = named(&studio, "A");
+        studio.change(Message::Select(vec![key_a]));
+
+        // Open palette, search by synonym "korean" -> finds Hangul actions & docs.
+        studio.change(Message::OpenPalette);
+        assert!(studio.palette.open);
+        assert!(studio.is_covered());
+        studio.change(Message::PaletteQuery("korean".to_owned()));
+        let items = crate::palette::items_for(&studio, &studio.palette.query);
+        assert!(
+            items.iter().any(
+                |i| i.title.contains("Hangul") && i.group == crate::palette::PaletteGroup::DoIt
+            )
+        );
+        assert!(
+            items
+                .iter()
+                .any(|i| i.group == crate::palette::PaletteGroup::ReadAboutIt)
+        );
+
+        // Execute first Hangul action -> prints Hangul on selected cap in 1 Undo step!
+        studio.change(Message::PaletteRun(0));
+        assert!(!studio.palette.open);
+        let entry = studio.entry(key_a).unwrap();
+        assert_eq!(
+            entry.prints.as_ref().and_then(|p| p.script),
+            Some(fusio_core::surface::legends::Script::Hangul)
+        );
+        studio.change(Message::Undo);
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // Synonym "body" finds Case Colour and selects Case Inspector.
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteQuery("body".to_owned()));
+        let body_items = crate::palette::items_for(&studio, "body");
+        let case_idx = body_items
+            .iter()
+            .position(|i| i.title.contains("case colour"))
+            .expect("body synonym finds case colour");
+        studio.change(Message::PaletteRun(case_idx));
+        assert_eq!(studio.selected_case, CaseFocus::Selected);
+
+        // Chip click re-focuses search input and PaletteRunCurrent executes from Compare mode,
+        // automatically switching out of Colourways so the Case Colour inspector is visible.
+        studio.change(Message::Show(Shown::Compare));
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteChip("case colour".to_owned()));
+        assert_eq!(studio.pending_focus, Some(crate::palette::SEARCH_ID));
+        studio.change(Message::PaletteRunCurrent);
+        assert!(!studio.palette.open);
+        assert_eq!(studio.shown, Shown::Split);
+        assert_eq!(studio.selected_case, CaseFocus::Selected);
+
+        // + Cap from Keyboard mode switches back to Split so the popover is visible (not trapped).
+        studio.change(Message::Show(Shown::Keyboard));
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteQuery("add a cap".to_owned()));
+        studio.change(Message::PaletteRunCurrent);
+        assert_eq!(studio.shown, Shown::Split);
+        assert!(studio.add_cap.is_some());
+        studio.change(Message::Leave);
+        assert!(studio.add_cap.is_none());
+
+        // Show board from Boards tab switches back to Kits & Split view.
+        studio.change(Message::Go(Tab::Boards));
+        studio.change(Message::OpenPalette);
+        studio.change(Message::PaletteQuery("show board".to_owned()));
+        studio.change(Message::PaletteRunCurrent);
+        assert_eq!(studio.tab, Tab::Kits);
+        assert_eq!(studio.shown, Shown::Split);
+
+        // Escape closes open palette cleanly.
+        studio.change(Message::OpenPalette);
+        assert!(studio.palette.open);
+        studio.change(Message::Leave);
+        assert!(!studio.palette.open);
+    }
+
+    #[test]
+    fn blank_whitespace_apply_kit_prints_and_one_per_cap_fixes() {
+        use fusio_core::surface::legends::Script;
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+        let key_b = named(&studio, "B");
+        let key_c = named(&studio, "C");
+
+        // Blank choice sets KeyPrints.blank (zero validation errors), whitespace custom text
+        // is refused, and OnePerCap "A B" skips whitespace.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::SetSelectedPrints(PrintChoice::Blank));
+        assert!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .is_some_and(|p| p.blank && p.text.is_none())
+        );
+        assert_eq!(studio.compiled.errors, []);
+
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("   ".to_owned()));
+        assert!(studio.custom_print.warning.is_some());
+        assert!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .is_some_and(|p| p.blank)
+        );
+        studio.change(Message::StartInlineType(key_a));
+        studio.change(Message::InlineTypeChanged("   ".to_owned()));
+        studio.change(Message::CommitInlineType { advance: false });
+        assert!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .is_some_and(|p| p.blank)
+        );
+
+        studio.change(Message::Select(vec![key_a, key_b]));
+        studio.change(Message::ToggleCustomPrint(true));
+        // Whitespace-only input warns without changing caps in OnePerCap mode.
+        studio.change(Message::CustomPrintChanged("   ".to_owned()));
+        assert!(studio.custom_print.warning.is_some());
+        assert_eq!(studio.entry(key_b).unwrap().prints, None);
+
+        studio.change(Message::CustomPrintChanged("A B".to_owned()));
+        assert_eq!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("A")
+        );
+        assert_eq!(
+            studio
+                .entry(key_b)
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("B")
+        );
+        assert_eq!(studio.compiled.errors, []);
+
+        // After idle autosave refreshes baseline, backspacing/clearing in OnePerCap clears text.
+        studio.change(Message::Rest(studio.typed));
+        assert!(!studio.project.history().is_live());
+        studio.change(Message::CustomPrintChanged("A".to_owned()));
+        assert_eq!(studio.entry(key_b).unwrap().prints, None);
+        studio.change(Message::CustomPrintChanged(String::new()));
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // Closing Your own while a live edit is open finalizes history.
+        studio.change(Message::CustomPrintChanged("XY".to_owned()));
+        assert!(studio.project.history().is_live());
+        studio.change(Message::ToggleCustomPrint(false));
+        assert!(!studio.custom_print.open);
+        assert!(!studio.project.history().is_live());
+
+        // ApplyToWholeKit resolves unambiguous script override even when selected[0] is plain
+        // or custom text, and refuses conflicting overrides or multi-kit selections.
+        studio.change(Message::Select(vec![key_c]));
+        studio.change(Message::SetSelectedPrints(PrintChoice::Script(
+            Script::Hangul,
+        )));
+        studio.change(Message::Select(vec![key_a, key_c]));
+        assert_eq!(
+            studio.promotable_script_override(&studio.selected),
+            Some(("base".to_owned(), Some(Script::Hangul), false, false))
+        );
+        studio.change(Message::SetSelectedPrints(PrintChoice::ApplyToWholeKit));
+        assert_eq!(
+            studio.key(key_c).0.options.script,
+            Some(Script::Hangul),
+            "kit should adopt Hangul from key_c even though key_a was selected[0]"
+        );
+        assert_eq!(studio.entry(key_c).unwrap().prints, None);
+    }
+
+    #[test]
+    fn novelty_custom_legend_hover_and_selection_cleanup() {
+        use fusio_core::surface::legends::Script;
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+
+        // Applying a novelty or custom legend clears KeyEntry.prints.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::Edit(Edit::ChangeKeys {
+            keys: vec![key_a.in_file(&studio.keyset)],
+            change: crate::legends::wear(Some("fusio/pour")),
+        }));
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+        assert_eq!(studio.compiled.errors, []);
+
+        studio.change(Message::SetSelectedPrints(PrintChoice::Script(
+            Script::Hiragana,
+        )));
+        assert!(studio.entry(key_a).unwrap().prints.is_some());
+        studio.change(Message::InLegends(legends::Message::PutLegendOn(
+            "A".to_owned(),
+            vec![key_a.in_file(&studio.keyset)],
+        )));
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // Identity-bearing Leave* messages ignore stale exits after entering another row.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::HoverColour(Some("Ink".to_owned())));
+        studio.change(Message::LeaveColour("Plaster".to_owned()));
+        assert_eq!(studio.hover_colour.as_deref(), Some("Ink"));
+        studio.change(Message::LeaveColour("Ink".to_owned()));
+        assert_eq!(studio.hover_colour, None);
+
+        studio.change(Message::HoverStyle(Some("alpha".to_owned())));
+        studio.change(Message::LeaveStyle("mod".to_owned()));
+        assert_eq!(studio.hover_style.as_deref(), Some("alpha"));
+        studio.change(Message::LeaveStyle("alpha".to_owned()));
+        assert_eq!(studio.hover_style, None);
+
+        // SelectKit resets stale custom_print baseline and selected_case; SelectCase resets
+        // inline_type/add_cap/context_menu/hover_style.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("X".to_owned()));
+        studio.change(Message::SelectCase);
+        assert!(!studio.custom_print.open);
+        assert_eq!(studio.hover_style, None);
+        assert!(studio.inline_type.is_none());
+        assert!(studio.add_cap.is_none());
+        studio.change(Message::SelectKit(0));
+        assert_eq!(studio.selected_case, CaseFocus::None);
+        assert!(!studio.custom_print.open);
+        assert_eq!(studio.kit, 0);
+    }
+
+    #[test]
+    fn custom_print_autosave_clear_add_cap_and_mixed_add_style() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+        let key_shift = named(&studio, "Shift");
+
+        // Your own idle-autosaves on Rest, clears existing text, and closes docked panels.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        assert!(studio.panel.is_some());
+        studio.change(Message::ToggleCustomPrint(true));
+        assert!(studio.panel.is_none());
+        studio.change(Message::CustomPrintChanged("HI".to_owned()));
+        assert!(studio.project.history().is_live());
+        studio.change(Message::Rest(studio.typed));
+        assert!(!studio.project.history().is_live());
+        studio.change(Message::CustomPrintChanged(String::new()));
+        studio.change(Message::CommitCustomPrint);
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // ISO Enter candidate uses R3, width edit resets Iso shape, invalid width refused.
+        studio.change(Message::ToggleAddCap);
+        studio.change(Message::AddCapLegend("Enter".to_owned()));
+        let iso = studio
+            .add_cap_candidates("Enter")
+            .into_iter()
+            .find(|c| c.shape == Some(fusio_core::profile::CapShape::Iso))
+            .expect("ISO Enter candidate");
+        assert_eq!(iso.row, fusio_core::profile::SculptRow::R3);
+        studio.change(Message::AddCapCandidate {
+            legend: None,
+            w: iso.w,
+            h: iso.h,
+            row: iso.row,
+            shape: iso.shape,
+        });
+        studio.change(Message::AddCapWidth("1.75".to_owned()));
+        let pop = studio.add_cap.as_ref().unwrap();
+        assert_eq!(pop.shape, None);
+        assert!((pop.h - 1.0).abs() < 1e-9);
+        studio.change(Message::AddCapWidth("abc".to_owned()));
+        let before_len = studio.keyset.kits[0].keys.len();
+        studio.change(Message::CommitAddCap);
+        assert_eq!(studio.keyset.kits[0].keys.len(), before_len);
+        studio.change(Message::ToggleAddCap);
+
+        // add_style in non-default colourway preserves default appearance on mixed styles.
+        studio.change(Message::Edit(Edit::AddColourway {
+            name: "night".to_owned(),
+            like: DEFAULT_COLOURWAY.to_owned(),
+        }));
+        assert_eq!(studio.colourway, "night");
+        let default_a_cap = studio.compiled.keyset.as_ref().unwrap().kits[key_a.kit].keys
+            [key_a.key]
+            .style
+            .cap
+            .hex;
+        let default_shift_cap = studio.compiled.keyset.as_ref().unwrap().kits[key_shift.kit].keys
+            [key_shift.key]
+            .style
+            .cap
+            .hex;
+        studio.change(Message::Select(vec![key_a, key_shift]));
+        studio.change(Message::AddStyle);
+        let default_ks = studio.compiled.keyset.as_ref().unwrap();
+        assert_eq!(
+            default_ks.kits[key_a.kit].keys[key_a.key].style.cap.hex,
+            default_a_cap
+        );
+        assert_eq!(
+            default_ks.kits[key_shift.kit].keys[key_shift.key]
+                .style
+                .cap
+                .hex,
+            default_shift_cap
+        );
+    }
+
+    #[test]
+    fn stale_board_job_and_palette_guards_work() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+
+        // board_look incorporates self.placement and stale Done::Board is ignored.
+        let look0 = studio.board_look();
+        studio.placement = 1;
+        assert_ne!(studio.board_look(), look0);
+        studio.board = None;
+        studio.drawing_board = true;
+        studio.drawn(Done::Board(0, Err("stale board error".to_owned())));
+        assert!(!studio.drawing_board);
+        assert!(studio.board.is_none());
+        assert!(studio.failed.is_none());
+        studio.placement = 0;
+
+        // Palette hides selection items outside Tab::Kits and guards inapplicable ones.
+        studio.change(Message::Select(vec![key_a]));
+        let on_kits = crate::palette::items_for(&studio, "delete");
+        assert!(on_kits.iter().any(|i| i.title.contains("Delete")));
+        let latin_script = crate::palette::items_for(&studio, "replace latin");
+        assert!(
+            !latin_script
+                .iter()
+                .any(|i| i.title.contains("Replace Latin"))
+        );
+        let mod_items = crate::palette::items_for(&studio, "print selected modifiers");
+        assert!(mod_items.is_empty());
+
+        studio.change(Message::Go(Tab::Boards));
+        let on_boards = crate::palette::items_for(&studio, "delete");
+        assert!(!on_boards.iter().any(|i| i.title.contains("Delete")));
+        let before_keys = studio.keyset.kits[key_a.kit].keys.len();
+        studio.run_palette_action(Message::Delete);
+        assert_eq!(studio.keyset.kits[key_a.kit].keys.len(), before_keys);
+
+        // Print <script> on all of <kit> clears small_kana on non-kana scripts.
+        studio.change(Message::Go(Tab::Kits));
+        let kana_idx = studio
+            .keyset
+            .kits
+            .iter()
+            .position(|k| k.id == "kana")
+            .unwrap();
+        studio.kit = kana_idx;
+        let opts = fusio_core::schema::LegendOptions {
+            script: Some(fusio_core::surface::legends::Script::Hiragana),
+            small_kana: true,
+            ..Default::default()
+        };
+        studio.change(Message::Edit(Edit::SetKitLegends {
+            id: "kana".to_owned(),
+            options: opts,
+        }));
+        let hangul_item = crate::palette::items_for(&studio, "print hangul on all")
+            .into_iter()
+            .find(|i| i.title.contains("Print Hangul on all"))
+            .expect("Print Hangul on all item");
+        studio.run_palette_action(hangul_item.action);
+        let kana = studio.keyset.kits.iter().find(|k| k.id == "kana").unwrap();
+        assert_eq!(
+            kana.options.script,
+            Some(fusio_core::surface::legends::Script::Hangul)
+        );
+        assert!(!kana.options.small_kana);
+        assert_eq!(studio.compiled.errors, []);
+
+        // Font of script legends navigates to Typography; fill style navigates to Placements.
+        let font_item = crate::palette::items_for(&studio, "font of the hangul")
+            .into_iter()
+            .find(|i| i.title.contains("Font of the hangul"))
+            .unwrap();
+        assert!(matches!(
+            font_item.action,
+            Message::InLegends(legends::Message::Show(legends::Screen::Typography))
+        ));
+        let fill_item = crate::palette::items_for(&studio, "seats without a cap")
+            .into_iter()
+            .find(|i| i.title.contains("Seats Without a Cap"))
+            .unwrap();
+        assert!(matches!(
+            fill_item.action,
+            Message::InBoards(boards::Message::See(boards::View::Placements))
+        ));
+    }
+
+    #[test]
+    fn shift_and_space_selection_does_not_show_mixed_note() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_shift = named(&studio, "Shift");
+        let key_space = named(&studio, "Space");
+        studio.change(Message::Select(vec![key_shift, key_space]));
+        let mut shown = window(&studio);
+        assert!(
+            shown.find("Mixed:").is_err(),
+            "Shift + Space should not render a bogus Mixed note"
+        );
     }
 }

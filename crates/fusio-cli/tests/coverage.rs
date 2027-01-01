@@ -106,7 +106,7 @@ Missing:
 Could fit:
   1 x Caps Lock, the board has Ctrl  cherry R3 1.75u
 
-Caps left over: 36 of 87 in base, 17 of 17 in numpad.
+Caps left over: 36 of 87 in base, 18 of 18 in numpad.
 "
     );
 }

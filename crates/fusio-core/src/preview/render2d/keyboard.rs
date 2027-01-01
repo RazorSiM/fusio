@@ -90,9 +90,13 @@ impl<'a> Scene<'a> {
             at: (seat.rect.center().to_vec2() * PITCH - area.origin().to_vec2()).to_point(),
             rotation_deg: seat.rotation_deg,
         };
+        let case_override = placed
+            .placement
+            .and_then(|placement| placement.case.as_ref())
+            .map(|colour| colour.hex);
         let paint = placed.layout.case.map_or_else(
             || Paint::on(keyset.backdrop.hex),
-            |case| Paint::of(case.colour),
+            |case| Paint::of(case_override.unwrap_or(case.colour)),
         );
         let corner = area.origin().to_vec2();
         let mut under = plans.map_or_else(

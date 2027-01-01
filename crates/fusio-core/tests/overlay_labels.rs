@@ -226,13 +226,18 @@ fn every_line_has_its_row_and_every_wide_cap_its_size() {
     assert_eq!(words(&base, "sizes"), sizes);
 
     // The 2u Plus lies on lines R2 and R3 and is R3, so the labels beside it tell its row.
+    // The extra 1u Num 0 sits on a separate R4 line below the main numpad.
     let numpad = svg("Numpad");
-    assert_eq!(words(&numpad, "rows"), ["R1", "R2", "R3", "R4", "R4"]);
+    assert_eq!(words(&numpad, "rows"), ["R1", "R2", "R3", "R4", "R4", "R4"]);
     assert_eq!(words(&numpad, "sizes"), ["2.00"; 3]);
 
-    // The numpad's lines go on from the base's, half a unit to its left.
+    // The numpad's first five lines go on from the base's, half a unit to its left,
+    // and its extra 1u Num 0 row adds a trailing R4 line.
     let overview = svg("Overview");
-    assert_eq!(words(&overview, "rows"), words(&base, "rows"));
+    assert_eq!(
+        words(&overview, "rows"),
+        ["R1", "R1", "R2", "R3", "R4", "R4", "R4"]
+    );
     assert_eq!(words(&overview, "sizes").len(), sizes.len() + 3);
 }
 
@@ -255,8 +260,10 @@ fn labels_are_where_the_camera_sees_their_caps() {
     for (line, (_, row)) in texts(&document, "rows").into_iter().enumerate() {
         assert!((number(row, "x") - (left - 0.4 * unit)).abs() < 0.02);
         // Its capitals, seven tenths of its size, are in the middle of the line.
+        // The extra 1u Num 0 line sits 0.25u below the main numpad.
+        let y_off = if line == 5 { 5.25 } else { line as f64 };
         let middle = number(row, "y") - 0.35 * number(row, "font-size");
-        assert!((middle - (top + (line as f64 + 0.5) * unit)).abs() < 0.01 * unit);
+        assert!((middle - (top + (y_off + 0.5) * unit)).abs() < 0.01 * unit);
     }
     // The 0, in the bottom left corner, has its size in the front right corner of its top.
     let zero = texts(&document, "sizes")[2].1;

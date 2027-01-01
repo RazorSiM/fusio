@@ -325,12 +325,12 @@ fn a_cap_with_another_legend_is_not_called_covered() {
         "Every one of its 61 seats has a cap, 1 of them with another legend than the keyboard has.";
     window(&studio).find(words).unwrap();
     studio.change(app::Message::ClosePanel);
-    // The box beside it says so, and leads to its key.
+    // The 3-row Seat Diff beside it says what is needed, what stands in, and leads to its key.
     point_at(&mut studio, other, true);
     assert_eq!(studio.boards.open, Some(other));
-    window(&studio)
-        .find("It has Fn from base. The board has Menu.")
-        .unwrap();
+    window(&studio).find("Seat needs").unwrap();
+    window(&studio).find("Stand-in").unwrap();
+    window(&studio).find("R4 1.25u Fn in base").unwrap();
     window(&studio).find("+ Add Menu to base").unwrap();
     picture(&studio, "seat-stands-in.png");
     click(&mut studio, "Show Its Key");
@@ -410,12 +410,13 @@ fn a_cap_that_a_swap_hides_is_told() {
     window(&studio).find("1 not shown").unwrap();
     window(&studio).find("As designed, not shown").unwrap();
     assert!(window(&studio).find("100% ok").is_err());
-    // Whoever is led to the seat sees what is so.
+    // Whoever is led to the seat sees the 3-row Seat Diff with the swap override note.
     studio.change(app::Message::ShowSeat(hint.board, Some(hint.seat)));
     settle(&mut studio);
-    let words = "The right cap is in base. Pictures fill as many seats as they can first, and then follow \
-                 the swaps. Pictures have Esc of R2 from extras here.";
-    window(&studio).find(words).unwrap();
+    window(&studio).find("R1 1u Esc in base").unwrap();
+    window(&studio)
+        .find("Swap override replaces the designed cap in render.")
+        .unwrap();
     assert!(window(&studio).find("+ Add to base").is_err(), "it has one");
     picture(&studio, "seat-swap.png");
     send(&mut studio, Message::Unswap("Esc".to_owned()));
@@ -435,8 +436,11 @@ fn a_kit_that_has_the_cap_for_another_seat_is_not_said_to_lack_it() {
     let mut missing = seats(&studio, SeatStatus::Missing).into_iter();
     let second = missing.find(|n| seat(&studio, *n).report.accepts[0] == "B");
     send(&mut studio, Message::Press(second.unwrap()));
-    let words = "Its kits have no R4 1u B left for it.";
-    assert!(window(&studio).find(words).is_ok());
+    assert!(
+        window(&studio)
+            .find("All copies used on other seats")
+            .is_ok()
+    );
 }
 
 /// The card says what stops an export, and the line below the keyboard how the kits fit it.
@@ -593,6 +597,8 @@ fn a_built_in_keyboard_is_copied_and_then_its_case_is_changed() {
     send(&mut studio, Message::AddExample(ExampleBoard::Split3x6));
     assert!(studio.own_layout().is_none());
     assert!(studio.typed_on_board(Field::TypingAngle, "5").is_none());
+    // Dismiss the one-question missing-caps card to inspect layout & case rules.
+    click(&mut studio, "Choose for Each Cap");
     click(&mut studio, "Copy to layouts/");
     settle(&mut studio);
     type_into(&mut studio, Field::TypingAngle, &["3", "3.", "3.5"]);
@@ -861,7 +867,8 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
     // Elsewhere nobody counts, and here they do again.
     studio.change(app::Message::Go(Tab::Kits));
-    studio.change(app::Message::AddPreset(KitPreset::Forty));
+    studio.change(app::Message::AddPreset(KitPreset::Alice));
+    assert_eq!(studio.refused, None);
     settle(&mut studio);
     assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
     studio.change(app::Message::Go(Tab::Boards));
@@ -1048,7 +1055,8 @@ fn the_problems_show_here_too() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
     send(&mut studio, Message::AddExample(ExampleBoard::Alice));
-    click(&mut studio, "3 issues");
+    // All missing caps for Alice are grouped into one issue entry in the top bar.
+    click(&mut studio, "1 issue");
     settle(&mut studio);
     assert!(matches!(studio.panel, Some(Panel::Problems(_))));
     picture(&studio, "boards-problems.png");
@@ -1201,4 +1209,305 @@ fn a_keyboard_that_is_named_and_then_deleted_is_the_same_one() {
     type_into(&mut studio, Field::BoardName, &["desk"]);
     studio.change(tell(Message::Delete(name)));
     assert_eq!((names(&studio), &studio.refused), (vec!["hhkb"], &None));
+}
+
+#[test]
+fn one_question_delta_card_resolves_all_missing_caps_in_one_step() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let kits_before = studio.keyset.kits.len();
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    // Adding an incomplete board immediately opens the one-question delta card with dashed preview.
+    assert!(studio.boards.active_question("alice").is_some());
+    assert!(studio.preview_fill_style().is_some());
+    // All missing caps for Alice are grouped into one issue entry in the top bar.
+    window(&studio).find("1 issue").unwrap();
+    window(&studio).find("1 question").unwrap();
+    window(&studio)
+        .find("Dashed caps are new. The keyboard shows them as they would look.")
+        .unwrap();
+    picture(&studio, "boards-delta-question.png");
+
+    // Apply default "new add-on kit" resolution in ONE Undo step.
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(studio.refused, None);
+    assert_eq!(studio.boards.active_question("alice"), None);
+    assert_eq!(studio.keyset.kits.len(), kits_before + 1);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+    assert_eq!(studio.compiled.errors, []);
+
+    // One Ctrl Z reverts the entire new kit + placement wiring at once.
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(studio.keyset.kits.len(), kits_before);
+    assert_ne!(seats(&studio, SeatStatus::Missing), [] as [usize; 0]);
+
+    // Regression: "Add directly into Base" shifts kits below Base so zero `overlapping-kits` occur.
+    send(&mut studio, Message::OpenDelta);
+    send(&mut studio, Message::DeltaChoice(DeltaChoice::IntoBase));
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(studio.refused, None);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+    assert_eq!(
+        studio.compiled.errors,
+        [],
+        "appending into base shifts lower kits with zero overlaps"
+    );
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_ne!(seats(&studio, SeatStatus::Missing), [] as [usize; 0]);
+
+    // Re-open via Resolve All… and test preview-only fill in one Undo step.
+    send(&mut studio, Message::OpenDelta);
+    send(&mut studio, Message::DeltaChoice(DeltaChoice::FillOnly));
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(studio.keyset.kits.len(), kits_before);
+    assert!(own(&studio).fill.is_some());
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+
+    // `+ Scaffold` defaults to `Only missing caps`: adding `Forty` (already in demo) is refused
+    // cleanly, while `Alice` adds only unique caps with zero duplicate alphas.
+    studio.change(app::Message::Go(Tab::Kits));
+    assert!(studio.kitting.preset_only_missing);
+    studio.change(app::Message::AddPreset(KitPreset::Forty));
+    assert!(
+        studio
+            .refused
+            .as_deref()
+            .is_some_and(|why| why.contains("already in your set")),
+        "{:?}",
+        studio.refused
+    );
+    studio.change(app::Message::AddPreset(KitPreset::Alice));
+    assert_eq!(studio.refused, None);
+    let added = studio.keyset.kits.last().unwrap();
+    assert!(
+        !added.keys.iter().any(|k| k.legend == "A"),
+        "deduplicated preset never adds duplicate alphas"
+    );
+}
+
+#[test]
+fn boards_filter_bar_fix_all_case_swatch_and_search_work() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+
+    // Clickable Case Colour swatch on a built-in board sets Placement.case without copying.
+    send(&mut studio, Message::ToggleCasePicker);
+    assert!(studio.boards.case_picker.is_open());
+    let palette_name = studio.seen().unwrap().colours().next().unwrap().to_owned();
+    send(
+        &mut studio,
+        Message::SetBoardCase(Some(ColourRef::Name(palette_name.clone()))),
+    );
+    assert!(!studio.boards.case_picker.is_open());
+    assert!(studio.own_layout().is_none(), "built-in layout not copied");
+    assert_eq!(own(&studio).case, Some(ColourRef::Name(palette_name)));
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(own(&studio).case, None);
+
+    // Filter pills highlight a status on the canvas and clear on second click or Escape.
+    send(&mut studio, Message::AddExample(ExampleBoard::Alice));
+    send(&mut studio, Message::DismissDelta);
+    send(&mut studio, Message::Filter(Some(SeatFilter::Missing)));
+    assert_eq!(studio.boards.filter, Some(SeatFilter::Missing));
+    studio.change(app::Message::Leave);
+    assert_eq!(studio.boards.filter, None);
+
+    // Fix all opens the one-question delta card when caps are missing.
+    send(&mut studio, Message::FixAll);
+    assert!(studio.boards.active_question("alice").is_some());
+    send(&mut studio, Message::ApplyDelta);
+    assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
+
+    // When a board has only wrong-row / stand-in seats, FixAll resolves them in 1 Undo step.
+    let folder2 = copy();
+    for letter in ["Q", "W"] {
+        change_keys(folder2.path(), letter, "row", "R3");
+    }
+    let mut studio2 = at_boards(folder2.path());
+    assert_eq!(seats(&studio2, SeatStatus::WrongRow).len(), 2);
+    let caps_before = studio2.keyset.kits[0].keys.len();
+    send(&mut studio2, Message::FixAll);
+    assert_eq!(seats(&studio2, SeatStatus::WrongRow).len(), 0);
+    assert_eq!(studio2.keyset.kits[0].keys.len(), caps_before + 2);
+    studio2.change(app::Message::Undo);
+    settle(&mut studio2);
+    assert_eq!(seats(&studio2, SeatStatus::WrongRow).len(), 2);
+}
+
+#[test]
+fn audit_scope_family_drilldown_new_kit_target_and_near_miss_preview_work() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "QMK Audit");
+    settle(&mut studio);
+    let all_fitting = studio
+        .boards
+        .counting
+        .audit()
+        .unwrap()
+        .survey
+        .totals
+        .fitting();
+
+    // Base-only scope restricts the audit to the first kit only.
+    audit(&mut studio, audit::Message::ScopeBaseOnly);
+    assert_eq!(studio.boards.counting.scope.len(), 1);
+    let base_fitting = studio
+        .boards
+        .counting
+        .audit()
+        .unwrap()
+        .survey
+        .totals
+        .fitting();
+    assert!(base_fitting <= all_fitting);
+    // Toggle another kit in, then reset to All.
+    audit(&mut studio, audit::Message::ToggleKit("numpad".to_owned()));
+    assert_eq!(studio.boards.counting.scope.len(), 2);
+    audit(&mut studio, audit::Message::ScopeAll);
+    assert!(studio.boards.counting.scope.is_empty());
+
+    // Family drilldown expands, closes on Escape in Audit view, and shows boards.
+    let family = studio.boards.counting.audit().unwrap().survey.families[0].family;
+    audit(&mut studio, audit::Message::SelectFamily(Some(family)));
+    assert_eq!(studio.boards.counting.selected_family, Some(family));
+    studio.change(app::Message::Leave);
+    assert_eq!(studio.boards.counting.selected_family, None);
+    audit(&mut studio, audit::Message::SelectFamily(Some(family)));
+    let drill = studio
+        .boards
+        .counting
+        .audit()
+        .unwrap()
+        .family_drilldown(family, 5, 3);
+    assert!(drill.total > 0);
+    // Clicking the same family collapses the drawer.
+    audit(&mut studio, audit::Message::SelectFamily(Some(family)));
+    assert_eq!(studio.boards.counting.selected_family, None);
+
+    // Adding advised caps to a kit outside active subset scope adds that kit into the scope.
+    audit(&mut studio, audit::Message::ScopeBaseOnly);
+    audit(&mut studio, audit::Message::Into("extras".to_owned()));
+    audit(&mut studio, audit::Message::Add(0));
+    assert!(studio.boards.counting.includes_kit("extras"));
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    audit(&mut studio, audit::Message::ScopeAll);
+
+    // Near-miss pills include exact missing cap preview.
+    let nearest = studio.boards.counting.audit().unwrap().nearest_with_caps(8);
+    assert_ne!(nearest.len(), 0);
+    assert_ne!(nearest[0].2.len(), 0);
+
+    // `+ New kit` target creates a new kit in 1 Undo step and switches target to it.
+    let kits_before = studio.keyset.kits.len();
+    audit(&mut studio, audit::Message::TargetNewKit);
+    assert!(studio.boards.counting.new_kit_target);
+    audit(&mut studio, audit::Message::Add(0));
+    assert_eq!(studio.refused, None);
+    assert_eq!(studio.keyset.kits.len(), kits_before + 1);
+    assert!(!studio.boards.counting.new_kit_target);
+    studio.change(app::Message::Undo);
+    settle(&mut studio);
+    assert_eq!(studio.keyset.kits.len(), kits_before);
+}
+
+#[test]
+fn steep_typing_angle_hides_case_colour_picker() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "Copy to layouts/");
+    settle(&mut studio);
+    save(&mut studio);
+    let file = match &studio.own_board().unwrap().1.layout {
+        fusio_core::schema::LayoutRef::File(file) => file.clone(),
+        fusio_core::schema::LayoutRef::Example(_) => panic!("expected local layout copy"),
+    };
+    let mut layout = json_of(folder.path(), &file);
+    layout["typing_angle_deg"] = json!(20);
+    if let Some(obj) = layout.as_object_mut() {
+        obj.remove("case");
+    }
+    write(&mut studio, folder.path(), &file, &layout.to_string());
+    assert_eq!(studio.own_layout().unwrap().1.typing_angle_deg, 20.0);
+    let mut shown = window(&studio);
+    assert!(
+        shown
+            .find("It leans too far for a case, which can have 0 to 15 degrees.")
+            .is_ok()
+    );
+    assert!(shown.find("Case Colour").is_err());
+}
+
+#[test]
+fn audit_scope_cache_and_delta_kit_guards() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+
+    // Audit caches nearest/family drills and tracks subset scope across consecutive adds.
+    send(&mut studio, Message::See(View::Audit));
+    settle(&mut studio);
+    assert!(!studio.boards.counting.nearest.is_empty());
+    assert!(!studio.boards.counting.family_drills.is_empty());
+    let audit_full = studio.boards.counting.audit().unwrap();
+    assert!(!audit_full.is_subset);
+    audit(&mut studio, audit::Message::ScopeBaseOnly);
+    settle(&mut studio);
+    assert!(studio.boards.counting.audit().unwrap().is_subset);
+
+    // append_delta_into_kit refuses schema-broken target kit instead of dumping into Base Kit.
+    let broken_folder = copy();
+    std::fs::write(broken_folder.path().join("kits/extras.json"), "{").unwrap();
+    let broken_studio = opened_in(broken_folder.path(), &DARK);
+    let q = DeltaQuestion {
+        board: "hhkb".to_owned(),
+        choice: DeltaChoice::IntoKit("extras".to_owned()),
+        style: None,
+        just_added: false,
+    };
+    let placement = studio
+        .project
+        .now()
+        .keyset
+        .as_deref()
+        .unwrap()
+        .placements
+        .get("hhkb")
+        .unwrap()
+        .clone();
+    let err = broken_studio
+        .append_delta_into_kit(&q, &[], placement)
+        .unwrap_err();
+    assert!(err.contains("cannot be read"), "unexpected error: {err}");
+
+    // DeltaChoice::FillOnly with auto-matched style matches preview_fill_style().
+    send(&mut studio, Message::See(View::Placements));
+    send(
+        &mut studio,
+        Message::AddExample(ExampleBoard::AliceArrowsIso),
+    );
+    settle(&mut studio);
+    let (board_name, board_placement) = studio.own_board().unwrap();
+    let (board_name, board_placement) = (board_name.to_owned(), board_placement.clone());
+    send(&mut studio, Message::OpenDelta);
+    let expected_idx = studio
+        .preview_fill_style()
+        .expect("expected active preview_fill_style on Placements board with missing caps");
+    let expected_style = studio.keyset.styles[expected_idx].name.clone();
+    let q_fill = DeltaQuestion {
+        board: board_name,
+        choice: DeltaChoice::FillOnly,
+        style: None,
+        just_added: false,
+    };
+    let edit = studio
+        .build_delta_edit(&q_fill, &[], board_placement)
+        .unwrap();
+    let Edit::SetPlacement { placement, .. } = edit else {
+        panic!("expected SetPlacement");
+    };
+    assert_eq!(placement.fill.as_deref(), Some(expected_style.as_str()));
 }

@@ -18,8 +18,8 @@ use iced::widget::operation;
 use iced::{Element, Size, Subscription, Task, window};
 
 use crate::app::{self, Studio, beside};
-use crate::hub::{Hub, Look, Seen, Toolchain};
-use crate::import::{self, Source};
+use crate::hub::{Hub, HubImport, HubImportMsg, ImportDest, Look, Seen, Toolchain};
+use crate::import::{self, Source, Target as ImportTarget};
 use crate::render;
 use crate::theme::{DARK, FONTS, LIGHT, SANS, Tokens};
 use crate::views;
@@ -50,12 +50,18 @@ pub enum Message {
 
     /// Put a new project together, beginning with these choices.
     New(Scaffold),
+    /// Put a new project together using the default board-first starter (TKL only).
+    NewProject,
     /// The same with the usual ones, from wherever somebody is.
     NewFromAnywhere,
     InNew(wizard::Message),
     CloseNew,
 
-    /// Open the project that was open last, and take something into it.
+    /// Open a recent project's folder in the OS file manager.
+    OpenFolder(PathBuf),
+    /// First-screen import target picker actions.
+    InHubImport(HubImportMsg),
+    /// Open the first-screen import target picker for this source.
     ImportInto(Source),
     Settings(bool),
     /// Close what is open over everything else.
@@ -65,6 +71,11 @@ pub enum Message {
     Snap(Option<f64>),
     /// The path of Blender is typed.
     Blender(String),
+    /// Open a native file picker to locate the Blender executable.
+    BrowseBlender,
+    PickedBlender(PathBuf),
+    /// Reset Blender path to Auto (PATH).
+    ResetBlender,
     /// Nothing was typed there for a while since this was counted.
     Rest(u64),
     Renderer(Renderer),
@@ -234,11 +245,16 @@ impl Shell {
     /// Whether something lies over all of the window that has to be done with first.
     fn is_covered(&self) -> bool {
         let studio = self.studio.as_ref();
-        self.settings || self.hub.new.is_some() || studio.is_some_and(|it| it.is_covered())
+        self.settings
+            || self.hub.new.is_some()
+            || self.hub.import.is_some()
+            || studio.is_some_and(|it| it.is_covered())
     }
 
     fn act(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::Studio(app::Message::PaletteRun(idx)) => return self.run_palette(idx),
+            Message::Studio(app::Message::PaletteRunCurrent) => return self.run_palette_current(),
             Message::Studio(message) => return self.tell(message),
             Message::Came(opened, message) => {
                 if matches!(message, app::Message::Asked(_)) {
@@ -262,21 +278,13 @@ impl Shell {
             Message::Saw(Seen::Tools(tools)) if tools.asked != self.config.blender => {}
             Message::Saw(seen) => self.hub.saw(seen),
             Message::InNew(message) => return self.in_new(message),
+            Message::InHubImport(message) => return self.in_hub_import(message),
             Message::ImportInto(source) => return self.import_into(source),
-            Message::NewFromAnywhere => {
-                let closed = self.close_project();
-                if self.studio.is_none() {
-                    return Task::batch([closed, self.act(Message::New(Scaffold::Tkl))]);
-                }
-                return closed;
-            }
-            Message::New(scaffold) => {
-                self.hub.refused = None;
-                let parent = self.config.projects_folder();
-                self.hub.new = Some(Wizard::new(scaffold.start(), &parent));
-                // Whoever makes a keyset names it first.
-                return operation::focus(views::wizard::NAME)
-                    .chain(operation::select_all(views::wizard::NAME));
+            Message::OpenFolder(folder) => show(&folder.to_string_lossy()),
+            Message::NewFromAnywhere => return self.new_from_anywhere(),
+            Message::New(scaffold) => return self.open_wizard(scaffold.board_first()),
+            Message::NewProject => {
+                return self.open_wizard(fusio_studio::scaffold::Start::board_first());
             }
             Message::Blender(path) => {
                 self.blender = path;
@@ -287,20 +295,23 @@ impl Shell {
                     Message::Rest(typed)
                 });
             }
-            Message::Rest(typed) if typed == self.typed => return self.use_blender(),
-            Message::Settings(is_open) => {
-                self.settings = is_open;
-                // What is dragged is below them now.
-                let let_go = self.tell(app::Message::LetGo);
-                // Whoever opened a project at once has not seen the first screen, which looks.
-                let looks = if is_open && self.hub.tools.blender.is_none() {
-                    self.look_for_tools()
-                } else {
-                    self.use_blender()
-                };
-                return Task::batch([let_go, looks]);
+            Message::BrowseBlender => {
+                return self.pick_file("Locate Blender executable", &[], Message::PickedBlender);
             }
+            Message::PickedBlender(path) => {
+                self.blender = path.display().to_string();
+                return self.use_blender();
+            }
+            Message::ResetBlender => {
+                self.blender.clear();
+                return self.use_blender();
+            }
+            Message::Rest(typed) if typed == self.typed => return self.use_blender(),
+            Message::Settings(is_open) => return self.toggle_settings(is_open),
             Message::Leave if self.settings => {
+                if crate::components::take_escape_closed_list() {
+                    return Task::none();
+                }
                 self.settings = false;
                 return self.use_blender();
             }
@@ -337,6 +348,61 @@ impl Shell {
         Task::none()
     }
 
+    fn open_wizard(&mut self, start: fusio_studio::scaffold::Start) -> Task<Message> {
+        self.hub.refused = None;
+        let parent = self.config.projects_folder();
+        self.hub.new = Some(Wizard::new(start, &parent));
+        // Whoever makes a keyset names it first.
+        operation::focus(views::wizard::NAME).chain(operation::select_all(views::wizard::NAME))
+    }
+
+    fn new_from_anywhere(&mut self) -> Task<Message> {
+        let closed = self.close_project();
+        if self.studio.is_none() {
+            return Task::batch([closed, self.act(Message::NewProject)]);
+        }
+        closed
+    }
+
+    fn run_palette_current(&mut self) -> Task<Message> {
+        let idx = self.studio.as_ref().map_or(0, |studio| {
+            let len = crate::palette::items_for(studio, &studio.palette.query).len();
+            studio.palette.cursor.min(len.saturating_sub(1))
+        });
+        self.run_palette(idx)
+    }
+
+    fn run_palette(&mut self, idx: usize) -> Task<Message> {
+        let Some(studio) = &mut self.studio else {
+            return Task::none();
+        };
+        let action = crate::palette::items_for(studio, &studio.palette.query)
+            .get(idx)
+            .map(|item| item.action.clone());
+        match action {
+            Some(app::Message::Settings) => {
+                studio.palette.open = false;
+                self.act(Message::Settings(true))
+            }
+            Some(app::Message::Projects) => {
+                studio.palette.open = false;
+                self.act(Message::Projects)
+            }
+            _ => self.tell(app::Message::PaletteRun(idx)),
+        }
+    }
+
+    fn toggle_settings(&mut self, is_open: bool) -> Task<Message> {
+        self.settings = is_open;
+        let let_go = self.tell(app::Message::LetGo);
+        let looks = if is_open && self.hub.tools.blender.is_none() {
+            self.look_for_tools()
+        } else {
+            self.use_blender()
+        };
+        Task::batch([let_go, looks])
+    }
+
     /// A folder or its `keyset.json` is a project. Other files are for the one that is open.
     fn dropped(&mut self, path: PathBuf) -> Task<Message> {
         let is_project = path.is_dir() || path.file_name() == Some(KEYSET_FILE.as_ref());
@@ -360,7 +426,25 @@ impl Shell {
                 self.forget_session(&folder);
             }
             Message::Filter(filter) => self.hub.filter = filter,
-            Message::Leave | Message::CloseNew => self.hub.new = None,
+            Message::Leave => {
+                if self.hub.import.is_some() {
+                    if !crate::components::take_escape_closed_list() {
+                        self.hub.import = None;
+                    }
+                } else if self.hub.new.is_some() {
+                    if !crate::components::take_escape_closed_list() {
+                        self.hub.new = None;
+                    }
+                } else if !self
+                    .studio
+                    .as_ref()
+                    .is_some_and(|s| s.is_covered() || s.add_cap.is_some())
+                {
+                    // Clear any flag recorded when a non-modal dropdown closed so it never lingers.
+                    let _ = crate::components::take_escape_closed_list();
+                }
+            }
+            Message::CloseNew => self.hub.new = None,
             Message::Theme(theme) => {
                 self.config.theme = theme;
                 self.tokens = tokens(theme);
@@ -506,22 +590,123 @@ impl Shell {
         self.look()
     }
 
-    /// The project that was open last and is still there, and its name.
-    pub fn latest(&self) -> Option<(&Path, &str)> {
-        let mut projects = self.config.recent.iter();
-        projects.find_map(|recent| {
-            let card = self.hub.cards.get(&recent.folder)?.as_ref()?;
-            Some((&*recent.folder, &*card.name))
-        })
+    fn import_into(&mut self, source: Source) -> Task<Message> {
+        self.hub.import = Some(HubImport::new(source));
+        Task::none()
     }
 
-    fn import_into(&mut self, source: Source) -> Task<Message> {
-        let Some(folder) = self.latest().map(|(folder, _)| folder.to_owned()) else {
+    fn in_hub_import(&mut self, message: HubImportMsg) -> Task<Message> {
+        match message {
+            HubImportMsg::Cancel => {
+                self.hub.import = None;
+                Task::none()
+            }
+            HubImportMsg::SetDest(dest) => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.dest = dest;
+                    imp.refused = None;
+                }
+                Task::none()
+            }
+            HubImportMsg::NewName(name) => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.new_name = name;
+                    imp.refused = None;
+                }
+                Task::none()
+            }
+            HubImportMsg::ToggleKit => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.take_kit = !imp.take_kit;
+                }
+                Task::none()
+            }
+            HubImportMsg::ToggleLayout => {
+                if let Some(imp) = &mut self.hub.import {
+                    imp.take_layout = !imp.take_layout;
+                }
+                Task::none()
+            }
+            HubImportMsg::BrowseFolder => {
+                self.pick("Choose an existing keyset project", None, |p| {
+                    Message::InHubImport(HubImportMsg::SetDest(ImportDest::Existing(p)))
+                })
+            }
+            HubImportMsg::BrowseKleFile => self.pick_file(
+                "Choose a Keyboard Layout Editor file",
+                &import::KLE_FILES,
+                |p| Message::InHubImport(HubImportMsg::PickedKleFile(p)),
+            ),
+            HubImportMsg::PickedKleFile(path) => {
+                if let Some(imp) = &mut self.hub.import {
+                    if imp.new_name == "Imported Keyset"
+                        && let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+                        && !stem.trim().is_empty()
+                    {
+                        imp.new_name = stem.replace(['_', '-'], " ");
+                    }
+                    imp.kle_file = Some(path);
+                    imp.refused = None;
+                }
+                Task::none()
+            }
+            HubImportMsg::Confirm => self.confirm_hub_import(),
+        }
+    }
+
+    fn confirm_hub_import(&mut self) -> Task<Message> {
+        let Some(imp) = self.hub.import.clone() else {
             return Task::none();
         };
+        let target = match imp.source {
+            Source::Qmk => ImportTarget::Layout,
+            Source::Kle => {
+                let Some(t) = imp.kle_target() else {
+                    return Task::none();
+                };
+                t
+            }
+        };
+        let folder = match imp.dest {
+            ImportDest::Existing(folder) => folder,
+            ImportDest::NewKeyset => {
+                let name = imp.new_name.trim();
+                if name.is_empty() {
+                    if let Some(cur) = &mut self.hub.import {
+                        cur.refused = Some("Name the new keyset first.".to_owned());
+                    }
+                    return Task::none();
+                }
+                let parent = self.config.projects_folder();
+                let order = fusio_studio::scaffold::Order {
+                    name: name.to_owned(),
+                    parent,
+                    start: Scaffold::Tkl.start(),
+                    has_git: false,
+                    has_schemas: false,
+                };
+                match order.make() {
+                    Ok(made) => made.folder,
+                    Err(why) => {
+                        if let Some(cur) = &mut self.hub.import {
+                            cur.refused = Some(why.to_string());
+                        }
+                        return Task::none();
+                    }
+                }
+            }
+        };
+        self.hub.import = None;
         let opened = self.open(&folder);
-        let import = app::Message::InImport(import::Message::OpenOn(source));
-        Task::batch([opened, self.tell(import)])
+        if self.studio.is_none() {
+            return opened;
+        }
+        let open_import = app::Message::InImport(import::Message::OpenWith {
+            source: imp.source,
+            target,
+            file: imp.kle_file,
+        });
+        Task::batch([opened, self.tell(open_import)])
     }
 
     /// Something happened to the new project that is put together.
@@ -562,6 +747,25 @@ impl Shell {
             ));
         }
         task
+    }
+
+    /// Let somebody choose a file, with the system's own dialog. There is one at a time.
+    fn pick_file(
+        &mut self,
+        title: &str,
+        extensions: &[&str],
+        chosen: impl Fn(PathBuf) -> Message + Send + 'static,
+    ) -> Task<Message> {
+        if self.is_asking.replace(true) {
+            return Task::none();
+        }
+        let mut dialog = rfd::AsyncFileDialog::new().set_title(title);
+        if !extensions.is_empty() {
+            dialog = dialog.add_filter("Files", extensions);
+        }
+        Task::perform(app::shown(move || dialog.pick_file()), move |file| {
+            Message::Asked(file.map(|file| Box::new(chosen(file.path().to_owned()))))
+        })
     }
 
     /// Let somebody choose a folder, with the system's own dialog. There is one at a time.
@@ -809,22 +1013,85 @@ mod tests {
     }
 
     #[test]
-    fn an_import_from_the_first_screen_goes_into_the_latest_project() {
+    fn an_import_from_the_first_screen_asks_where_it_goes() {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         picture(&shell, "hub-without-projects.png");
+
+        // Clicking Import QMK on an empty Hub opens the target picker defaulting to A new keyset.
         click(&mut shell, "Import QMK Keyboard");
-        assert!(shell.studio.is_none(), "there is none");
+        let imp = shell.hub.import.as_ref().expect("target picker opened");
+        assert_eq!(imp.dest, ImportDest::NewKeyset);
+        assert_eq!(imp.source, Source::Qmk);
+        // Cancel changes nothing and leaves the user on the first screen.
+        click(&mut shell, "Cancel");
+        assert!(shell.hub.import.is_none());
+        assert!(shell.studio.is_none());
+
+        // Create a project, return to Hub, then import KLE into Harbour via the target picker.
         click(&mut shell, "New Keyset Project");
         put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
         put(&mut shell, wizard::Message::Create);
         send(&mut shell, Message::Projects);
         look(&mut shell);
-        click(&mut shell, "Into Harbour");
+        click(&mut shell, "Import KLE / KLE-NG");
+        let imp = shell.hub.import.as_ref().expect("KLE target picker opened");
+        assert_eq!(imp.dest, ImportDest::NewKeyset);
+        assert_eq!(imp.kle_target(), Some(ImportTarget::Both));
+        click(&mut shell, "1 kit · no issues");
+        click(&mut shell, "Continue in Harbour");
         let studio = shell.studio.as_ref().expect("it is open");
         assert_eq!(studio.keyset.name, "Harbour");
         assert!(studio.import.is_open);
         assert_eq!(studio.import.source, Source::Kle);
+        assert_eq!(studio.import.target, ImportTarget::Both);
+
+        // Return to Hub and import into a brand-new keyset.
+        send(&mut shell, Message::Projects);
+        look(&mut shell);
+        click(&mut shell, "Import QMK Keyboard");
+        send(
+            &mut shell,
+            Message::InHubImport(HubImportMsg::NewName("Fresh Board".to_owned())),
+        );
+        click(&mut shell, "Import as a New Keyset");
+        let studio = shell.studio.as_ref().expect("new keyset created & opened");
+        assert_eq!(studio.keyset.name, "Fresh Board");
+        assert!(studio.import.is_open);
+        assert_eq!(studio.import.source, Source::Qmk);
+    }
+
+    #[test]
+    fn settings_blender_picker_and_hub_polish_work() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Harbour");
+        shell.config.opened(&project);
+        look(&mut shell);
+
+        // Toolchain card opens Settings; PickedBlender sets path; ResetBlender returns to Auto.
+        click(&mut shell, "LOCAL TOOLCHAIN");
+        assert!(shell.settings);
+        send(
+            &mut shell,
+            Message::PickedBlender(PathBuf::from("/opt/blender/blender")),
+        );
+        assert_eq!(shell.blender, "/opt/blender/blender");
+        assert_eq!(
+            shell.config.blender,
+            Some(PathBuf::from("/opt/blender/blender"))
+        );
+        click(&mut shell, "Auto (PATH)");
+        assert_eq!(shell.blender, "");
+        assert_eq!(shell.config.blender, None);
+        send(&mut shell, Message::Settings(false));
+
+        // Filter clear button and Forget × on valid recent card work.
+        send(&mut shell, Message::Filter("Harb".to_owned()));
+        click(&mut shell, "×");
+        assert_eq!(shell.hub.filter, "");
+        click(&mut shell, "Forget ×");
+        assert_eq!(shell.config.recent.len(), 0);
     }
 
     #[test]
@@ -839,8 +1106,15 @@ mod tests {
             // That is where the window begins to type.
             let field = iced_test::selector::id(views::wizard::NAME);
             assert!(window(&shell).find(field).is_ok());
+            // Starts in board-first mode with TKL selected; switch to Raw Kit Presets to test
+            // direct preset selection as well.
+            assert_eq!(
+                new(&shell).start.mode,
+                fusio_studio::scaffold::StartMode::BoardFirst
+            );
+            click(&mut shell, "Pick Raw Kit Presets");
             let caps = |shell: &Shell| new(shell).start.caps();
-            assert_eq!(caps(&shell), 87 + 17);
+            assert_eq!(caps(&shell), 87 + 18);
             click(&mut shell, "Numpad");
             click(&mut shell, "Alice extras");
             for words in ["SA", "Peat & Bone"] {
@@ -879,6 +1153,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         drop(shell.act(Message::New(Scaffold::Tkl)));
+        drop(shell.act(Message::InNew(wizard::Message::Mode(
+            fusio_studio::scaffold::StartMode::RawPresets,
+        ))));
         let keys = "{\"x\": 0, \"y\": 0}, ".repeat(39);
         let board = format!(
             "{{\"layouts\": {{\"LAYOUT\": {{\"layout\": [{keys}{{\"x\": 1, \"y\": 0}}]}}}}}}"
@@ -936,6 +1213,9 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         drop(shell.act(Message::New(Scaffold::Tkl)));
+        drop(shell.act(Message::InNew(wizard::Message::Mode(
+            fusio_studio::scaffold::StartMode::RawPresets,
+        ))));
         let mut counts = 0;
         let mut go_on = |shell: &mut Shell| {
             loop {
@@ -972,6 +1252,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
+        click(&mut shell, "Pick Raw Kit Presets");
         click(&mut shell, "TKL base");
         click(&mut shell, "Numpad");
         assert!(!new(&shell).can_make());
@@ -998,6 +1279,154 @@ mod tests {
         send(&mut shell, Message::Leave);
         assert!(shell.hub.new.is_none());
         assert!(!folder.path().join("keysets").exists(), "nothing is made");
+    }
+
+    /// Deliver one window event with its widget status through the shell's real subscription.
+    fn subscribed_messages(
+        shell: &Shell,
+        event: &iced::Event,
+        status: iced::event::Status,
+    ) -> Vec<Message> {
+        use iced::futures::FutureExt as _;
+        let recipes = into_recipes(shell.subscription());
+        let mut out = Vec::new();
+        for recipe in recipes {
+            let input =
+                iced::futures::stream::iter([iced::advanced::subscription::Event::Interaction {
+                    window: window::Id::unique(),
+                    event: event.clone(),
+                    status,
+                }])
+                .boxed();
+            let mut stream = recipe.stream(input);
+            while let Some(Some(message)) = stream.next().now_or_never() {
+                out.push(message);
+            }
+        }
+        out
+    }
+
+    fn escape_event() -> iced::Event {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Escape),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    fn click_point(ui: &mut Simulator<'_, Message>, at: iced::Point) -> Vec<iced::event::Status> {
+        ui.point_at(at);
+        ui.simulate([
+            iced::Event::Mouse(iced::mouse::Event::CursorMoved { position: at }),
+            iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Left)),
+            iced::Event::Mouse(iced::mouse::Event::ButtonReleased(
+                iced::mouse::Button::Left,
+            )),
+        ])
+    }
+
+    #[test]
+    fn escape_on_open_list_closes_only_the_list_not_the_window() {
+        let escape = escape_event();
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
+
+        let mut ui = window(&shell);
+        // Open the Second Script dropdown directly below its "Second Script" label.
+        let label = ui.find("Second Script").unwrap().bounds();
+        let dropdown = iced::Point::new(label.x + 24.0, label.y + label.height + 16.0);
+        let open_statuses = click_point(&mut ui, dropdown);
+        assert_eq!(open_statuses[1], iced::event::Status::Captured);
+
+        // First Escape closes only the dropdown; Wizard stays open with "Harbour".
+        let statuses = ui.simulate([escape.clone()]);
+        assert_eq!(statuses, [iced::event::Status::Captured]);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        drop(ui);
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert_eq!(new(&shell).name, "Harbour");
+
+        // Second Escape closes the Wizard (ModalBarrier stops fallthrough, Leave closes Wizard).
+        let mut ui = window(&shell);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(messages.iter().any(|m| matches!(m, Message::Leave)));
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert!(shell.hub.new.is_none());
+
+        // Same inside an open project: open the Inspector Profile dropdown, Escape closes only it.
+        let project = made(&folder, "Mine");
+        drop(shell.open(&project));
+        settle(&mut shell);
+        let mut ui = window(&shell);
+        let label = ui.find("Profile").unwrap().bounds();
+        let dropdown = iced::Point::new(label.x + 24.0, label.y + label.height + 16.0);
+        let open_statuses = click_point(&mut ui, dropdown);
+        assert_eq!(open_statuses[1], iced::event::Status::Captured);
+        let statuses = ui.simulate([escape.clone()]);
+        assert_eq!(statuses, [iced::event::Status::Captured]);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(
+            !messages
+                .iter()
+                .any(|m| matches!(m, Message::Studio(app::Message::Leave)))
+        );
+        drop(ui);
+        for message in messages {
+            send(&mut shell, message);
+        }
+        // Second Escape is now Ignored (dropdown is closed).
+        let mut ui = window(&shell);
+        let statuses = ui.simulate([escape]);
+        assert_eq!(statuses, [iced::event::Status::Ignored]);
+    }
+
+    #[test]
+    fn modal_barrier_stops_escape_leaking_to_covered_layers() {
+        let escape = escape_event();
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+
+        // Open Settings over Wizard: 1 Escape closes Settings even when a layer is underneath.
+        click(&mut shell, "New Keyset Project");
+        send(&mut shell, Message::Settings(true));
+        let mut ui = window(&shell);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(messages.iter().any(|m| matches!(m, Message::Leave)));
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert!(!shell.settings && shell.hub.new.is_some());
+
+        // With no dropdown open inside Wizard, 1 Escape closes Wizard even if Name is focused.
+        let mut ui = window(&shell);
+        let name_label = ui.find("Keyset Name").unwrap().bounds();
+        let name_input =
+            iced::Point::new(name_label.x + 24.0, name_label.y + name_label.height + 16.0);
+        click_point(&mut ui, name_input);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(messages.iter().any(|m| matches!(m, Message::Leave)));
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert!(shell.hub.new.is_none());
     }
 
     /// In a window of this size.
@@ -1040,7 +1469,7 @@ mod tests {
             let last = match &message {
                 app::Message::OpenColour(_) | app::Message::OpenStyle(_) => "Done",
                 app::Message::Open(Panel::Presets) => {
-                    "They are Cherry caps, in the keyset's own styles."
+                    "Only unique Cherry caps not already in your set are added, auto-packed cleanly."
                 }
                 _ => "fusio validate",
             };
@@ -1676,6 +2105,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
+        click(&mut shell, "Pick Raw Kit Presets");
         assert!(new(&shell).drawn().unwrap().sheet.is_some());
         let told = |shell: &mut Shell, size| {
             let mut ui = window_of(shell, size);
@@ -1711,6 +2141,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
+        click(&mut shell, "Pick Raw Kit Presets");
         let width_of = |size, words: &str| {
             let mut ui = window_of(&shell, size);
             let found = ui
@@ -1725,7 +2156,7 @@ mod tests {
             ("HHKB 60%", "60 keys"),
             ("40% 12x4", "47 keys"),
             ("40% staggered", "43 keys"),
-            ("Numpad", "17 keys"),
+            ("Numpad", "18 keys"),
             ("Tsangan bottom row", "7 keys"),
         ];
         let widest = all.map(|(name, keys)| {
@@ -1932,5 +2363,61 @@ mod tests {
         std::fs::remove_file(folder.path().join("config")).unwrap();
         drop(shell.act(Message::Theme(ThemeMode::Dark)));
         assert_eq!(shell.unsaved, None);
+    }
+
+    #[test]
+    fn board_first_wizard_deduplicates_across_keyboards_and_supports_grouping() {
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        click(&mut shell, "New Keyset Project");
+        assert_eq!(
+            new(&shell).start.mode,
+            fusio_studio::scaffold::StartMode::BoardFirst
+        );
+        // Add 65% ANSI, HHKB, and Alice on top of TKL — zero duplicate alphas!
+        click(&mut shell, "65% ANSI");
+        click(&mut shell, "HHKB");
+        click(&mut shell, "Alice / Arisu");
+        let drawn = new(&shell).drawn().unwrap();
+        assert!(drawn.outlook.deduped_count > 100);
+        let alpha_a = drawn
+            .outlook
+            .keyset
+            .keys()
+            .filter(|(_, k)| k.legend == "A")
+            .count();
+        assert_eq!(alpha_a, 1, "alphas are never duplicated across boards");
+        assert_eq!(drawn.outlook.keyset.kits.len(), 1, "One Base Kit default");
+        let selected_sum: usize = new(&shell)
+            .start
+            .boards
+            .iter()
+            .filter_map(|b| drawn.outlook.board_deltas.get(b))
+            .sum();
+        assert_eq!(
+            selected_sum,
+            drawn.outlook.keyset.keys().count(),
+            "per-board delta counts must sum strictly to total unique caps"
+        );
+        picture(&shell, "wizard-board-first.png");
+
+        // Switch grouping to Base + add-on kits.
+        put(
+            &mut shell,
+            wizard::Message::Grouping(fusio_studio::scaffold::KitGrouping::BasePlusAddons),
+        );
+        let split_drawn = new(&shell).drawn().unwrap();
+        assert!(
+            split_drawn.outlook.keyset.kits.len() > 1,
+            "add-on kits split out cleanly"
+        );
+        put(
+            &mut shell,
+            wizard::Message::Name("Harbour Multi".to_owned()),
+        );
+        click(&mut shell, "Create & Open Studio");
+        let studio = shell.studio.as_ref().expect("project opened");
+        assert_eq!(studio.compiled.errors, []);
+        assert_eq!(studio.keyset.placements.len(), 4);
     }
 }

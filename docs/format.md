@@ -184,6 +184,7 @@ A key is one cap:
 | `homing` | `bar`, `nub`, `scoop` or `none` | the legend's own |
 | `window` | whether it has a clear indicator window | `false` |
 | `form` | whether a modifier prints as [`text`, `icon` or `both`](surface.md#words-icons-or-a-mix) | as the kit says |
+| `prints` | [what the cap prints](surface.md#what-a-single-cap-prints) apart from its key identity `legend` | as the kit says |
 | `art` | a [novelty](surface.md#novelties) to print instead of the legend | none |
 
 Keys of a kit must not overlap, nor kits on the kit sheet.

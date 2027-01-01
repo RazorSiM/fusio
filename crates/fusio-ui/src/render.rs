@@ -76,6 +76,12 @@ pub enum Message {
     CloseExport,
     Export(Target),
     Exported(Target, Result<Exported, String>),
+    /// Copy the BOM cap counts table to the clipboard as CSV.
+    CopyBomCsv,
+    /// Prompt for a destination path and write `bom.csv`.
+    SaveBomCsv,
+    WriteBomCsv(PathBuf),
+    BomSaved(Result<String, String>),
 }
 
 impl Message {
@@ -93,6 +99,7 @@ impl Message {
                 | Self::Drawn(..)
                 | Self::Packed(..)
                 | Self::Exported(..)
+                | Self::BomSaved(_)
         )
     }
 }
@@ -103,6 +110,8 @@ pub struct Looked {
     pub overview: Arc<Overview>,
     /// Those of which only a part is there.
     pub begun: Vec<Subject>,
+    /// Whether at least one camera already has a final 16-bit render on disk.
+    pub has_final_sheets: bool,
 }
 
 /// Files for other programs.
@@ -121,6 +130,8 @@ pub struct Export {
     pub at_work: Option<Target>,
     /// What came of it, until somebody has seen it.
     pub done: Vec<(Target, Result<Exported, String>)>,
+    /// Feedback for Copy CSV / Save bom.csv.
+    pub csv_status: Option<Result<String, String>>,
     /// Whether somebody who wanted to leave knows that files are being written.
     is_told: bool,
 }
@@ -220,6 +231,24 @@ enum Wish {
 /// What somebody can choose for pictures. Others are other pictures.
 type Options = (Renderer, Quality, bool);
 
+/// Whether at least one camera already has a final 16-bit render on disk.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum FinalSheets {
+    #[default]
+    Absent,
+    Ready,
+}
+
+impl FinalSheets {
+    pub fn from_bool(ready: bool) -> Self {
+        if ready { Self::Ready } else { Self::Absent }
+    }
+
+    pub fn is_ready(self) -> bool {
+        self == Self::Ready
+    }
+}
+
 /// What this part knows besides the project.
 #[derive(Debug)]
 pub struct Render {
@@ -265,6 +294,7 @@ pub struct Render {
     drawing: Doing,
 
     pub web: Vec<WebFile>,
+    pub final_sheets: FinalSheets,
     pub is_packing: bool,
     pub unpacked: Option<String>,
     pub export: Export,
@@ -300,6 +330,7 @@ impl Default for Render {
             size: Size::ZERO,
             drawing: Doing::default(),
             web: Vec::new(),
+            final_sheets: FinalSheets::Absent,
             is_packing: false,
             unpacked: None,
             export: Export::default(),
@@ -388,7 +419,7 @@ impl Render {
     pub fn can_take(&self) -> bool {
         let overview = self.overview.as_ref();
         let has_blender = overview.is_some_and(|overview| overview.trouble.is_none());
-        has_blender && self.run.is_none() && !self.is_reading()
+        self.blind.is_none() && has_blender && self.run.is_none() && !self.is_reading()
     }
 }
 
@@ -491,7 +522,11 @@ impl Studio {
             Message::OpenExport
             | Message::CloseExport
             | Message::Export(_)
-            | Message::Exported(..) => self.export(message),
+            | Message::Exported(..)
+            | Message::CopyBomCsv
+            | Message::SaveBomCsv
+            | Message::WriteBomCsv(_)
+            | Message::BomSaved(_) => self.export(message),
             message => self.look_at_picture(message),
         }
     }
@@ -659,11 +694,51 @@ impl Studio {
         match message {
             Message::OpenExport => {
                 self.render.export.is_open = true;
+                self.render.export.csv_status = None;
+                self.render.final_sheets =
+                    FinalSheets::from_bool(engine::has_final_sheets(self.project.folder()));
                 self.count_caps();
             }
             Message::CloseExport => {
                 self.render.export.is_open = false;
                 self.render.export.done.clear();
+                self.render.export.csv_status = None;
+            }
+            Message::CopyBomCsv => {
+                let csv = self.render.export.counts.to_csv();
+                self.pending_clipboard = Some(csv);
+                self.render.export.csv_status = Some(Ok("Copied CSV".to_owned()));
+            }
+            Message::SaveBomCsv => {
+                let folder = self.project.folder().to_owned();
+                let dialog = rfd::AsyncFileDialog::new()
+                    .set_title("Save BOM as CSV")
+                    .set_directory(folder)
+                    .set_file_name("bom.csv")
+                    .add_filter("CSV", &["csv"]);
+                self.ask(
+                    move || dialog.save_file(),
+                    |path| tell(Message::WriteBomCsv(path)),
+                );
+            }
+            Message::WriteBomCsv(path) => {
+                let csv = self.render.export.counts.to_csv();
+                self.later(move |send| {
+                    let saved = files::save(&path, csv.as_bytes())
+                        .map(|()| {
+                            let name = path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned();
+                            format!("Saved {name}")
+                        })
+                        .map_err(|err| err.to_string());
+                    send(tell(Message::BomSaved(saved)));
+                });
+            }
+            Message::BomSaved(result) => {
+                self.render.export.csv_status = Some(result);
             }
             Message::Exported(target, done) => {
                 self.render.export.at_work = None;
@@ -747,11 +822,13 @@ impl Studio {
         self.render.looking = Doing::Once;
         let order = self.order();
         self.later(move |send| {
+            let has_final_sheets = engine::has_final_sheets(&order.project);
             let looked = order.look().map(|overview| {
                 let begun = overview.shots.iter().filter(|shot| engine::is_begun(shot));
                 Looked {
                     begun: begun.map(Subject::of).collect(),
                     overview: Arc::new(overview),
+                    has_final_sheets,
                 }
             });
             let looked = looked.map_err(|error| plain(&error));
@@ -774,7 +851,11 @@ impl Studio {
             return;
         }
         match looked {
-            Ok(Looked { overview, begun }) => {
+            Ok(Looked {
+                overview,
+                begun,
+                has_final_sheets,
+            }) => {
                 let build = (overview.warnings.clone(), overview.colour.clone());
                 let render = &mut self.render;
                 if render.run.is_none()
@@ -784,10 +865,20 @@ impl Studio {
                 {
                     render.warnings.clear();
                 }
-                (render.overview, render.begun) = (Some(overview), begun);
+                (render.overview, render.begun, render.final_sheets) = (
+                    Some(overview),
+                    begun,
+                    FinalSheets::from_bool(has_final_sheets),
+                );
                 render.blind = None;
             }
-            Err(error) => self.render.blind = Some(error),
+            Err(error) => {
+                self.render.blind = Some(error);
+                self.render.overview = None;
+                self.render.chosen = None;
+                self.render.begun.clear();
+                self.render.final_sheets = FinalSheets::Absent;
+            }
         }
         if self.render.shot().is_none() && !self.is_new() {
             let first = self.render.overview.as_ref();
@@ -906,7 +997,12 @@ impl Studio {
     /// Render, wherever this is asked for: first go where that shows.
     pub fn render_outdated(&mut self) {
         if self.tab == Tab::Render {
-            self.take(None);
+            if self.render.is_reading()
+                || self.render.looking != Doing::Not
+                || (self.render.can_take() && self.render.outdated() > 0)
+            {
+                self.take(None);
+            }
         } else {
             self.go(Tab::Render);
         }
@@ -1515,6 +1611,8 @@ mod tests {
             studio.change(App::Follow(change));
             settle(&mut studio);
             assert_eq!(studio.render.blind.is_none(), is_right);
+            assert_eq!(studio.render.can_take(), is_right);
+            assert_eq!(studio.render.overview.is_some(), is_right);
         }
     }
 
@@ -1546,23 +1644,26 @@ mod tests {
         run.cancel.cancel();
     }
 
-    /// A window of the usual size at 130%, and half of a large screen.
+    /// A window of the usual size at 130%, and half of a large screen. Global top-bar buttons stay
+    /// at identical horizontal coordinates on every tab.
     #[test]
     fn a_narrow_bar_has_all_that_leads_somewhere() {
         let (_project, _tools, mut studio) = with_blender(&DARK);
         studio.change(App::Edit(Edit::SetName(
             "A long name of a keyset".to_owned(),
         )));
-        for (tab, last) in [
-            (Tab::Kits, "Render"),
-            (Tab::Boards, "Render"),
-            (Tab::Legends, "Render"),
-            (Tab::Render, "Render Outdated (6)"),
-        ] {
-            studio.change(App::Go(tab));
-            studio.legends.screen = crate::legends::Screen::Novelties;
-            settle(&mut studio);
-            for width in [1107.0, 1280.0, 1440.0] {
+        for width in [1107.0, 1280.0, 1440.0] {
+            let mut baseline: Option<Vec<iced::Rectangle>> = None;
+            for (tab, screen) in [
+                (Tab::Kits, crate::legends::Screen::Typography),
+                (Tab::Boards, crate::legends::Screen::Typography),
+                (Tab::Legends, crate::legends::Screen::Typography),
+                (Tab::Legends, crate::legends::Screen::Novelties),
+                (Tab::Render, crate::legends::Screen::Typography),
+            ] {
+                studio.change(App::Go(tab));
+                studio.legends.screen = screen;
+                settle(&mut studio);
                 let settings = iced::Settings {
                     fonts: crate::theme::FONTS.map(Into::into).to_vec(),
                     default_font: crate::theme::SANS,
@@ -1572,12 +1673,13 @@ mod tests {
                 let mut ui: iced_test::Simulator<'_, App> =
                     iced_test::Simulator::with_size(settings, Size::new(width, 692.0), view);
                 let mut before = 0.0;
+                let mut globals = Vec::new();
                 for words in [
                     "Kits & Colours",
                     "Render Studio",
                     "Settings",
                     "Projects",
-                    last,
+                    "Render",
                 ] {
                     let bounds = ui.find(words).unwrap().bounds();
                     assert!(
@@ -1585,8 +1687,66 @@ mod tests {
                         "{words} at {width} in {tab:?}: {bounds:?}"
                     );
                     before = bounds.x + bounds.width;
+                    if matches!(words, "Settings" | "Projects" | "Render") {
+                        globals.push(bounds);
+                    }
                 }
                 assert!(before <= width - 14.0, "{tab:?} at {width}: {before}");
+                if let Some(expected) = &baseline {
+                    for (got, want) in globals.iter().zip(expected.iter()) {
+                        assert!(
+                            (got.x - want.x).abs() < 1.0 && (got.width - want.width).abs() < 1.0,
+                            "global top-bar buttons shifted at width {width} on {tab:?}/{screen:?}: {got:?} vs {want:?}"
+                        );
+                    }
+                } else {
+                    baseline = Some(globals);
+                }
+                // Local toolbars must stay strictly within their middle pane (no bleed into sidebars).
+                if tab == Tab::Legends && screen == crate::legends::Screen::Novelties {
+                    let btn = ui.find("Export 1:1 Template SVG").unwrap().bounds();
+                    assert!(
+                        btn.x >= 280.0 && btn.x + btn.width <= width - 306.0,
+                        "Novelties toolbar overflowed at {width}: {btn:?}"
+                    );
+                }
+                if tab == Tab::Render {
+                    let export = ui.find("Export").unwrap().bounds();
+                    let render_btn = ui.find("Render Outdated (6)").unwrap().bounds();
+                    assert!(
+                        export.x >= 284.0
+                            && render_btn.x >= export.x + export.width
+                            && render_btn.x + render_btn.width <= width - 296.0,
+                        "Render toolbar overflowed at {width}: export={export:?} render={render_btn:?}"
+                    );
+                }
+            }
+        }
+
+        // After rendering (when Fit/100%, Edit Labels, Open .blend appear), local Render toolbar
+        // must still fit cleanly inside the middle pane at 1107px and 1280px, and Render [Ctrl R]
+        // must not start an empty 0-shot run when all shots are up to date.
+        studio.change(App::Go(Tab::Render));
+        studio.change(tell(Message::Take(None)));
+        settle(&mut studio);
+        assert_eq!(studio.render.outdated(), 0);
+        studio.change(App::Render);
+        assert!(studio.render.run.is_none(), "no empty run when up to date");
+        for width in [1107.0, 1280.0, 1440.0] {
+            let settings = iced::Settings {
+                fonts: crate::theme::FONTS.map(Into::into).to_vec(),
+                default_font: crate::theme::SANS,
+                ..iced::Settings::default()
+            };
+            let view = crate::views::project::view(&studio);
+            let mut ui: iced_test::Simulator<'_, App> =
+                iced_test::Simulator::with_size(settings, Size::new(width, 692.0), view);
+            for words in ["Export", "All up to date", "Edit Labels", "Open .blend"] {
+                let b = ui.find(words).unwrap().bounds();
+                assert!(
+                    b.x >= 284.0 && b.x + b.width <= width - 296.0,
+                    "Render post-render toolbar button '{words}' overflowed at {width}: {b:?}"
+                );
             }
         }
     }
@@ -1745,6 +1905,7 @@ mod tests {
         let looked = Looked {
             overview: Arc::new(overview),
             begun: Vec::new(),
+            has_final_sheets: false,
         };
         studio.change(tell(Message::Looked(Ok(looked), Vec::new())));
         assert_eq!(words(&studio), ["in the build"]);
@@ -1792,6 +1953,7 @@ mod tests {
         let looked = Looked {
             overview: before,
             begun: Vec::new(),
+            has_final_sheets: false,
         };
         studio.change(tell(Message::Looked(Ok(looked), Vec::new())));
         assert_eq!(studio.render.chosen, Some(camera("Camera")));
@@ -1847,6 +2009,38 @@ mod tests {
         for name in ["base", "Overview", "Extras", "Camera"] {
             assert!(names.contains(&name), "{names:?}");
         }
+    }
+
+    #[test]
+    fn webp_gate_bom_csv_and_missing_blender_empty_state_work() {
+        let project = copy();
+        let mut studio = opened_in(project.path(), &DARK);
+        studio.render.blender = Some(PathBuf::from("/nonexistent/fusio-missing-blender"));
+        studio.change(App::Go(Tab::Render));
+        settle(&mut studio);
+        assert!(!studio.render.final_sheets.is_ready());
+        assert!(window(&studio).find("Needs Final 16-bit").is_ok());
+        assert!(window(&studio).find("Switch to Final 16-bit →").is_ok());
+        assert!(window(&studio).find("Locate Blender…").is_ok());
+        assert!(window(&studio).find("Export 2D Previews").is_ok());
+
+        // Export modal: BOM CSV copy/save and gated WebP target.
+        studio.change(tell(Message::OpenExport));
+        let csv = studio.render.export.counts.to_csv();
+        assert!(csv.starts_with("CapSpec,"));
+        assert!(csv.contains(",All\n"));
+        studio.change(tell(Message::CopyBomCsv));
+        assert!(studio.pending_clipboard.is_some());
+        assert!(matches!(
+            studio.render.export.csv_status,
+            Some(Ok(ref s)) if s == "Copied CSV"
+        ));
+        let out_csv = project.path().join("bom.csv");
+        studio.change(tell(Message::WriteBomCsv(out_csv.clone())));
+        settle(&mut studio);
+        assert!(out_csv.is_file());
+        assert_eq!(std::fs::read_to_string(&out_csv).unwrap(), csv);
+        assert!(window(&studio).find("Render Final 16-bit first").is_ok());
     }
 
     #[test]

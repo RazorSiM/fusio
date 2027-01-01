@@ -35,7 +35,7 @@ registry! {
         SixtyFive = "65",
         /// An HHKB-style 60% board with a 7u spacebar: 60 keys.
         Hhkb = "hhkb",
-        /// A numpad: 17 keys.
+        /// A numpad, with a 1u 0 for compact boards: 18 keys.
         Numpad = "numpad",
         /// A tenkeyless board, ISO: 88 keys.
         Iso = "iso",
@@ -289,6 +289,13 @@ fn hhkb() -> KitFile {
 }
 
 fn numpad() -> KitFile {
+    let mut kit = numpad_board();
+    kit.row(0.0, 5.25, R4, ALPHA).keys(["Num 0"]);
+    kit.build()
+}
+
+/// The 17 keys of a standard numpad (2u 0), without the 1u 0 extra.
+pub(crate) fn numpad_board() -> KitBuilder {
     let mut kit = KitBuilder::new("Numpad");
     kit.row(0.0, 0.0, R1, MOD)
         .keys(["Num Lock", "Num /", "Num *", "Num -"]);
@@ -306,7 +313,7 @@ fn numpad() -> KitFile {
     kit.row(0.0, 4.0, R4, ALPHA)
         .wide(2.0, "Num 0")
         .keys(["Num ."]);
-    kit.build()
+    kit
 }
 
 fn forty() -> KitFile {

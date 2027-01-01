@@ -110,6 +110,10 @@ impl Loader<'_> {
             let from = self.kits_named(&placement.kits, &path.key("kits"));
             let fill = placement.fill.as_ref();
             let fill = fill.map(|style| self.style(style, KEYSET_FILE, path.key("fill")));
+            let case = placement
+                .case
+                .as_ref()
+                .map(|colour| self.colour(colour, &path.key("case")));
             let mut swap = NameMap::default();
             for (legend, id) in placement.swap.iter() {
                 let path = path.key("swap").key(legend);
@@ -121,7 +125,10 @@ impl Loader<'_> {
                     profile: kits[kit].profile,
                     set: Arc::clone(&kits[kit].legends),
                 };
-                if let Err((code, message)) = self.printer.legend(legend, &legends, true) {
+                let in_kit_keys = kits[kit].keys.iter().any(|k| k.legend == *legend);
+                if !in_kit_keys
+                    && let Err((code, message)) = self.printer.legend(legend, &legends, true)
+                {
                     self.report(KEYSET_FILE, path, code, message);
                 }
                 swap.insert(legend, kit);
@@ -133,6 +140,7 @@ impl Loader<'_> {
                 fill,
                 swap,
                 camera: placement.camera.clone(),
+                case,
             }));
         }
         placements

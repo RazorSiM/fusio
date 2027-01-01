@@ -14,7 +14,7 @@ mod words;
 use kurbo::Vec2;
 
 pub use self::scripts::KANA_BESIDE;
-pub use self::words::literal;
+pub use self::words::literal_with_face;
 
 use self::scripts::Scripts;
 use super::enters::everywhere;

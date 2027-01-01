@@ -16,7 +16,7 @@ use super::body::{self, ANGLES, Body, Design, Obstacle, Plan};
 use super::names::Names;
 use crate::colour::HexColour;
 use crate::kit::footprint::{Footprint, Spare, each_overlap};
-use crate::kit::keyset::PlacementLayout;
+use crate::kit::keyset::{Placement, PlacementLayout};
 use crate::kit::kit::{usual_homing, usual_shape};
 use crate::profile::bottom_row::{self, Place, Rows};
 use crate::profile::spec::{CapSpec, SpecError};
@@ -130,6 +130,18 @@ impl Layout {
             PlacementLayout::Example(board) => Self::example(*board, rows),
             PlacementLayout::File { file, layout } => Self::new(layout, file, rows),
         }
+    }
+
+    /// The layout of a placement with any placement-level case colour override applied.
+    pub fn for_placement(
+        placement: &Placement,
+        rows: impl Into<Rows>,
+    ) -> Result<Self, ValidationError> {
+        let mut layout = Self::of(&placement.layout, rows)?;
+        if let (Some(case), Some(colour)) = (&mut layout.case, &placement.case) {
+            case.colour = colour.hex;
+        }
+        Ok(layout)
     }
 
     /// The layout that a command names: an example, or a file whose path is from the working

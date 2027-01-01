@@ -77,7 +77,12 @@ fn standard_boards_are_the_ready_made_kits_key_by_key() {
         }
         let mut expected = BTreeMap::new();
         for (preset, at) in presets {
-            expected.extend(keys_at(&preset.kit().keys, at));
+            // The standard full-size KLE fixtures have the 17-key numpad without the extra 1u Num 0.
+            let mut keys = preset.kit().keys;
+            if preset == KitPreset::Numpad {
+                keys.retain(|k| !(k.legend == "Num 0" && (k.w - 1.0).abs() < 1e-6));
+            }
+            expected.extend(keys_at(&keys, at));
         }
         assert_eq!(keys.len(), expected.len());
         assert_eq!(keys_at(&keys, (0.0, 0.0)), expected);

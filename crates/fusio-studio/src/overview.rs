@@ -60,7 +60,7 @@ pub fn look_at(folder: &Path, width: u32) -> Option<Overview> {
 
 fn draw(keyset: &Keyset, width: u32) -> Result<Bitmap, FusioError> {
     let layout = keyset.placements.iter().find_map(|placement| {
-        let layout = Layout::of(&placement.layout, keyset.rows()).ok()?;
+        let layout = Layout::for_placement(placement, keyset.rows()).ok()?;
         Some((placement, layout))
     });
     let placed = layout

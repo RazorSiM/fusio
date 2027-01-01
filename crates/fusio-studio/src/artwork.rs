@@ -71,11 +71,20 @@ pub struct Artwork {
 }
 
 impl NoveltyCard {
-    /// Its file in the project, if it is not one of Fusio's own.
+    /// Its file in the project, if it is not one of Fusio's own and names a safe file.
     #[must_use]
     pub fn file(&self) -> Option<String> {
-        let is_own = BundledNovelty::named(&self.name).is_none();
-        is_own.then(|| format!("{NOVELTIES}/{}.svg", self.name))
+        if BundledNovelty::named(&self.name).is_some() {
+            return None;
+        }
+        if self.name.is_empty()
+            || self.name.contains(['/', '\\'])
+            || self.name.contains("..")
+            || fusio_core::files::leads_outside(&self.name)
+        {
+            return None;
+        }
+        Some(format!("{NOVELTIES}/{}.svg", self.name))
     }
 }
 

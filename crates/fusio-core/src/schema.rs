@@ -32,7 +32,7 @@ pub use keyset::{
     ColourRef, Colourway, FontFace, Fonts, Glyph, IconShape, KeyboardCamera, KeyboardCameras,
     KeysetFile, KitEntry, LegendContent, LegendEntry, LegendItem, PaletteColour, Placement, Style,
 };
-pub use kit::{Art, KeyEntry, KeyHoming, KitFile, LegendOptions};
+pub use kit::{Art, KeyEntry, KeyHoming, KeyPrints, KitFile, LegendOptions};
 pub use layout::{CaseEntry, CaseOptions, LayoutFile, LayoutRef, SeatEntry};
 pub use manifest::{
     Atlas, CapInstance, CapMesh, CaseMesh, FlowArc, FlowLine, FlowMarks, Inks, KitCamera, KitSheet,

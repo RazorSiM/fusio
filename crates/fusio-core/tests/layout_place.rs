@@ -901,7 +901,7 @@ fn a_tenkeyless_kit_lacks_exactly_the_examples_own_sizes() {
         .iter()
         .map(|kit| (kit.kit.as_str(), kit.keys, kit.used, kit.unused))
         .collect();
-    assert_eq!(kits, [("base", 87, 50, 37), ("numpad", 17, 0, 17)]);
+    assert_eq!(kits, [("base", 87, 50, 37), ("numpad", 18, 0, 18)]);
     let mut left: Vec<&str> = report.kits[0]
         .unused_keys
         .iter()

@@ -1,20 +1,49 @@
 use fusio_core::kit::kit::Kit;
-use iced::widget::{button, container, row, space, tooltip};
-use iced::{Element, alignment};
+use iced::widget::{button, container, mouse_area, row, space, tooltip};
+use iced::{Color, Element, Length, alignment};
 
-use super::{card, label, list_row};
-use crate::theme::{BASE, MONO, MONO_SMALL, SANS, SANS_MEDIUM, Tokens, XS, line};
+use super::{Tone, badge_mono, card, label, list_row, sign};
+use crate::theme::{BASE, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SMALL, Tokens, XS, line};
 
-/// A kit: whether it is on the sheet, its name, and how many keys it has. `turn` hides it there or
-/// shows it again.
+/// Optional drag/move/reorder affordances for a kit row in the left sidebar.
+pub struct KitRowArgs<'a, M> {
+    pub kit: &'a Kit,
+    pub is_chosen: bool,
+    pub is_hidden: bool,
+    /// Number of selected caps that can be moved into this kit (`> 0` turns the row into a drop target).
+    pub drop_count: usize,
+    /// Whether the pointer is currently hovering this row as a drop target.
+    pub is_drop_hovered: bool,
+    /// Number of selected caps currently belonging to this kit (shows `101 → 95` live preview).
+    pub leaving_count: usize,
+    pub press: M,
+    pub turn: M,
+    pub move_up: Option<M>,
+    pub move_down: Option<M>,
+    pub on_enter_drop: Option<M>,
+    pub on_exit_drop: Option<M>,
+}
+
+/// A kit: whether it is on the sheet, its name, how many keys it has, reorder arrows, and drop
+/// target state when caps are selected.
 pub fn kit_list_row<'a, M: Clone + 'a>(
     tokens: &'static Tokens,
-    kit: &'a Kit,
-    is_chosen: bool,
-    is_hidden: bool,
-    press: M,
-    turn: M,
+    args: KitRowArgs<'a, M>,
 ) -> Element<'a, M> {
+    let KitRowArgs {
+        kit,
+        is_chosen,
+        is_hidden,
+        drop_count,
+        is_drop_hovered,
+        leaving_count,
+        press,
+        turn,
+        move_up,
+        move_down,
+        on_enter_drop,
+        on_exit_drop,
+    } = args;
     let (dot, ink, words) = if is_hidden {
         (tokens.border, tokens.subtle, "Show it on the sheet")
     } else {
@@ -32,7 +61,7 @@ pub fn kit_list_row<'a, M: Clone + 'a>(
             let hovered = status == button::Status::Hovered;
             button::Style {
                 background: hovered.then(|| tokens.hover.into()),
-                border: line(iced::Color::TRANSPARENT, 4.0),
+                border: line(Color::TRANSPARENT, 4.0),
                 ..button::Style::default()
             }
         });
@@ -46,15 +75,80 @@ pub fn kit_list_row<'a, M: Clone + 'a>(
     } else {
         &kit.name
     };
-    let count = format!("{} keys", kit.keys.len());
+    let trailing = kit_row_trailing(tokens, kit, drop_count, leaving_count, move_up, move_down);
     let content = row![
         dot,
-        label(name, SANS_MEDIUM, BASE, ink),
-        space::horizontal(),
-        label(count, MONO, MONO_SMALL, tokens.subtle),
+        container(label(name, SANS_MEDIUM, BASE, ink))
+            .width(Length::Fill)
+            .clip(true),
+        trailing,
     ];
-    let content = content.spacing(3).align_y(alignment::Vertical::Center);
-    // The square is where the design has it, with room round it to click.
-    let padding = iced::padding::horizontal(9).vertical(6).left(4);
-    list_row(tokens, content, padding, is_chosen, press)
+    let content = content.spacing(4).align_y(alignment::Vertical::Center);
+    let padding = iced::padding::horizontal(8).vertical(6).left(4);
+
+    let row_el: Element<'a, M> = if drop_count > 0 {
+        button(content)
+            .padding(padding)
+            .width(Length::Fill)
+            .on_press(press)
+            .style(move |_, status| {
+                let hot = is_drop_hovered || status == button::Status::Hovered;
+                let ground = if hot {
+                    tokens.brand_soft
+                } else {
+                    tokens.elevated
+                };
+                let edge = if hot { tokens.brand } else { tokens.brand_line };
+                button::Style {
+                    background: Some(ground.into()),
+                    border: line(edge, SMALL),
+                    text_color: tokens.ink,
+                    ..button::Style::default()
+                }
+            })
+            .into()
+    } else {
+        list_row(tokens, content, padding, is_chosen, press)
+    };
+
+    if let (Some(enter), Some(exit)) = (on_enter_drop, on_exit_drop) {
+        mouse_area(row_el).on_enter(enter).on_exit(exit).into()
+    } else {
+        row_el
+    }
+}
+
+fn kit_row_trailing<'a, M: Clone + 'a>(
+    tokens: &'static Tokens,
+    kit: &'a Kit,
+    drop_count: usize,
+    leaving_count: usize,
+    move_up: Option<M>,
+    move_down: Option<M>,
+) -> Element<'a, M> {
+    if drop_count > 0 {
+        return badge_mono(tokens, Tone::Brand, format!("Drop +{drop_count}"));
+    }
+    let count_text = if leaving_count > 0 {
+        format!(
+            "{} → {}",
+            kit.keys.len(),
+            kit.keys.len().saturating_sub(leaving_count)
+        )
+    } else {
+        format!("{} keys", kit.keys.len())
+    };
+    let count_ink = if leaving_count > 0 {
+        tokens.brand
+    } else {
+        tokens.subtle
+    };
+    let mut r = row![label(count_text, MONO, MONO_SMALL, count_ink)]
+        .spacing(2)
+        .align_y(alignment::Vertical::Center);
+    if move_up.is_some() || move_down.is_some() {
+        r = r.push(sign(tokens, "↑", move_up));
+        r = r.push(sign(tokens, "↓", move_down));
+    }
+    r.into()
 }

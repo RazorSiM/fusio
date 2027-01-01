@@ -30,6 +30,7 @@ mod icons;
 mod import;
 mod jobs;
 mod legends;
+mod palette;
 mod panel;
 mod qmk;
 mod render;

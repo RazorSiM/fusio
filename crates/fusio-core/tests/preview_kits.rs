@@ -109,9 +109,9 @@ fn a_kit_alone_and_the_whole_sheet() {
         assert!((size[0] - preview.size_mm[0]).abs() < 1e-2);
         assert!((size[1] - preview.size_mm[1]).abs() < 1e-2);
     }
-    // A numpad is 4 by 5 units, and there is a margin of half a unit.
+    // A numpad (with the extra 1u Num 0 row) is 4 by 6.25 units, and there is a margin of half a unit.
     let units = pictures[1].size_mm.map(|mm| mm / UNIT);
-    assert!((units[0] - 5.0).abs() < 0.01 && (units[1] - 6.0).abs() < 0.01);
+    assert!((units[0] - 5.0).abs() < 0.01 && (units[1] - 7.25).abs() < 0.01);
     let alone = preview(&keyset, subjects[1]);
     assert!(
         alone == pictures[1],
@@ -229,7 +229,7 @@ fn a_page_stands_alone_and_draws_what_repeats_once() {
             );
         }
     }
-    // 104 caps, and what is drawn of them.
+    // 105 caps (TKL 87 + Numpad 18), and what is drawn of them.
     let symbols = |what: &str| {
         let ids = document
             .descendants()
@@ -237,10 +237,10 @@ fn a_page_stands_alone_and_draws_what_repeats_once() {
         ids.filter(|id| id.starts_with(what) && !id.contains("-g"))
             .count()
     };
-    assert_eq!(keys(&sheet.svg).len(), 104);
+    assert_eq!(keys(&sheet.svg).len(), 105);
     assert!(symbols("cherry") < 30, "{}", symbols("cherry"));
     assert!(symbols("shadow") < 15, "{}", symbols("shadow"));
-    assert!(symbols("legend") < 104, "{}", symbols("legend"));
+    assert!(symbols("legend") < 105, "{}", symbols("legend"));
     assert!(sheet.svg.len() < 500_000, "{}", sheet.svg.len());
 }
 

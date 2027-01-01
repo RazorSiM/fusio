@@ -1,5 +1,6 @@
 //! What is over the picture of one cap: the edge of its printed top, and a pointer that moves artwork.
 
+use fusio_core::surface::Anchor;
 use iced::widget::canvas::{self, Action, Event, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, Theme, Vector, alignment, mouse};
 use kurbo::{PathEl, Shape as _, Vec2};
@@ -20,11 +21,48 @@ pub struct GuideCanvas<'a> {
     pub label: String,
     /// Whether the pointer moves what is on it.
     pub is_movable: bool,
+    /// When `Some`, draws clickable 3×3 anchor dots inside the printed top rectangle.
+    pub anchor: Option<Anchor>,
     /// See [`Studio::grip`](crate::app::Studio::grip).
     pub grip: Grip,
 }
 
 impl GuideCanvas<'_> {
+    /// Screen coordinates of the 9 anchor dots inside the printed top rectangle.
+    fn anchor_points(top: Rectangle) -> [(Anchor, Point); 9] {
+        let pad_x = (top.width * 0.12).clamp(6.0, 18.0);
+        let pad_y = (top.height * 0.12).clamp(6.0, 18.0);
+        let xs = [
+            top.x + pad_x,
+            top.x + top.width / 2.0,
+            top.x + top.width - pad_x,
+        ];
+        let ys = [
+            top.y + pad_y,
+            top.y + top.height / 2.0,
+            top.y + top.height - pad_y,
+        ];
+        [
+            (Anchor::TopLeft, Point::new(xs[0], ys[0])),
+            (Anchor::TopCentre, Point::new(xs[1], ys[0])),
+            (Anchor::TopRight, Point::new(xs[2], ys[0])),
+            (Anchor::MiddleLeft, Point::new(xs[0], ys[1])),
+            (Anchor::Middle, Point::new(xs[1], ys[1])),
+            (Anchor::MiddleRight, Point::new(xs[2], ys[1])),
+            (Anchor::BottomLeft, Point::new(xs[0], ys[2])),
+            (Anchor::BottomCentre, Point::new(xs[1], ys[2])),
+            (Anchor::BottomRight, Point::new(xs[2], ys[2])),
+        ]
+    }
+
+    fn hit_anchor(&self, top: Rectangle, at: Point) -> Option<Anchor> {
+        const HIT_RADIUS: f32 = 10.0;
+        self.anchor?;
+        Self::anchor_points(top)
+            .into_iter()
+            .find(|(_, pt)| pt.distance(at) <= HIT_RADIUS)
+            .map(|(anchor, _)| anchor)
+    }
     /// How many pixels of the window a millimetre has, once the picture is in its place.
     fn px_per_mm(&self, bounds: Size) -> f32 {
         let picture = &self.shown.picture;
@@ -82,10 +120,15 @@ impl canvas::Program<Message> for GuideCanvas<'_> {
     ) -> Option<Action<Message>> {
         let tell = |message| Action::publish(Message::InLegends(message));
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.is_movable => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let at = cursor.position_in(bounds)?;
                 let (_, top) = self.edge(bounds.size());
-                top.contains(at).then(|| {
+                if let Some(hit) = self.hit_anchor(top, at)
+                    && self.anchor != Some(hit)
+                {
+                    return Some(tell(legends::Message::AnchorItem(hit)).and_capture());
+                }
+                (self.is_movable && top.contains(at)).then(|| {
                     *from = Some((at, self.grip));
                     Action::capture()
                 })
@@ -134,6 +177,26 @@ impl canvas::Program<Message> for GuideCanvas<'_> {
         let shade = Stroke::default().with_width(3.0);
         frame.stroke(&path, shade.with_color(Color::BLACK.scale_alpha(0.35)));
         frame.stroke(&path, stroke);
+        if let Some(active) = self.anchor {
+            for (anchor, pt) in Self::anchor_points(top) {
+                let is_on = anchor == active;
+                let radius = if is_on { 5.0 } else { 3.2 };
+                let circle = Path::circle(pt, radius);
+                let halo = Path::circle(pt, radius + 1.6);
+                frame.fill(
+                    &halo,
+                    Color::BLACK.scale_alpha(if is_on { 0.45 } else { 0.25 }),
+                );
+                frame.fill(
+                    &circle,
+                    if is_on {
+                        self.tokens.brand
+                    } else {
+                        Color::WHITE.scale_alpha(0.75)
+                    },
+                );
+            }
+        }
         if !self.label.is_empty() {
             let width = self.label.chars().count() as f32 * TINY * LETTER + 12.0;
             let height = 19.0;
@@ -171,8 +234,14 @@ impl canvas::Program<Message> for GuideCanvas<'_> {
         if from.is_some() {
             return mouse::Interaction::Grabbing;
         }
-        let is_over = |at| self.edge(bounds.size()).1.contains(at);
-        if self.is_movable && cursor.position_in(bounds).is_some_and(is_over) {
+        let Some(at) = cursor.position_in(bounds) else {
+            return mouse::Interaction::default();
+        };
+        let (_, top) = self.edge(bounds.size());
+        if self.hit_anchor(top, at).is_some() {
+            return mouse::Interaction::Pointer;
+        }
+        if self.is_movable && top.contains(at) {
             mouse::Interaction::Grab
         } else {
             mouse::Interaction::default()

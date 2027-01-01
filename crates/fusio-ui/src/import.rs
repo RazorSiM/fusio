@@ -42,6 +42,12 @@ pub enum Message {
     /// Ask what to take in.
     Open,
     OpenOn(Source),
+    /// Open with an explicit KLE target and optional file (e.g. from the Hub import picker).
+    OpenWith {
+        source: Source,
+        target: Target,
+        file: Option<PathBuf>,
+    },
     /// A layout of Keyboard Layout Editor was dropped on the window.
     Dropped(PathBuf),
     Close,
@@ -97,6 +103,8 @@ pub enum Target {
     Layout,
     /// Caps of the keyset.
     Kit,
+    /// Both: caps as a kit and seats as a keyboard from one file.
+    Both,
 }
 
 /// What somebody wants to see and may take in.
@@ -139,6 +147,7 @@ pub struct Seen {
 pub enum Found {
     Layout(LayoutImport),
     Kit(KitImport),
+    Both(KitImport, LayoutImport),
 }
 
 /// What is asked and found, while that is open.
@@ -365,12 +374,30 @@ impl Look {
             What::Board(board, variant) => self.on_board(board, variant.as_deref(), &mut seen),
             What::Text(text, name, target) => self.in_text(text, name, *target),
         };
-        let (notes, drawn) = match &found {
-            Ok(Found::Layout(import)) => (&import.notes[..], self.draw_layout(import, &mut seen)),
-            Ok(Found::Kit(import)) => (&import.notes[..], self.draw_kit(import, &mut seen)),
-            Err(_) => (&[][..], Ok(())),
+        let mut all_notes = Vec::new();
+        let drawn = match &found {
+            Ok(Found::Layout(import)) => {
+                all_notes.extend(import.notes.iter().cloned());
+                self.draw_layout(&self.keyset, import, &mut seen)
+            }
+            Ok(Found::Kit(import)) => {
+                all_notes.extend(import.notes.iter().cloned());
+                self.draw_kit(import, &mut seen).map(|_| ())
+            }
+            Ok(Found::Both(kit, layout)) => {
+                all_notes.extend(kit.notes.iter().cloned());
+                all_notes.extend(layout.notes.iter().cloned());
+                match self.draw_kit(kit, &mut seen) {
+                    Ok(post_kit) => {
+                        let keyset = post_kit.as_ref().unwrap_or(&self.keyset);
+                        self.draw_layout(keyset, layout, &mut seen)
+                    }
+                    Err(err) => Err(err),
+                }
+            }
+            Err(_) => Ok(()),
         };
-        let mut told = incoming::told(notes);
+        let mut told = incoming::told(&all_notes);
         // What is wrong with the caps themselves goes before what was guessed.
         told.splice(0..0, std::mem::take(&mut seen.notes));
         seen.notes = told;
@@ -431,21 +458,37 @@ impl Look {
                 usable.map_err(|problems| incoming::unusable(&problems))?;
                 Ok(Found::Layout(layout))
             }
+            Target::Both => {
+                let kit = kle
+                    .kit(&name)
+                    .map_err(|problems| incoming::plain(&problems))?;
+                let layout = kle
+                    .layout(&name, self.wanted.angle)
+                    .map_err(|problems| incoming::plain(&problems))?;
+                let usable = Layout::new(&layout.layout, "", self.keyset.rows());
+                usable.map_err(|problems| incoming::unusable(&problems))?;
+                Ok(Found::Both(kit, layout))
+            }
         }
     }
 
-    /// The keyboard with the keyset's caps on it.
-    fn draw_layout(&self, import: &LayoutImport, seen: &mut Seen) -> Result<(), FusioError> {
-        let layout = Layout::new(&import.layout, "", self.keyset.rows())?;
-        let placed = place(&self.keyset, &layout, None);
-        seen.totals = Some(fit(&self.keyset, &placed).totals);
+    /// The keyboard with the given keyset's caps on it.
+    fn draw_layout(
+        &self,
+        keyset: &Keyset,
+        import: &LayoutImport,
+        seen: &mut Seen,
+    ) -> Result<(), FusioError> {
+        let layout = Layout::new(&import.layout, "", keyset.rows())?;
+        let placed = place(keyset, &layout, None);
+        seen.totals = Some(fit(keyset, &placed).totals);
         seen.empty = placed.missing.len();
-        seen.picture = Some(self.draw(&self.keyset, Subject::Keyboard(&placed))?);
+        seen.picture = Some(self.draw(keyset, Subject::Keyboard(&placed))?);
         Ok(())
     }
 
     /// The kit as it will be in the keyset, with what is wrong with it there.
-    fn draw_kit(&self, import: &KitImport, seen: &mut Seen) -> Result<(), FusioError> {
+    fn draw_kit(&self, import: &KitImport, seen: &mut Seen) -> Result<Option<Keyset>, FusioError> {
         let name = &import.kit.name;
         let new = incoming::add_kit(&self.draft, &self.folder, &self.keyset, import, name);
         let Some(new) = new else {
@@ -467,7 +510,7 @@ impl Look {
         {
             seen.picture = Some(self.draw(shown, Subject::Kit(kit))?);
         }
-        Ok(())
+        Ok(shown)
     }
 
     fn draw(&self, keyset: &Keyset, subject: Subject) -> Result<Picture, FusioError> {
@@ -500,6 +543,17 @@ impl Studio {
         match message {
             Message::Open => self.open_import(source),
             Message::OpenOn(source) => self.open_import(source),
+            Message::OpenWith {
+                source,
+                target,
+                file,
+            } => {
+                self.open_import(source);
+                self.import.target = target;
+                if let Some(file) = file {
+                    self.read_file(file);
+                }
+            }
             Message::Dropped(file) => {
                 self.open_import(Source::Kle);
                 self.read_file(file);
@@ -626,6 +680,11 @@ impl Studio {
             Some(Ok(Found::Kit(import))) => {
                 self.import.free_kit_name.clone_from(&import.kit.name);
             }
+            Some(Ok(Found::Both(kit, layout))) => {
+                self.import.free_kit_name.clone_from(&kit.kit.name);
+                self.import.free_file =
+                    incoming::free_layout_path(now, folder, &layout.layout.name);
+            }
             _ => {}
         }
     }
@@ -663,14 +722,18 @@ impl Studio {
 
     /// Why it cannot be taken in under the name that it has, if it has one.
     pub fn import_unfit(&self) -> Option<String> {
+        let (now, folder) = (self.project.now(), self.project.folder());
         match self.import.found()? {
-            Found::Layout(_) => {
-                let (now, folder) = (self.project.now(), self.project.folder());
-                incoming::unfit_layout_path(now, folder, self.import.file())
-            }
+            Found::Layout(_) => incoming::unfit_layout_path(now, folder, self.import.file()),
             Found::Kit(_) => {
                 let is_empty = self.import.kit_name().trim().is_empty();
                 is_empty.then(|| "the kit needs a name".to_owned())
+            }
+            Found::Both(..) => {
+                if self.import.kit_name().trim().is_empty() {
+                    return Some("the kit needs a name".to_owned());
+                }
+                incoming::unfit_layout_path(now, folder, self.import.file())
             }
         }
     }
@@ -683,8 +746,52 @@ impl Studio {
         match self.import.found().cloned() {
             Some(Found::Layout(import)) => self.take_in_layout(&import),
             Some(Found::Kit(import)) => self.take_in_kit(&import),
+            Some(Found::Both(kit, layout)) => self.take_in_both(&kit, &layout),
             None => {}
         }
+    }
+
+    fn take_in_both(&mut self, kit: &KitImport, layout: &LayoutImport) {
+        let (now, folder) = (self.project.now(), self.project.folder());
+        let kit_name = self.import.kit_name();
+        let Some(new_kit) = incoming::add_kit(now, folder, &self.keyset, kit, kit_name) else {
+            return;
+        };
+        let path = self.import.file().to_owned();
+        let is_placed = self.import.is_placed;
+        // Apply the kit edit to a temporary draft so the new placement includes the new kit too.
+        let mut after_kit = now.clone();
+        if new_kit.edit.apply(&mut after_kit).is_err() {
+            return;
+        }
+        let (layout_edit, board_name) =
+            incoming::add_layout(&after_kit, &layout.layout, &path, is_placed);
+        let combined = fusio_studio::edit::Edit::Several(vec![new_kit.edit, layout_edit]);
+        if !self.edited(false, |_| combined) {
+            return;
+        }
+        self.close_import();
+        if let Some(name) = &board_name {
+            self.show_new_board(name.clone());
+        }
+        if let Some(kit_idx) = self.keyset.kits.iter().position(|k| k.id == new_kit.id) {
+            self.change(app::Message::ShowKit(kit_idx));
+        }
+        if let Some(board_idx) = self
+            .keyset
+            .placements
+            .iter()
+            .position(|b| Some(&b.name) == board_name.as_ref())
+        {
+            self.change(app::Message::ShowBoard(board_idx));
+            if self.shown == Shown::Sheet {
+                self.change(app::Message::Show(Shown::Split));
+            }
+        }
+        self.news = Some(format!(
+            "Imported kit {} and layout {path}. {COMMAND} Z takes it back",
+            new_kit.kit.name
+        ));
     }
 
     fn take_in_layout(&mut self, import: &LayoutImport) {

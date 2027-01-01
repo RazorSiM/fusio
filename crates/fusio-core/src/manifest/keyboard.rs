@@ -31,7 +31,7 @@ pub fn layouts(keyset: &Keyset) -> Result<Vec<(&Placement, Layout)>, ValidationE
     let mut problems = ValidationError::new();
     let mut layouts = Vec::new();
     for placement in &keyset.placements {
-        match Layout::of(&placement.layout, keyset.rows()) {
+        match Layout::for_placement(placement, keyset.rows()) {
             Ok(layout) => layouts.push((placement, layout)),
             Err(wrong) => problems.extend(wrong),
         }

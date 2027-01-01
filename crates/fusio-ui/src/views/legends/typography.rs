@@ -154,7 +154,7 @@ fn face<'a>(studio: &'a Studio, card: &FaceCard) -> Element<'a, Message> {
         .into()
 }
 
-/// What a face can be for.
+/// What a face can be for, guarding against assigning a font to scripts whose glyphs it lacks.
 fn face_choices<'a>(studio: &'a Studio, card: &FaceCard) -> Element<'a, Message> {
     let tokens = studio.tokens;
     let Some(file) = studio.own_file() else {
@@ -163,32 +163,59 @@ fn face_choices<'a>(studio: &'a Studio, card: &FaceCard) -> Element<'a, Message>
     let is_default = card.uses.contains(&Use::Legends);
     let default = chip(
         tokens,
-        "All legends",
+        "All legends".to_owned(),
         is_default,
+        false,
         (!is_default).then(|| Message::Edit(engine::make_default(file, &card.name))),
     );
-    let scripts = Script::ALL.iter().map(|&script| {
+    let mut blocked_any = false;
+    let mut script_chips = Vec::with_capacity(Script::ALL.len());
+    for &script in Script::ALL {
         let is_on = card.uses.contains(&Use::Script(script));
-        // The usual face of a script is not chosen, and so cannot be left out.
+        let (covered, total) = engine::script_coverage(&studio.keyset.context, &card.name, script);
+        let unsupported = total > 0 && covered == 0;
         let is_chosen = file.fonts.scripts.get(&script) == Some(&card.name);
+        if unsupported && !is_on {
+            blocked_any = true;
+            script_chips.push(chip(
+                tokens,
+                format!("× {} (0/{total})", script_name(script)),
+                false,
+                true,
+                None,
+            ));
+            continue;
+        }
         let press = !is_on || is_chosen;
         let edit = || Message::Edit(engine::turn_script(file, script, &card.name));
-        chip(tokens, script_name(script), is_on, press.then(edit))
-    });
-    let chips = std::iter::once(default).chain(scripts);
+        let label_text = if unsupported {
+            format!("{} (0/{total})", script_name(script))
+        } else {
+            script_name(script).to_owned()
+        };
+        script_chips.push(chip(tokens, label_text, is_on, false, press.then(edit)));
+    }
+    let chips = std::iter::once(default).chain(script_chips);
     let chips = Row::with_children(chips).spacing(4).wrap();
+    let guard_note = blocked_any.then(|| {
+        words(
+            tokens,
+            "Disabled scripts lack glyphs in this font and cannot be assigned.",
+        )
+    });
     let own = match &card.from {
         From::Project { face, weights, .. } => Some(own_face(
             studio,
             face,
             *weights,
-            engine::take_out(file, &card.name),
+            engine::take_out(studio.project.now(), &card.name),
         )),
         From::Fusio(_) => None,
     };
     let content = column![
         label("Use it for", SANS_MEDIUM, XS, tokens.muted),
         chips,
+        guard_note,
         own
     ];
     container(content.spacing(6))
@@ -224,22 +251,32 @@ fn own_face<'a>(
 /// Something that is on or off, in a word.
 fn chip<'a>(
     tokens: &'static Tokens,
-    name: &'a str,
+    name: String,
     is_on: bool,
+    is_blocked: bool,
     press: Option<Message>,
 ) -> Element<'a, Message> {
-    let ink = if is_on { tokens.brand } else { tokens.muted };
+    let ink = if is_on {
+        tokens.brand
+    } else if is_blocked {
+        tokens.subtle
+    } else {
+        tokens.muted
+    };
     button(label(name, SANS_MEDIUM, XS, ink))
         .padding([3, 7])
         .on_press_maybe(press)
         .style(move |_, status| {
             let ground = match status {
                 _ if is_on => Some(tokens.brand_soft),
+                _ if is_blocked => None,
                 button::Status::Hovered => Some(tokens.hover),
                 _ => None,
             };
             let edge = if is_on {
                 tokens.brand_line
+            } else if is_blocked {
+                tokens.divider
             } else {
                 tokens.border
             };

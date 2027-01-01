@@ -15,6 +15,7 @@ use fusio_core::preview::render2d::{CapLayers, Subject, draw_rgba, draw_sprites,
 use fusio_studio::compiled::Looks;
 use fusio_studio::edit::KeyRef;
 use fusio_studio::image::Image;
+use fusio_studio::seats::{SeatAt, Seats};
 use iced::Size;
 use iced::widget::image::Handle;
 
@@ -60,6 +61,8 @@ pub struct Board {
     /// What its placement calls its layout.
     pub layout: String,
     pub totals: Totals,
+    /// Interactive seat hit targets in layout units.
+    pub seats: Seats,
 }
 
 /// Something to draw, for a screen with so many pixels to a millimetre of cap.
@@ -67,8 +70,9 @@ pub struct Board {
 pub enum Job {
     /// The last number tells which icons and fonts it is for.
     Sheet(Arc<Keyset>, Arc<Looks>, f64, u64),
-    /// The keyset's placement at this place.
-    Board(Arc<Keyset>, usize, f64, (u64, u64)),
+    /// The keyset's placement at this place, with an optional temporary fill style index for
+    /// previewing missing caps before committing them.
+    Board(Arc<Keyset>, usize, f64, (u64, u64), Option<usize>),
     /// A colourway by its name, and the keyset in its colours: the placement at this place, or the
     /// kit sheet without one.
     Attempt(String, Arc<Keyset>, Option<usize>, f64, (u64, u64)),
@@ -79,7 +83,7 @@ pub enum Job {
 #[derive(Debug, Clone)]
 pub enum Done {
     Sheet(Result<Arc<Sheet>, String>),
-    Board(Result<Arc<Board>, String>),
+    Board(usize, Result<Arc<Board>, String>),
     Attempt(String, Result<Arc<Picture>, String>),
     Legends(crate::legends::drawing::Done),
 }
@@ -91,9 +95,19 @@ impl Job {
                 let sheet = Sheet::draw(&keyset, &looks, scale, assets).map(Arc::new);
                 Done::Sheet(sheet.map_err(|error| error.to_string()))
             }
-            Self::Board(keyset, placement, scale, look) => {
-                let board = Board::draw(&keyset, &keyset.placements[placement], scale, look);
-                Done::Board(board.map(Arc::new).map_err(|error| error.to_string()))
+            Self::Board(keyset, placement, scale, look, preview_fill) => {
+                let mut own = keyset.placements[placement].clone();
+                if own.fill.is_none()
+                    && let Some(fill) = preview_fill
+                    && let Some(style) = keyset.styles.get(fill)
+                {
+                    own.fill = Some(Arc::clone(style));
+                }
+                let board = Board::draw(&keyset, &own, scale, look);
+                Done::Board(
+                    placement,
+                    board.map(Arc::new).map_err(|error| error.to_string()),
+                )
             }
             Self::Attempt(name, keyset, placement, scale, look) => {
                 let picture = match placement {
@@ -236,7 +250,7 @@ impl Board {
         scale: f32,
         look: (u64, u64),
     ) -> Result<Picture, FusioError> {
-        let layout = Layout::of(&placement.layout, keyset.rows())?;
+        let layout = Layout::for_placement(placement, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
         let subject = Subject::Keyboard(&placed);
         let scale = Picture::scale_for(size_mm(keyset, subject)?, part, scale);
@@ -249,12 +263,28 @@ impl Board {
         px_per_mm: f64,
         look: (u64, u64),
     ) -> Result<Self, FusioError> {
-        let layout = Layout::of(&placement.layout, keyset.rows())?;
+        let layout = Layout::for_placement(placement, keyset.rows())?;
         let placed = place(keyset, &layout, Some(placement));
+        let cov = Coverage::new(&placed);
+        let totals = cov.totals;
+        let seats = Seats(
+            layout
+                .seats
+                .iter()
+                .zip(cov.seats)
+                .map(|(seat, report)| SeatAt {
+                    area: seat.rect,
+                    rotation_deg: seat.rotation_deg,
+                    shown: report.has.clone(),
+                    report,
+                })
+                .collect(),
+        );
         Ok(Self {
             picture: Picture::draw(keyset, Subject::Keyboard(&placed), px_per_mm, look)?,
             layout: layout.name.clone(),
-            totals: Coverage::new(&placed).totals,
+            totals,
+            seats,
         })
     }
 }

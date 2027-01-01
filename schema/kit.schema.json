@@ -40,6 +40,10 @@
           "description": "What it prints: a standard legend id, one of the keyset's `legends`, or any text as `text:Macro`.",
           "type": "string"
         },
+        "prints": {
+          "$ref": "#/$defs/KeyPrints",
+          "description": "What it prints, apart from which key `legend` identifies for coverage and layout matching. Left out: as the kit's `legends` say."
+        },
         "rotation_deg": {
           "default": 0,
           "description": "How far it is turned about the middle of its footprint, in degrees clockwise from above.",
@@ -75,6 +79,40 @@
       "description": "A key's homing: a feature, or none where its legend would bring one.\n\n- `bar`: A raised bar near the front of the dish.\n- `nub`: A small dome in the middle of the dish.\n- `scoop`: A deeper dish.\n- `none`: No homing, whatever the legend.",
       "enum": ["bar", "nub", "scoop", "none"],
       "type": "string"
+    },
+    "KeyPrints": {
+      "additionalProperties": false,
+      "description": "What a single cap prints, overriding its kit's script options while keeping `legend` as the key's identity for layout matching and coverage.",
+      "properties": {
+        "blank": {
+          "default": false,
+          "description": "Whether to print nothing on this cap while keeping `legend` as the key's identity.",
+          "type": "boolean"
+        },
+        "family": {
+          "description": "The font face (a name from `fonts.faces`, or a bundled font) used for `text`.",
+          "type": "string"
+        },
+        "script": {
+          "$ref": "#/$defs/Script",
+          "description": "A script to print on this cap (overrides the kit's `legends.script`)."
+        },
+        "script_only": {
+          "default": false,
+          "description": "Whether the script prints instead of the Latin legend.",
+          "type": "boolean"
+        },
+        "small_kana": {
+          "default": false,
+          "description": "Whether hiragana or katakana come with the shifted small kana.",
+          "type": "boolean"
+        },
+        "text": {
+          "description": "Literal text to print instead of the standard legend (such as `\"あ\"` or `\"Macro\"`).",
+          "type": "string"
+        }
+      },
+      "type": "object"
     },
     "LegendOptions": {
       "additionalProperties": false,

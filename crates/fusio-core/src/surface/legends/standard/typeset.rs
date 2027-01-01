@@ -35,6 +35,15 @@ impl<'a> Type<'a> {
         Self::new(self.context, self.profile, Some(name.into()))
     }
 
+    /// A chosen face directly, for literal text with a key-level font override.
+    pub fn with_face(
+        context: &'a LegendContext,
+        profile: ProfileId,
+        name: Typeface,
+    ) -> Result<Self, FontError> {
+        Self::new(context, profile, Some(name))
+    }
+
     /// The face the keyset gives a script, else a bundled one.
     pub fn script(&self, script: Script, bundled: impl Into<Typeface>) -> Result<Self, FontError> {
         let own = self.own_script(script)?;

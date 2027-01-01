@@ -101,6 +101,10 @@ pub struct KeyEntry {
     /// How it prints, if it is a modifier (left out: as the kit's `legends` say).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub form: Option<ModifierForm>,
+    /// What it prints, apart from which key `legend` identifies for coverage and layout matching.
+    /// Left out: as the kit's `legends` say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prints: Option<KeyPrints>,
     /// A novelty to print instead of the legend.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub art: Option<Art>,
@@ -131,10 +135,39 @@ impl KeyEntry {
             homing: None,
             window: false,
             form: None,
+            prints: None,
             art: None,
             rotation_deg: 0.0,
         }
     }
+}
+
+/// What a single cap prints, overriding its kit's script options while keeping `legend` as the
+/// key's identity for layout matching and coverage.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct KeyPrints {
+    /// A script to print on this cap (overrides the kit's `legends.script`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub script: Option<Script>,
+    /// Whether the script prints instead of the Latin legend.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = false))]
+    pub script_only: bool,
+    /// Whether hiragana or katakana come with the shifted small kana.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = false))]
+    pub small_kana: bool,
+    /// Literal text to print instead of the standard legend (such as `"あ"` or `"Macro"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// The font face (a name from `fonts.faces`, or a bundled font) used for `text`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    /// Whether to print nothing on this cap while keeping `legend` as the key's identity.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = false))]
+    pub blank: bool,
 }
 
 registry! {

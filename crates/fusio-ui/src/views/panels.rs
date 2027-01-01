@@ -1,6 +1,8 @@
 //! What opens over the kit sheet: the editors of a colour and a style, the list of problems, and the
 //! kits that can be added.
 
+use fusio_core::colour::HexColour;
+use fusio_core::kit::keyset::DEFAULT_COLOURWAY;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::coverage::{SeatStatus, Totals};
 use fusio_core::material::{Finish, InkProcess};
@@ -34,7 +36,7 @@ use crate::theme::{
 };
 use crate::typing::Field;
 
-/// How wide the editors are.
+/// How wide the docked editors are.
 pub const EDITOR: f32 = 420.0;
 
 /// The editor that is open, if one is, for a column of its own.
@@ -117,7 +119,7 @@ fn frame<'a>(
         Some(room) => container(thin_scrollbar(tokens, scrollable(content)))
             .max_height(room)
             .into(),
-        None => content.into(),
+        None => thin_scrollbar(tokens, scrollable(content).height(Length::Fill)),
     };
     column![
         bar(title),
@@ -139,8 +141,226 @@ fn centred(row: iced::widget::Row<'_, Message>, spacing: f32) -> Element<'_, Mes
         .into()
 }
 
+// ----------------------------------------------------------------------------------- contrast
+
+fn relative_luminance(hex: HexColour) -> f64 {
+    let [r, g, b] = hex.to_linear();
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+/// WCAG 2.1 contrast ratio between two sRGB colours, in `[1.0, 21.0]`.
+#[must_use]
+pub fn contrast_ratio(a: HexColour, b: HexColour) -> f64 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+/// Highest-contrast palette colour against `against`, excluding `exclude`.
+fn best_contrast_colour(
+    seen: Seen<'_>,
+    against: HexColour,
+    exclude: &str,
+) -> Option<(String, f64)> {
+    seen.colours()
+        .filter(|&name| name != exclude)
+        .filter_map(|name| {
+            let hex = seen.colour(name)?.hex;
+            Some((name.to_owned(), contrast_ratio(against, hex)))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+fn contrast_row<'a>(
+    tokens: &'static Tokens,
+    heading: String,
+    cap_hex: HexColour,
+    ink_hex: HexColour,
+    fix: Option<(String, Message)>,
+) -> Element<'a, Message> {
+    let ratio = contrast_ratio(cap_hex, ink_hex);
+    let (tone, verdict) = if ratio >= 4.5 {
+        (Tone::Ok, "PASS")
+    } else if ratio >= 3.0 {
+        (Tone::Warn, "LOW")
+    } else {
+        (Tone::Error, "LOW CONTRAST")
+    };
+    let sample = container(label("Aa", SANS_SEMIBOLD, XS, colour(ink_hex)))
+        .center(22)
+        .style(move |_| container::Style {
+            background: Some(colour(cap_hex).into()),
+            border: line(tokens.divider, 4.0),
+            ..container::Style::default()
+        });
+    let top = row![
+        sample,
+        container(label(heading, SANS_MEDIUM, XS, tokens.ink))
+            .width(Length::Fill)
+            .clip(true),
+        label(format!("{ratio:.1}:1"), MONO, MONO_SMALL, tokens.muted),
+        badge_mono(tokens, tone, verdict),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+    let fix_row = (ratio < 4.5)
+        .then(|| {
+            fix.map(|(best_name, msg)| {
+                row![
+                    label("Hard to read on this plastic", SANS, XS, tokens.muted),
+                    space::horizontal(),
+                    secondary(tokens, format!("Use {best_name}"), msg),
+                ]
+                .spacing(6)
+                .align_y(alignment::Vertical::Center)
+            })
+        })
+        .flatten();
+    let edge = if ratio < 3.0 {
+        tokens.error
+    } else if ratio < 4.5 {
+        tokens.warn
+    } else {
+        tokens.divider
+    };
+    let bg = if ratio < 3.0 {
+        tokens.error_soft
+    } else {
+        tokens.canvas
+    };
+    container(column![top, fix_row].spacing(6))
+        .padding([7, 9])
+        .width(Length::Fill)
+        .style(move |_| container::Style {
+            background: Some(bg.into()),
+            border: line(edge, SMALL),
+            ..container::Style::default()
+        })
+        .into()
+}
+
+/// Live contrast check for every style referencing `colour_name` as cap or legend ink.
+fn colour_contrast_section<'a>(
+    studio: &'a Studio,
+    colour_name: &str,
+) -> Option<Element<'a, Message>> {
+    let seen = studio.seen()?;
+    let tokens = studio.tokens;
+    let mut rows = Vec::new();
+    for (style_name, style) in seen.styles() {
+        let Some(cap_c) = seen.colour(&style.cap) else {
+            continue;
+        };
+        for &ink in InkChannel::ALL {
+            let ink_name = style.ink(ink);
+            if ink != InkChannel::Legend && ink_name == style.legend {
+                continue;
+            }
+            if style.cap != colour_name && ink_name != colour_name {
+                continue;
+            }
+            let Some(ink_c) = seen.colour(ink_name) else {
+                continue;
+            };
+            let fix = best_contrast_colour(seen, cap_c.hex, &style.cap)
+                .filter(|(best, _)| best != ink_name)
+                .map(|(best, _)| {
+                    let mut updated = style.clone();
+                    match ink {
+                        InkChannel::Legend => updated.legend.clone_from(&best),
+                        InkChannel::Sub => updated.sub = Some(best.clone()),
+                        InkChannel::Sub2 => updated.sub2 = Some(best.clone()),
+                    }
+                    (
+                        best,
+                        Message::Edit(Edit::SetStyle {
+                            name: style_name.to_owned(),
+                            style: updated,
+                        }),
+                    )
+                });
+            let heading = if ink == InkChannel::Legend {
+                format!("{style_name} ({} / {ink_name})", style.cap)
+            } else {
+                format!(
+                    "{style_name} · {} ({ink_name} on {})",
+                    ink.as_str(),
+                    style.cap
+                )
+            };
+            rows.push(contrast_row(tokens, heading, cap_c.hex, ink_c.hex, fix));
+        }
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        column![
+            section_header(tokens, "Legend Readability", Some(rows.len())),
+            Column::with_children(rows).spacing(6),
+        ]
+        .spacing(6)
+        .into(),
+    )
+}
+
+/// Live contrast check for the inks of one style against its cap plastic colour.
+fn style_contrast_section<'a>(
+    studio: &'a Studio,
+    style_name: &str,
+    own: &Style,
+) -> Option<Element<'a, Message>> {
+    let seen = studio.seen()?;
+    let cap_c = seen.colour(&own.cap)?;
+    let tokens = studio.tokens;
+    let mut rows = Vec::new();
+    for &ink in InkChannel::ALL {
+        let ink_name = own.ink(ink);
+        if ink != InkChannel::Legend && ink_name == own.legend {
+            continue;
+        }
+        let Some(ink_c) = seen.colour(ink_name) else {
+            continue;
+        };
+        let fix = best_contrast_colour(seen, cap_c.hex, &own.cap)
+            .filter(|(best, _)| best != ink_name)
+            .map(|(best, _)| {
+                let mut updated = own.clone();
+                match ink {
+                    InkChannel::Legend => updated.legend.clone_from(&best),
+                    InkChannel::Sub => updated.sub = Some(best.clone()),
+                    InkChannel::Sub2 => updated.sub2 = Some(best.clone()),
+                }
+                (
+                    best,
+                    Message::Edit(Edit::SetStyle {
+                        name: style_name.to_owned(),
+                        style: updated,
+                    }),
+                )
+            });
+        let heading = format!("{} ({ink_name} on {})", ink.as_str(), own.cap);
+        rows.push(contrast_row(tokens, heading, cap_c.hex, ink_c.hex, fix));
+    }
+    if rows.is_empty() {
+        return None;
+    }
+    Some(
+        column![
+            section_header(tokens, "Legend Readability", Some(rows.len())),
+            Column::with_children(rows).spacing(6),
+        ]
+        .spacing(6)
+        .into(),
+    )
+}
+
 // ----------------------------------------------------------------------------------- a colour
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "docked colour editor includes HSV picker, hex/swatch/Lab, contrast guard and finish"
+)]
 fn of_colour<'a>(
     studio: &'a Studio,
     name: &'a str,
@@ -167,7 +387,33 @@ fn of_colour<'a>(
         border: line(tokens.divider, SMALL),
         ..container::Style::default()
     });
+    let revert = (studio.colourway != DEFAULT_COLOURWAY)
+        .then(|| {
+            let keyset = studio.project.now().keyset.as_deref()?;
+            let usual = keyset.palette.get(name)?;
+            (*usual != own).then(|| {
+                let edit = Edit::SetColour {
+                    name: name.to_owned(),
+                    colour: usual.clone(),
+                };
+                row![
+                    label(
+                        format!("Overridden in {}", studio.colourway),
+                        SANS,
+                        XS,
+                        tokens.muted
+                    ),
+                    space::horizontal(),
+                    secondary(tokens, "↺ Revert to default", Message::Edit(edit)),
+                ]
+                .spacing(8)
+                .align_y(alignment::Vertical::Center)
+            })
+        })
+        .flatten();
+    let (used, caps) = colour_uses(studio, name);
     let content = column![
+        revert,
         colour_field(tokens, hsv, studio.grip),
         hue_line(tokens, hsv, studio.grip),
         field(studio, "Name", Field::ColourName, name, ""),
@@ -189,22 +435,27 @@ fn of_colour<'a>(
         ]
         .spacing(8),
         lab,
+        colour_contrast_section(studio, name),
         section_header(tokens, "Plastic Finish", None),
         plastics(studio, &own),
+        label(used, SANS, XS, tokens.muted),
     ];
-    let (used, caps) = colour_uses(studio, name);
     let head = row![
+        ghost(tokens, "← Back", Some(Message::ClosePanel)),
         chip(tokens, colour(own.hex), 18.0),
         title(tokens, "Edit Colour"),
         space::horizontal(),
         badge_mono(tokens, Tone::Ok, "sRGB · D65"),
     ];
-    let footer = row![
-        ghost(
+    let select_btn = (!caps.is_empty()).then(|| {
+        secondary(
             tokens,
-            used,
-            (!caps.is_empty()).then_some(Message::Select(caps))
-        ),
+            format!("Select {} →", count(caps.len(), "cap")),
+            Message::Select(caps),
+        )
+    });
+    let footer = row![
+        select_btn,
         space::horizontal(),
         danger(
             tokens,
@@ -343,6 +594,12 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str, room: Option<f32>) -> Element
     let inks = InkChannel::ALL
         .iter()
         .map(|&ink| ink_row(studio, own, ink, colours(), set.clone()));
+    let kits: std::collections::BTreeSet<usize> = caps.iter().map(|at| at.kit).collect();
+    let used = format!(
+        "On {} in {}",
+        count(caps.len(), "cap"),
+        count(kits.len(), "kit")
+    );
     let content = column![
         preview,
         row![
@@ -356,24 +613,24 @@ fn of_style<'a>(studio: &'a Studio, name: &'a str, room: Option<f32>) -> Element
         .spacing(8),
         section_header(tokens, "Inks & Process", Some(3)),
         Column::with_children(inks).spacing(6),
+        style_contrast_section(studio, name, own),
+        label(used, SANS, XS, tokens.muted),
     ];
-    let kits: std::collections::BTreeSet<usize> = caps.iter().map(|at| at.kit).collect();
-    let used = format!(
-        "On {} in {}",
-        count(caps.len(), "cap"),
-        count(kits.len(), "kit")
-    );
     let head = row![
+        ghost(tokens, "← Back", Some(Message::ClosePanel)),
         title(tokens, "Edit Style"),
         space::horizontal(),
         badge_mono(tokens, Tone::Brand, format!("styles.{name}"))
     ];
-    let footer = row![
-        ghost(
+    let select_btn = (!caps.is_empty()).then(|| {
+        secondary(
             tokens,
-            used,
-            (!caps.is_empty()).then_some(Message::Select(caps))
-        ),
+            format!("Select {} →", count(caps.len(), "cap")),
+            Message::Select(caps),
+        )
+    });
+    let footer = row![
+        select_btn,
         space::horizontal(),
         danger(
             tokens,
@@ -627,31 +884,7 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
                 show.into_iter().collect(),
             )
         }
-        Entry::Missing(board, cap) => {
-            let own = format!("{} {} {}", cap.cap.row(), cap.cap.size(), cap.legend);
-            let words = match cap.count {
-                1 => format!("Its kits lack {own}."),
-                count => format!("Its kits lack {count} of {own}."),
-            };
-            let see = Message::ShowSeat((*board).to_owned(), cap.seats.first().cloned());
-            let see = ghost(tokens, "Inspect Board", Some(see));
-            let add = studio.kit_for(board).map(|kit| {
-                let name = format!("+ Add {} to {kit}", cap.legend);
-                let add = Message::AddMissing {
-                    kit,
-                    cap: (*cap).clone(),
-                };
-                secondary(tokens, name, add)
-            });
-            item(
-                tokens,
-                tokens.error,
-                "missing-cap".into(),
-                format!("placements.{board}"),
-                words,
-                [see].into_iter().chain(add).collect(),
-            )
-        }
+        Entry::MissingBoard { board, missing } => missing_board_entry(tokens, board, missing),
         Entry::Hint(hint) => {
             let words = format!(
                 "{} is {}, and this seat is {}.",
@@ -686,6 +919,57 @@ fn of_entry<'a>(studio: &Studio, entry: &Entry) -> Element<'a, Message> {
             )
         }
     }
+}
+
+/// A keyboard that lacks caps, summarized as one entry with direct actions.
+fn missing_board_entry<'a>(
+    tokens: &'static Tokens,
+    board: &str,
+    missing: &[fusio_studio::compiled::MissingCap],
+) -> Element<'a, Message> {
+    let total: usize = missing.iter().map(|c| c.count).sum();
+    let preview: Vec<String> = missing
+        .iter()
+        .take(4)
+        .map(|cap| {
+            let one = format!("{} {} {}", cap.cap.row(), cap.cap.size(), cap.legend);
+            if cap.count > 1 {
+                format!("{}× {one}", cap.count)
+            } else {
+                one
+            }
+        })
+        .collect();
+    let extra = missing.len().saturating_sub(4);
+    let list = if extra > 0 {
+        format!("{}, and {extra} more", preview.join(", "))
+    } else {
+        preview.join(", ")
+    };
+    let words = format!("{board} needs {}: {list}.", count(total, "more cap"));
+    let first_seat = missing.first().and_then(|c| c.seats.first().cloned());
+    let see = ghost(
+        tokens,
+        "Inspect Board",
+        Some(Message::ShowSeat(board.to_owned(), first_seat)),
+    );
+    let resolve = secondary(
+        tokens,
+        format!("Resolve All ({total})"),
+        Message::OpenBoardQuestion(board.to_owned()),
+    );
+    item(
+        tokens,
+        tokens.error,
+        if total == 1 {
+            "missing-cap".into()
+        } else {
+            "missing-caps".into()
+        },
+        format!("placements.{board}"),
+        words,
+        vec![see, resolve],
+    )
 }
 
 /// A keyboard with a cap that fits on every seat.
@@ -771,7 +1055,7 @@ pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
         KitPreset::TklBase => ("TKL base", "ANSI, 87 keys"),
         KitPreset::SixtyFive => ("65%", "ANSI with a gap before the arrows, 71 keys"),
         KitPreset::Hhkb => ("HHKB 60%", "With a 7u spacebar, 60 keys"),
-        KitPreset::Numpad => ("Numpad", "17 keys"),
+        KitPreset::Numpad => ("Numpad", "18 keys"),
         KitPreset::Iso => ("TKL ISO", "ISO, 88 keys"),
         KitPreset::Forty => ("40% 12x4", "With a 2u spacebar, 47 keys"),
         KitPreset::FortyStaggered => ("40% staggered", "With a 6.25u spacebar, 43 keys"),
@@ -783,32 +1067,80 @@ pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
 
 fn presets(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
     let tokens = studio.tokens;
+    let only_missing = studio.kitting.preset_only_missing;
+    let has_existing = !studio.keyset.kits.is_empty();
+    let rows_profile = studio.keyset.rows();
+    let mode_toggle = has_existing.then(|| {
+        segments(
+            tokens,
+            [
+                (
+                    "Only missing caps",
+                    only_missing,
+                    Some(Message::PresetOnlyMissing(true)),
+                ),
+                (
+                    "Full standalone kit",
+                    !only_missing,
+                    Some(Message::PresetOnlyMissing(false)),
+                ),
+            ],
+            Length::Fill,
+        )
+    });
     let rows = KitPreset::ALL.iter().map(|&preset| {
         let (name, hint) = about_preset(preset);
-        let content = column![
+        let kit = preset.kit_of(rows_profile);
+        let (badge_el, sub) = if only_missing && has_existing {
+            let delta = fusio_studio::kitting::dedupe_preset_keys(&studio.keyset, &kit);
+            let badge_el = if delta.unique.is_empty() {
+                badge_mono(tokens, Tone::Neutral, "All covered")
+            } else {
+                badge_mono(tokens, Tone::Ok, format!("+{} new", delta.unique.len()))
+            };
+            let sub = if delta.duplicates > 0 {
+                format!(
+                    "{} already in set · {} total",
+                    delta.duplicates, delta.total
+                )
+            } else {
+                hint.to_owned()
+            };
+            (badge_el, sub)
+        } else {
+            (
+                badge_mono(tokens, Tone::Neutral, format!("{} keys", kit.keys.len())),
+                hint.to_owned(),
+            )
+        };
+        let top = row![
             label(name, SANS_MEDIUM, BASE, tokens.ink),
-            label(hint, SANS, XS, tokens.subtle),
-        ];
-        list_row(
-            tokens,
-            content.spacing(1),
-            [6, 8],
-            false,
-            Message::AddPreset(preset),
-        )
+            space::horizontal(),
+            badge_el,
+        ]
+        .align_y(alignment::Vertical::Center);
+        let content = column![top, label(sub, SANS, XS, tokens.subtle)].spacing(2);
+        list_row(tokens, content, [6, 8], false, Message::AddPreset(preset))
     });
     let head = row![
         title(tokens, "Add a Kit"),
         space::horizontal(),
         ghost(tokens, "Close", Some(Message::ClosePanel)),
     ];
-    let words = format!(
-        "They are {} caps, in the keyset's own styles.",
-        profile_name(studio.keyset.profile)
-    );
+    let words = if only_missing && has_existing {
+        format!(
+            "Only unique {} caps not already in your set are added, auto-packed cleanly.",
+            profile_name(studio.keyset.profile)
+        )
+    } else {
+        format!(
+            "They are {} caps, in the keyset's own styles.",
+            profile_name(studio.keyset.profile)
+        )
+    };
     let footer = label(words, SANS, XS, tokens.subtle);
-    let rows = Column::with_children(rows).spacing(2);
-    frame(tokens, centred(head, 8.0), rows.into(), footer.into(), room)
+    let body = column![mode_toggle, Column::with_children(rows).spacing(2)].spacing(8);
+    frame(tokens, centred(head, 8.0), body.into(), footer.into(), room)
 }
 
 /// The name of a colour or a style that may be typed right now.

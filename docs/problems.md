@@ -91,6 +91,11 @@ Windows keeps for a device, such as `CON`, `NUL` or `COM1`.
 | `no-icon-form` | The legend has no icon. The message lists those that have |
 | `conflicting-forms` | A legend is in both `icons` and `both` of a kit |
 | `form-with-art` | A novelty prints instead of the legend, so `form` says nothing |
+| `form-with-prints` | Custom `prints` (`text` or `blank`) prints instead of the modifier legend, so `form` says nothing |
+| `prints-with-art` | A novelty prints instead of the legend, so `prints` says nothing |
+| `prints-conflict` | A key's `prints` asks for more than one of a script, `text` and `blank` |
+| `family-without-text` | `prints.family` only applies when `prints.text` is set |
+| `empty-text` | `prints.text` cannot be empty or whitespace only |
 | `small-kana-without-kana` | `small_kana` needs the script `hiragana` or `katakana` |
 | `script-only-without-script` | `script_only` needs a `script` |
 

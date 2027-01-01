@@ -9,14 +9,14 @@ mod typography;
 #[cfg(test)]
 pub use custom::icon_names;
 
-use iced::widget::{column, container, row, scrollable, space, text};
+use iced::widget::{column, container, responsive, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
 use super::inspector::footer;
 use super::project::{side, vertical};
 use crate::app::{Message, Studio};
-use crate::components::{hairline, label, secondary, segments, thin_scrollbar};
-use crate::legends::{self, Screen};
+use crate::components::{ghost, hairline, label, secondary, segments, thin_scrollbar};
+use crate::legends::{self, Chosen, Screen};
 use crate::theme::{MD, MONO, SANS, SANS_SEMIBOLD, Tokens, XS};
 
 /// How wide the columns at the sides are.
@@ -32,19 +32,19 @@ fn tell(message: legends::Message) -> Message {
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
-    let (left, middle, right) = match studio.legends.screen {
-        Screen::Typography => (
-            typography::lists(studio),
-            typography::pictures(studio),
-            rules::view(studio),
-        ),
-        Screen::Novelties => (
-            novelties::lists(studio),
-            novelties::on_cap(studio),
-            placing::view(studio),
-        ),
+    let (left, right) = match studio.legends.screen {
+        Screen::Typography => (typography::lists(studio), rules::view(studio)),
+        Screen::Custom => (custom::lists(studio), custom::inspector(studio)),
+        Screen::Novelties => (novelties::lists(studio), placing::view(studio)),
     };
-    let middle = column![bar(studio), hairline(tokens), middle];
+    let middle = responsive(move |area| {
+        let body = match studio.legends.screen {
+            Screen::Typography => typography::pictures(studio),
+            Screen::Custom => custom::stage(studio),
+            Screen::Novelties => novelties::on_cap(studio),
+        };
+        column![bar(studio, area.width), hairline(tokens), body].into()
+    });
     let middle = container(middle).width(Length::Fill).height(Length::Fill);
     row![
         side(tokens, left, LEFT),
@@ -56,16 +56,7 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     .into()
 }
 
-/// What it has to do in the bar at the top.
-pub fn actions(studio: &Studio) -> Vec<Element<'_, Message>> {
-    let export = studio.template_cap().map(|_| {
-        let press = tell(legends::Message::ExportTemplate);
-        secondary(studio.tokens, "Export 1:1 Template SVG", press)
-    });
-    export.into_iter().collect()
-}
-
-fn bar(studio: &Studio) -> Element<'_, Message> {
+fn bar(studio: &Studio, width: f32) -> Element<'_, Message> {
     let tokens = studio.tokens;
     let show = |name, screen| {
         let press = tell(legends::Message::Show(screen));
@@ -73,6 +64,7 @@ fn bar(studio: &Studio) -> Element<'_, Message> {
     };
     let screens = [
         show("Typography & Scripts", Screen::Typography),
+        show("Custom Legends", Screen::Custom),
         show("Novelty SVG Studio (3-Ink)", Screen::Novelties),
     ];
     let about = match studio.legends.screen {
@@ -80,14 +72,65 @@ fn bar(studio: &Studio) -> Element<'_, Message> {
             let words = "Drawn as it prints, with your fonts and colours";
             label(words, MONO, XS, tokens.canvas_ink).into()
         }
+        Screen::Custom => custom::about(studio),
         Screen::Novelties => novelties::about(studio),
     };
-    let bar = row![
-        segments(tokens, screens, Length::Shrink),
-        container(about).align_right(Length::Fill).clip(true),
-    ];
-    let bar = container(bar.spacing(10).align_y(alignment::Vertical::Center));
-    bar.padding([8, 14]).style(|_| tokens.surface.into()).into()
+    let novelty_tools = (studio.legends.screen == Screen::Novelties).then(|| {
+        let can_center = !studio.placed_art().is_empty();
+        let center = ghost(
+            tokens,
+            "Center",
+            can_center.then(|| tell(legends::Message::CenterArt)),
+        );
+        let has_project_file = match studio.own_art() {
+            Some(Chosen::Novelty(name)) => studio
+                .artwork()
+                .and_then(|a| a.novelty(&name))
+                .and_then(fusio_studio::artwork::NoveltyCard::file)
+                .is_some(),
+            Some(Chosen::Icon(_)) => true,
+            None => false,
+        };
+        let open_svg = has_project_file
+            .then(|| ghost(tokens, "Open SVG", Some(tell(legends::Message::OpenSvg))));
+        let export = studio.template_cap().map(|_| {
+            let press = tell(legends::Message::ExportTemplate);
+            secondary(tokens, "Export 1:1 Template SVG", press)
+        });
+        row![center, open_svg, export]
+            .spacing(6)
+            .align_y(alignment::Vertical::Center)
+    });
+    let content: Element<_> = if width < 920.0 && novelty_tools.is_some() {
+        let top = row![
+            segments(tokens, screens, Length::Shrink),
+            space::horizontal()
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center);
+        let bottom = row![
+            container(about).width(Length::Fill).clip(true),
+            novelty_tools,
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center);
+        column![top, bottom].spacing(6).into()
+    } else {
+        row![
+            segments(tokens, screens, Length::Shrink),
+            container(about).align_right(Length::Fill).clip(true),
+            novelty_tools,
+        ]
+        .spacing(10)
+        .align_y(alignment::Vertical::Center)
+        .into()
+    };
+    container(content)
+        .width(Length::Fill)
+        .padding([8, 14])
+        .clip(true)
+        .style(|_| tokens.surface.into())
+        .into()
 }
 
 /// A column at the side: something that scrolls, over something that stays.

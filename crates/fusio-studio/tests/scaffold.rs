@@ -51,6 +51,7 @@ fn all_starts() -> Vec<Start> {
                             modifiers,
                             script,
                             keyboard: FirstKeyboard::Best,
+                            ..Scaffold::Tkl.start()
                         });
                     }
                 }
@@ -292,4 +293,62 @@ fn a_repository_that_cannot_be_made_is_told_and_the_project_is_there() {
     let made = made.make().unwrap();
     assert_ne!(made.without_git.expect("it says why"), "");
     Keyset::load(&made.folder).unwrap();
+}
+
+#[test]
+fn board_first_scaffolds_match_caps_and_produce_valid_projects() {
+    use fusio_studio::scaffold::{KitGrouping, StartMode};
+    for scaffold in Scaffold::ALL {
+        for grouping in [KitGrouping::OneBaseKit, KitGrouping::BasePlusAddons] {
+            let mut start = scaffold.board_first();
+            start.grouping = grouping;
+            assert_eq!(start.mode, StartMode::BoardFirst);
+            let found = problems(&start);
+            assert!(
+                found.is_empty(),
+                "{scaffold:?} {grouping:?} problems: {found:?}"
+            );
+            let outlook = start.outlook("Plan").unwrap();
+            assert_eq!(
+                start.caps(),
+                outlook.keyset.keys().count(),
+                "{scaffold:?} {grouping:?} Start::caps() must match BoardFirst key count"
+            );
+        }
+        let cached = scaffold.board_first_caps();
+        assert!(cached > 0, "{scaffold:?} board_first_caps must be non-zero");
+        assert_eq!(
+            cached,
+            scaffold.board_first().caps(),
+            "{scaffold:?} board_first_caps must match Start::caps()"
+        );
+    }
+    assert!(
+        Scaffold::Tkl
+            .board_first()
+            .boards
+            .contains(&ExampleBoard::FullAnsi)
+    );
+    assert!(
+        Scaffold::Alice
+            .board_first()
+            .boards
+            .contains(&ExampleBoard::TklTsangan)
+    );
+    assert_eq!(
+        Start::board_first().boards,
+        [ExampleBoard::TklAnsi].into_iter().collect()
+    );
+
+    let mut extra = Start::board_first();
+    extra.boards = [
+        ExampleBoard::TklIso,
+        ExampleBoard::TklTsangan,
+        ExampleBoard::Compact1800,
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(problems(&extra), [] as [String; 0]);
+    let outlook = extra.outlook("Expanded").unwrap();
+    assert_eq!(extra.caps(), outlook.keyset.keys().count());
 }

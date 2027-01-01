@@ -112,6 +112,10 @@ yours, another shape for one character or artwork in three inks go the same way.
 A character that a font lacks is an error. A font that quietly stands in for another is a mistake
 that nobody sees before the caps are made.
 
+A key's `legend` stays its identity for coverage even when `prints` changes what is printed on the
+cap (a different script or literal text with its own `family`). That way decorative or multi-script
+caps still cover their keyboard seats without lying about which key they are.
+
 ## Colours are what you would measure
 
 A palette colour is what a cap's top measures under white light, not a value to try out in a shader.

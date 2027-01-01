@@ -361,6 +361,7 @@ fn what_is_missing_can_be_added_and_a_wrong_row_is_no_error() {
         fill: None,
         swap: NameMap::default(),
         camera: KeyboardCameras::default(),
+        case: None,
     };
     Edit::SetPlacement {
         name: text("other"),
@@ -819,4 +820,292 @@ fn what_is_loaded_after_a_drag_is_what_everything_loaded_comes_to() {
         assert_eq!(soon.boards, all.boards, "{n}");
         assert_eq!(soon.looks, all.looks, "{n}");
     }
+}
+
+#[test]
+fn move_keys_to_kit_empty_kits_and_kit_reordering_work_and_undo_in_one_step() {
+    let mut project = fusio_studio::project::Project::open(&demo_folder());
+    let before = project.now().clone();
+    let compiled = project.compile().unwrap();
+    let keyset = compiled.keyset.unwrap();
+
+    // Create an empty kit cleanly below existing kits.
+    let (new_id, add_empty) = fusio_studio::kitting::empty_kit_edit(&keyset, "Alice Only");
+    assert_eq!(new_id, "alice-only");
+    project.edit(&add_empty).unwrap();
+    assert_eq!(project.now().kits[&new_id].keys.len(), 0);
+
+    // Move two keys from `base` into the new empty kit with `tidy_source: true`.
+    let base_before = project.now().kits["base"].keys.len();
+    let moved_refs = vec![
+        KeyRef {
+            kit: text("base"),
+            key: 0,
+        },
+        KeyRef {
+            kit: text("base"),
+            key: 1,
+        },
+    ];
+    let first_legend = project.now().kits["base"].keys[0].legend.clone();
+    let second_legend = project.now().kits["base"].keys[1].legend.clone();
+    project
+        .edit(&Edit::MoveKeysToKit {
+            keys: moved_refs,
+            to: new_id.clone(),
+            tidy_source: true,
+        })
+        .unwrap();
+    assert_eq!(project.now().kits["base"].keys.len(), base_before - 2);
+    assert_eq!(project.now().kits[&new_id].keys.len(), 2);
+    let moved_legends: Vec<&str> = project.now().kits[&new_id]
+        .keys
+        .iter()
+        .map(|k| k.legend.as_str())
+        .collect();
+    assert!(moved_legends.contains(&first_legend.as_str()));
+    assert!(moved_legends.contains(&second_legend.as_str()));
+    // Undo restores both kits in one step.
+    assert!(project.undo().is_some());
+    assert_eq!(project.now().kits["base"].keys.len(), base_before);
+    assert_eq!(project.now().kits[&new_id].keys.len(), 0);
+
+    // Kit reordering validates permutation and undoes in one step.
+    let ids: Vec<String> = project
+        .now()
+        .keyset
+        .as_ref()
+        .unwrap()
+        .kits
+        .iter()
+        .map(|k| k.kit.clone())
+        .collect();
+    let mut reversed = ids.clone();
+    reversed.reverse();
+    project.edit(&Edit::ReorderKits(reversed.clone())).unwrap();
+    let after_order: Vec<String> = project
+        .now()
+        .keyset
+        .as_ref()
+        .unwrap()
+        .kits
+        .iter()
+        .map(|k| k.kit.clone())
+        .collect();
+    assert_eq!(after_order, reversed);
+    assert!(
+        project
+            .edit(&Edit::ReorderKits(vec![text("base")]))
+            .is_err()
+    );
+    assert!(project.undo().is_some());
+    assert!(project.undo().is_some());
+    assert_eq!(*project.now(), before);
+}
+
+#[test]
+fn placement_case_and_key_prints_follow_renames_and_protect_used_assets() {
+    let mut draft = demo();
+    // Add a placement using a palette colour for its case.
+    let mut placement = draft
+        .keyset
+        .as_ref()
+        .unwrap()
+        .placements
+        .get("hhkb")
+        .unwrap()
+        .clone();
+    placement.case = Some(fusio_core::schema::ColourRef::Name(text("Putty")));
+    Edit::SetPlacement {
+        name: text("hhkb"),
+        placement,
+    }
+    .apply(&mut draft)
+    .unwrap();
+
+    // Deleting a colour used only by a placement case is refused.
+    let mut other = draft.clone();
+    Edit::SetBackdrop("#111111".parse().unwrap())
+        .apply(&mut other)
+        .unwrap();
+    let err = Edit::DeleteColour(text("Putty"))
+        .apply(&mut other)
+        .unwrap_err();
+    assert!(err.to_string().contains("the case of 'hhkb'"), "{err}");
+
+    // Renaming the colour updates placement.case as well.
+    Edit::RenameColour {
+        name: text("Putty"),
+        new: text("Clay"),
+    }
+    .apply(&mut draft)
+    .unwrap();
+    assert_eq!(
+        draft
+            .keyset
+            .as_ref()
+            .unwrap()
+            .placements
+            .get("hhkb")
+            .unwrap()
+            .case,
+        Some(fusio_core::schema::ColourRef::Name(text("Clay")))
+    );
+
+    // Setting key prints.family protects that font face from deletion.
+    Edit::SetFace {
+        name: text("CustomFace"),
+        face: fusio_core::schema::FontFace {
+            file: text("fonts/custom.ttf"),
+            weight: None,
+        },
+    }
+    .apply(&mut draft)
+    .unwrap();
+    Edit::ChangeKeys {
+        keys: vec![KeyRef {
+            kit: text("base"),
+            key: 0,
+        }],
+        change: KeyChange {
+            prints: Some(Some(fusio_core::schema::KeyPrints {
+                text: Some(text("★")),
+                family: Some(text("CustomFace")),
+                ..fusio_core::schema::KeyPrints::default()
+            })),
+            ..KeyChange::default()
+        },
+    }
+    .apply(&mut draft)
+    .unwrap();
+    let err = Edit::DeleteFace(text("CustomFace"))
+        .apply(&mut draft)
+        .unwrap_err();
+    assert!(err.to_string().contains("keys of the kit 'base'"), "{err}");
+
+    // `typography::take_out` clears `key.prints.family` and removes the face cleanly.
+    let take_out = fusio_studio::typography::take_out(&draft, "CustomFace");
+    take_out.apply(&mut draft).unwrap();
+    assert!(
+        !draft
+            .keyset
+            .as_ref()
+            .unwrap()
+            .fonts
+            .faces
+            .contains("CustomFace")
+    );
+    assert_eq!(
+        draft.kits["base"].keys[0]
+            .prints
+            .as_ref()
+            .and_then(|p| p.family.as_deref()),
+        None
+    );
+}
+
+#[test]
+fn setting_prints_text_on_modifier_strips_now_unused_form() {
+    let mut draft = demo();
+    let shift_idx = draft.kits["base"]
+        .keys
+        .iter()
+        .position(|k| k.legend == "Shift")
+        .unwrap();
+    Edit::ChangeKeys {
+        keys: vec![KeyRef {
+            kit: text("base"),
+            key: shift_idx,
+        }],
+        change: KeyChange {
+            form: Some(Some(fusio_core::surface::legends::ModifierForm::Icon)),
+            ..KeyChange::default()
+        },
+    }
+    .apply(&mut draft)
+    .unwrap();
+    assert!(draft.kits["base"].keys[shift_idx].form.is_some());
+    Edit::ChangeKeys {
+        keys: vec![KeyRef {
+            kit: text("base"),
+            key: shift_idx,
+        }],
+        change: KeyChange {
+            prints: Some(Some(fusio_core::schema::KeyPrints {
+                text: Some(text("RUN")),
+                ..fusio_core::schema::KeyPrints::default()
+            })),
+            ..KeyChange::default()
+        },
+    }
+    .apply(&mut draft)
+    .unwrap();
+    assert_eq!(draft.kits["base"].keys[shift_idx].form, None);
+}
+
+#[test]
+fn move_keys_to_kit_tidy_source_respects_tall_obstacles() {
+    let mut draft = demo();
+    // Create a clean source kit with a row interrupted by a 2u-tall key from the row above.
+    let mut enter = fusio_core::schema::KeyEntry::new(2.0, 1.0, SculptRow::R2, "modifier", "Enter");
+    enter.w = 1.25;
+    enter.h = 2.0;
+    let src_kit = fusio_core::schema::KitFile {
+        name: text("Obstacle Source"),
+        keys: vec![
+            fusio_core::schema::KeyEntry::new(0.0, 2.0, SculptRow::R3, "alpha", "A"),
+            fusio_core::schema::KeyEntry::new(1.0, 2.0, SculptRow::R3, "alpha", "S"),
+            enter,
+            fusio_core::schema::KeyEntry::new(3.25, 2.0, SculptRow::R3, "modifier", "PgDn"),
+            fusio_core::schema::KeyEntry::new(4.25, 2.0, SculptRow::R3, "modifier", "End"),
+        ],
+        ..fusio_core::schema::KitFile::default()
+    };
+    let dest_kit = fusio_core::schema::KitFile {
+        name: text("Dest"),
+        keys: Vec::new(),
+        ..fusio_core::schema::KitFile::default()
+    };
+    Edit::AddKit {
+        id: text("obs-src"),
+        kit: src_kit,
+        at: [0.0, 20.0],
+    }
+    .apply(&mut draft)
+    .unwrap();
+    Edit::AddKit {
+        id: text("obs-dest"),
+        kit: dest_kit,
+        at: [0.0, 30.0],
+    }
+    .apply(&mut draft)
+    .unwrap();
+
+    // Move S (before Enter) and PgDn (right after Enter) with tidy_source: true.
+    Edit::MoveKeysToKit {
+        keys: vec![
+            KeyRef {
+                kit: text("obs-src"),
+                key: 1,
+            },
+            KeyRef {
+                kit: text("obs-src"),
+                key: 3,
+            },
+        ],
+        to: text("obs-dest"),
+        tidy_source: true,
+    }
+    .apply(&mut draft)
+    .unwrap();
+
+    let remaining = &draft.kits["obs-src"].keys;
+    let a = remaining.iter().find(|k| k.legend == "A").unwrap();
+    let enter = remaining.iter().find(|k| k.legend == "Enter").unwrap();
+    let end = remaining.iter().find(|k| k.legend == "End").unwrap();
+    assert!((a.x - 0.0).abs() < 0.001);
+    assert!((enter.x - 2.0).abs() < 0.001);
+    // `End` slid left to close `PgDn`'s gap, stopping cleanly at `enter.x + enter.w` (3.25)
+    // instead of colliding with the 2u-tall `Enter` key.
+    assert!((end.x - 3.25).abs() < 0.001, "End x was {}", end.x);
 }

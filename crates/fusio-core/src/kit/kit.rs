@@ -138,11 +138,34 @@ impl KeyEntry {
         self.shape.unwrap_or_else(|| usual_shape(&self.legend))
     }
 
+    /// The legend options that apply to this key: its own `prints` script settings if present
+    /// (with literal `prints.text` or `prints.blank` clearing script sublegends so homing stays
+    /// standard), otherwise the kit's `options`.
+    #[must_use]
+    pub fn effective_options(&self, kit: &LegendOptions) -> LegendOptions {
+        match &self.prints {
+            Some(prints) if prints.text.is_some() || prints.blank => LegendOptions {
+                script: None,
+                script_only: false,
+                small_kana: false,
+                ..kit.clone()
+            },
+            Some(prints) => LegendOptions {
+                script: prints.script,
+                script_only: prints.script_only,
+                small_kana: prints.small_kana,
+                ..kit.clone()
+            },
+            None => kit.clone(),
+        }
+    }
+
     /// Its cap's homing in a kit of this profile with these options: as it says, else the usual one.
     #[must_use]
     pub fn cap_homing(&self, profile: ProfileId, options: &LegendOptions) -> Option<Homing> {
+        let options = self.effective_options(options);
         self.homing.map_or_else(
-            || usual_homing(profile, &self.legend, self.cap_shape(), options),
+            || usual_homing(profile, &self.legend, self.cap_shape(), &options),
             KeyHoming::into,
         )
     }

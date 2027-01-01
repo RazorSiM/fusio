@@ -10,7 +10,7 @@ use iced::{Color, Point, Rectangle, Renderer, Size, Theme};
 use super::picture_canvas::fit;
 use super::rounded;
 use crate::app::{self, UNIT_MM};
-use crate::boards::{Message, tell};
+use crate::boards::{Message, SeatFilter, tell};
 use crate::jobs::Picture;
 use crate::theme::{SMALL, Tokens};
 
@@ -129,6 +129,10 @@ pub struct SeatsCanvas<'a> {
     pub scale: f32,
     pub over: Option<usize>,
     pub open: Option<usize>,
+    /// When true, missing seats are being previewed as new caps and draw dashed brand rings.
+    pub preview_new: bool,
+    /// Optional status filter highlighting matching seats and suppressing others.
+    pub filter: Option<SeatFilter>,
 }
 
 impl canvas::Program<app::Message> for SeatsCanvas<'_> {
@@ -175,7 +179,32 @@ impl canvas::Program<app::Message> for SeatsCanvas<'_> {
             rounded(&corners, SMALL)
         };
         let line = |colour: Color, width| Stroke::default().with_color(colour).with_width(width);
-        let sign = |seat: &SeatAt| Sign::of(self.tokens, seat.status(), seat.is_shown());
+        let sign = |seat: &SeatAt| {
+            if let Some(filter) = self.filter {
+                if !filter.matches_seat(seat) {
+                    return None;
+                }
+                let ink = match filter {
+                    SeatFilter::AsDesigned => self.tokens.ok,
+                    SeatFilter::CouldFit => self.tokens.stand_in,
+                    SeatFilter::WrongRow => self.tokens.warn,
+                    SeatFilter::Filled => self.tokens.brand,
+                    SeatFilter::Missing => self.tokens.error,
+                };
+                return Some(Sign {
+                    ink,
+                    is_dashed: !seat.is_shown() && seat.status() != SeatStatus::Filled,
+                });
+            }
+            if self.preview_new && seat.status() == SeatStatus::Missing {
+                Some(Sign {
+                    ink: self.tokens.brand,
+                    is_dashed: true,
+                })
+            } else {
+                Sign::of(self.tokens, seat.status(), seat.is_shown())
+            }
+        };
         for seat in &self.seats.0 {
             if let Some(sign) = sign(seat) {
                 let ring = ring(seat);

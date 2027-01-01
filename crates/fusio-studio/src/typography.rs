@@ -180,9 +180,14 @@ fn without(file: &KeysetFile, script: Script) -> Fonts {
     fonts
 }
 
-/// Take a face of the project's out, wherever it is in use. Its file stays.
+/// Take a face of the project's out, wherever it is in use (including key-level `prints.family`).
+/// Its file stays.
 #[must_use]
-pub fn take_out(file: &KeysetFile, name: &str) -> Edit {
+pub fn take_out(draft: &ProjectDraft, name: &str) -> Edit {
+    let delete = Edit::DeleteFace(name.to_owned());
+    let Some(file) = draft.keyset.as_deref() else {
+        return delete;
+    };
     let fonts = &file.fonts;
     let scripts = fonts.scripts.iter().filter(|(_, face)| *face != name);
     let scripts: BTreeMap<_, _> = scripts
@@ -210,7 +215,26 @@ pub fn take_out(file: &KeysetFile, name: &str) -> Edit {
             });
         }
     }
-    let delete = Edit::DeleteFace(name.to_owned());
+    for (kit_id, kit) in &draft.kits {
+        for (idx, entry) in kit.keys.iter().enumerate() {
+            if let Some(prints) = &entry.prints
+                && prints.family.as_deref() == Some(name)
+            {
+                let mut updated = prints.clone();
+                updated.family = None;
+                edits.push(Edit::ChangeKeys {
+                    keys: vec![KeyRef {
+                        kit: kit_id.clone(),
+                        key: idx,
+                    }],
+                    change: crate::edit::KeyChange {
+                        prints: Some(Some(updated)),
+                        ..crate::edit::KeyChange::default()
+                    },
+                });
+            }
+        }
+    }
     if edits.is_empty() {
         return delete;
     }
@@ -370,11 +394,13 @@ pub fn rules(id: &str, kit: &KitFile) -> Vec<Rule> {
     rules
 }
 
-/// Whether a key can have a form of its own. Without an icon, a legend has only one, and a novelty
-/// prints instead of the legend.
+/// Whether a key can have a form of its own. Without an icon, a legend has only one; a novelty or
+/// literal `prints.text` prints instead of the standard legend.
 #[must_use]
 pub fn takes_form(keyset: &KeysetFile, key: &KeyEntry) -> bool {
-    key.art.is_none() && resolve::takes_form(&keyset.legends, &key.legend)
+    key.art.is_none()
+        && key.prints.as_ref().is_none_or(|p| p.text.is_none())
+        && resolve::takes_form(&keyset.legends, &key.legend)
 }
 
 /// Take the form from the keys that could have one `before`, and whose legend has no icon now.
@@ -645,4 +671,201 @@ pub(crate) fn check_free(draft: &ProjectDraft, id: &str) -> Done {
             by,
         })
     })
+}
+
+/// How many distinct standard font-rendered glyphs for `script` are covered by `family`:
+/// `(covered, total)`.
+#[must_use]
+pub fn script_coverage(
+    context: &fusio_core::surface::legends::context::LegendContext,
+    family: &str,
+    script: Script,
+) -> (usize, usize) {
+    let chars = standard::script_font_chars(script);
+    let total = chars.len();
+    if total == 0 {
+        return (0, 0);
+    }
+    let Ok(face) = context.fonts().face(family) else {
+        return (0, total);
+    };
+    let covered = chars.iter().filter(|&&c| face.has(c)).count();
+    (covered, total)
+}
+
+/// Why [`font_for_text`] could not pick a single font face for a string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontLookupError {
+    /// Text was empty or contained only whitespace.
+    Empty,
+    /// These distinct characters are missing from every bundled and project font.
+    MissingGlyphs(Vec<char>),
+    /// Every character exists in at least one font, but no single font covers them all together.
+    NoSingleFont(Vec<char>),
+}
+
+/// Choose a font face that covers every non-whitespace character in `text`:
+/// - `Ok(None)` when the keyset's default face already covers all characters,
+/// - `Ok(Some(family))` when a project or bundled font covers them,
+/// - `Err(FontLookupError)` when empty, glyphs are missing from all fonts, or disjoint fonts are
+///   required.
+pub fn font_for_text(
+    context: &fusio_core::surface::legends::context::LegendContext,
+    project_faces: &[&str],
+    text: &str,
+) -> Result<Option<String>, FontLookupError> {
+    const ORDER: [BundledFont; 6] = [
+        BundledFont::FusioSans,
+        BundledFont::NotoSansJp,
+        BundledFont::NotoSansKr,
+        BundledFont::RoundedMplus,
+        BundledFont::FusioGorton,
+        BundledFont::Jost,
+    ];
+    let mut chars: Vec<char> = Vec::new();
+    for ch in text.chars().filter(|c| !c.is_whitespace()) {
+        if !chars.contains(&ch) {
+            chars.push(ch);
+        }
+    }
+    if chars.is_empty() {
+        return Err(FontLookupError::Empty);
+    }
+    if let Ok(default) = context.face(None)
+        && chars.iter().all(|&c| default.has(c))
+    {
+        return Ok(None);
+    }
+    let fonts = context.fonts();
+    for &name in project_faces {
+        if let Ok(face) = fonts.face(name)
+            && chars.iter().all(|&c| face.has(c))
+        {
+            return Ok(Some(name.to_owned()));
+        }
+    }
+    for font in ORDER {
+        let face = fonts.bundled(font);
+        if chars.iter().all(|&c| face.has(c)) {
+            return Ok(Some(font.as_str().to_owned()));
+        }
+    }
+    let missing: Vec<char> = chars
+        .iter()
+        .copied()
+        .filter(|&c| {
+            let in_project = project_faces
+                .iter()
+                .any(|name| fonts.face(name).is_ok_and(|f| f.has(c)));
+            let in_bundled = BundledFont::ALL
+                .iter()
+                .any(|&font| fonts.bundled(font).has(c));
+            !in_project && !in_bundled
+        })
+        .collect();
+    if missing.is_empty() {
+        Err(FontLookupError::NoSingleFont(chars))
+    } else {
+        Err(FontLookupError::MissingGlyphs(missing))
+    }
+}
+
+/// Split text into extended grapheme-like clusters for 1-character-per-cap assignment: keeps
+/// combining marks, variation selectors, skin-tone modifiers, and ZWJ sequences together with
+/// their base character, while skipping whitespace.
+#[must_use]
+pub fn split_graphemes(text: &str) -> Vec<String> {
+    let mut clusters: Vec<String> = Vec::new();
+    let mut join_next = false;
+    for ch in text.chars() {
+        if ch.is_whitespace() {
+            join_next = false;
+            continue;
+        }
+        let is_combining = is_combining_or_extend(ch);
+        if (is_combining || join_next)
+            && let Some(last) = clusters.last_mut()
+        {
+            last.push(ch);
+            join_next = ch == '\u{200D}';
+            continue;
+        }
+        join_next = ch == '\u{200D}';
+        clusters.push(ch.to_string());
+    }
+    clusters
+}
+
+fn is_combining_or_extend(ch: char) -> bool {
+    let cp = ch as u32;
+    matches!(
+        cp,
+        0x0300..=0x036F      // Combining Diacritical Marks
+            | 0x1AB0..=0x1AFF // Combining Diacritical Marks Extended
+            | 0x1DC0..=0x1DFF // Combining Diacritical Marks Supplement
+            | 0x200D          // Zero Width Joiner
+            | 0x20D0..=0x20FF // Combining Diacritical Marks for Symbols
+            | 0x3099..=0x309A // Combining Katakana-Hiragana Voiced/Semi-Voiced Sound Marks
+            | 0xFE00..=0xFE0F // Variation Selectors
+            | 0xFE20..=0xFE2F // Combining Half Marks
+            | 0x1F3FB..=0x1F3FF // Emoji Fitzpatrick Modifiers
+            | 0xE0100..=0xE01EF // Variation Selectors Supplement
+    )
+}
+
+#[cfg(test)]
+mod grapheme_tests {
+    use super::*;
+
+    #[test]
+    fn split_graphemes_keeps_combining_and_zwj_sequences_together() {
+        assert_eq!(split_graphemes("ASDF"), ["A", "S", "D", "F"]);
+        assert_eq!(split_graphemes("ㅂㅈㄷㄱ"), ["ㅂ", "ㅈ", "ㄷ", "ㄱ"]);
+        assert_eq!(split_graphemes("e\u{0301}a"), ["e\u{0301}", "a"]);
+        assert_eq!(split_graphemes("か\u{3099}き"), ["か\u{3099}", "き"]);
+        assert_eq!(split_graphemes("A\nB"), ["A", "B"]);
+        assert_eq!(split_graphemes("A B\tC"), ["A", "B", "C"]);
+        assert_eq!(split_graphemes("❤\u{FE0F}★"), ["❤\u{FE0F}", "★"]);
+    }
+
+    #[test]
+    fn font_for_text_distinguishes_empty_disjoint_and_deduplicates_missing() {
+        let context = fusio_core::surface::legends::context::LegendContext::default();
+        assert_eq!(
+            font_for_text(&context, &[], "   \t\n "),
+            Err(FontLookupError::Empty)
+        );
+        // '桜' is in JP fonts, '한' is in KR font; neither covers both.
+        assert_eq!(
+            font_for_text(&context, &[], "桜한桜"),
+            Err(FontLookupError::NoSingleFont(vec!['桜', '한']))
+        );
+        // Repeated missing chars are deduplicated in first-seen order.
+        assert_eq!(
+            font_for_text(&context, &[], "\u{10FFFF}\u{10FFFF}\u{10FFFE}"),
+            Err(FontLookupError::MissingGlyphs(vec![
+                '\u{10FFFF}',
+                '\u{10FFFE}'
+            ]))
+        );
+    }
+
+    #[test]
+    fn script_coverage_uses_font_chars_not_voicing_icons() {
+        let context = fusio_core::surface::legends::context::LegendContext::default();
+        let hira_expected = standard::script_font_chars(Script::Hiragana).len();
+        assert!(!standard::script_font_chars(Script::Hiragana).contains(&'゛'));
+        let (covered, total) =
+            script_coverage(&context, BundledFont::NotoSansJp.as_str(), Script::Hiragana);
+        assert_eq!(total, hira_expected);
+        assert_eq!(covered, total);
+
+        let (hangul_covered, hangul_total) =
+            script_coverage(&context, BundledFont::NotoSansKr.as_str(), Script::Hangul);
+        assert_eq!(
+            hangul_total,
+            standard::script_font_chars(Script::Hangul).len()
+        );
+        assert_eq!(hangul_covered, hangul_total);
+    }
 }

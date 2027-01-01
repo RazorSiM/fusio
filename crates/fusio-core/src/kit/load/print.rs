@@ -134,6 +134,13 @@ impl<'a> Printer<'a> {
         self.sources.type_known || !matches!(code, "missing-glyph" | "ink-overflow")
     }
 
+    /// Whether a named font face already failed to load at the keyset level, so referencing it from
+    /// a key should not emit a redundant `unknown-font` error.
+    pub fn is_face_unread(&self, name: &str) -> bool {
+        self.sources.unread_faces.contains(name)
+            || (self.sources.fonts_lost && self.sources.context.fonts().face(name).is_err())
+    }
+
     /// The legend that a key names, `None` if it has a problem that has been reported.
     pub fn legend<'s>(
         &self,
@@ -169,6 +176,33 @@ impl<'a> Printer<'a> {
         }
         let near = did_you_mean(id, set.keys().map(String::as_str)).unwrap_or_default();
         Err((error.code().into(), format!("{error}{near}")))
+    }
+
+    /// The legends of a key whose `prints` asks for other script options than its kit.
+    pub fn for_key(
+        &mut self,
+        options: &LegendOptions,
+        profile: ProfileId,
+        file: &str,
+        path: &JsonPath,
+        problems: &mut ValidationError,
+    ) -> KitLegends {
+        match self.try_legends(options, profile, file, problems) {
+            Ok(legends) => legends,
+            Err(wrong) => {
+                for mut diagnostic in wrong {
+                    if self.is_of_note(&diagnostic.code) {
+                        diagnostic.path = path.to_string();
+                        problems.push(diagnostic);
+                    }
+                }
+                KitLegends {
+                    options: LegendOptions::default(),
+                    profile,
+                    set: Arc::default(),
+                }
+            }
+        }
     }
 
     /// The legends in which a key's own has a form that is not its kit's.

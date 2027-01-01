@@ -1,12 +1,12 @@
 //! New projects: what they can begin with, what that comes to, and making them.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
@@ -24,12 +24,52 @@ use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::{Diagnostic, FusioError, ValidationError, files};
 
 use crate::config::home;
+use crate::kitting;
 use crate::palettes::{PALETTES, Palette};
 use crate::sheet::{Lying, on_sheet};
+
+/// How a new keyset is built in the wizard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum StartMode {
+    /// Pick target keyboards; Fusio builds deduplicated kits automatically.
+    BoardFirst,
+    /// Pick raw kit presets directly.
+    #[default]
+    RawPresets,
+}
+
+/// How deduplicated caps from selected keyboards are grouped into kits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum KitGrouping {
+    /// Pack all unique caps into one Base kit.
+    #[default]
+    OneBaseKit,
+    /// Keep a shared Base kit plus per-board add-on kits for unique delta caps.
+    BasePlusAddons,
+}
+
+/// Featured target keyboards in the board-first wizard, ordered primary-first.
+pub const WIZARD_BOARDS: [ExampleBoard; 12] = [
+    ExampleBoard::TklAnsi,
+    ExampleBoard::SeventyFiveAnsi,
+    ExampleBoard::SixtyFiveAnsi,
+    ExampleBoard::Hhkb7u,
+    ExampleBoard::TklIso,
+    ExampleBoard::TklTsangan,
+    ExampleBoard::FullAnsi,
+    ExampleBoard::Compact1800,
+    ExampleBoard::Alice,
+    ExampleBoard::FortyStaggered,
+    ExampleBoard::Ortho4x12,
+    ExampleBoard::Split3x6,
+];
 
 /// What a new keyset is to have.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Start {
+    pub mode: StartMode,
+    pub boards: BTreeSet<ExampleBoard>,
+    pub grouping: KitGrouping,
     pub profile: ProfileId,
     /// The row in front of the lower letters. `None`: the usual one of the profile.
     pub bottom_row: Option<SculptRow>,
@@ -39,6 +79,8 @@ pub struct Start {
     pub modifiers: ModifierForm,
     /// A second script on the letters.
     pub script: Option<Script>,
+    /// Whether the second script replaces Latin (`true`) or sits beside it (`false`, default).
+    pub script_only: bool,
     pub keyboard: FirstKeyboard,
 }
 
@@ -80,14 +122,61 @@ impl Scaffold {
             ),
             Self::Forty => (ProfileId::Cherry, &[KitPreset::Forty, KitPreset::Split]),
         };
+        let boards: &[ExampleBoard] = match self {
+            Self::Tkl | Self::Sa => &[ExampleBoard::TklAnsi, ExampleBoard::FullAnsi],
+            Self::Alice => &[
+                ExampleBoard::TklAnsi,
+                ExampleBoard::Alice,
+                ExampleBoard::TklTsangan,
+            ],
+            Self::Forty => &[ExampleBoard::Ortho4x12, ExampleBoard::Split3x6],
+        };
         Start {
+            mode: StartMode::RawPresets,
+            boards: boards.iter().copied().collect(),
+            grouping: KitGrouping::OneBaseKit,
             profile,
             bottom_row: None,
             kits: kits.iter().copied().collect(),
             palette: &PALETTES[0],
             modifiers: ModifierForm::default(),
             script: None,
+            script_only: false,
             keyboard: FirstKeyboard::default(),
+        }
+    }
+
+    /// The same ready-made choice in board-first deduplicated mode.
+    #[must_use]
+    pub fn board_first(self) -> Start {
+        let mut start = self.start();
+        start.mode = StartMode::BoardFirst;
+        start
+    }
+
+    /// Cached deduplicated cap count for [`Self::board_first`].
+    #[must_use]
+    pub fn board_first_caps(self) -> usize {
+        static CAPS: [OnceLock<usize>; 4] = [const { OnceLock::new() }; 4];
+        let idx = match self {
+            Self::Tkl => 0,
+            Self::Sa => 1,
+            Self::Alice => 2,
+            Self::Forty => 3,
+        };
+        let slot = &CAPS[idx];
+        if let Some(&caps) = slot.get() {
+            return caps;
+        }
+        let start = self.board_first();
+        match kitting::build_board_first_kits(
+            &start.ordered_boards(),
+            start.rows(),
+            start.modifiers,
+            start.script,
+        ) {
+            Ok(plan) => *slot.get_or_init(|| plan.total_caps),
+            Err(_) => 0,
         }
     }
 }
@@ -108,11 +197,57 @@ pub struct Outlook {
     pub keyset: Arc<Keyset>,
     /// The example boards that its kits cover, those first that show most of them.
     pub keyboards: Vec<ExampleBoard>,
-    /// The one that it begins with.
+    /// The one that it begins with (or is currently previewed).
     pub keyboard: Option<ExampleBoard>,
+    /// Total redundant caps avoided through deduplication in board-first mode.
+    pub deduped_count: usize,
+    /// Per-board cap contribution: primary board's count, or delta caps for each other board.
+    pub board_deltas: BTreeMap<ExampleBoard, usize>,
+    /// Cap count breakdown of the add-on split (`(id, name, caps)`) for the grouping toggle.
+    pub addon_kits: Vec<(String, String, usize)>,
 }
 
 impl Start {
+    /// Default board-first starter: starts with TKL so extra keyboards can be toggled cleanly.
+    #[must_use]
+    pub fn board_first() -> Self {
+        let mut start = Scaffold::Tkl.board_first();
+        start.boards = [ExampleBoard::TklAnsi].into_iter().collect();
+        start
+    }
+
+    /// Whether no kits or boards are currently selected.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        match self.mode {
+            StartMode::BoardFirst => self.boards.is_empty(),
+            StartMode::RawPresets => self.kits.is_empty(),
+        }
+    }
+
+    /// Selected boards in deterministic wizard order (primary first).
+    #[must_use]
+    pub fn ordered_boards(&self) -> Vec<ExampleBoard> {
+        let mut out: Vec<ExampleBoard> = WIZARD_BOARDS
+            .iter()
+            .copied()
+            .filter(|b| self.boards.contains(b))
+            .collect();
+        for &b in &self.boards {
+            if !out.contains(&b) {
+                out.push(b);
+            }
+        }
+        out
+    }
+
+    /// Toggle a target board on or off in board-first mode.
+    pub fn turn_board(&mut self, board: ExampleBoard) {
+        if !self.boards.remove(&board) {
+            self.boards.insert(board);
+        }
+    }
+
     #[must_use]
     pub fn rows(&self) -> Rows {
         Rows::new(self.profile, self.bottom_row).unwrap_or_else(|_| self.profile.into())
@@ -148,7 +283,16 @@ impl Start {
     /// How many caps all of it has.
     #[must_use]
     pub fn caps(&self) -> usize {
-        self.kits.iter().map(|&preset| self.keys_of(preset)).sum()
+        match self.mode {
+            StartMode::RawPresets => self.kits.iter().map(|&preset| self.keys_of(preset)).sum(),
+            StartMode::BoardFirst => kitting::build_board_first_kits(
+                &self.ordered_boards(),
+                self.rows(),
+                self.modifiers,
+                self.script,
+            )
+            .map_or(0, |plan| plan.total_caps),
+        }
     }
 
     /// Its kits, and the keyset without a keyboard.
@@ -169,6 +313,7 @@ impl Start {
             kit.legends = LegendOptions {
                 mods: self.modifiers,
                 script: self.script,
+                script_only: self.script_only && self.script.is_some(),
                 ..LegendOptions::default()
             };
             (preset, kit)
@@ -184,8 +329,115 @@ impl Start {
         Ok((keyset, kits))
     }
 
+    /// Build deduplicated kits for board-first mode. Returns `(keyset, named_kits, deduped_count, addon_summary)`.
+    fn parts_board_first(&self, name: &str) -> Result<BoardFirstBuilt, FusioError> {
+        let ordered = self.ordered_boards();
+        if ordered.is_empty() {
+            let message = "choose at least one keyboard to begin with";
+            return Err(Diagnostic::new("", "", "no-kits", message).into());
+        }
+        let rows = self.rows();
+        let template = ProjectTemplate::Minimal.files(name, rows)?;
+        let mut problems = ValidationError::new();
+        let keyset = template.iter().find(|(file, _)| file == KEYSET_FILE);
+        let keyset = keyset.and_then(|(file, text)| schema::read(text, file, &mut problems));
+        let mut keyset: KeysetFile = keyset.ok_or(problems)?;
+        self.palette.dress(&mut keyset, self.script.is_some());
+
+        let plan = kitting::build_board_first_kits(&ordered, rows, self.modifiers, self.script)?;
+        let per_board_added = plan.per_board_added;
+        let addon_kits: Vec<(String, String, usize)> = plan
+            .kits
+            .iter()
+            .map(|k| (k.id.clone(), k.name.clone(), k.kit.keys.len()))
+            .collect();
+
+        let mut named_kits: Vec<(String, KitFile)> =
+            if self.grouping == KitGrouping::OneBaseKit && plan.kits.len() > 1 {
+                let mut iter = plan.kits.into_iter();
+                let mut base = iter.next().expect("non-empty").kit;
+                let mut extra = Vec::new();
+                for addon in iter {
+                    extra.extend(addon.kit.keys);
+                }
+                let start_y = base
+                    .keys
+                    .iter()
+                    .map(|k| kitting::entry_bounds(k).y1)
+                    .fold(0.0_f64, f64::max);
+                let start_y = if start_y > 0.0 {
+                    ((start_y + 0.5) * 4.0).ceil() / 4.0
+                } else {
+                    0.0
+                };
+                kitting::pack_entries(&mut extra, start_y);
+                base.keys.extend(extra);
+                vec![("base".to_owned(), base)]
+            } else {
+                plan.kits.into_iter().map(|k| (k.id, k.kit)).collect()
+            };
+
+        // Ensure every key's style exists in the dressed palette and apply script_only preference.
+        let fallback_style = keyset.styles.names().next().map(str::to_owned);
+        for (_, kit) in &mut named_kits {
+            kit.legends.script_only = self.script_only && self.script.is_some();
+            for key in &mut kit.keys {
+                if !keyset.styles.contains(&key.style)
+                    && let Some(ref fallback) = fallback_style
+                {
+                    key.style.clone_from(fallback);
+                }
+            }
+        }
+
+        // Stack kits vertically on the sheet with clean non-overlapping gaps.
+        let mut cursor_y = 0.0_f64;
+        let mut entries = Vec::with_capacity(named_kits.len());
+        for (id, kit) in &named_kits {
+            let max_y = kit
+                .keys
+                .iter()
+                .map(|k| kitting::entry_bounds(k).y1)
+                .fold(0.0_f64, f64::max);
+            entries.push(KitEntry {
+                kit: id.clone(),
+                at: [0.0, cursor_y],
+            });
+            cursor_y = ((cursor_y + max_y + 0.75) * 4.0).ceil() / 4.0;
+        }
+        keyset.kits = entries;
+        Ok((
+            keyset,
+            named_kits,
+            plan.deduped_count,
+            addon_kits,
+            per_board_added,
+        ))
+    }
+
     /// What it comes to. This loads the keyset and tries every example board, which takes a moment.
     pub fn outlook(&self, name: &str) -> Result<Outlook, FusioError> {
+        if self.mode == StartMode::BoardFirst {
+            let (mut file, kits, deduped_count, addon_kits, per_board_added) =
+                self.parts_board_first(name)?;
+            let ordered = self.ordered_boards();
+            file = with_board_placements(file, &ordered);
+            let keyset = load_named(&file, &kits)?;
+            let board_deltas = compute_board_deltas(&keyset, &ordered, &per_board_added);
+            let keyboard = match self.keyboard {
+                FirstKeyboard::This(b) if ordered.contains(&b) => Some(b),
+                FirstKeyboard::None => None,
+                _ => ordered.first().copied(),
+            };
+            return Ok(Outlook {
+                keyset: Arc::new(keyset),
+                keyboards: ordered,
+                keyboard,
+                deduped_count,
+                board_deltas,
+                addon_kits,
+            });
+        }
         let (file, kits) = self.parts(name)?;
         let (keyset, keyboards) = covered(&file, &kits)?;
         let keyboard = self.chosen(&keyboards);
@@ -197,6 +449,9 @@ impl Start {
             keyset: Arc::new(keyset),
             keyboards,
             keyboard,
+            deduped_count: 0,
+            board_deltas: BTreeMap::new(),
+            addon_kits: Vec::new(),
         })
     }
 
@@ -216,11 +471,22 @@ impl Start {
         name: &str,
         has_schemas: bool,
     ) -> Result<Vec<(String, String)>, FusioError> {
-        let (mut keyset, mut kits) = self.parts(name)?;
-        let (_, keyboards) = covered(&keyset, &kits)?;
-        if let Some(board) = self.chosen(&keyboards) {
-            keyset = with_keyboard(keyset, board);
-        }
+        let (mut keyset, mut named_kits) = if self.mode == StartMode::BoardFirst {
+            let (file, kits, _, _, _) = self.parts_board_first(name)?;
+            let ordered = self.ordered_boards();
+            (with_board_placements(file, &ordered), kits)
+        } else {
+            let (mut keyset, kits) = self.parts(name)?;
+            let (_, keyboards) = covered(&keyset, &kits)?;
+            if let Some(board) = self.chosen(&keyboards) {
+                keyset = with_keyboard(keyset, board);
+            }
+            let named = kits
+                .into_iter()
+                .map(|(preset, kit)| (kit_id(preset).to_owned(), kit))
+                .collect();
+            (keyset, named)
+        };
         let mut files = Vec::new();
         if has_schemas {
             for kind in [FileKind::Keyset, FileKind::Kit, FileKind::Layout] {
@@ -228,20 +494,88 @@ impl Start {
                 files.push((path, schema::write(&kind.schema())?));
             }
             keyset.schema = Some(schema_link(FileKind::Keyset));
-            for (_, kit) in &mut kits {
+            for (_, kit) in &mut named_kits {
                 kit.schema = Some(schema_link(FileKind::Kit));
             }
         }
-        for (preset, kit) in &kits {
-            files.push((
-                format!("kits/{}.json", kit_id(*preset)),
-                schema::write(kit)?,
-            ));
+        for (id, kit) in &named_kits {
+            files.push((format!("kits/{id}.json"), schema::write(kit)?));
         }
         // The keyset comes last: until then, there is no project that lacks its kits.
         files.push((KEYSET_FILE.to_owned(), schema::write(&keyset)?));
         Ok(files)
     }
+}
+
+type BoardFirstBuilt = (
+    KeysetFile,
+    Vec<(String, KitFile)>,
+    usize,
+    Vec<(String, String, usize)>,
+    BTreeMap<ExampleBoard, usize>,
+);
+
+fn load_named(keyset: &KeysetFile, kits: &[(String, KitFile)]) -> Result<Keyset, FusioError> {
+    let mut memory = MemoryFiles::default();
+    for (id, kit) in kits {
+        memory
+            .files
+            .insert(format!("kits/{id}.json"), schema::write(kit)?);
+    }
+    memory
+        .files
+        .insert(KEYSET_FILE.to_owned(), schema::write(keyset)?);
+    let loaded = Keyset::load_draft(Path::new(""), &memory);
+    match loaded.keyset {
+        Some(keyset) if loaded.diagnostics.is_empty() => Ok(keyset),
+        _ => Err(ValidationError {
+            diagnostics: loaded.diagnostics,
+        }
+        .into()),
+    }
+}
+
+fn with_board_placements(mut keyset: KeysetFile, boards: &[ExampleBoard]) -> KeysetFile {
+    let all_kits: Vec<String> = keyset.kits.iter().map(|entry| entry.kit.clone()).collect();
+    for &board in boards {
+        let placement = Placement {
+            layout: LayoutRef::Example(board),
+            kits: all_kits.clone(),
+            fill: None,
+            swap: schema::NameMap::default(),
+            camera: schema::KeyboardCameras::default(),
+            case: None,
+        };
+        keyset.placements.insert(board.as_str(), placement);
+    }
+    keyset
+}
+
+/// Compute per-board cap contributions for all featured wizard boards:
+/// - selected boards use their exact incremental contribution from `build_board_first_kits`
+///   (guaranteed to sum to `total_caps`),
+/// - unselected boards use how many additional caps adding them would require.
+fn compute_board_deltas(
+    keyset: &Keyset,
+    selected: &[ExampleBoard],
+    per_board_added: &BTreeMap<ExampleBoard, usize>,
+) -> BTreeMap<ExampleBoard, usize> {
+    let rows = keyset.rows();
+    let mut out = BTreeMap::new();
+    for &board in &WIZARD_BOARDS {
+        if selected.contains(&board) {
+            if let Some(&added) = per_board_added.get(&board) {
+                out.insert(board, added);
+            }
+            continue;
+        }
+        let Ok(layout) = Layout::new(&board.layout(), board.as_str(), rows) else {
+            continue;
+        };
+        let delta = kitting::board_delta_as_designed(keyset, &layout);
+        out.insert(board, delta.keys_to_add.len());
+    }
+    out
 }
 
 /// How a project's files name the schema of their kind, if the project has the schemas.
@@ -316,6 +650,7 @@ fn with_keyboard(mut keyset: KeysetFile, board: ExampleBoard) -> KeysetFile {
         fill: None,
         swap: schema::NameMap::default(),
         camera: schema::KeyboardCameras::default(),
+        case: None,
     };
     keyset.placements.insert("desk", placement);
     keyset

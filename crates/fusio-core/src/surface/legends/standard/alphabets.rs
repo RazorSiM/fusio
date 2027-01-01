@@ -198,6 +198,18 @@ impl Alphabet {
         find(self.shifted, id)
     }
 
+    /// Every character rendered by this alphabet (excluding alike Latin keys).
+    pub fn font_chars(&self, out: &mut std::collections::BTreeSet<char>) {
+        for &(key, ch) in self.keys {
+            if !self.alike.contains(key) {
+                out.insert(ch);
+            }
+        }
+        for &(_, ch) in self.shifted {
+            out.insert(ch);
+        }
+    }
+
     /// The letter or sign below a key's Latin legend.
     fn lower(&self, latin: &Type, row: Row, character: char) -> Item {
         let is_letter = character.is_alphabetic();

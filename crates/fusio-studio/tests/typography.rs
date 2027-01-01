@@ -179,8 +179,7 @@ fn a_font_of_the_project_is_copied_once_and_taken_out_wherever_it_is_used() {
     };
     assert_eq!((weights, problem), (&Some([100, 900]), &None));
 
-    let own = open.draft.keyset.clone().unwrap();
-    open.make(&take_out(&own, "Noto Sans KR 2"));
+    open.make(&take_out(&open.draft, "Noto Sans KR 2"));
     assert_eq!(open.draft.keyset.as_ref().unwrap().fonts, demo_file().fonts);
 
     // Legends of the keyset's own may name it, all of one or a part.
@@ -194,8 +193,7 @@ fn a_font_of_the_project_is_copied_once_and_taken_out_wherever_it_is_used() {
     for (id, legend) in legends {
         open.make(&Edit::SetLegend { id, legend });
     }
-    let own = open.draft.keyset.clone().unwrap();
-    open.make(&take_out(&own, "Noto Sans KR 2"));
+    open.make(&take_out(&open.draft, "Noto Sans KR 2"));
     let own = open.draft.keyset.clone().unwrap();
     assert!(!own.fonts.faces.contains("Noto Sans KR 2"));
     let families = own.legends.iter().flat_map(|(_, legend)| items(legend));

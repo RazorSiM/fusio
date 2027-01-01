@@ -8,6 +8,7 @@ pub mod import;
 pub mod inspector;
 pub mod kits;
 pub mod legends;
+pub mod palette;
 pub mod panels;
 pub mod project;
 pub mod render;

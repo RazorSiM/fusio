@@ -1,7 +1,11 @@
 //! A window over the others, that has to be done with or closed before anything else.
 
+use iced::advanced::layout::{self, Layout};
+use iced::advanced::renderer;
+use iced::advanced::widget::{self, Tree, Widget};
+use iced::advanced::{Clipboard, Shell, overlay};
 use iced::widget::{button, column, container, opaque, row, space, stack};
-use iced::{Color, Element, Length, Size, alignment, border};
+use iced::{Color, Element, Event, Length, Rectangle, Size, Vector, alignment, border, mouse};
 
 use super::{hairline, label};
 use crate::theme::{LARGE, LG, SANS, SANS_SEMIBOLD, SM, Tokens, line};
@@ -84,7 +88,142 @@ pub fn dialog<'a, M: Clone + 'a>(
             ..button::Style::default()
         });
     let panel = container(opaque(panel)).center(Length::Fill);
-    opaque(stack![shade, panel])
+    Element::new(ModalBarrier {
+        inner: opaque(stack![shade, panel]),
+    })
+}
+
+/// Wrap an overlay element in a [`ModalBarrier`] so unhandled keyboard events cannot fall through.
+pub fn modal_barrier<'a, M: 'a>(inner: Element<'a, M>) -> Element<'a, M> {
+    Element::new(ModalBarrier { inner })
+}
+
+/// Captures unhandled keyboard events so they never fall through a modal dialog to focused fields
+/// or open dropdowns on covered layers beneath it.
+struct ModalBarrier<'a, M> {
+    inner: Element<'a, M>,
+}
+
+impl<M> Widget<M, iced::Theme, iced::Renderer> for ModalBarrier<'_, M> {
+    fn size(&self) -> Size<Length> {
+        self.inner.as_widget().size()
+    }
+
+    fn size_hint(&self) -> Size<Length> {
+        self.inner.as_widget().size_hint()
+    }
+
+    fn children(&self) -> Vec<Tree> {
+        vec![Tree::new(&self.inner)]
+    }
+
+    fn diff(&self, tree: &mut Tree) {
+        tree.diff_children(std::slice::from_ref(&self.inner));
+    }
+
+    fn layout(
+        &mut self,
+        tree: &mut Tree,
+        renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        self.inner
+            .as_widget_mut()
+            .layout(&mut tree.children[0], renderer, limits)
+    }
+
+    fn draw(
+        &self,
+        tree: &Tree,
+        renderer: &mut iced::Renderer,
+        theme: &iced::Theme,
+        style: &renderer::Style,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        self.inner.as_widget().draw(
+            &tree.children[0],
+            renderer,
+            theme,
+            style,
+            layout,
+            cursor,
+            viewport,
+        );
+    }
+
+    fn update(
+        &mut self,
+        tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        renderer: &iced::Renderer,
+        clipboard: &mut dyn Clipboard,
+        shell: &mut Shell<'_, M>,
+        viewport: &Rectangle,
+    ) {
+        self.inner.as_widget_mut().update(
+            &mut tree.children[0],
+            event,
+            layout,
+            cursor,
+            renderer,
+            clipboard,
+            shell,
+            viewport,
+        );
+        if matches!(event, Event::Keyboard(_)) && !shell.is_event_captured() {
+            shell.capture_event();
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        viewport: &Rectangle,
+        renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        self.inner.as_widget().mouse_interaction(
+            &tree.children[0],
+            layout,
+            cursor,
+            viewport,
+            renderer,
+        )
+    }
+
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        renderer: &iced::Renderer,
+        operation: &mut dyn widget::Operation,
+    ) {
+        self.inner
+            .as_widget_mut()
+            .operate(&mut tree.children[0], layout, renderer, operation);
+    }
+
+    fn overlay<'b>(
+        &'b mut self,
+        tree: &'b mut Tree,
+        layout: Layout<'b>,
+        renderer: &iced::Renderer,
+        viewport: &Rectangle,
+        translation: Vector,
+    ) -> Option<overlay::Element<'b, M, iced::Theme, iced::Renderer>> {
+        self.inner.as_widget_mut().overlay(
+            &mut tree.children[0],
+            layout,
+            renderer,
+            viewport,
+            translation,
+        )
+    }
 }
 
 #[cfg(test)]

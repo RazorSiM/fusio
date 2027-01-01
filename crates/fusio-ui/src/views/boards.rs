@@ -21,7 +21,7 @@ use iced::{Color, Element, Length, Point, Size, alignment};
 use super::project::{count, side, vertical};
 use super::{audit, board_rules, seat_box};
 use crate::app::{self, Studio};
-use crate::boards::{CARDS, Message, View, tell};
+use crate::boards::{CARDS, Message, SeatFilter, View, tell};
 use crate::canvas::dots::Dots;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::canvas::seats_canvas::{OnScreen, SeatsCanvas};
@@ -54,11 +54,6 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
         side(tokens, board_rules::view(studio), 312.0),
     ];
     body.into()
-}
-
-/// What it has to do in the bar at the top.
-pub fn actions(_: &Studio) -> Vec<Element<'_, app::Message>> {
-    Vec::new()
 }
 
 /// The choice between the keyset's keyboards and QMK's.
@@ -106,9 +101,20 @@ fn state_of(board: &Board) -> (Tone, String) {
     match (board.totals.missing, missing, wrong_row, filled, could_fit) {
         (0, 0, 0, 0, 0) if hidden > 0 => (Tone::Warn, format!("{hidden} not shown")),
         (0, 0, 0, 0, 0) => (Tone::Ok, "100% ok".to_owned()),
+        (0, 0, 0, 0, others) if board.totals.wrong_row > 0 => (
+            Tone::Warn,
+            format!(
+                "{others} could fit · {} {}",
+                board.totals.wrong_row,
+                wrong_rows(board.totals.wrong_row)
+            ),
+        ),
         (0, 0, 0, 0, others) => (Tone::StandIn, format!("{others} could fit")),
         (0, 0, 0, filled, _) => (Tone::Neutral, format!("{filled} made up")),
-        (0, 0, wrong, ..) => (Tone::Warn, format!("{wrong} {}", wrong_rows(wrong))),
+        (0, 0, wrong, ..) => {
+            let wr = wrong.max(board.totals.wrong_row);
+            (Tone::Warn, format!("{wr} {}", wrong_rows(wr)))
+        }
         (0, missing, ..) => (Tone::Error, format!("{missing} missing")),
         (empty, ..) => (Tone::Error, format!("{empty} empty")),
     }
@@ -131,6 +137,23 @@ fn left(studio: &Studio) -> Element<'_, app::Message> {
     let field = column![label(about, SANS_MEDIUM, XS, tokens.muted), field].spacing(6);
     let open = app::Message::InImport(import::Message::Open);
     let looks = !boards.search.trim().is_empty();
+    let list = |list| {
+        let list = container(list).padding(iced::padding::horizontal(14).bottom(14));
+        scrollable(list).height(Length::Fill)
+    };
+    if looks {
+        // Search results appear immediately below the search input; QMK fetch / import actions
+        // move beneath so results are never pushed down by status banners.
+        let top = container(field).padding(iced::padding::horizontal(14).top(14).bottom(6));
+        let results = thin_scrollbar(tokens, list(found(studio)));
+        let foot = column![
+            qmk_note(studio, looks),
+            secondary(tokens, "+ QMK / KLE", open),
+        ]
+        .spacing(8);
+        let foot = container(foot).padding(iced::padding::horizontal(14).vertical(10));
+        return column![top, results, hairline(tokens), foot].into();
+    }
     let upper = column![
         field,
         qmk_note(studio, looks),
@@ -138,16 +161,7 @@ fn left(studio: &Studio) -> Element<'_, app::Message> {
     ];
     let upper = container(upper.spacing(12));
     let upper = upper.padding(iced::padding::horizontal(14).top(14).bottom(8));
-    let list = |list| {
-        let list = container(list).padding(iced::padding::horizontal(14).bottom(14));
-        scrollable(list).height(Length::Fill)
-    };
-    let list = if looks {
-        list(found(studio))
-    } else {
-        list(placements(studio)).id(CARDS)
-    };
-    let list = thin_scrollbar(tokens, list);
+    let list = thin_scrollbar(tokens, list(placements(studio)).id(CARDS));
     column![upper, list].into()
 }
 
@@ -352,9 +366,13 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
     let board = board.and_then(|place| studio.compiled.boards.get(place));
     let board = board.filter(|board| board.layout.is_some());
     let own = studio.own_board();
+    let has_question = studio
+        .own_board()
+        .is_some_and(|(name, _)| studio.boards.active_question(name).is_some());
     let state = match (own, board) {
         (None, _) => None,
         (Some(_), None) => Some(badge(tokens, Tone::Error, "Has a problem")),
+        (Some(_), Some(_)) if has_question => Some(badge(tokens, Tone::Brand, "1 question")),
         (Some(_), Some(board)) => {
             let (tone, words) = match (board.totals.missing, state_of(board)) {
                 (0, (Tone::Ok, _)) => (Tone::Ok, "All as designed".to_owned()),
@@ -380,8 +398,11 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (None, _) => nothing_yet(tokens),
         (Some((name, own)), None) => problems(studio, name, own),
         (Some((name, _)), Some(board)) => {
-            let totals = board.fit;
-            responsive(move |area| large(studio, name, totals, area)).into()
+            let fit = board.fit;
+            let render_wrong_row = board.totals.wrong_row;
+            let render_missing = board.totals.missing;
+            responsive(move |area| large(studio, name, fit, render_wrong_row, render_missing, area))
+                .into()
         }
     };
     let dots = canvas(Dots(tokens))
@@ -436,6 +457,8 @@ fn large<'a>(
     studio: &'a Studio,
     name: &'a str,
     totals: Totals,
+    render_wrong_row: usize,
+    render_missing: usize,
     area: Size,
 ) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
@@ -462,9 +485,22 @@ fn large<'a>(
         ((area.width - width) / 2.0).max(0.0),
         spots.card.y + spots.card_size.height + GAP,
     );
-    let legend = container(legend(studio, totals))
+    let legend = container(legend(studio, totals, render_wrong_row, render_missing))
         .width(width)
         .height(LEGEND);
+    let preview_note = studio.boards.active_question(name).map(|_| {
+        let note_pos = Point::new(
+            ((area.width - width) / 2.0).max(0.0),
+            below.y + LEGEND + 6.0,
+        );
+        let words = label(
+            "Dashed caps are new. The keyboard shows them as they would look.",
+            SANS,
+            XS,
+            tokens.muted,
+        );
+        pin(container(words).center_x(width)).position(note_pos)
+    });
     let on_screen = OnScreen::of(picture, spots.canvas, studio.scale);
     let place = |seat: usize| {
         let seats = studio.boards.seats.as_ref()?;
@@ -482,6 +518,7 @@ fn large<'a>(
         space().width(Length::Fill).height(Length::Fill),
         pin(keyboard).position(spots.card),
         pin(legend).position(below),
+        preview_note,
         hint,
         opened.flatten(),
     ]
@@ -495,6 +532,9 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
         sized: app::Message::BoardSized,
     });
     let own = own.width(Length::Fill).height(Length::Fill);
+    let preview_new = studio
+        .own_board()
+        .is_some_and(|(name, _)| studio.boards.active_question(name).is_some());
     let seats = studio.boards.seats.as_deref().map(|seats| {
         let seats = SeatsCanvas {
             tokens: studio.tokens,
@@ -503,40 +543,103 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
             scale: studio.scale,
             over: studio.boards.over,
             open: studio.boards.open,
+            preview_new,
+            filter: studio.boards.filter,
         };
         canvas(seats).width(Length::Fill).height(Length::Fill)
     });
     stack![own, seats].into()
 }
 
-/// How the seats fare, and which kit is tried first.
-fn legend(studio: &Studio, totals: Totals) -> Element<'_, app::Message> {
+/// Interactive coverage filter bar below the keyboard with one-click `Fix all` action.
+fn legend(
+    studio: &Studio,
+    totals: Totals,
+    render_wrong_row: usize,
+    render_missing: usize,
+) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
-    let part = |ink: Color, number: usize, name: &'static str| {
-        let part = row![
+    let active = studio.boards.filter;
+    let filter_pill = |ink: Color, number: usize, name: &'static str, filter: SeatFilter| {
+        let is_on = active == Some(filter);
+        let content = row![
             dot(ink),
             label(number.to_string(), SANS_SEMIBOLD, SM, tokens.ink),
-            label(name, SANS_MEDIUM, SM, tokens.muted),
-        ];
-        part.spacing(6).align_y(alignment::Vertical::Center)
+            label(
+                name,
+                SANS_MEDIUM,
+                SM,
+                if is_on { tokens.ink } else { tokens.muted }
+            ),
+        ]
+        .spacing(5)
+        .align_y(alignment::Vertical::Center);
+        button(content)
+            .padding([4, 8])
+            .on_press(tell(Message::Filter(Some(filter))))
+            .style(move |_, status| {
+                let hovered = status == button::Status::Hovered;
+                let ground = if is_on {
+                    Some(tokens.brand_soft.into())
+                } else if hovered {
+                    Some(tokens.hover.into())
+                } else {
+                    None
+                };
+                button::Style {
+                    background: ground,
+                    border: if is_on {
+                        line(tokens.brand_line, SMALL)
+                    } else {
+                        iced::Border::default()
+                    },
+                    text_color: tokens.ink,
+                    ..button::Style::default()
+                }
+            })
     };
-    let made_up = (totals.filled > 0).then(|| part(tokens.brand, totals.filled, "Made up"));
-    let kits = studio.own_board().map(|(_, own)| own.kits.join(" → "));
-    let kits = kits.map(|kits| {
-        let kits = label(format!("Kit priority: {kits}"), MONO, XS, tokens.subtle);
-        let kits = container(kits).width(Length::Fill).clip(true);
-        kits.align_x(alignment::Horizontal::Right)
-    });
+    let made_up = (totals.filled > 0)
+        .then(|| filter_pill(tokens.brand, totals.filled, "Made up", SeatFilter::Filled));
+    let wrong_row = totals.wrong_row.max(render_wrong_row);
+    let fix_all = if render_missing > 0 {
+        let words = if render_missing == 1 {
+            "Fix 1 missing…".to_owned()
+        } else {
+            format!("Fix {render_missing} missing…")
+        };
+        Some(primary(tokens, words, "", Some(tell(Message::FixAll))))
+    } else {
+        let problems = wrong_row + totals.could_fit;
+        (problems > 0).then(|| {
+            let words = if problems == 1 {
+                "Fix 1 seat".to_owned()
+            } else {
+                format!("Fix all {problems} seats")
+            };
+            primary(tokens, words, "", Some(tell(Message::FixAll)))
+        })
+    };
     let content = row![
-        part(tokens.ok, totals.as_designed, "As designed"),
-        part(tokens.stand_in, totals.could_fit, "Could fit"),
-        part(tokens.warn, totals.wrong_row, "Wrong row"),
+        filter_pill(
+            tokens.ok,
+            totals.as_designed,
+            "As designed",
+            SeatFilter::AsDesigned
+        ),
+        filter_pill(
+            tokens.stand_in,
+            totals.could_fit,
+            "Could fit",
+            SeatFilter::CouldFit
+        ),
+        filter_pill(tokens.warn, wrong_row, "Wrong row", SeatFilter::WrongRow),
         made_up,
-        part(tokens.error, totals.missing, "Missing"),
-        kits,
+        filter_pill(tokens.error, totals.missing, "Missing", SeatFilter::Missing),
+        space::horizontal(),
+        fix_all,
     ];
-    container(content.spacing(16).align_y(alignment::Vertical::Center))
-        .padding([0, 14])
+    container(content.spacing(6).align_y(alignment::Vertical::Center))
+        .padding([0, 10])
         .center_y(Length::Fill)
         .width(Length::Fill)
         .style(|_| card(tokens.surface, tokens.divider))

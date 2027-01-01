@@ -166,6 +166,7 @@ pub fn adding(project: &Project, new: New) -> Option<(String, Edit)> {
         fill: None,
         swap: NameMap::default(),
         camera: KeyboardCameras::default(),
+        case: None,
     };
     Some((name.clone(), with_file(name, placement, file)))
 }

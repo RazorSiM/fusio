@@ -20,7 +20,7 @@ use manifold3d::{CrossSection, FillRule, JoinType};
 use serde_json::{Value, json};
 
 /// Each board with its number of keys, its size in units, and starter kits that cover it.
-const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 12] = [
+const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 19] = [
     (ExampleBoard::Hhkb7u, 60, [15.0, 5.0], &[KitPreset::Hhkb]),
     (
         ExampleBoard::SixtyAnsi,
@@ -29,10 +29,22 @@ const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 12] = [
         &[KitPreset::TklBase],
     ),
     (
+        ExampleBoard::SixtyWkl,
+        58,
+        [15.0, 5.0],
+        &[KitPreset::TklBase, KitPreset::Tsangan],
+    ),
+    (
         ExampleBoard::SixtyFiveAnsi,
         67,
         [16.0, 5.0],
         &[KitPreset::SixtyFive],
+    ),
+    (
+        ExampleBoard::SixtyFiveWkl,
+        65,
+        [16.0, 5.0],
+        &[KitPreset::SixtyFive, KitPreset::Tsangan],
     ),
     (
         ExampleBoard::SeventyFiveAnsi,
@@ -42,10 +54,35 @@ const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 12] = [
         &[KitPreset::TklBase, KitPreset::SixtyFive],
     ),
     (
+        ExampleBoard::SeventyFiveWkl,
+        80,
+        [16.5, 6.5],
+        &[KitPreset::TklBase, KitPreset::SixtyFive, KitPreset::Tsangan],
+    ),
+    (
         ExampleBoard::TklAnsi,
         87,
         [18.25, 6.25],
         &[KitPreset::TklBase],
+    ),
+    (ExampleBoard::TklIso, 88, [18.25, 6.25], &[KitPreset::Iso]),
+    (
+        ExampleBoard::TklTsangan,
+        86,
+        [18.25, 6.25],
+        &[KitPreset::TklBase, KitPreset::Tsangan],
+    ),
+    (
+        ExampleBoard::TklWkl,
+        84,
+        [18.25, 6.25],
+        &[KitPreset::TklBase, KitPreset::Tsangan],
+    ),
+    (
+        ExampleBoard::Compact1800,
+        98,
+        [19.5, 6.5],
+        &[KitPreset::TklBase, KitPreset::SixtyFive, KitPreset::Numpad],
     ),
     (
         ExampleBoard::FullAnsi,

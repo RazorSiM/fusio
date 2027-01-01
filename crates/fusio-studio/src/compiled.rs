@@ -225,7 +225,7 @@ impl Compiled {
                 fit: Totals::default(),
                 missing: Vec::new(),
             };
-            if let Ok(layout) = Layout::of(&placement.layout, keyset.rows()) {
+            if let Ok(layout) = Layout::for_placement(placement, keyset.rows()) {
                 let placed = place(keyset, &layout, Some(placement));
                 board.fit = fit(keyset, &placed).totals;
                 let coverage = Coverage::new(&placed);

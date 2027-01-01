@@ -1,14 +1,14 @@
 //! A project that is open: the bar at the top, and the part of the studio that shows.
 
-use iced::widget::{button, column, container, responsive, space, stack};
+use iced::widget::{button, column, container, responsive, space, stack, tooltip};
 use iced::{Element, Length};
 
-use super::{boards, export, import, inspector, kits, legends, panels, render};
+use super::{boards, export, import, inspector, kits, legends, palette, panels, render};
 use crate::app::{Message, Studio, Tab};
 use crate::components::app_top_bar::app_top_bar;
-use crate::components::{Tone, badge, ghost, hairline, primary};
+use crate::components::{COMMAND, Tone, badge, card, ghost, hairline, label, primary};
 use crate::panel::{Entry, Panel, Shelf};
-use crate::theme::Tokens;
+use crate::theme::{SANS, Tokens, XS};
 
 pub fn view(studio: &Studio) -> Element<'_, Message> {
     let tokens = studio.tokens;
@@ -22,23 +22,22 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     let page = column![top_bar(studio), hairline(tokens), part];
     let page = container(page).style(|_| tokens.chrome.into());
     let panel = studio.panel.as_ref();
-    let panel = panel.filter(|_| kits::compared_editor(studio).is_none());
+    let panel = panel.filter(|_| kits::docked_editor(studio).is_none());
     let panel = panel.map(|panel| panels::view(studio, panel));
-    stack![page, panel, export::view(studio), import::view(studio)].into()
+    stack![
+        page,
+        panel,
+        export::view(studio),
+        import::view(studio),
+        palette::view(studio),
+    ]
+    .into()
 }
 
-/// The bar at the top. In a narrow window, or a large one at 130%, what can be done without gives way
-/// to what leads somewhere: first the profile, then two words that everybody has a shortcut for.
+/// The bar at the top. Global controls stay at fixed positions across every tab; in a narrow
+/// window, or a large one at 130%, what can be done without gives way first.
 fn top_bar(studio: &Studio) -> Element<'_, Message> {
-    let bar = responsive(move |area| {
-        // Two parts have more to do up here.
-        let more = match studio.tab {
-            Tab::Kits | Tab::Boards => 0.0,
-            Tab::Legends => 170.0 * legends::actions(studio).len() as f32,
-            Tab::Render => 110.0,
-        };
-        bar_with(studio, area.width - more)
-    });
+    let bar = responsive(move |area| bar_with(studio, area.width));
     container(bar).height(48).into()
 }
 
@@ -70,26 +69,53 @@ fn bar_with(studio: &Studio, room: f32) -> Element<'_, Message> {
     let mut actions = Vec::new();
     if room >= 1170.0 {
         let (undo, redo) = (history.undo_label(), history.redo_label());
-        actions.push(ghost(tokens, "Undo", undo.map(|_| Message::Undo)));
-        actions.push(ghost(tokens, "Redo", redo.map(|_| Message::Redo)));
+        let undo_hint = undo.map_or_else(
+            || format!("Nothing to undo ({COMMAND} Z)"),
+            |what| format!("Undo: {what} ({COMMAND} Z)"),
+        );
+        let redo_hint = redo.map_or_else(
+            || format!("Nothing to redo ({COMMAND} Shift Z)"),
+            |what| format!("Redo: {what} ({COMMAND} Shift Z)"),
+        );
+        actions.push(hinted(
+            tokens,
+            ghost(tokens, "Undo", undo.map(|_| Message::Undo)),
+            undo_hint,
+        ));
+        actions.push(hinted(
+            tokens,
+            ghost(tokens, "Redo", redo.map(|_| Message::Redo)),
+            redo_hint,
+        ));
     }
     actions.push(state.into());
-    // What only one part of the studio has to do up here.
-    actions.extend(match studio.tab {
-        Tab::Kits | Tab::Render => Vec::new(),
-        Tab::Boards => boards::actions(studio),
-        Tab::Legends => legends::actions(studio),
-    });
     actions.push(ghost(tokens, "Settings", Some(Message::Settings)));
     actions.push(ghost(tokens, "Projects", Some(Message::Projects)));
-    if studio.tab == Tab::Render {
-        actions.extend(render::actions(studio));
-    } else {
-        actions.push(primary(tokens, "Render", "R", Some(Message::Render)));
-    }
+    let can_render =
+        studio.tab != Tab::Render || (studio.render.can_take() && studio.render.outdated() > 0);
+    actions.push(primary(
+        tokens,
+        "Render",
+        "R",
+        can_render.then_some(Message::Render),
+    ));
     let tabs = Tab::ALL.map(|tab| (tab.name(), tab == studio.tab, Message::Go(tab)));
     let profile = (room >= 1300.0).then_some(profile);
     app_top_bar(tokens, &keyset.name, profile, tabs, room >= 1010.0, actions)
+}
+
+/// A hover tooltip below a top-bar control.
+fn hinted<'a>(
+    tokens: &'static Tokens,
+    content: Element<'a, Message>,
+    hint: String,
+) -> Element<'a, Message> {
+    let tip = container(label(hint, SANS, XS, tokens.ink))
+        .padding([5, 9])
+        .style(|_| card(tokens.elevated, tokens.border));
+    tooltip(content, tip, tooltip::Position::Bottom)
+        .gap(6)
+        .into()
 }
 
 /// A column of a fixed width at the side of a part.
