@@ -2365,7 +2365,7 @@ impl Message {
     }
 
     /// Be about the same thing after `renaming` has given it another name, see [`Edit::follow`].
-    fn follow(&mut self, renaming: &Edit) {
+    pub(crate) fn follow(&mut self, renaming: &Edit) {
         match (renaming, self) {
             (_, Self::Edit(edit)) => edit.follow(renaming),
             (
@@ -2405,7 +2405,9 @@ impl Message {
             )
             | (
                 Edit::RenameLegend { id: name, new },
-                Self::InLegends(legends::Message::ChooseLegend(own)),
+                Self::InLegends(
+                    legends::Message::ChooseLegend(own) | legends::Message::PutLegendOn(own, _),
+                ),
             ) if own == name => new.clone_into(own),
             _ => {}
         }

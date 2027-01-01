@@ -192,11 +192,10 @@ impl Studio {
                 own.screen = screen;
                 own.key_search.clear();
                 own.leave_art();
-                if screen == Screen::Custom {
-                    own.side = Side::Custom;
-                } else if screen == Screen::Typography && own.side == Side::Custom {
-                    own.side = Side::Rules;
-                }
+                own.side = match screen {
+                    Screen::Custom => Side::Custom,
+                    Screen::Typography | Screen::Novelties => Side::Rules,
+                };
             }
             Message::ShowSide(side) => {
                 own.side = side;

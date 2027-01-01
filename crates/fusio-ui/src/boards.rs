@@ -690,10 +690,8 @@ impl Studio {
         match question.choice {
             DeltaChoice::FillOnly => {
                 let fill_style = question.style.clone().unwrap_or_else(|| {
-                    self.keyset
-                        .styles
-                        .get(1)
-                        .or_else(|| self.keyset.styles.first())
+                    self.preview_fill_style()
+                        .and_then(|idx| self.keyset.styles.get(idx))
                         .map_or(fallback_style, |s| s.name.clone())
                 });
                 let mut updated = placement;
@@ -740,7 +738,7 @@ impl Studio {
         placement: Placement,
     ) -> Result<Edit, String> {
         let target_id = match question.choice {
-            DeltaChoice::IntoKit(ref id) if self.project.now().kits.contains_key(id) => id.clone(),
+            DeltaChoice::IntoKit(ref id) => id.clone(),
             _ => self
                 .keyset
                 .kits

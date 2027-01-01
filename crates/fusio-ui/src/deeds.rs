@@ -1429,12 +1429,13 @@ impl Studio {
     }
 
     /// Add several such caps side by side, as one step, and show the last.
-    pub fn add_caps(&mut self, kit: &str, missing: &[MissingCap]) {
+    /// Returns `true` if keys were actually added.
+    pub fn add_caps(&mut self, kit: &str, missing: &[MissingCap]) -> bool {
         let Some(own) = self.project.now().kits.get(kit) else {
             self.refused = Some(format!(
                 "kits/{kit}.json cannot be read, so nothing can be added"
             ));
-            return;
+            return false;
         };
         // The style that most caps with such a legend have here.
         let is_letter = |legend: &str| legend.chars().count() == 1;
@@ -1469,7 +1470,7 @@ impl Studio {
         });
         let keys: Vec<_> = keys.collect();
         if keys.is_empty() {
-            return;
+            return false;
         }
         let first = own.keys.len();
         let is_added = self.edited(false, |_| Edit::AddKeys {
@@ -1486,6 +1487,7 @@ impl Studio {
                 self.selected = new;
             }
         }
+        is_added
     }
 
     // ------------------------------------------------------------------------------- finding

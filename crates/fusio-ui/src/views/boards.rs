@@ -400,7 +400,9 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
         (Some((name, _)), Some(board)) => {
             let fit = board.fit;
             let render_wrong_row = board.totals.wrong_row;
-            responsive(move |area| large(studio, name, fit, render_wrong_row, area)).into()
+            let render_missing = board.totals.missing;
+            responsive(move |area| large(studio, name, fit, render_wrong_row, render_missing, area))
+                .into()
         }
     };
     let dots = canvas(Dots(tokens))
@@ -456,6 +458,7 @@ fn large<'a>(
     name: &'a str,
     totals: Totals,
     render_wrong_row: usize,
+    render_missing: usize,
     area: Size,
 ) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
@@ -482,7 +485,7 @@ fn large<'a>(
         ((area.width - width) / 2.0).max(0.0),
         spots.card.y + spots.card_size.height + GAP,
     );
-    let legend = container(legend(studio, totals, render_wrong_row))
+    let legend = container(legend(studio, totals, render_wrong_row, render_missing))
         .width(width)
         .height(LEGEND);
     let preview_note = studio.boards.active_question(name).map(|_| {
@@ -549,7 +552,12 @@ fn keyboard<'a>(studio: &'a Studio, picture: &'a Picture) -> Element<'a, app::Me
 }
 
 /// Interactive coverage filter bar below the keyboard with one-click `Fix all` action.
-fn legend(studio: &Studio, totals: Totals, render_wrong_row: usize) -> Element<'_, app::Message> {
+fn legend(
+    studio: &Studio,
+    totals: Totals,
+    render_wrong_row: usize,
+    render_missing: usize,
+) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let active = studio.boards.filter;
     let filter_pill = |ink: Color, number: usize, name: &'static str, filter: SeatFilter| {
@@ -593,20 +601,20 @@ fn legend(studio: &Studio, totals: Totals, render_wrong_row: usize) -> Element<'
     let made_up = (totals.filled > 0)
         .then(|| filter_pill(tokens.brand, totals.filled, "Made up", SeatFilter::Filled));
     let wrong_row = totals.wrong_row.max(render_wrong_row);
-    let fix_all = if totals.missing > 0 {
-        let words = if totals.missing == 1 {
+    let fix_all = if render_missing > 0 {
+        let words = if render_missing == 1 {
             "Fix 1 missing…".to_owned()
         } else {
-            format!("Fix {} missing…", totals.missing)
+            format!("Fix {render_missing} missing…")
         };
         Some(primary(tokens, words, "", Some(tell(Message::FixAll))))
     } else {
-        let problems = totals.wrong_row + totals.could_fit;
+        let problems = wrong_row + totals.could_fit;
         (problems > 0).then(|| {
             let words = if problems == 1 {
-                "Fix 1 seat…".to_owned()
+                "Fix 1 seat".to_owned()
             } else {
-                format!("Fix all {problems} seats…")
+                format!("Fix all {problems} seats")
             };
             primary(tokens, words, "", Some(tell(Message::FixAll)))
         })

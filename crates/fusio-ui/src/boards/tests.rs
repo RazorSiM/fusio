@@ -1441,3 +1441,60 @@ fn steep_typing_angle_hides_case_colour_picker() {
     );
     assert!(shown.find("Case Colour").is_err());
 }
+
+#[test]
+fn wave5b_audit_scope_cache_and_delta_fixes() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+
+    // .24 & .50: Audit caches nearest/family drills and tracks subset scope across consecutive adds.
+    send(&mut studio, Message::See(View::Audit));
+    settle(&mut studio);
+    assert!(!studio.boards.counting.nearest.is_empty());
+    assert!(!studio.boards.counting.family_drills.is_empty());
+    let audit_full = studio.boards.counting.audit().unwrap();
+    assert!(!audit_full.is_subset);
+    audit(&mut studio, audit::Message::ScopeBaseOnly);
+    settle(&mut studio);
+    assert!(studio.boards.counting.audit().unwrap().is_subset);
+
+    // .26: append_delta_into_kit refuses schema-broken target kit instead of dumping into Base Kit.
+    let broken_folder = copy();
+    std::fs::write(broken_folder.path().join("kits/extras.json"), "{").unwrap();
+    let broken_studio = opened_in(broken_folder.path(), &DARK);
+    let q = DeltaQuestion {
+        board: "hhkb".to_owned(),
+        choice: DeltaChoice::IntoKit("extras".to_owned()),
+        style: None,
+        just_added: false,
+    };
+    let placement = studio
+        .project
+        .now()
+        .keyset
+        .as_deref()
+        .unwrap()
+        .placements
+        .get("hhkb")
+        .unwrap()
+        .clone();
+    let err = broken_studio
+        .append_delta_into_kit(&q, &[], placement.clone())
+        .unwrap_err();
+    assert!(err.contains("cannot be read"), "unexpected error: {err}");
+
+    // .27: DeltaChoice::FillOnly with Auto-matched style matches preview_fill_style().
+    let expected_idx = studio.preview_fill_style().unwrap_or(0);
+    let expected_style = studio.keyset.styles[expected_idx].name.clone();
+    let q_fill = DeltaQuestion {
+        board: "hhkb".to_owned(),
+        choice: DeltaChoice::FillOnly,
+        style: None,
+        just_added: false,
+    };
+    let edit = studio.build_delta_edit(&q_fill, &[], placement).unwrap();
+    let Edit::SetPlacement { placement, .. } = edit else {
+        panic!("expected SetPlacement");
+    };
+    assert_eq!(placement.fill.as_deref(), Some(expected_style.as_str()));
+}

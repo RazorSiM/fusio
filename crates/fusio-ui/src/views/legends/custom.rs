@@ -27,7 +27,7 @@ use crate::components::{
 use crate::icons::colour;
 use crate::legends::drawing::{Cap, Shown};
 use crate::legends::fields::{Field as Own, in_field};
-use crate::legends::{self, Screen, Slot};
+use crate::legends::{self, Slot};
 use crate::theme::{BASE, MEDIUM, MONO, MONO_SMALL, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, XS, line};
 use crate::typing::Field;
 
@@ -292,10 +292,8 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
         LegendEntry::Extended { base, .. } => &**base,
         LegendEntry::Items { .. } => "",
     };
-    let preview = (studio.legends.screen != Screen::Custom).then(|| on_cap(studio, id));
     column![
         column![title, choose].spacing(4),
-        preview,
         problem,
         row![
             field(studio, "Name", Field::InLegends(Own::LegendName), id, ""),
@@ -315,53 +313,6 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
     ]
     .spacing(9)
     .into()
-}
-
-/// A cap with the legend on it.
-fn on_cap<'a>(studio: &'a Studio, id: &str) -> Element<'a, Message> {
-    const HEIGHT: f32 = 152.0;
-    let tokens = studio.tokens;
-    let made = &studio.legends.drawn.cap;
-    let of_this = |shown: &&Shown| matches!(&shown.of, Cap::Legend(own) if own == id);
-    let shown = made.what.as_deref().filter(of_this);
-    let picture = canvas(PictureCanvas {
-        picture: shown.map(|shown| &shown.picture),
-        scale: studio.scale,
-        sized: |size| tell(legends::Message::Sized(Slot::Cap, size)),
-    });
-    let guide = shown.map(|shown| {
-        let guide = GuideCanvas {
-            tokens,
-            shown,
-            scale: studio.scale,
-            label: String::new(),
-            is_movable: false,
-            anchor: None,
-            grip: studio.grip,
-        };
-        canvas(guide).width(Length::Fill).height(HEIGHT)
-    });
-    let picture = picture.width(Length::Fill).height(HEIGHT);
-    let backdrop = match &made.problem {
-        Some(_) => tokens.elevated,
-        None => colour(studio.keyset.backdrop.hex),
-    };
-    let edge = tokens.divider;
-    let cap = container(stack![picture, guide]).padding(1).clip(true);
-    let cap = cap.style(move |_| container::Style {
-        background: Some(backdrop.into()),
-        border: line(edge, MEDIUM),
-        ..container::Style::default()
-    });
-    let about = match (&made.problem, shown) {
-        (Some(why), _) => why.clone(),
-        (None, Some(shown)) => match &shown.key {
-            Some(key) => format!("On {} of {}", shown.cap, key.kit),
-            None => format!("On {}, as no key prints it yet", shown.cap),
-        },
-        (None, None) => String::new(),
-    };
-    column![cap, words(tokens, about)].spacing(5).into()
 }
 
 /// Collapsible advanced margins & font override section for the whole legend.

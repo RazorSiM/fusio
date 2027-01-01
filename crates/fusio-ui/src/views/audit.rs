@@ -248,6 +248,7 @@ fn numbers<'a>(tokens: &'static Tokens, audit: &Audit) -> Element<'a, app::Messa
     let kits = match &audit.kits[..] {
         [only] => format!("With {only} alone"),
         kits @ ([_, _] | [_, _, _]) => format!("With {}", kits.join(" + ")),
+        kits if audit.is_subset => format!("With {} kits, the first ones first", kits.len()),
         kits => format!("With all {} kits, the first ones first", kits.len()),
     };
     let (near, fitting) = (audit.near(), totals.fitting());
@@ -419,11 +420,13 @@ fn families<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Messag
 /// Inline drilldown drawer opened beneath a clicked keyboard family bar.
 fn family_drawer<'a>(
     studio: &'a Studio,
-    audit: &'a Audit,
+    _audit: &'a Audit,
     family: fusio_core::layout::survey::Family,
 ) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
-    let drill = audit.family_drilldown(family, 5, 3);
+    let Some(drill) = studio.boards.counting.family_drills.get(&family) else {
+        return space().into();
+    };
     let taking = !studio.boards.taking.is_empty();
     let title = format!(
         "{} · {} ({} fit)",
@@ -438,12 +441,12 @@ fn family_drawer<'a>(
     ]
     .align_y(alignment::Vertical::Center);
 
-    let blocker = drill.top_blocker.map(|(cap, legend, boards)| {
-        let cap_text = cap_words(&cap, &legend);
+    let blocker = drill.top_blocker.as_ref().map(|(cap, legend, boards)| {
+        let cap_text = cap_words(cap, legend);
         row![
             badge_mono(tokens, Tone::Warn, format!("Top blocker: {cap_text}")),
             label(
-                format!("blocks {}", count(boards, "board")),
+                format!("blocks {}", count(*boards, "board")),
                 SANS,
                 XS,
                 tokens.muted
@@ -455,16 +458,16 @@ fn family_drawer<'a>(
 
     let near_rows: Vec<Element<'a, app::Message>> = drill
         .near_misses
-        .into_iter()
-        .map(|(report, lacks)| {
-            let preview = cap_preview(&report.lacks);
-            let press = (!taking).then(|| tell(Message::Open(report.layout.clone())));
+        .iter()
+        .map(|item| {
+            let preview = cap_preview(&item.caps);
+            let press = (!taking).then(|| tell(Message::Open(item.layout.clone())));
             row![
-                container(label(&report.name, SANS_MEDIUM, XS, tokens.ink))
+                container(label(&item.name, SANS_MEDIUM, XS, tokens.ink))
                     .width(Length::Fill)
                     .clip(true),
                 label(
-                    format!("−{lacks} · {preview}"),
+                    format!("−{} · {preview}", item.lacks),
                     MONO,
                     MONO_SMALL,
                     tokens.muted
@@ -485,9 +488,9 @@ fn family_drawer<'a>(
     });
 
     let passing_block = (!drill.passing.is_empty()).then(|| {
-        let pills = drill.passing.into_iter().map(|report| {
-            let press = (!taking).then(|| tell(Message::Open(report.layout.clone())));
-            tag_button(tokens, report.name.clone(), press)
+        let pills = drill.passing.iter().map(|(name, layout)| {
+            let press = (!taking).then(|| tell(Message::Open(layout.clone())));
+            tag_button(tokens, name.clone(), press)
         });
         column![
             label("PASSING SAMPLES", SANS_SEMIBOLD, XS, tokens.muted),
@@ -712,19 +715,19 @@ fn of_step<'a>(
 }
 
 /// Some keyboards that lack next to nothing, showing the exact missing cap(s) on each pill.
-fn nearest<'a>(studio: &'a Studio, audit: &'a Audit) -> Option<Element<'a, app::Message>> {
+fn nearest<'a>(studio: &'a Studio, _audit: &'a Audit) -> Option<Element<'a, app::Message>> {
     let tokens = studio.tokens;
-    let nearest = audit.nearest_with_caps(NEAREST);
+    let nearest = &studio.boards.counting.nearest;
     if nearest.is_empty() {
         return None;
     }
     let taking = !studio.boards.taking.is_empty();
-    let boards = nearest.into_iter().map(|(report, lacks, caps)| {
-        let press = (!taking).then(|| tell(Message::Open(report.layout.clone())));
-        let preview = cap_preview(&caps);
+    let boards = nearest.iter().take(NEAREST).map(|item| {
+        let press = (!taking).then(|| tell(Message::Open(item.layout.clone())));
+        let preview = cap_preview(&item.caps);
         let content = row![
             label(
-                format!("{} (−{lacks})", report.name),
+                format!("{} (−{})", item.name, item.lacks),
                 SANS_MEDIUM,
                 XS,
                 tokens.ink

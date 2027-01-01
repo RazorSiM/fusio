@@ -102,11 +102,34 @@ impl Message {
     }
 }
 
+/// Cached near-miss entry precomputed when an audit completes.
+#[derive(Debug, Clone)]
+pub struct CachedNearMiss {
+    pub name: String,
+    pub layout: String,
+    pub lacks: usize,
+    pub caps: Vec<fusio_core::layout::survey::NeededCap>,
+}
+
+/// Cached family drilldown summary precomputed when an audit completes.
+#[derive(Debug, Clone)]
+pub struct CachedFamilyDrilldown {
+    pub total: usize,
+    pub fitting: usize,
+    pub top_blocker: Option<(fusio_core::profile::spec::CapSpec, String, usize)>,
+    pub near_misses: Vec<CachedNearMiss>,
+    pub passing: Vec<(String, String)>,
+}
+
 /// What is known, and what is being found out.
 #[derive(Debug, Default)]
 pub struct Counting {
     /// The last count. It shows until there is a new one.
     audit: Option<(State, Arc<Audit>)>,
+    /// Precomputed near-miss pills (for `views/audit.rs`).
+    pub nearest: Vec<CachedNearMiss>,
+    /// Precomputed per-family drilldowns (for `views/audit.rs`).
+    pub family_drills: std::collections::BTreeMap<Family, CachedFamilyDrilldown>,
     /// What was asked for last.
     asked: Option<State>,
     is_running: bool,
@@ -160,6 +183,47 @@ impl Studio {
                     counting.exported = None;
                 }
                 let is_last = counting.asked.as_ref() == Some(&state);
+                counting.nearest = audit
+                    .nearest_with_caps(8)
+                    .into_iter()
+                    .map(|(report, lacks, caps)| CachedNearMiss {
+                        name: report.name.clone(),
+                        layout: report.layout.clone(),
+                        lacks,
+                        caps,
+                    })
+                    .collect();
+                counting.family_drills = audit
+                    .survey
+                    .families
+                    .iter()
+                    .map(|share| {
+                        let d = audit.family_drilldown(share.family, 5, 3);
+                        (
+                            share.family,
+                            CachedFamilyDrilldown {
+                                total: d.total,
+                                fitting: d.fitting,
+                                top_blocker: d.top_blocker,
+                                near_misses: d
+                                    .near_misses
+                                    .into_iter()
+                                    .map(|(r, lacks)| CachedNearMiss {
+                                        name: r.name.clone(),
+                                        layout: r.layout.clone(),
+                                        lacks,
+                                        caps: r.lacks.clone(),
+                                    })
+                                    .collect(),
+                                passing: d
+                                    .passing
+                                    .into_iter()
+                                    .map(|r| (r.name.clone(), r.layout.clone()))
+                                    .collect(),
+                            },
+                        )
+                    })
+                    .collect();
                 counting.audit = Some((state, audit));
                 if !is_last {
                     self.count();
@@ -325,14 +389,10 @@ impl Studio {
         }
         let kit = self.kit_for_audit().map(str::to_owned);
         if let Some(kit) = kit {
-            let before = self.project.history().undo_label().map(str::to_owned);
-            self.add_caps(&kit, &caps);
+            let added = self.add_caps(&kit, &caps);
             // If auditing a subset of kits and caps were added to a kit outside the scope,
             // include that kit in the scope so the recount reflects the added caps immediately.
-            if self.refused.is_none()
-                && !self.boards.counting.scope.is_empty()
-                && self.project.history().undo_label().map(str::to_owned) != before
-            {
+            if added && !self.boards.counting.scope.is_empty() {
                 self.boards.counting.scope.insert(kit);
                 if self.boards.counting.scope.len() >= self.keyset.kits.len() {
                     self.boards.counting.scope.clear();

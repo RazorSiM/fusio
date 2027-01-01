@@ -168,6 +168,7 @@ impl Studio {
                     return;
                 }
                 self.legends.screen = Screen::Typography;
+                self.legends.side = crate::legends::Side::Rules;
                 self.legends.face = Some(name.clone());
                 self.look_again(copied);
                 format!("{name} is one of your fonts now. Say what it is for.")
@@ -202,6 +203,7 @@ impl Studio {
                     ),
                 };
                 self.legends.screen = Screen::Novelties;
+                self.legends.side = crate::legends::Side::Rules;
                 (self.legends.art, self.legends.placed) = (Some(art), Placed::First);
                 self.look_again(file.clone());
                 if file.ends_with(&format!("/{was}")) {

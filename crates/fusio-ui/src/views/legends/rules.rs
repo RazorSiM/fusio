@@ -9,7 +9,7 @@ use iced::widget::column;
 use iced::{Element, Length};
 
 use super::typography::{atlas, form_name};
-use super::{custom, heading, inspected, tell, words};
+use super::{heading, inspected, tell, words};
 use crate::app::{Message, Studio};
 use crate::components::{Choice, label, section_header, segments, select, toggle_row};
 use crate::legends::{self, Side};
@@ -26,19 +26,10 @@ pub fn view(studio: &Studio) -> Element<'_, Message> {
         show("Custom Legends", Side::Custom),
     ];
     let sides = segments(tokens, sides, Length::Fill);
-    let (content, atlas, file) = match studio.legends.side {
-        Side::Rules => {
-            let kit = studio.keyset.kits.get(studio.kit);
-            (
-                rules(studio),
-                atlas(studio),
-                kit.map_or(KEYSET_FILE, |kit| &kit.file),
-            )
-        }
-        Side::Custom => (custom::view(studio), None, KEYSET_FILE),
-    };
-    let content = column![sides, content].spacing(12).into();
-    inspected(studio, content, atlas, file)
+    let kit = studio.keyset.kits.get(studio.kit);
+    let file = kit.map_or(KEYSET_FILE, |kit| &kit.file);
+    let content = column![sides, rules(studio)].spacing(12).into();
+    inspected(studio, content, atlas(studio), file)
 }
 
 fn rules(studio: &Studio) -> Element<'_, Message> {

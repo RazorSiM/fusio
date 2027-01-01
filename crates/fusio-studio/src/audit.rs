@@ -28,6 +28,8 @@ pub struct Audit {
     archive: Arc<Archive>,
     /// The names of the kits, in their order.
     pub kits: Vec<String>,
+    /// Whether this audit covers a strict subset of the keyset's kits.
+    pub is_subset: bool,
 }
 
 /// Drilldown breakdown for a single keyboard family inside an [`Audit`].
@@ -76,10 +78,12 @@ impl Audit {
             "" => kit.id.clone(),
             name => name.to_owned(),
         };
+        let is_subset = active.kits.len() < keyset.kits.len();
         Self {
             survey: Survey::new(active, &keyboards.keyboards, &keyboards.standard),
             archive: Arc::clone(archive),
             kits: active.kits.iter().map(name).collect(),
+            is_subset,
         }
     }
 
@@ -121,17 +125,25 @@ impl Audit {
     /// Like [`Self::nearest`], also returning the exact missing caps for each near-miss keyboard.
     #[must_use]
     pub fn nearest_with_caps(&self, most: usize) -> Vec<(&KeyboardReport, usize, Vec<NeededCap>)> {
-        let misses = self.survey.near_misses.iter();
-        let first = misses.filter_map(|miss| {
-            let first = miss.keyboards.first()?;
-            let mut all = self.survey.keyboards.iter();
-            let report = all.find(|report| report.name == *first)?;
-            Some((report, count(&miss.lacks), miss.lacks.clone()))
-        });
+        let by_name: HashMap<&str, &KeyboardReport> = self
+            .survey
+            .keyboards
+            .iter()
+            .map(|r| (r.name.as_str(), r))
+            .collect();
         let mut nearest: Vec<_> = (1..=JUST_MISSED).map(|_| Vec::new()).collect();
-        for (report, lacks, caps) in first {
-            if let Some(same) = nearest.get_mut(lacks - 1) {
-                same.push((report, lacks, caps));
+        for miss in &self.survey.near_misses {
+            let Some(first) = miss.keyboards.first() else {
+                continue;
+            };
+            let Some(&report) = by_name.get(first.as_str()) else {
+                continue;
+            };
+            let lacks = count(&miss.lacks);
+            if let Some(same) = nearest.get_mut(lacks.saturating_sub(1))
+                && same.len() < most
+            {
+                same.push((report, lacks, miss.lacks.clone()));
             }
         }
         nearest.into_iter().flatten().take(most).collect()
@@ -380,6 +392,7 @@ mod tests {
             survey,
             archive,
             kits: vec!["Base".to_owned()],
+            is_subset: false,
         };
         let drill = audit.family_drilldown(Family::Sixty, 5, 3);
         assert_eq!(drill.top_blocker, Some((cap, "Alt".to_owned(), 1)));

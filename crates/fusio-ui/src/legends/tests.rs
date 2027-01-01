@@ -759,6 +759,31 @@ fn a_keyset_with_hardly_anything_in_it_has_nothing_to_fear() {
     }
 }
 
+#[test]
+fn put_legend_on_follows_rename_and_screen_keeps_side_synced() {
+    let folder = copy();
+    let mut studio = opened_in(folder.path(), &DARK);
+    studio.change(App::Go(Tab::Legends));
+    settle(&mut studio);
+    say(&mut studio, Message::Show(Screen::Custom));
+    assert_eq!(studio.legends.side, Side::Custom);
+    say(&mut studio, Message::Show(Screen::Typography));
+    assert_eq!(studio.legends.side, Side::Rules);
+    say(&mut studio, Message::Show(Screen::Custom));
+    say(&mut studio, Message::Show(Screen::Novelties));
+    assert_eq!(studio.legends.side, Side::Rules);
+
+    let mut msg = App::InLegends(Message::PutLegendOn("Old".to_owned(), Vec::new()));
+    msg.follow(&Edit::RenameLegend {
+        id: "Old".to_owned(),
+        new: "New".to_owned(),
+    });
+    assert!(matches!(
+        msg,
+        App::InLegends(Message::PutLegendOn(id, _)) if id == "New"
+    ));
+}
+
 /// Do what is begun, and keep what comes of it.
 fn answers(studio: &mut Studio) -> Vec<App> {
     let mut told = Vec::new();

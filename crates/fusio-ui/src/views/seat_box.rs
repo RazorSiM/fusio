@@ -400,21 +400,30 @@ fn about<'a>(
         },
     };
     let copy_caption = to_put.and_then(|_| {
-        let (name, own) = studio.own_board()?;
-        matches!(own.layout, LayoutRef::Example(_)).then(|| {
-            label(
-                format!("Saves a local copy in layouts/{name}.json"),
-                SANS,
-                XS,
-                tokens.subtle,
-            )
-        })
+        let (_, own) = studio.own_board()?;
+        let LayoutRef::Example(board) = own.layout else {
+            return None;
+        };
+        let path = studio.project.layout_path(board.as_str(), &board.layout());
+        Some(label(
+            format!("Saves a local copy in {path}"),
+            SANS,
+            XS,
+            tokens.subtle,
+        ))
     });
     let letters = add.len() + second.as_ref().map_or(0, |(words, _)| words.len());
     let second = second.map(|(words, press)| ghost(tokens, words, Some(press)));
     let is_lacking = seat.status() != SeatStatus::AsDesigned;
     let kits = kits.filter(|_| is_lacking);
-    let add = is_lacking.then(|| primary(tokens, add, "", Some(tell(Message::AddCap))));
+    let add = is_lacking.then(|| {
+        primary(
+            tokens,
+            add,
+            "",
+            kit.is_some().then_some(tell(Message::AddCap)),
+        )
+    });
     let deeds = row![add, second];
     let deeds = deeds.spacing(6).wrap().vertical_spacing(6);
     let height = 165.0
