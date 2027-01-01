@@ -140,7 +140,7 @@ impl Audit {
                 continue;
             };
             let lacks = count(&miss.lacks);
-            if let Some(same) = nearest.get_mut(lacks.saturating_sub(1))
+            if let Some(same) = lacks.checked_sub(1).and_then(|i| nearest.get_mut(i))
                 && same.len() < most
             {
                 same.push((report, lacks, miss.lacks.clone()));

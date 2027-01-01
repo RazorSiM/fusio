@@ -6,7 +6,7 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
@@ -148,6 +148,32 @@ impl Scaffold {
         let mut start = self.start();
         start.mode = StartMode::BoardFirst;
         start
+    }
+
+    /// Cached deduplicated cap count for [`Self::board_first`].
+    #[must_use]
+    pub fn board_first_caps(self) -> usize {
+        static CAPS: [OnceLock<usize>; 4] = [const { OnceLock::new() }; 4];
+        let idx = match self {
+            Self::Tkl => 0,
+            Self::Sa => 1,
+            Self::Alice => 2,
+            Self::Forty => 3,
+        };
+        let slot = &CAPS[idx];
+        if let Some(&caps) = slot.get() {
+            return caps;
+        }
+        let start = self.board_first();
+        match kitting::build_board_first_kits(
+            &start.ordered_boards(),
+            start.rows(),
+            start.modifiers,
+            start.script,
+        ) {
+            Ok(plan) => *slot.get_or_init(|| plan.total_caps),
+            Err(_) => 0,
+        }
     }
 }
 

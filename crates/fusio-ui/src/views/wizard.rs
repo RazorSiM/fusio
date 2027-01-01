@@ -710,7 +710,9 @@ fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette, columns: usize) -> Pi
 fn summary<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
     let words = if wizard.start.mode == StartMode::BoardFirst {
         let drawn = active_drawn(wizard);
-        let kit_count = drawn.map_or(1, |d| d.outlook.keyset.kits.len());
+        let kit_count = drawn.map_or(usize::from(!wizard.start.boards.is_empty()), |d| {
+            d.outlook.keyset.kits.len()
+        });
         let cap_count = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
         let boards = wizard.start.boards.len();
         let kits_part = if kit_count == 1 {

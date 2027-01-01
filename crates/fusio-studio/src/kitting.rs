@@ -108,6 +108,7 @@ impl BoardImpact {
             || after_unfilled > before_unfilled
             || after_bad > before_bad
             || self.after_as_designed < self.before_as_designed
+            || !self.lost_seats.is_empty()
     }
 }
 
@@ -697,7 +698,7 @@ fn compute_cascade_shifts(boxes: &mut [(String, [f64; 4])], root: &str) -> Vec<(
             }
             let [ox0, oy0, ox1, oy1] = *other_box;
             let horiz_overlap = ox0 < gx1 + GAP - 0.01 && ox1 > gx0 - GAP + 0.01;
-            let vert_overlap = oy1 > gy0 - GAP + 0.01 && oy0 < gy1 + GAP - 0.01;
+            let vert_overlap = oy1 > gy0 + 0.01 && oy0 < gy1 + GAP - 0.01;
             if horiz_overlap && vert_overlap {
                 let needed = round_grid((gy1 + GAP) - oy0);
                 if needed > 0.0 {
@@ -1057,19 +1058,12 @@ pub fn move_impact(keyset: &Keyset, keys: &[KeyAt], to_kit: &str) -> Vec<BoardIm
         };
         let before_cov = Coverage::new(&place(keyset, &layout, Some(before_p)));
         let after_cov = Coverage::new(&place(&after, &layout, Some(after_p)));
-        let before_ranks: BTreeMap<&str, u8> = before_cov
+        let lost_seats: Vec<String> = before_cov
             .seats
             .iter()
-            .map(|s| (s.seat.as_str(), status_rank(s.status)))
-            .collect();
-        let lost_seats: Vec<String> = after_cov
-            .seats
-            .iter()
-            .filter(|s| {
-                let prev = before_ranks.get(s.seat.as_str()).copied().unwrap_or(0);
-                status_rank(s.status) > prev
-            })
-            .map(|s| s.seat.clone())
+            .zip(&after_cov.seats)
+            .filter(|(before, after)| status_rank(after.status) > status_rank(before.status))
+            .map(|(_, after)| after.seat.clone())
             .collect();
         impacts.push(BoardImpact {
             board: before_p.name.clone(),
@@ -1312,6 +1306,80 @@ mod tests {
         assert_eq!(shifts.len(), 1);
         assert_eq!(shifts[0].0, "b");
         assert!(shifts[0].1 >= 3.0 + GAP - 1e-9);
+
+        // Strictly-above kit U (y=0..4) within GAP above growing lower kit L (y=4.5..7.5) stays put.
+        let mut above = vec![
+            ("u".to_owned(), [0.0, 0.0, 6.0, 4.0]),
+            ("l".to_owned(), [0.0, 4.5, 6.0, 7.5]),
+        ];
+        let above_shifts = compute_cascade_shifts(&mut above, "l");
+        assert!(
+            above_shifts.is_empty(),
+            "upper kit must not move down: {above_shifts:?}"
+        );
+    }
+
+    #[test]
+    fn move_impact_handles_duplicate_seat_names_without_collisions() {
+        use fusio_core::layout::boards::LayoutBuilder;
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+        let mut keyset = Keyset::load(&folder).unwrap();
+
+        // Build a synthetic placement with two "Shift" seats: a 2.25u (covered) and a 1.75u (missing).
+        let mut builder = LayoutBuilder::new("dup-shift");
+        builder
+            .row(0.0, 0.0, SculptRow::R4)
+            .wide(2.25, "Shift")
+            .wide(1.75, "Shift")
+            .keys(["A"]);
+        let layout_file = builder.build();
+        let placement = fusio_core::kit::keyset::Placement {
+            name: "dup".to_owned(),
+            layout: fusio_core::kit::keyset::PlacementLayout::File {
+                file: "layouts/dup.json".to_owned(),
+                layout: layout_file,
+            },
+            kits: vec![0],
+            fill: None,
+            swap: fusio_core::schema::NameMap::default(),
+            camera: fusio_core::schema::KeyboardCameras::default(),
+            case: None,
+        };
+        keyset.placements = vec![placement];
+
+        // Moving unrelated key "B" must NOT flag "Shift" as lost even though one Shift is Missing.
+        let key_b = keyset.kits[0]
+            .keys
+            .iter()
+            .find(|k| k.legend == "B")
+            .map(|k| KeyAt {
+                kit: 0,
+                key: k.index,
+            })
+            .expect("key B");
+        let impacts_b = move_impact(&keyset, &[key_b], "nonexistent");
+        assert_eq!(impacts_b.len(), 1);
+        assert!(
+            impacts_b[0].lost_seats.is_empty(),
+            "unrelated move should not report duplicate Shift as lost: {:?}",
+            impacts_b[0]
+        );
+        assert!(!impacts_b[0].regressed());
+
+        // Moving the healthy 2.25u Shift key MUST report "Shift" as lost and regressed.
+        let key_shift = keyset.kits[0]
+            .keys
+            .iter()
+            .find(|k| k.legend == "Shift" && (k.cap.width() - 2.25).abs() < 1e-6)
+            .map(|k| KeyAt {
+                kit: 0,
+                key: k.index,
+            })
+            .expect("2.25u Shift");
+        let impacts_s = move_impact(&keyset, &[key_shift], "nonexistent");
+        assert_eq!(impacts_s.len(), 1);
+        assert_eq!(impacts_s[0].lost_seats, vec!["Shift".to_owned()]);
+        assert!(impacts_s[0].regressed());
     }
 
     #[test]

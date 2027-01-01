@@ -315,6 +315,13 @@ fn board_first_scaffolds_match_caps_and_produce_valid_projects() {
                 "{scaffold:?} {grouping:?} Start::caps() must match BoardFirst key count"
             );
         }
+        let cached = scaffold.board_first_caps();
+        assert!(cached > 0, "{scaffold:?} board_first_caps must be non-zero");
+        assert_eq!(
+            cached,
+            scaffold.board_first().caps(),
+            "{scaffold:?} board_first_caps must match Start::caps()"
+        );
     }
     assert!(
         Scaffold::Tkl

@@ -1008,6 +1008,9 @@ impl Studio {
             Message::SetSheetMode(mode) => self.sheet_mode = mode,
             Message::SelectGroup(group) => self.select_group(group),
             Message::SelectCase => {
+                if self.custom_print.open && self.project.history().is_live() {
+                    self.keep_going_on();
+                }
                 self.selected.clear();
                 self.move_target = None;
                 self.hovered_kit_drop = None;
@@ -1192,6 +1195,9 @@ impl Studio {
             Message::SetSelectedPrints(choice) => self.set_selected_prints(choice),
             Message::ToggleCustomPrint(open) => {
                 self.context_menu = None;
+                if !open && self.custom_print.open && self.project.history().is_live() {
+                    self.keep_going_on();
+                }
                 self.custom_print.open = open;
                 self.custom_print.warning = None;
                 if open {
@@ -1321,6 +1327,9 @@ impl Studio {
         self.hovered_kit_drop = None;
         self.inline_type = None;
         self.context_menu = None;
+        if self.custom_print.open && self.project.history().is_live() {
+            self.keep_going_on();
+        }
         self.custom_print = CustomPrintState::default();
         if self.selected.len() == 1
             && let Some(text) = self
@@ -4840,7 +4849,7 @@ mod tests {
     }
 
     #[test]
-    fn wave3_p1_blank_whitespace_apply_kit_prints_hover_and_selection_fixes() {
+    fn blank_whitespace_apply_kit_prints_and_one_per_cap_fixes() {
         use fusio_core::surface::legends::Script;
         let folder = copy();
         let mut studio = opened_in(folder.path(), &DARK);
@@ -4848,8 +4857,8 @@ mod tests {
         let key_b = named(&studio, "B");
         let key_c = named(&studio, "C");
 
-        // 1. Blank choice sets KeyPrints.blank (zero validation errors), whitespace custom text
-        //    is refused, and OnePerCap "A B" skips whitespace.
+        // Blank choice sets KeyPrints.blank (zero validation errors), whitespace custom text
+        // is refused, and OnePerCap "A B" skips whitespace.
         studio.change(Message::Select(vec![key_a]));
         studio.change(Message::SetSelectedPrints(PrintChoice::Blank));
         assert!(
@@ -4887,6 +4896,11 @@ mod tests {
 
         studio.change(Message::Select(vec![key_a, key_b]));
         studio.change(Message::ToggleCustomPrint(true));
+        // Whitespace-only input warns without changing caps in OnePerCap mode.
+        studio.change(Message::CustomPrintChanged("   ".to_owned()));
+        assert!(studio.custom_print.warning.is_some());
+        assert_eq!(studio.entry(key_b).unwrap().prints, None);
+
         studio.change(Message::CustomPrintChanged("A B".to_owned()));
         assert_eq!(
             studio
@@ -4908,8 +4922,23 @@ mod tests {
         );
         assert_eq!(studio.compiled.errors, []);
 
-        // 2. ApplyToWholeKit resolves unambiguous script override even when selected[0] is plain
-        //    or custom text, and refuses conflicting overrides or multi-kit selections.
+        // After idle autosave refreshes baseline, backspacing/clearing in OnePerCap clears text.
+        studio.change(Message::Rest(studio.typed));
+        assert!(!studio.project.history().is_live());
+        studio.change(Message::CustomPrintChanged("A".to_owned()));
+        assert_eq!(studio.entry(key_b).unwrap().prints, None);
+        studio.change(Message::CustomPrintChanged(String::new()));
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // Closing Your own while a live edit is open finalizes history.
+        studio.change(Message::CustomPrintChanged("XY".to_owned()));
+        assert!(studio.project.history().is_live());
+        studio.change(Message::ToggleCustomPrint(false));
+        assert!(!studio.custom_print.open);
+        assert!(!studio.project.history().is_live());
+
+        // ApplyToWholeKit resolves unambiguous script override even when selected[0] is plain
+        // or custom text, and refuses conflicting overrides or multi-kit selections.
         studio.change(Message::Select(vec![key_c]));
         studio.change(Message::SetSelectedPrints(PrintChoice::Script(
             Script::Hangul,
@@ -4929,13 +4958,13 @@ mod tests {
     }
 
     #[test]
-    fn wave3_p1_novelty_custom_legend_hover_and_selection_cleanup() {
+    fn novelty_custom_legend_hover_and_selection_cleanup() {
         use fusio_core::surface::legends::Script;
         let folder = copy();
         let mut studio = opened_in(folder.path(), &DARK);
         let key_a = named(&studio, "A");
 
-        // 3. Applying a novelty or custom legend clears KeyEntry.prints.
+        // Applying a novelty or custom legend clears KeyEntry.prints.
         studio.change(Message::Select(vec![key_a]));
         studio.change(Message::Edit(Edit::ChangeKeys {
             keys: vec![key_a.in_file(&studio.keyset)],
@@ -4954,7 +4983,7 @@ mod tests {
         )));
         assert_eq!(studio.entry(key_a).unwrap().prints, None);
 
-        // 4. Identity-bearing Leave* messages ignore stale exits after entering another row.
+        // Identity-bearing Leave* messages ignore stale exits after entering another row.
         studio.change(Message::Select(vec![key_a]));
         studio.change(Message::HoverColour(Some("Ink".to_owned())));
         studio.change(Message::LeaveColour("Plaster".to_owned()));
@@ -4968,8 +4997,8 @@ mod tests {
         studio.change(Message::LeaveStyle("alpha".to_owned()));
         assert_eq!(studio.hover_style, None);
 
-        // 5. SelectKit resets stale custom_print baseline and selected_case; SelectCase resets
-        //    inline_type/add_cap/context_menu/hover_style.
+        // SelectKit resets stale custom_print baseline and selected_case; SelectCase resets
+        // inline_type/add_cap/context_menu/hover_style.
         studio.change(Message::Select(vec![key_a]));
         studio.change(Message::ToggleCustomPrint(true));
         studio.change(Message::CustomPrintChanged("X".to_owned()));
@@ -4985,13 +5014,13 @@ mod tests {
     }
 
     #[test]
-    fn wave4_custom_print_autosave_clear_add_cap_and_mixed_add_style() {
+    fn custom_print_autosave_clear_add_cap_and_mixed_add_style() {
         let folder = copy();
         let mut studio = opened_in(folder.path(), &DARK);
         let key_a = named(&studio, "A");
         let key_shift = named(&studio, "Shift");
 
-        // .10: Your own idle-autosaves on Rest, clears existing text, and closes docked panels (.16).
+        // Your own idle-autosaves on Rest, clears existing text, and closes docked panels.
         studio.change(Message::Select(vec![key_a]));
         studio.change(Message::OpenColour("Ember".to_owned()));
         assert!(studio.panel.is_some());
@@ -5005,7 +5034,7 @@ mod tests {
         studio.change(Message::CommitCustomPrint);
         assert_eq!(studio.entry(key_a).unwrap().prints, None);
 
-        // .14: ISO Enter candidate uses R3, width edit resets Iso shape, invalid width refused.
+        // ISO Enter candidate uses R3, width edit resets Iso shape, invalid width refused.
         studio.change(Message::ToggleAddCap);
         studio.change(Message::AddCapLegend("Enter".to_owned()));
         let iso = studio
@@ -5031,7 +5060,7 @@ mod tests {
         assert_eq!(studio.keyset.kits[0].keys.len(), before_len);
         studio.change(Message::ToggleAddCap);
 
-        // .22: add_style in non-default colourway preserves default appearance on mixed styles.
+        // add_style in non-default colourway preserves default appearance on mixed styles.
         studio.change(Message::Edit(Edit::AddColourway {
             name: "night".to_owned(),
             like: DEFAULT_COLOURWAY.to_owned(),
@@ -5064,12 +5093,12 @@ mod tests {
     }
 
     #[test]
-    fn wave5a_stale_board_job_and_palette_guards_work() {
+    fn stale_board_job_and_palette_guards_work() {
         let folder = copy();
         let mut studio = opened_in(folder.path(), &DARK);
         let key_a = named(&studio, "A");
 
-        // .18: board_look incorporates self.placement and stale Done::Board is ignored.
+        // board_look incorporates self.placement and stale Done::Board is ignored.
         let look0 = studio.board_look();
         studio.placement = 1;
         assert_ne!(studio.board_look(), look0);
@@ -5081,7 +5110,7 @@ mod tests {
         assert!(studio.failed.is_none());
         studio.placement = 0;
 
-        // .20 & .48: palette hides selection items outside Tab::Kits and guards inapplicable ones.
+        // Palette hides selection items outside Tab::Kits and guards inapplicable ones.
         studio.change(Message::Select(vec![key_a]));
         let on_kits = crate::palette::items_for(&studio, "delete");
         assert!(on_kits.iter().any(|i| i.title.contains("Delete")));
@@ -5101,7 +5130,7 @@ mod tests {
         studio.run_palette_action(Message::Delete);
         assert_eq!(studio.keyset.kits[key_a.kit].keys.len(), before_keys);
 
-        // .19: Print <script> on all of <kit> clears small_kana on non-kana scripts.
+        // Print <script> on all of <kit> clears small_kana on non-kana scripts.
         studio.change(Message::Go(Tab::Kits));
         let kana_idx = studio
             .keyset
@@ -5132,7 +5161,7 @@ mod tests {
         assert!(!kana.options.small_kana);
         assert_eq!(studio.compiled.errors, []);
 
-        // .48: Font of script legends navigates to Typography; fill style navigates to Placements.
+        // Font of script legends navigates to Typography; fill style navigates to Placements.
         let font_item = crate::palette::items_for(&studio, "font of the hangul")
             .into_iter()
             .find(|i| i.title.contains("Font of the hangul"))
@@ -5149,5 +5178,19 @@ mod tests {
             fill_item.action,
             Message::InBoards(boards::Message::See(boards::View::Placements))
         ));
+    }
+
+    #[test]
+    fn shift_and_space_selection_does_not_show_mixed_note() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_shift = named(&studio, "Shift");
+        let key_space = named(&studio, "Space");
+        studio.change(Message::Select(vec![key_shift, key_space]));
+        let mut shown = window(&studio);
+        assert!(
+            shown.find("Mixed:").is_err(),
+            "Shift + Space should not render a bogus Mixed note"
+        );
     }
 }

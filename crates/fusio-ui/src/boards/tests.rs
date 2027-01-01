@@ -1443,11 +1443,11 @@ fn steep_typing_angle_hides_case_colour_picker() {
 }
 
 #[test]
-fn wave5b_audit_scope_cache_and_delta_fixes() {
+fn audit_scope_cache_and_delta_kit_guards() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
 
-    // .24 & .50: Audit caches nearest/family drills and tracks subset scope across consecutive adds.
+    // Audit caches nearest/family drills and tracks subset scope across consecutive adds.
     send(&mut studio, Message::See(View::Audit));
     settle(&mut studio);
     assert!(!studio.boards.counting.nearest.is_empty());
@@ -1458,7 +1458,7 @@ fn wave5b_audit_scope_cache_and_delta_fixes() {
     settle(&mut studio);
     assert!(studio.boards.counting.audit().unwrap().is_subset);
 
-    // .26: append_delta_into_kit refuses schema-broken target kit instead of dumping into Base Kit.
+    // append_delta_into_kit refuses schema-broken target kit instead of dumping into Base Kit.
     let broken_folder = copy();
     std::fs::write(broken_folder.path().join("kits/extras.json"), "{").unwrap();
     let broken_studio = opened_in(broken_folder.path(), &DARK);
@@ -1479,20 +1479,33 @@ fn wave5b_audit_scope_cache_and_delta_fixes() {
         .unwrap()
         .clone();
     let err = broken_studio
-        .append_delta_into_kit(&q, &[], placement.clone())
+        .append_delta_into_kit(&q, &[], placement)
         .unwrap_err();
     assert!(err.contains("cannot be read"), "unexpected error: {err}");
 
-    // .27: DeltaChoice::FillOnly with Auto-matched style matches preview_fill_style().
-    let expected_idx = studio.preview_fill_style().unwrap_or(0);
+    // DeltaChoice::FillOnly with auto-matched style matches preview_fill_style().
+    send(&mut studio, Message::See(View::Placements));
+    send(
+        &mut studio,
+        Message::AddExample(ExampleBoard::AliceArrowsIso),
+    );
+    settle(&mut studio);
+    let (board_name, board_placement) = studio.own_board().unwrap();
+    let (board_name, board_placement) = (board_name.to_owned(), board_placement.clone());
+    send(&mut studio, Message::OpenDelta);
+    let expected_idx = studio
+        .preview_fill_style()
+        .expect("expected active preview_fill_style on Placements board with missing caps");
     let expected_style = studio.keyset.styles[expected_idx].name.clone();
     let q_fill = DeltaQuestion {
-        board: "hhkb".to_owned(),
+        board: board_name,
         choice: DeltaChoice::FillOnly,
         style: None,
         just_added: false,
     };
-    let edit = studio.build_delta_edit(&q_fill, &[], placement).unwrap();
+    let edit = studio
+        .build_delta_edit(&q_fill, &[], board_placement)
+        .unwrap();
     let Edit::SetPlacement { placement, .. } = edit else {
         panic!("expected SetPlacement");
     };

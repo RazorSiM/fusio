@@ -235,7 +235,7 @@ fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message
             container(advice(studio, audit)).width(Length::FillPortion(5)),
         ]
         .spacing(18),
-        nearest(studio, audit),
+        nearest(studio),
     ];
     let content = container(content.spacing(18)).padding(iced::padding::all(24).top(22));
     let content = thin_scrollbar(tokens, scrollable(content).height(Length::Fill));
@@ -300,7 +300,6 @@ fn panel<'a>(
 
 fn family_row<'a>(
     studio: &'a Studio,
-    audit: &'a Audit,
     own: &fusio_core::layout::survey::FamilyShare,
     is_open: bool,
 ) -> Element<'a, app::Message> {
@@ -337,7 +336,7 @@ fn family_row<'a>(
                 ..button::Style::default()
             }
         });
-    let drawer = is_open.then(|| family_drawer(studio, audit, own.family));
+    let drawer = is_open.then(|| family_drawer(studio, own.family));
     column![row_btn, drawer].spacing(4).into()
 }
 
@@ -351,7 +350,7 @@ fn families<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Messag
     let selected = studio.boards.counting.selected_family;
     let bars = families
         .iter()
-        .map(|own| family_row(studio, audit, own, selected == Some(own.family)));
+        .map(|own| family_row(studio, own, selected == Some(own.family)));
     let names = [
         (tokens.ok, "As designed"),
         (tokens.stand_in, "Could fit, with other legends"),
@@ -420,7 +419,6 @@ fn families<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Messag
 /// Inline drilldown drawer opened beneath a clicked keyboard family bar.
 fn family_drawer<'a>(
     studio: &'a Studio,
-    _audit: &'a Audit,
     family: fusio_core::layout::survey::Family,
 ) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
@@ -715,7 +713,7 @@ fn of_step<'a>(
 }
 
 /// Some keyboards that lack next to nothing, showing the exact missing cap(s) on each pill.
-fn nearest<'a>(studio: &'a Studio, _audit: &'a Audit) -> Option<Element<'a, app::Message>> {
+fn nearest(studio: &Studio) -> Option<Element<'_, app::Message>> {
     let tokens = studio.tokens;
     let nearest = &studio.boards.counting.nearest;
     if nearest.is_empty() {

@@ -956,6 +956,8 @@ impl Studio {
                     Err(warn) => first_warning = Some(warn),
                 }
             }
+        } else if !text.is_empty() && text.trim().is_empty() {
+            first_warning = Some("Enter at least one visible character.".to_owned());
         } else {
             let graphemes = split_graphemes(text);
             for (idx, &at) in ordered.iter().enumerate() {
@@ -984,12 +986,17 @@ impl Studio {
                         }
                     }
                 } else {
-                    // Restore any trailing cap back to its pre-typing `prints` state.
+                    // Clear committed custom text on trailing caps when backspacing/clearing.
                     let orig = baseline_for(&kref);
+                    let next = if orig.as_ref().is_some_and(|p| p.text.is_some()) {
+                        None
+                    } else {
+                        orig
+                    };
                     edits.push(Edit::ChangeKeys {
                         keys: vec![kref],
                         change: KeyChange {
-                            prints: Some(orig),
+                            prints: Some(next),
                             ..KeyChange::default()
                         },
                     });
@@ -1484,7 +1491,7 @@ impl Studio {
             let new: Vec<_> = new.map(|(key, _)| KeyAt { kit, key }).collect();
             if let Some(&last) = new.last() {
                 self.show_key(last);
-                self.selected = new;
+                self.set_selected_keys(new);
             }
         }
         is_added

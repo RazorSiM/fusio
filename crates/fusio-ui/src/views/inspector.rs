@@ -320,7 +320,7 @@ impl<'a> Keys<'a> {
         let mut has_override = false;
         let promotable_script = studio.promotable_script_override(&studio.selected);
         let mut active_scripts: Vec<(Script, bool, bool)> = Vec::new();
-        let mut any_mod_capable = false;
+        let mut mod_capable_count = 0usize;
         let mut mod_able_forms: Vec<ModifierForm> = Vec::new();
         let mut any_scriptable = false;
 
@@ -338,7 +338,7 @@ impl<'a> Keys<'a> {
                         takes_form(kf, &probe)
                     }
                 {
-                    any_mod_capable = true;
+                    mod_capable_count += 1;
                     if entry
                         .prints
                         .as_ref()
@@ -363,7 +363,9 @@ impl<'a> Keys<'a> {
         }
 
         let is_mixed = counts.len() > 1;
-        let only_mods = any_mod_capable && !any_scriptable;
+        let any_mod_capable = mod_capable_count > 0;
+        let only_mods =
+            mod_capable_count == self.keys.len() && !self.keys.is_empty() && !any_scriptable;
         if only_mods {
             active_scripts.clear();
         }
