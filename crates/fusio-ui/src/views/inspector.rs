@@ -318,7 +318,7 @@ impl<'a> Keys<'a> {
 
         let mut counts: BTreeMap<EffectivePrint, usize> = BTreeMap::new();
         let mut has_override = false;
-        let mut has_script_override = false;
+        let promotable_script = studio.promotable_script_override(&studio.selected);
         let mut active_scripts: Vec<(Script, bool, bool)> = Vec::new();
         let mut any_mod_capable = false;
         let mut mod_able_forms: Vec<ModifierForm> = Vec::new();
@@ -330,9 +330,6 @@ impl<'a> Keys<'a> {
                 if entry.prints.is_some() || entry.form.is_some() || entry.art.is_some() {
                     has_override = true;
                 }
-                if entry.prints.as_ref().is_some_and(|p| p.text.is_none()) {
-                    has_script_override = true;
-                }
                 if let Some(kf) = keyset_file
                     && {
                         let mut probe = entry.clone();
@@ -342,7 +339,11 @@ impl<'a> Keys<'a> {
                     }
                 {
                     any_mod_capable = true;
-                    if entry.prints.as_ref().is_none_or(|p| p.text.is_none()) && entry.art.is_none()
+                    if entry
+                        .prints
+                        .as_ref()
+                        .is_none_or(|p| !p.blank && p.text.is_none())
+                        && entry.art.is_none()
                     {
                         mod_able_forms.push(entry.form.unwrap_or(kit.options.mods));
                     }
@@ -579,8 +580,8 @@ impl<'a> Keys<'a> {
 
         let custom_box = custom_open.then(|| custom_print_box(studio));
 
-        let actions = (has_override || has_script_override).then(|| {
-            let promote = has_script_override.then(|| {
+        let actions = (has_override || promotable_script.is_some()).then(|| {
+            let promote = promotable_script.is_some().then(|| {
                 secondary(
                     tokens,
                     "Use for the Whole Kit",
@@ -631,11 +632,12 @@ impl<'a> Keys<'a> {
             choices.collect(),
             own.as_ref(),
             change_of(keys, |art: Option<String>| {
-                // A novelty prints instead of the legend, in no form of it.
-                let form = art.is_some().then_some(None);
+                // A novelty prints instead of the legend, in no form or print override of it.
+                let has_art = art.is_some();
                 KeyChange {
                     art: Some(art.map(Into::into)),
-                    form,
+                    form: has_art.then_some(None),
+                    prints: has_art.then_some(None),
                     ..KeyChange::default()
                 }
             }),
@@ -689,12 +691,11 @@ fn effective_print(
     entry: Option<&fusio_core::schema::KeyEntry>,
 ) -> (EffectivePrint, Option<(Script, bool, bool)>) {
     if let Some(prints) = entry.and_then(|e| e.prints.as_ref()) {
-        if let Some(t) = &prints.text {
-            return if t.is_empty() {
-                (EffectivePrint::Blank, None)
-            } else {
-                (EffectivePrint::Custom, None)
-            };
+        if prints.blank {
+            return (EffectivePrint::Blank, None);
+        }
+        if prints.text.is_some() {
+            return (EffectivePrint::Custom, None);
         }
         if let Some(script) = prints.script {
             return (

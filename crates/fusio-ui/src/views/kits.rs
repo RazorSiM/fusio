@@ -146,7 +146,7 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
             .align_y(alignment::Vertical::Center);
             mouse_area(row_with_edit)
                 .on_enter(Message::HoverColour(Some(name.to_owned())))
-                .on_exit(Message::HoverColour(None))
+                .on_exit(Message::LeaveColour(name.to_owned()))
                 .into()
         } else {
             swatch
@@ -192,7 +192,7 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
             .align_y(alignment::Vertical::Center);
             mouse_area(row_with_edit)
                 .on_enter(Message::HoverStyle(Some(style.name.clone())))
-                .on_exit(Message::HoverStyle(None))
+                .on_exit(Message::LeaveStyle(style.name.clone()))
                 .into()
         } else {
             style_row
@@ -297,8 +297,8 @@ fn kits_sidebar(studio: &Studio) -> Element<'_, Message> {
                 turn: Message::TurnKit(n),
                 move_up,
                 move_down,
-                on_enter_drop: is_drop_target.then(|| Message::HoverKitDrop(Some(dest))),
-                on_exit_drop: is_drop_target.then(|| Message::HoverKitDrop(None)),
+                on_enter_drop: is_drop_target.then(|| Message::HoverKitDrop(Some(dest.clone()))),
+                on_exit_drop: is_drop_target.then(|| Message::LeaveKitDrop(dest)),
             },
         )
     });
@@ -375,7 +375,7 @@ fn drop_new_kit_zone(studio: &Studio) -> Element<'_, Message> {
     });
     mouse_area(btn)
         .on_enter(Message::HoverKitDrop(Some(MoveDestination::NewKit)))
-        .on_exit(Message::HoverKitDrop(None))
+        .on_exit(Message::LeaveKitDrop(MoveDestination::NewKit))
         .into()
 }
 

@@ -559,6 +559,48 @@ impl Studio {
         keys
     }
 
+    /// Resolve a single unambiguous per-key script override across `keys` if they all belong to
+    /// one kit and agree on `(script, script_only, small_kana)`.
+    pub(crate) fn promotable_script_override(
+        &self,
+        keys: &[KeyAt],
+    ) -> Option<(
+        String,
+        Option<fusio_core::surface::legends::Script>,
+        bool,
+        bool,
+    )> {
+        let first = *keys.first()?;
+        let kit_id = &self.keyset.kits.get(first.kit)?.id;
+        if keys.iter().any(|at| at.kit != first.kit) {
+            return None;
+        }
+        let mut resolved: Option<(Option<fusio_core::surface::legends::Script>, bool, bool)> = None;
+        for &at in keys {
+            let Some(prints) = self
+                .entry(at)
+                .and_then(|e| e.prints.as_ref())
+                .filter(|p| !p.blank && p.text.is_none())
+            else {
+                continue;
+            };
+            let current = (
+                prints.script,
+                prints.script_only && prints.script.is_some(),
+                prints.small_kana && prints.script.is_some_and(has_small),
+            );
+            if let Some(prev) = resolved {
+                if prev != current {
+                    return None;
+                }
+            } else {
+                resolved = Some(current);
+            }
+        }
+        let (script, script_only, small_kana) = resolved?;
+        Some((kit_id.clone(), script, script_only, small_kana))
+    }
+
     /// Apply a choice from the Inspector `Prints` block or inline typing presets in 1 Undo step.
     #[expect(
         clippy::too_many_lines,
@@ -717,7 +759,7 @@ impl Studio {
                     keys: self.selected_keys(),
                     change: KeyChange {
                         prints: Some(Some(KeyPrints {
-                            text: Some(String::new()),
+                            blank: true,
                             ..KeyPrints::default()
                         })),
                         art: Some(None),
@@ -740,22 +782,20 @@ impl Studio {
                 self.custom_print.open = false;
             }
             PrintChoice::ApplyToWholeKit => {
-                let Some(first) = self.selected.first().copied() else {
+                let Some((kit_id, script, script_only, small_kana)) =
+                    self.promotable_script_override(&self.selected)
+                else {
                     return;
                 };
-                let kit = self.key(first).0;
-                let kit_id = kit.id.clone();
-                let mut options = kit.options.clone();
-                if let Some(entry) = self.entry(first)
-                    && let Some(prints) = &entry.prints
-                {
-                    options = LegendOptions {
-                        script: prints.script,
-                        script_only: prints.script_only && prints.script.is_some(),
-                        small_kana: prints.small_kana && prints.script.is_some_and(has_small),
-                        ..options
-                    };
-                }
+                let Some(kit) = self.keyset.kits.iter().find(|k| k.id == kit_id) else {
+                    return;
+                };
+                let options = LegendOptions {
+                    script,
+                    script_only,
+                    small_kana,
+                    ..kit.options.clone()
+                };
                 edits.push(Edit::SetKitLegends {
                     id: kit_id.clone(),
                     options,
@@ -766,7 +806,11 @@ impl Studio {
                         .keys
                         .iter()
                         .enumerate()
-                        .filter(|(_, k)| k.prints.as_ref().is_some_and(|p| p.text.is_none()))
+                        .filter(|(_, k)| {
+                            k.prints
+                                .as_ref()
+                                .is_some_and(|p| !p.blank && p.text.is_none())
+                        })
                         .map(|(idx, _)| KeyRef {
                             kit: kit_id.clone(),
                             key: idx,
@@ -822,8 +866,12 @@ impl Studio {
 
     /// Live-apply custom text from the Inspector `Your own` box (1 cap or 1-grapheme-per-cap
     /// across multiple selected caps in reading order) as a single Undo step.
-    pub fn apply_custom_print_text(&mut self, text: String) {
-        self.custom_print.text.clone_from(&text);
+    #[expect(
+        clippy::too_many_lines,
+        reason = "handles single-cap, same-on-all, and one-grapheme-per-cap live edits together"
+    )]
+    pub fn apply_custom_print_text(&mut self, text: &str) {
+        text.clone_into(&mut self.custom_print.text);
         self.custom_print.warning = None;
         if self.selected.is_empty() {
             return;
@@ -852,14 +900,17 @@ impl Studio {
                         },
                     });
                 }
+            } else if text.trim().is_empty() {
+                first_warning = Some("Enter at least one visible character.".to_owned());
             } else {
-                match self.resolve_text_font(&text) {
+                let trimmed = text.trim().to_owned();
+                match self.resolve_text_font(&trimmed) {
                     Ok(family) => {
                         edits.push(Edit::ChangeKeys {
                             keys: ordered.iter().map(|at| at.in_file(&self.keyset)).collect(),
                             change: KeyChange {
                                 prints: Some(Some(KeyPrints {
-                                    text: Some(text),
+                                    text: Some(trimmed),
                                     family,
                                     ..KeyPrints::default()
                                 })),
@@ -873,7 +924,7 @@ impl Studio {
                 }
             }
         } else {
-            let graphemes = split_graphemes(&text);
+            let graphemes = split_graphemes(text);
             for (idx, &at) in ordered.iter().enumerate() {
                 let kref = at.in_file(&self.keyset);
                 if let Some(g) = graphemes.get(idx) {
@@ -949,8 +1000,8 @@ impl Studio {
     }
 
     pub fn inline_type_changed(&mut self, text: String) {
-        let warning = (!text.is_empty())
-            .then(|| self.resolve_text_font(&text).err())
+        let warning = (!text.trim().is_empty())
+            .then(|| self.resolve_text_font(text.trim()).err())
             .flatten();
         if let Some(inline) = &mut self.inline_type {
             inline.text = text;
@@ -967,7 +1018,7 @@ impl Studio {
         if !spatial::has(&self.keyset, inline.key) {
             return;
         }
-        let trimmed = inline.text.as_str();
+        let trimmed = inline.text.trim();
         if !trimmed.is_empty() {
             match self.resolve_text_font(trimmed) {
                 Ok(family) => {
@@ -1414,9 +1465,7 @@ impl Studio {
             let zoom = camera.zoom.max(40.0);
             self.look_at(Camera { middle, zoom });
         }
-        self.reveal(at.kit);
-        self.kit = at.kit;
-        self.selected = vec![at];
+        self.set_selected_keys(vec![at]);
     }
 
     /// The names of the project's novelties.

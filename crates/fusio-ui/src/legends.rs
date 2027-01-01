@@ -257,6 +257,7 @@ impl Studio {
                         legend: Some(id),
                         form: Some(None),
                         art: Some(None),
+                        prints: Some(None),
                         ..KeyChange::default()
                     };
                     self.edit(false, |_| Edit::ChangeKeys { keys, change });
@@ -510,22 +511,30 @@ impl Studio {
         let Some(rel) = rel else {
             return;
         };
-        let path = self.project.folder().join(rel);
-        if !path.is_file() {
-            self.refused = Some(format!("{} is not on disk", path.display()));
-            return;
-        }
-        let launched = if cfg!(target_os = "macos") {
-            std::process::Command::new("open").arg(&path).spawn()
-        } else if cfg!(target_os = "windows") {
-            std::process::Command::new("cmd")
-                .args(["/C", "start", ""])
-                .arg(&path)
-                .spawn()
-        } else {
-            std::process::Command::new("xdg-open").arg(&path).spawn()
+        let path = match safe_project_svg(self.project.folder(), &rel) {
+            Ok(path) => path,
+            Err(err) => {
+                self.refused = Some(err);
+                return;
+            }
         };
-        if let Err(err) = launched {
+        let mut cmd = if cfg!(target_os = "macos") {
+            let mut c = std::process::Command::new("open");
+            c.arg(&path);
+            c
+        } else if cfg!(target_os = "windows") {
+            let mut c = fusio_core::process::quiet("explorer");
+            c.arg(&path);
+            c
+        } else {
+            let mut c = std::process::Command::new("xdg-open");
+            c.arg(&path);
+            c
+        };
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if let Err(err) = cmd.spawn() {
             self.refused = Some(format!("could not open SVG: {err}"));
         }
     }
@@ -589,12 +598,64 @@ impl Studio {
     }
 }
 
+/// Resolve a project-relative SVG path, rejecting traversal and symlinks escaping `folder`.
+pub(crate) fn safe_project_svg(
+    folder: &std::path::Path,
+    rel: &str,
+) -> Result<std::path::PathBuf, String> {
+    if rel.is_empty() || fusio_core::files::leads_outside(rel) {
+        return Err(format!("refusing to open path outside project: {rel}"));
+    }
+    let path = folder.join(rel);
+    if !path.is_file() {
+        return Err(format!("{} is not on disk", path.display()));
+    }
+    let root = folder
+        .canonicalize()
+        .map_err(|err| format!("could not resolve project folder: {err}"))?;
+    let resolved = path
+        .canonicalize()
+        .map_err(|err| format!("could not resolve SVG path: {err}"))?;
+    if !resolved.starts_with(&root) {
+        return Err(format!("refusing to open SVG outside project: {rel}"));
+    }
+    Ok(resolved)
+}
+
 /// What changes a key into one that wears a novelty, or none.
 pub fn wear(novelty: Option<&str>) -> KeyChange {
     KeyChange {
         art: Some(novelty.map(|name| Art::from(name.to_owned()))),
-        // A novelty prints instead of the legend, in no form of it.
+        // A novelty prints instead of the legend, in no form or print override of it.
         form: novelty.map(|_| None),
+        prints: novelty.map(|_| None),
         ..KeyChange::default()
+    }
+}
+
+#[cfg(test)]
+mod path_safety_tests {
+    use super::safe_project_svg;
+
+    #[test]
+    fn safe_project_svg_rejects_traversal_and_outside_symlinks() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let good = root.path().join("novelties/ok.svg");
+        let bad_target = outside.path().join("secret.svg");
+        std::fs::create_dir_all(good.parent().unwrap()).unwrap();
+        std::fs::write(&good, "<svg/>").unwrap();
+        std::fs::write(&bad_target, "<svg/>").unwrap();
+
+        assert!(safe_project_svg(root.path(), "novelties/ok.svg").is_ok());
+        assert!(safe_project_svg(root.path(), "../outside.svg").is_err());
+        assert!(safe_project_svg(root.path(), "novelties/../../outside.svg").is_err());
+
+        #[cfg(unix)]
+        {
+            let link = root.path().join("novelties/escape.svg");
+            std::os::unix::fs::symlink(&bad_target, &link).unwrap();
+            assert!(safe_project_svg(root.path(), "novelties/escape.svg").is_err());
+        }
     }
 }

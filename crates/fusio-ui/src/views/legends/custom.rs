@@ -642,6 +642,7 @@ fn keys<'a>(studio: &'a Studio, id: &str) -> Element<'a, Message> {
             legend: Some(id.to_owned()),
             form: Some(None),
             art: Some(None),
+            prints: Some(None),
             ..KeyChange::default()
         };
         secondary(

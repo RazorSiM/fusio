@@ -132,6 +132,8 @@ pub enum Message {
     MoveSelectedTo(MoveDestination),
     /// Track sidebar kit drop target hover while dragging keys from the sheet.
     HoverKitDrop(Option<MoveDestination>),
+    /// Clear sidebar kit drop target only if it still matches this destination.
+    LeaveKitDrop(MoveDestination),
     /// Filter/isolate caps on the sheet by board usage (`None` = All).
     IsolateByBoard(Option<BoardIsolation>),
     /// Jump to Boards & Coverage on a board with its one-question missing-caps card open.
@@ -152,8 +154,12 @@ pub enum Message {
     ApplyStyleToSelection(String),
     /// Preview a hovered palette colour on the currently selected caps without an Undo step.
     HoverColour(Option<String>),
+    /// Clear hovered palette colour only if it still matches this name.
+    LeaveColour(String),
     /// Preview a hovered style on the currently selected caps without an Undo step.
     HoverStyle(Option<String>),
+    /// Clear hovered style only if it still matches this name.
+    LeaveStyle(String),
     /// Track keyboard modifiers for Shift-clicking group chips and overlays.
     ModifiersChanged(keyboard::Modifiers),
     /// Change what the selected caps print (script, Latin, modifier form, blank, reset, or promote to kit).
@@ -992,6 +998,11 @@ impl Studio {
                 // Only arm a sidebar drop target while an actual sheet drag is live.
                 self.hovered_kit_drop = target.filter(|_| self.project.history().is_live());
             }
+            Message::LeaveKitDrop(dest) => {
+                if self.hovered_kit_drop.as_ref() == Some(&dest) {
+                    self.hovered_kit_drop = None;
+                }
+            }
             Message::IsolateByBoard(isolation) => self.isolate_by_board(isolation),
             Message::OpenBoardQuestion(board) => self.open_board_question(&board),
             Message::SetSheetMode(mode) => self.sheet_mode = mode,
@@ -1001,6 +1012,11 @@ impl Studio {
                 self.move_target = None;
                 self.hovered_kit_drop = None;
                 self.hover_colour = None;
+                self.hover_style = None;
+                self.inline_type = None;
+                self.add_cap = None;
+                self.context_menu = None;
+                self.custom_print = CustomPrintState::default();
                 self.panel = None;
                 self.selected_case = if self.keyset.placements.is_empty() {
                     CaseFocus::None
@@ -1019,8 +1035,18 @@ impl Studio {
             Message::HoverColour(name) => {
                 self.hover_colour = name.filter(|_| !self.selected.is_empty());
             }
+            Message::LeaveColour(name) => {
+                if self.hover_colour.as_deref() == Some(name.as_str()) {
+                    self.hover_colour = None;
+                }
+            }
             Message::HoverStyle(name) => {
                 self.hover_style = name.filter(|_| !self.selected.is_empty());
+            }
+            Message::LeaveStyle(name) => {
+                if self.hover_style.as_deref() == Some(name.as_str()) {
+                    self.hover_style = None;
+                }
             }
             Message::ModifiersChanged(mods) => self.modifiers = mods,
             Message::SetSelectedPrints(_)
@@ -1178,10 +1204,10 @@ impl Studio {
                 self.custom_print.mode = mode;
                 if !self.custom_print.text.is_empty() {
                     let text = self.custom_print.text.clone();
-                    self.apply_custom_print_text(text);
+                    self.apply_custom_print_text(&text);
                 }
             }
-            Message::CustomPrintChanged(text) => self.apply_custom_print_text(text),
+            Message::CustomPrintChanged(text) => self.apply_custom_print_text(&text),
             Message::CommitCustomPrint => self.keep_going_on(),
             Message::StartInlineType(key) => self.start_inline_type(key),
             Message::InlineTypeChanged(text) => self.inline_type_changed(text),
@@ -1251,8 +1277,12 @@ impl Studio {
         }
     }
 
-    pub(crate) fn select_keys(&mut self, mut keys: Vec<KeyAt>) {
+    pub(crate) fn select_keys(&mut self, keys: Vec<KeyAt>) {
         self.see_keys();
+        self.set_selected_keys(keys);
+    }
+
+    pub(crate) fn set_selected_keys(&mut self, mut keys: Vec<KeyAt>) {
         keys.retain(|&at| spatial::has(&self.keyset, at));
         keys.sort_unstable();
         keys.dedup();
@@ -1442,9 +1472,11 @@ impl Studio {
                 self.see_keys();
                 self.reveal(kit);
                 let own = self.keyset.kits.get(kit);
-                let keys = 0..own.map_or(0, |kit| kit.keys.len());
-                self.selected = keys.map(|key| KeyAt { kit, key }).collect();
-                self.caps.clear();
+                let keys = (0..own.map_or(0, |kit| kit.keys.len()))
+                    .map(|key| KeyAt { kit, key })
+                    .collect();
+                self.select_keys(keys);
+                self.kit = kit;
             }
             Message::ShowColourway(name) | Message::FindColourway(name) => {
                 self.colourway = name;
@@ -1672,9 +1704,9 @@ impl Studio {
             return;
         };
         let area = (own.bounds() + own.at.to_vec2()).inflate(1.75, 0.75);
+        self.set_selected_keys(Vec::new());
         self.reveal(kit);
         self.kit = kit;
-        self.selected.clear();
         self.look_at(Camera::on(area, self.sheet_size, self.scale));
     }
 
@@ -2058,20 +2090,12 @@ impl Studio {
         self.isolation = isolation;
         let keys = self.isolated_keys().to_vec();
         if self.isolation.is_some() {
-            let kits: BTreeSet<usize> = keys.iter().map(|at| at.kit).collect();
-            for kit in kits {
-                self.reveal(kit);
-            }
-            if let Some(first) = keys.first() {
-                self.kit = first.kit;
-            }
-            self.selected = keys;
+            self.select_keys(keys);
         } else {
-            self.selected.clear();
+            self.select_keys(Vec::new());
         }
         self.move_target =
             (auto_stage_new && !self.selected.is_empty()).then_some(MoveDestination::NewKit);
-        self.caps.clear();
     }
 
     fn add_empty_kit(&mut self) {
@@ -2079,10 +2103,9 @@ impl Studio {
         if self.edited(false, |_| edit)
             && let Some(idx) = self.keyset.kits.iter().position(|k| k.id == new_id)
         {
+            self.set_selected_keys(Vec::new());
             self.kit = idx;
             self.reveal(idx);
-            self.selected.clear();
-            self.caps.clear();
         }
     }
 
@@ -2183,14 +2206,14 @@ impl Studio {
             self.isolation = None;
             self.move_target = None;
             if let Some(kit_idx) = self.keyset.kits.iter().position(|k| k.id == dest_id) {
-                self.reveal(kit_idx);
-                self.kit = kit_idx;
                 let total = self.keyset.kits[kit_idx].keys.len();
-                self.selected = (before_dest_len..total)
+                let moved = (before_dest_len..total)
                     .map(|key| KeyAt { kit: kit_idx, key })
                     .collect();
+                self.set_selected_keys(moved);
+                self.reveal(kit_idx);
+                self.kit = kit_idx;
             }
-            self.caps.clear();
         }
     }
 
@@ -2220,10 +2243,11 @@ impl Studio {
         if !self.edited(false, |_| Edit::Several(edits)) {
             return;
         }
-        let new = spatial::keys(&self.keyset).map(|(at, _, _)| at);
-        self.selected = new
+        let new_keys = spatial::keys(&self.keyset)
+            .map(|(at, _, _)| at)
             .filter(|at| before.get(at.kit).is_none_or(|n| at.key >= *n))
             .collect();
+        self.set_selected_keys(new_keys);
     }
 
     fn find_overlaps(&mut self) {
@@ -2255,8 +2279,11 @@ impl Message {
             | Self::Follow(_)
             | Self::Asked(_)
             | Self::HoverKitDrop(_)
+            | Self::LeaveKitDrop(_)
             | Self::HoverColour(_)
+            | Self::LeaveColour(_)
             | Self::HoverStyle(_)
+            | Self::LeaveStyle(_)
             | Self::ModifiersChanged(_)
             | Self::InQmk(_)
             | Self::InImport(import::Message::Came(_) | import::Message::Sized(_)) => true,
@@ -2295,13 +2322,15 @@ impl Message {
                 Edit::RenameColour { name, new },
                 Self::OpenColour(own)
                 | Self::ApplyColourToSelection(own)
-                | Self::HoverColour(Some(own)),
+                | Self::HoverColour(Some(own))
+                | Self::LeaveColour(own),
             )
             | (
                 Edit::RenameStyle { name, new },
                 Self::OpenStyle(own)
                 | Self::ApplyStyleToSelection(own)
-                | Self::HoverStyle(Some(own)),
+                | Self::HoverStyle(Some(own))
+                | Self::LeaveStyle(own),
             )
             | (
                 Edit::RenameColourway { name, new },
@@ -4745,5 +4774,150 @@ mod tests {
         assert!(studio.palette.open);
         studio.change(Message::Leave);
         assert!(!studio.palette.open);
+    }
+
+    #[test]
+    fn wave3_p1_blank_whitespace_apply_kit_prints_hover_and_selection_fixes() {
+        use fusio_core::surface::legends::Script;
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+        let key_b = named(&studio, "B");
+        let key_c = named(&studio, "C");
+
+        // 1. Blank choice sets KeyPrints.blank (zero validation errors), whitespace custom text
+        //    is refused, and OnePerCap "A B" skips whitespace.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::SetSelectedPrints(PrintChoice::Blank));
+        assert!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .is_some_and(|p| p.blank && p.text.is_none())
+        );
+        assert_eq!(studio.compiled.errors, []);
+
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("   ".to_owned()));
+        assert!(studio.custom_print.warning.is_some());
+        assert!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .is_some_and(|p| p.blank)
+        );
+        studio.change(Message::StartInlineType(key_a));
+        studio.change(Message::InlineTypeChanged("   ".to_owned()));
+        studio.change(Message::CommitInlineType { advance: false });
+        assert!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .is_some_and(|p| p.blank)
+        );
+
+        studio.change(Message::Select(vec![key_a, key_b]));
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("A B".to_owned()));
+        assert_eq!(
+            studio
+                .entry(key_a)
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("A")
+        );
+        assert_eq!(
+            studio
+                .entry(key_b)
+                .unwrap()
+                .prints
+                .as_ref()
+                .and_then(|p| p.text.as_deref()),
+            Some("B")
+        );
+        assert_eq!(studio.compiled.errors, []);
+
+        // 2. ApplyToWholeKit resolves unambiguous script override even when selected[0] is plain
+        //    or custom text, and refuses conflicting overrides or multi-kit selections.
+        studio.change(Message::Select(vec![key_c]));
+        studio.change(Message::SetSelectedPrints(PrintChoice::Script(
+            Script::Hangul,
+        )));
+        studio.change(Message::Select(vec![key_a, key_c]));
+        assert_eq!(
+            studio.promotable_script_override(&studio.selected),
+            Some(("base".to_owned(), Some(Script::Hangul), false, false))
+        );
+        studio.change(Message::SetSelectedPrints(PrintChoice::ApplyToWholeKit));
+        assert_eq!(
+            studio.key(key_c).0.options.script,
+            Some(Script::Hangul),
+            "kit should adopt Hangul from key_c even though key_a was selected[0]"
+        );
+        assert_eq!(studio.entry(key_c).unwrap().prints, None);
+    }
+
+    #[test]
+    fn wave3_p1_novelty_custom_legend_hover_and_selection_cleanup() {
+        use fusio_core::surface::legends::Script;
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+
+        // 3. Applying a novelty or custom legend clears KeyEntry.prints.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::Edit(Edit::ChangeKeys {
+            keys: vec![key_a.in_file(&studio.keyset)],
+            change: crate::legends::wear(Some("fusio/pour")),
+        }));
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+        assert_eq!(studio.compiled.errors, []);
+
+        studio.change(Message::SetSelectedPrints(PrintChoice::Script(
+            Script::Hiragana,
+        )));
+        assert!(studio.entry(key_a).unwrap().prints.is_some());
+        studio.change(Message::InLegends(legends::Message::PutLegendOn(
+            "A".to_owned(),
+            vec![key_a.in_file(&studio.keyset)],
+        )));
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // 4. Identity-bearing Leave* messages ignore stale exits after entering another row.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::HoverColour(Some("Ink".to_owned())));
+        studio.change(Message::LeaveColour("Plaster".to_owned()));
+        assert_eq!(studio.hover_colour.as_deref(), Some("Ink"));
+        studio.change(Message::LeaveColour("Ink".to_owned()));
+        assert_eq!(studio.hover_colour, None);
+
+        studio.change(Message::HoverStyle(Some("alpha".to_owned())));
+        studio.change(Message::LeaveStyle("mod".to_owned()));
+        assert_eq!(studio.hover_style.as_deref(), Some("alpha"));
+        studio.change(Message::LeaveStyle("alpha".to_owned()));
+        assert_eq!(studio.hover_style, None);
+
+        // 5. SelectKit resets stale custom_print baseline and selected_case; SelectCase resets
+        //    inline_type/add_cap/context_menu/hover_style.
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::ToggleCustomPrint(true));
+        studio.change(Message::CustomPrintChanged("X".to_owned()));
+        studio.change(Message::SelectCase);
+        assert!(!studio.custom_print.open);
+        assert_eq!(studio.hover_style, None);
+        assert!(studio.inline_type.is_none());
+        assert!(studio.add_cap.is_none());
+        studio.change(Message::SelectKit(0));
+        assert_eq!(studio.selected_case, CaseFocus::None);
+        assert!(!studio.custom_print.open);
+        assert_eq!(studio.kit, 0);
     }
 }
