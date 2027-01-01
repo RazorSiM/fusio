@@ -40,6 +40,7 @@ use crate::canvas::camera::Camera;
 use crate::components::COMMAND;
 use crate::hsv::Hsv;
 use crate::import::{self, Import};
+use crate::iso::{self, IsoBuilder};
 use crate::jobs::{Board, Done, Job, Picture, Sheet};
 use crate::legends::{self, Legends};
 use crate::palette::{self, PaletteState};
@@ -252,6 +253,7 @@ pub enum Message {
     /// Draw again after that has failed.
     DrawAgain,
     InBoards(boards::Message),
+    InIso(iso::Message),
     InLegends(legends::Message),
     InRender(render::Message),
     InImport(import::Message),
@@ -467,6 +469,7 @@ pub struct Studio {
     pub project: Project,
     pub tab: Tab,
     pub boards: Boards,
+    pub iso: IsoBuilder,
     pub legends: Legends,
     pub render: Render,
     pub import: Import,
@@ -597,6 +600,7 @@ impl Studio {
             project,
             tab: Tab::default(),
             boards: Boards::default(),
+            iso: IsoBuilder::default(),
             legends: Legends::default(),
             render: Render::default(),
             import: Import::default(),
@@ -935,7 +939,17 @@ impl Studio {
             | Message::CommitCustomPrint
             | Message::InlineTypeChanged(_)
             | Message::AddCapLegend(_)
-            | Message::AddCapWidth(_) => Used::Field,
+            | Message::AddCapWidth(_)
+            | Message::InIso(
+                iso::Message::KitName(_)
+                | iso::Message::CustomName(_)
+                | iso::Message::CustomLegend(_),
+            ) => Used::Field,
+            Message::Leave
+                if self.panel == Some(Panel::Iso) && self.iso.custom_editor.is_some() =>
+            {
+                Used::Panel
+            }
             Message::Select(_)
             | Message::SelectKit(_)
             | Message::ShowKey(_)
@@ -951,7 +965,10 @@ impl Studio {
             | Message::Undo
             | Message::Redo
             | Message::Fit => self.last_used,
-            Message::Open(_) | Message::OpenColour(_) | Message::OpenStyle(_) => Used::Panel,
+            Message::Open(_)
+            | Message::OpenColour(_)
+            | Message::OpenStyle(_)
+            | Message::InIso(_) => Used::Panel,
             _ if self.panel.is_some() => Used::Panel,
             _ => Used::Sheet,
         }
@@ -1104,7 +1121,10 @@ impl Studio {
                 self.panel = colour.map(|hsv| Panel::Colour { name, hsv });
             }
             Message::OpenStyle(name) => self.panel = Some(Panel::Style { name }),
-            Message::ClosePanel => self.panel = None,
+            Message::ClosePanel => {
+                self.iso.custom_editor = None;
+                self.panel = None;
+            }
             Message::Leave => self.leave(),
             Message::Follow(change) => {
                 let reloaded = self.project.follow(change);
@@ -1377,7 +1397,8 @@ impl Studio {
             | Message::ShowKit(_)
             | Message::AddEmptyKit
             | Message::TryAnother
-            | Message::Open(Panel::Colour { .. }) => {
+            | Message::InIso(iso::Message::Open)
+            | Message::Open(Panel::Colour { .. } | Panel::Iso) => {
                 if self.tab != Tab::Kits {
                     self.go(Tab::Kits);
                 }
@@ -1449,6 +1470,9 @@ impl Studio {
         if self.tab == Tab::Legends && self.panel.is_none() && self.leave_legends() {
             return;
         }
+        if self.panel == Some(Panel::Iso) && self.iso.custom_editor.take().is_some() {
+            return;
+        }
         if self.panel.take().is_none() {
             self.isolation = None;
             self.selected.clear();
@@ -1466,6 +1490,7 @@ impl Studio {
             Message::Go(tab) => self.go(tab),
             Message::Render => self.render_outdated(),
             Message::InBoards(message) => self.in_boards(message),
+            Message::InIso(message) => self.in_iso(message),
             Message::InLegends(message) => self.in_legends(message),
             Message::InRender(message) => self.in_render(message),
             Message::InImport(message) => self.in_import(message),
@@ -5192,5 +5217,71 @@ mod tests {
             shown.find("Mixed:").is_err(),
             "Shift + Space should not render a bogus Mixed note"
         );
+    }
+
+    #[test]
+    fn opening_iso_panel_takes_keyboard_focus_from_sheet_and_escape_steps_back_from_custom_editor()
+    {
+        let mut studio = opened(&DARK);
+        let pressed = |key: Named| keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(key),
+            modified_key: keyboard::Key::Named(key),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        };
+        let at = named(&studio, "F1");
+        let before_count = studio.keyset.kits[at.kit].keys.len();
+        let before_pos = studio.key(at).1.rect;
+        studio.change(Message::Select(vec![at]));
+        assert!(studio.keys_are_for_sheet());
+        assert_eq!(studio.last_used, Used::Sheet);
+
+        // Opening `+ ISO` must switch last_used to Used::Panel so Delete/Backspace/Arrows do not
+        // mutate selected caps behind the panel.
+        studio.change(Message::InIso(iso::Message::Open));
+        assert_eq!(studio.panel, Some(Panel::Iso));
+        assert_eq!(studio.last_used, Used::Panel);
+        assert!(!studio.keys_are_for_sheet());
+        for key in [
+            Named::Backspace,
+            Named::Delete,
+            Named::ArrowLeft,
+            Named::ArrowRight,
+            Named::ArrowUp,
+            Named::ArrowDown,
+        ] {
+            assert!(
+                shortcut_in_panel(pressed(key)).is_none(),
+                "{key:?} must not trigger sheet actions while Panel::Iso is open"
+            );
+        }
+        assert_eq!(studio.keyset.kits[at.kit].keys.len(), before_count);
+        assert_eq!(studio.key(at).1.rect, before_pos);
+
+        // Opening Custom Locale Editor and pressing Escape returns to ISO Builder (keeping
+        // Panel::Iso open and sheet keys blocked), then a second Escape closes Panel::Iso.
+        studio.change(Message::InIso(iso::Message::OpenNewCustom));
+        assert!(studio.iso.custom_editor.is_some());
+        studio.change(Message::Leave);
+        assert!(
+            studio.iso.custom_editor.is_none(),
+            "first Escape should close only the Custom Locale Editor"
+        );
+        assert_eq!(
+            studio.panel,
+            Some(Panel::Iso),
+            "Panel::Iso must remain open after stepping back from Custom Locale Editor"
+        );
+        assert_eq!(studio.last_used, Used::Panel);
+        assert!(!studio.keys_are_for_sheet());
+
+        studio.change(Message::Leave);
+        assert_eq!(studio.panel, None, "second Escape should close Panel::Iso");
+        assert!(studio.keys_are_for_sheet());
     }
 }

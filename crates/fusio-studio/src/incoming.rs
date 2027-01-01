@@ -132,6 +132,7 @@ pub fn add_layout(
     let name = free_name(&name, "-", keyset.placements.names());
     let placement = Placement {
         layout: LayoutRef::File(path.to_owned()),
+        locale: None,
         kits: keyset.kits.iter().map(|kit| kit.kit.clone()).collect(),
         fill: None,
         swap: NameMap::default(),

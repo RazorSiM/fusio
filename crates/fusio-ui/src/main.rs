@@ -28,6 +28,7 @@ mod hsv;
 mod hub;
 mod icons;
 mod import;
+mod iso;
 mod jobs;
 mod legends;
 mod palette;

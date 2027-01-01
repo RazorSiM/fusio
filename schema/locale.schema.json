@@ -1,0 +1,56 @@
+{
+  "$defs": {
+    "IsoLocale": {
+      "description": "A built-in ISO national keyboard layout.\n\n- `iso`: Physical US-ISO baseline (ISO Enter, 1.25u Shift, `AltGr`, ISO #, ISO \\).\n- `uk`: United Kingdom (ISO-GB QWERTY).\n- `de`: German (DE / AT QWERTZ).\n- `se-fi`: Swedish and Finnish (Nordic QWERTY).\n- `dk`: Danish (Nordic QWERTY).\n- `no`: Norwegian (Nordic QWERTY).\n- `fr`: French (AZERTY).\n- `it`: Italian (QWERTY).\n- `es`: Spanish (QWERTY).\n- `pt`: Portuguese (QWERTY).\n- `ch`: Swiss German and French (QWERTZ).\n- `be`: Belgian (AZERTY).\n- `nl`: Dutch (ISO).\n- `pl`: Polish (Programmers ISO).\n- `cz`: Czech (QWERTZ).\n- `hu`: Hungarian (QWERTZ).\n- `is`: Icelandic (QWERTY).\n- `tr`: Turkish (Q).",
+      "enum": [
+        "iso",
+        "uk",
+        "de",
+        "se-fi",
+        "dk",
+        "no",
+        "fr",
+        "it",
+        "es",
+        "pt",
+        "ch",
+        "be",
+        "nl",
+        "pl",
+        "cz",
+        "hu",
+        "is",
+        "tr"
+      ],
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A custom ISO national layout: a built-in locale to start from and the physical ISO seats whose legends differ from it.",
+  "properties": {
+    "$schema": {"description": "Where this file's JSON Schema is, for editors.", "type": "string"},
+    "base": {
+      "$ref": "#/$defs/IsoLocale",
+      "default": "iso",
+      "description": "The built-in ISO locale to start from (left out: `iso`, the physical US-ISO baseline)."
+    },
+    "keys": {
+      "additionalProperties": {"type": "string"},
+      "description": "Physical ISO seat names (such as `` ` ``, `2`, `[`, `;`, `'`, `ISO #`, `ISO \\`, `Y`, `Z`, `,`, `.`, `/`) mapped to the legend printed there, overriding `base`.",
+      "type": "object"
+    },
+    "name": {
+      "description": "The locale's name, such as `Romanian` or `Swiss Custom`.",
+      "type": "string"
+    },
+    "schema_version": {
+      "const": 1,
+      "description": "The version of the file format.",
+      "type": "integer"
+    }
+  },
+  "required": ["schema_version", "name"],
+  "title": "Fusio ISO locale",
+  "type": "object"
+}

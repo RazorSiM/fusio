@@ -1,11 +1,14 @@
 //! Putting a new keyset together: what it has at the left, and what that looks like at the right.
 
+use fusio_core::kit::iso::{IsoBundle, IsoLocale};
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_studio::palettes::{PALETTES, Palette};
-use fusio_studio::scaffold::{Git, KitGrouping, Start, StartMode, WIZARD_BOARDS, short};
+use fusio_studio::scaffold::{
+    Git, KitGrouping, SCHEMA_FILES, Start, StartMode, StartSummary, WIZARD_BOARDS, short,
+};
 use iced::widget::{
     Column, Row, button, canvas, column, container, responsive, row, scrollable, space, text,
     text_input,
@@ -148,11 +151,21 @@ fn form<'a>(
     let kitting_section: Piece = if start.mode == StartMode::BoardFirst {
         board_first_section(tokens, wizard, columns)
     } else {
-        let chosen = format!(
-            "{} selected · {}",
-            start.kits.len(),
-            count(start.caps(), "cap")
-        );
+        let drawn = active_drawn(wizard);
+        let total_caps = drawn.map_or_else(|| start.caps(), |d| d.outlook.summary().caps);
+        let chosen = if start.iso_locales.is_empty() {
+            format!(
+                "{} selected · {}",
+                start.kits.len(),
+                count(total_caps, "cap")
+            )
+        } else {
+            format!(
+                "{} selected + ISO · {}",
+                start.kits.len(),
+                count(total_caps, "cap")
+            )
+        };
         column![
             titled(tokens, "Starter Kits", chosen),
             kits(tokens, start, columns),
@@ -167,6 +180,7 @@ fn form<'a>(
             profiles(tokens, start.profile),
         ],
         kitting_section,
+        iso_section(tokens, start),
         // Without a picture, what is beside it has its place here.
         failed(tokens, wizard).filter(|_| !has_picture),
         options(tokens, start),
@@ -217,7 +231,7 @@ fn board_first_section<'a>(
     let ordered = start.ordered_boards();
     let primary_board = ordered.first().copied();
     let drawn = active_drawn(wizard);
-    let total_caps = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
+    let total_caps = drawn.map_or_else(|| start.caps(), |d| d.outlook.summary().caps);
     let deduped = drawn.map_or(0, |d| d.outlook.deduped_count);
 
     let right_stats = if total_caps > 0 {
@@ -332,6 +346,15 @@ fn grouping_card<'a>(
         ),
     ];
     let group_toggle = owned_segments(tokens, &group_choices);
+    let detail = if start.grouping == KitGrouping::BasePlusAddons && addon_kits.len() > 1 {
+        addon_kits
+            .iter()
+            .map(|(_, name, n)| format!("{name} ({n})"))
+            .collect::<Vec<_>>()
+            .join(" + ")
+    } else {
+        "You can drag caps between kits or split them anytime later.".to_owned()
+    };
     container(
         row![
             column![
@@ -345,12 +368,7 @@ fn grouping_card<'a>(
                     SM,
                     tokens.ink,
                 ),
-                label(
-                    "You can drag caps between kits or split them anytime later.",
-                    SANS,
-                    XS,
-                    tokens.muted,
-                ),
+                text(detail).font(SANS).size(XS).color(tokens.muted),
             ]
             .spacing(2),
             space::horizontal(),
@@ -588,6 +606,81 @@ fn kits<'a>(tokens: &'static Tokens, start: &Start, columns: usize) -> Piece<'a>
     grid(cards, columns)
 }
 
+/// Compact ISO & International language picker in the New Keyset wizard.
+fn iso_section<'a>(tokens: &'static Tokens, start: &Start) -> Piece<'a> {
+    let status = if start.iso_locales.is_empty() {
+        "Optional — adds a deduplicated ISO add-on kit + localized preview".to_owned()
+    } else {
+        format!(
+            "{} locale{} selected",
+            start.iso_locales.len(),
+            if start.iso_locales.len() == 1 {
+                ""
+            } else {
+                "s"
+            }
+        )
+    };
+    let pill = |text_label: String, is_on: bool, press: Message| -> Piece<'a> {
+        button(label(
+            text_label,
+            SANS_MEDIUM,
+            TINY,
+            if is_on { tokens.brand } else { tokens.ink },
+        ))
+        .padding([4, 9])
+        .on_press(press)
+        .style(move |_, status| {
+            let ground = if is_on {
+                tokens.brand_soft
+            } else if status == button::Status::Hovered {
+                tokens.hover
+            } else {
+                tokens.elevated
+            };
+            button::Style {
+                background: Some(ground.into()),
+                border: line(if is_on { tokens.brand } else { tokens.divider }, 999.0),
+                ..button::Style::default()
+            }
+        })
+        .into()
+    };
+    let bundles: Vec<Piece<'a>> = IsoBundle::ALL
+        .iter()
+        .copied()
+        .map(|bundle| {
+            let is_on = bundle
+                .locales()
+                .iter()
+                .all(|l| start.iso_locales.contains(l));
+            pill(bundle.title().to_owned(), is_on, Message::IsoBundle(bundle))
+        })
+        .collect();
+    let locales: Vec<Piece<'a>> = IsoLocale::ALL
+        .iter()
+        .copied()
+        .filter(|&l| l != IsoLocale::Iso)
+        .map(|locale| {
+            let is_on = start.iso_locales.contains(&locale);
+            pill(locale.code().to_owned(), is_on, Message::IsoLocale(locale))
+        })
+        .collect();
+    column![
+        titled(tokens, "ISO / Languages", status),
+        Row::with_children(bundles)
+            .spacing(5)
+            .wrap()
+            .vertical_spacing(4),
+        Row::with_children(locales)
+            .spacing(4)
+            .wrap()
+            .vertical_spacing(4),
+    ]
+    .spacing(6)
+    .into()
+}
+
 /// How many cards go beside each other in this width: three, or as many as keep their words.
 fn columns(width: f32) -> usize {
     match width {
@@ -718,36 +811,63 @@ fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette, columns: usize) -> Pi
     grid(cards, columns)
 }
 
-/// What will be written, and how many keyboards the kits are for.
-fn summary<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
-    let words = if wizard.start.mode == StartMode::BoardFirst {
-        let drawn = active_drawn(wizard);
-        let kit_count = drawn.map_or(usize::from(!wizard.start.boards.is_empty()), |d| {
-            d.outlook.keyset.kits.len()
-        });
-        let cap_count = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
-        let boards = wizard.start.boards.len();
+fn wizard_summary(wizard: &Wizard) -> Option<StartSummary> {
+    if wizard.start.is_empty() {
+        return None;
+    }
+    active_drawn(wizard)
+        .map(|d| d.outlook.summary())
+        .or_else(|| wizard.start.summary().ok())
+}
+
+fn summary_text(wizard: &Wizard) -> String {
+    let summary = wizard_summary(wizard);
+    let schema_count = summary.as_ref().map_or(SCHEMA_FILES.len(), |s| s.schemas);
+    let schemas = if wizard.has_schemas {
+        format!(" + {}", count(schema_count, "schema"))
+    } else {
+        String::new()
+    };
+    if wizard.start.mode == StartMode::BoardFirst {
+        let kit_count = summary.as_ref().map_or(0, |s| s.kits);
+        let cap_count = summary.as_ref().map_or(0, |s| s.caps);
+        let placements = summary.as_ref().map_or(0, |s| s.placements);
         let kits_part = if kit_count == 1 {
             "kits/base.json".to_owned()
         } else {
-            format!("{kit_count} kits")
+            count(kit_count, "kit")
         };
         format!(
-            "Writes keyset.json + {kits_part} ({cap_count} unique caps · {})",
-            count(boards, "placement")
+            "Writes keyset.json + {kits_part}{schemas} ({cap_count} unique caps · {})",
+            count(placements, "placement")
         )
     } else {
-        let kits = match wizard.start.kits.len() {
-            1 => "1 kit".to_owned(),
-            kits => format!("{kits} kits"),
-        };
-        let schemas = if wizard.has_schemas {
-            " + 3 schemas"
+        let kit_count = summary.as_ref().map_or(wizard.start.kits.len(), |s| s.kits);
+        let cap_count = summary
+            .as_ref()
+            .map_or_else(|| wizard.start.caps(), |s| s.caps);
+        let placements = summary.as_ref().map_or(0, |s| s.placements);
+        let kits_part = count(kit_count, "kit");
+        if cap_count > 0 && placements > 0 {
+            format!(
+                "Writes keyset.json + {kits_part}{schemas} ({} · {})",
+                count(cap_count, "cap"),
+                count(placements, "placement")
+            )
+        } else if cap_count > 0 {
+            format!(
+                "Writes keyset.json + {kits_part}{schemas} ({})",
+                count(cap_count, "cap")
+            )
         } else {
-            ""
-        };
-        format!("Writes keyset.json + {kits}{schemas}")
-    };
+            format!("Writes keyset.json + {kits_part}{schemas}")
+        }
+    }
+}
+
+/// What will be written, and how many keyboards the kits are for.
+fn summary<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
+    let words = summary_text(wizard);
     let reach = wizard.reach().map(|(reach, is_current)| {
         let tone = if is_current { Tone::Ok } else { Tone::Neutral };
         let share = match reach.percent() {
@@ -908,7 +1028,7 @@ fn board_first_picture<'a>(
 ) -> Piece<'a> {
     let drawn = active_drawn(wizard);
     let (keyboards, keyboard) = keyboards(wizard);
-    let total_caps = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
+    let total_caps = drawn.map_or_else(|| wizard.start.caps(), |d| d.outlook.summary().caps);
     let deduped = drawn.map_or(0, |d| d.outlook.deduped_count);
     let addon_kits = drawn.map_or(&[][..], |d| d.outlook.addon_kits.as_slice());
     let base_caps = addon_kits.first().map_or(total_caps, |k| k.2);
@@ -1132,4 +1252,102 @@ fn footer<'a>(
         .spacing(8)
         .align_y(alignment::Vertical::Center)
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use fusio_core::kit::iso::{IsoBundle, IsoLocale};
+    use fusio_studio::scaffold::{KitGrouping, Start, StartMode};
+
+    use super::*;
+    use crate::wizard::{Message as WizardMessage, Wizard};
+
+    #[test]
+    fn summary_text_matches_iso_counts_and_four_schemas() {
+        let mut wizard = Wizard::new(Start::board_first(), Path::new("."));
+        assert!(wizard.has_schemas);
+        let base_text = summary_text(&wizard);
+        assert!(
+            base_text.contains("+ 4 schemas"),
+            "expected 4 schemas in board-first summary: {base_text}"
+        );
+        assert!(
+            base_text.contains("1 placement"),
+            "expected 1 placement for ANSI TKL only: {base_text}"
+        );
+
+        // Selecting German ISO adds an ISO placement and increases unique cap count.
+        wizard.change(WizardMessage::IsoLocale(IsoLocale::De));
+        let expected = wizard.start.summary().unwrap();
+        assert_eq!(expected.schemas, 4);
+        assert_eq!(expected.placements, 2);
+        let iso_one_base = summary_text(&wizard);
+        assert!(
+            iso_one_base.contains("kits/base.json + 4 schemas"),
+            "unexpected OneBaseKit ISO summary: {iso_one_base}"
+        );
+        assert!(
+            iso_one_base.contains(&format!("{} unique caps", expected.caps)),
+            "expected ISO-inclusive cap count {} in {iso_one_base}",
+            expected.caps
+        );
+        assert!(
+            iso_one_base.contains("2 placements"),
+            "expected auto-added ISO placement in {iso_one_base}"
+        );
+
+        // Switching to Base + add-ons splits out the ISO add-on kit (2 kits total).
+        wizard.change(WizardMessage::Grouping(KitGrouping::BasePlusAddons));
+        let iso_split = summary_text(&wizard);
+        assert!(
+            iso_split.contains("2 kits + 4 schemas"),
+            "expected 2 kits in split summary: {iso_split}"
+        );
+
+        // Raw presets mode also reports ISO add-on kit count, ISO-inclusive caps, and 4 schemas.
+        wizard.change(WizardMessage::Mode(StartMode::RawPresets));
+        let raw_expected = wizard.start.summary().unwrap();
+        let raw_text = summary_text(&wizard);
+        assert!(
+            raw_text.contains(&format!("{} kits + 4 schemas", raw_expected.kits)),
+            "expected ISO-inclusive kit count {} and 4 schemas in raw summary: {raw_text}",
+            raw_expected.kits
+        );
+        assert!(
+            raw_text.contains(&format!("{} caps", raw_expected.caps)),
+            "expected ISO-inclusive cap count {} in raw summary: {raw_text}",
+            raw_expected.caps
+        );
+        assert!(!raw_text.contains("3 schemas"));
+
+        // Turning schemas off omits schema text cleanly.
+        wizard.change(WizardMessage::Schemas(false));
+        assert!(!summary_text(&wizard).contains("schema"));
+    }
+
+    #[test]
+    fn iso_bundle_highlight_uses_subset_semantics() {
+        let mut wizard = Wizard::new(Start::board_first(), Path::new("."));
+        wizard.change(WizardMessage::IsoBundle(IsoBundle::Nordeuk));
+        wizard.change(WizardMessage::IsoLocale(IsoLocale::Fr));
+
+        let is_highlighted = |w: &Wizard, bundle: IsoBundle| {
+            bundle
+                .locales()
+                .iter()
+                .all(|l| w.start.iso_locales.contains(l))
+        };
+        assert!(
+            is_highlighted(&wizard, IsoBundle::Nordeuk),
+            "NorDeUK must remain highlighted when FR is also selected"
+        );
+        assert!(!is_highlighted(&wizard, IsoBundle::Euro));
+
+        // Toggling NorDeUK off removes only its members and preserves FR.
+        wizard.change(WizardMessage::IsoBundle(IsoBundle::Nordeuk));
+        assert!(!is_highlighted(&wizard, IsoBundle::Nordeuk));
+        assert!(wizard.start.iso_locales.contains(&IsoLocale::Fr));
+    }
 }

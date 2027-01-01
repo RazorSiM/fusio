@@ -2,19 +2,21 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Args as ClapArgs;
+use fusio_core::kit::iso::{IsoLocale, ResolvedLocale};
 use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, Keyset};
 use fusio_core::layout::coverage::{Coverage, Totals};
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::names::Names;
 use fusio_core::layout::place::{Placed, place, placements_on};
 use fusio_core::preview::render2d::{Panel, Preview, Request, Subject, draw_many};
-use fusio_core::schema::LayoutRef;
+use fusio_core::schema::{LayoutRef, LocaleRef};
 use fusio_core::{Diagnostic, FusioError, ValidationError, files};
 use serde_json::{Value, json};
 
+use super::resolve_locale_path;
 use crate::output::{CommandResult, Context, Outcome};
 
 /// What is drawn, below the help.
@@ -42,6 +44,10 @@ pub struct Args {
     /// `example:hhkb-7u`. A layout that no placement is on takes caps from all kits.
     #[arg(long)]
     pub layout: Option<String>,
+    /// Localize the previewed keyboard layout to a built-in ISO locale (`de`, `fr`, `uk`, …) or a
+    /// custom locale `.json` file.
+    #[arg(long, requires = "layout")]
+    pub locale: Option<String>,
     /// Only these colourways (`default` for the base palette; repeatable).
     #[arg(long = "colourway", value_name = "NAME")]
     pub colourways: Vec<String>,
@@ -194,7 +200,14 @@ fn select_subjects(
             let index = keyset.kits.iter().position(|kit| kit.id == *id).unwrap();
             specs.push(SubjectSpec::Kit(index));
         }
-        (None, Some(named)) => keyboards = find_keyboards(keyset, named)?,
+        (None, Some(named)) => {
+            let locale_override = args
+                .locale
+                .as_deref()
+                .map(|raw| resolve_preview_locale(raw, &keyset.folder))
+                .transpose()?;
+            keyboards = find_keyboards(keyset, named, locale_override.as_ref())?;
+        }
         (None, None) => {
             specs.extend((0..keyset.kits.len()).map(SubjectSpec::Kit));
             if keyset.kits.len() > 1 {
@@ -274,13 +287,46 @@ fn subject_title(keyset: &Keyset, keyboards: &[Keyboard], spec: &SubjectSpec) ->
     }
 }
 
+fn resolve_preview_locale(raw: &str, project_folder: &Path) -> Result<ResolvedLocale, FusioError> {
+    let lower = raw.trim().to_ascii_lowercase();
+    if let Ok(locale) = lower.parse::<IsoLocale>() {
+        return Ok(ResolvedLocale::builtin(locale));
+    }
+    let parsed: LocaleRef = raw
+        .parse()
+        .map_err(|message: String| Diagnostic::new("", "", "unknown-locale", message))?;
+    match parsed {
+        LocaleRef::Builtin(locale) => Ok(ResolvedLocale::builtin(locale)),
+        LocaleRef::File(file) => {
+            let path = resolve_locale_path(Path::new(&file), Some(project_folder));
+            ResolvedLocale::load_file(&path)
+        }
+    }
+}
+
 /// The placement of this name, or those on this layout. If there are none, the layout alone.
-fn find_keyboards(keyset: &Keyset, named: &str) -> Result<Vec<Keyboard>, FusioError> {
+///
+/// When `locale_override` is supplied, the base layout is localized once without double-applying
+/// any placement locale, preserving the placement's case colour override, and all project kits are
+/// searched (`placement: None`).
+fn find_keyboards(
+    keyset: &Keyset,
+    named: &str,
+    locale_override: Option<&ResolvedLocale>,
+) -> Result<Vec<Keyboard>, FusioError> {
     if let Some(index) = keyset
         .placements
         .iter()
         .position(|placement| placement.name == named)
     {
+        if let Some(locale) = locale_override {
+            let placement = &keyset.placements[index];
+            let mut layout = Layout::of(&placement.layout, keyset.rows())?;
+            if let (Some(case), Some(colour)) = (&mut layout.case, &placement.case) {
+                case.colour = colour.hex;
+            }
+            return Ok(vec![(layout.with_locale(locale), None)]);
+        }
         return with_layouts(keyset, [index]);
     }
     let named: LayoutRef = named.parse().map_err(|mut message: String| {
@@ -290,6 +336,10 @@ fn find_keyboards(keyset: &Keyset, named: &str) -> Result<Vec<Keyboard>, FusioEr
         }
         Diagnostic::new("", "", "unknown-layout", message)
     })?;
+    if let Some(locale) = locale_override {
+        let layout = Layout::load(&named, keyset.rows())?.with_locale(locale);
+        return Ok(vec![(layout, None)]);
+    }
     let matched = placements_on(keyset, &named);
     if matched.is_empty() {
         Ok(vec![(Layout::load(&named, keyset.rows())?, None)])

@@ -31,11 +31,12 @@ fn a_schema_is_json_with_and_without_the_flag() {
 }
 
 #[test]
-fn without_a_name_all_four_come_by_name() {
+fn without_a_name_all_five_come_by_name() {
     let all = stdout_json(&["schema", "--json"]);
     let names: Vec<_> = all.as_object().unwrap().keys().collect();
-    assert_eq!(names, ["keyset", "kit", "layout", "manifest"]);
+    assert_eq!(names, ["keyset", "kit", "layout", "locale", "manifest"]);
     assert_eq!(all["layout"], stdout_json(&["schema", "layout"]));
+    assert_eq!(all["locale"], stdout_json(&["schema", "locale"]));
 }
 
 #[test]
@@ -48,7 +49,7 @@ fn write_makes_the_files_it_names() {
 
     let all = stdout_json(&["schema", "--write", target, "--json"]);
     let written = all["written"].as_array().unwrap();
-    assert_eq!(written.len(), 4);
+    assert_eq!(written.len(), 5);
     for path in written {
         let path = Path::new(path.as_str().unwrap());
         let name = path.file_name().unwrap().to_str().unwrap();

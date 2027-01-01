@@ -1,6 +1,7 @@
 //! `fusio list`: what is built in, for people and agents.
 
 use clap::{Args as ClapArgs, ValueEnum};
+use fusio_core::kit::iso::{IsoBundle, IsoLocale};
 use fusio_core::layout::ExampleBoard;
 use fusio_core::material::{Finish, InkProcess};
 use fusio_core::profile::{CapShape, Homing, ProfileId};
@@ -26,6 +27,7 @@ pub enum Registry {
     Processes,
     Cameras,
     Examples,
+    Locales,
 }
 
 #[derive(Debug, ClapArgs)]
@@ -43,6 +45,12 @@ struct Item {
     /// An example's name where a layout goes.
     #[serde(skip_serializing_if = "Option::is_none")]
     layout: Option<LayoutRef>,
+    /// For `locales`: whether the entry is a `bundle` or a `locale`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<&'static str>,
+    /// For a bundle: the locales it combines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    locales: Option<Vec<&'static str>>,
 }
 
 pub fn run(args: &Args, _context: Context) -> CommandResult {
@@ -69,8 +77,34 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
                 name: legend.name,
                 description: legend.description,
                 layout: None,
+                kind: None,
+                locales: None,
             })
             .collect(),
+        Registry::Locales => {
+            let bundles = IsoBundle::ALL.iter().map(|&bundle| Item {
+                name: bundle.as_str().to_owned(),
+                description: bundle.description().to_owned(),
+                layout: None,
+                kind: Some("bundle"),
+                locales: Some(
+                    bundle
+                        .locales()
+                        .iter()
+                        .copied()
+                        .map(IsoLocale::as_str)
+                        .collect(),
+                ),
+            });
+            let locales = IsoLocale::ALL.iter().map(|&locale| Item {
+                name: locale.as_str().to_owned(),
+                description: locale.description().to_owned(),
+                layout: None,
+                kind: Some("locale"),
+                locales: None,
+            });
+            bundles.chain(locales).collect()
+        }
     };
     let registry = args.registry.to_possible_value();
     let registry = registry.as_ref().map_or("", |value| value.get_name());
@@ -89,6 +123,8 @@ fn item<T: Copy + ToString>(entry: T, description: fn(T) -> &'static str) -> Ite
         name: entry.to_string(),
         description: description(entry).to_owned(),
         layout: None,
+        kind: None,
+        locales: None,
     }
 }
 

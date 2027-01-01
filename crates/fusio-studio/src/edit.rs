@@ -15,8 +15,8 @@ use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, KEYSET_FILE};
 use fusio_core::profile::{CapShape, ProfileId, SculptRow};
 use fusio_core::schema::{
     Art, ColourRef, Colourway, FontFace, Glyph, KeyEntry, KeyHoming, KeyPrints, KeysetFile,
-    KitEntry, KitFile, LayoutFile, LayoutRef, LegendEntry, LegendOptions, NameMap, PaletteColour,
-    Placement, Style,
+    KitEntry, KitFile, LayoutFile, LayoutRef, LegendEntry, LegendOptions, LocaleFile, LocaleRef,
+    NameMap, PaletteColour, Placement, Style,
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 
@@ -160,6 +160,10 @@ pub enum Edit {
     SetLayout {
         path: String,
         layout: LayoutFile,
+    },
+    SetLocale {
+        path: String,
+        locale: LocaleFile,
     },
 
     // Legends.
@@ -364,6 +368,10 @@ impl Edit {
             Self::SetLayout { path, layout } => {
                 check_layout_path(&path)?;
                 draft.layouts.insert(path, Arc::new(layout));
+            }
+            Self::SetLocale { path, locale } => {
+                check_locale_path(&path)?;
+                draft.locales.insert(path, Arc::new(locale));
             }
             _ => unreachable!("done above"),
         }
@@ -662,6 +670,7 @@ impl Edit {
             Self::RenamePlacement { name, new } => format!("Rename the keyboard {name} to {new}"),
             Self::DeletePlacement(name) => format!("Delete the keyboard {name}"),
             Self::SetLayout { path, .. } => format!("Change {path}"),
+            Self::SetLocale { path, .. } => format!("Save locale {path}"),
             Self::SetFace { name, .. } => format!("Change the face {name}"),
             Self::DeleteFace(name) => format!("Delete the face {name}"),
             Self::SetFonts { .. } => "Change the faces of legends".to_owned(),
@@ -742,20 +751,36 @@ fn check_file_name(kind: &'static str, name: &str) -> Done {
 
 /// A layout is a JSON file in the project's folder, and none that is something else already.
 fn check_layout_path(path: &str) -> Done {
+    check_project_json_path("layout", path)
+}
+
+/// A locale is a JSON file in the project's folder, and none that is something else already.
+fn check_locale_path(path: &str) -> Done {
+    check_project_json_path("locale", path)
+}
+
+fn check_project_json_path(kind: &'static str, path: &str) -> Done {
     // Some systems take names in another case for the same.
     let lower = path.to_lowercase();
-    let parts = lower.split(['/', '\\']);
-    let parts: Vec<&str> = parts.filter(|part| !matches!(*part, "" | ".")).collect();
+    let lower_parts: Vec<&str> = lower
+        .split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect();
+    let raw_parts = path
+        .split(['/', '\\'])
+        .filter(|part| !matches!(*part, "" | "."));
     let why = if files::leads_outside(path) {
-        "it is outside the project"
+        "it is outside the project".to_owned()
     } else if Path::new(path).extension() != Some("json".as_ref()) {
-        "it does not end with .json"
-    } else if matches!(parts[..], ["kits", _] | [KEYSET_FILE]) {
-        "it is that of the keyset or a kit"
+        "it does not end with .json".to_owned()
+    } else if matches!(lower_parts[..], ["kits", _] | [KEYSET_FILE]) {
+        "it is that of the keyset or a kit".to_owned()
+    } else if let Some(why) = raw_parts.into_iter().find_map(files::unfit) {
+        why
     } else {
         return Ok(());
     };
-    Err(bad_name("layout", path, why))
+    Err(bad_name(kind, path, why))
 }
 
 /// Something that starts with `#` is a colour itself and not the name of one.
@@ -1002,16 +1027,25 @@ fn rename_placement(keyset: &mut KeysetFile, name: &str, new: &str) -> Done {
     rename(&mut keyset.placements, "keyboard", name, new)
 }
 
-/// Whether a keyboard can be called this and have this layout. One that it has already may stay,
-/// whatever is wrong with that: people mend one thing after the other.
+/// Whether a keyboard can be called this and have this layout and locale. One that it has already
+/// may stay, whatever is wrong with that: people mend one thing after the other.
 fn check_placement(keyset: &KeysetFile, name: &str, placement: &Placement) -> Done {
     check_file_name("keyboard", name)?;
     check_other_case(keyset, name, None)?;
-    let before = keyset.placements.get(name).map(|own| &own.layout);
-    match &placement.layout {
-        LayoutRef::File(file) if before != Some(&placement.layout) => check_layout_path(file),
-        _ => Ok(()),
+    let before = keyset.placements.get(name);
+    let before_layout = before.map(|own| &own.layout);
+    if let LayoutRef::File(file) = &placement.layout
+        && before_layout != Some(&placement.layout)
+    {
+        check_layout_path(file)?;
     }
+    let before_locale = before.and_then(|own| own.locale.as_ref());
+    if let Some(LocaleRef::File(file)) = &placement.locale
+        && before_locale != placement.locale.as_ref()
+    {
+        check_locale_path(file)?;
+    }
+    Ok(())
 }
 
 /// A keyboard's pictures are files, and some systems take names in another case for the same.

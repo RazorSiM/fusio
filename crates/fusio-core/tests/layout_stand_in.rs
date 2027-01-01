@@ -5,7 +5,7 @@ use fusio_core::layout::stand_in::Closeness::{Akin, Blank, Listed, Other, SameKi
 use fusio_core::layout::stand_in::LegendFit::{self, AsDesigned, CouldFit};
 use fusio_core::layout::stand_in::legend_fit;
 use fusio_core::profile::ProfileId;
-use fusio_core::surface::legends::standard::names;
+use fusio_core::surface::legends::standard::{is_literal, names, own_name};
 use serde_json::json;
 
 /// A seat that accepts these legends.
@@ -127,7 +127,7 @@ fn any_word_can_stand_in_on_a_small_key() {
 fn what_is_literal_only_goes_where_the_keyboard_has_it() {
     for literal in [
         "A", "7", ";", "ISO #", "F5", "Up", "Num 7", "Num +", "Num Lock", "Num 00", "Ö", "7 / {",
-        "JIS @", "Q @",
+        "JIS @", "Q @", "3 £", "é 2 ~",
     ] {
         let own = seat(&[literal], "R4", 1.0);
         assert_eq!(as_designed(&own), [literal]);
@@ -150,8 +150,13 @@ fn a_text_is_literal_if_it_is_what_a_key_types() {
         "text:Ж",
         "text:§",
         "text:€",
+        "key:ă Ă",
+        "key:C €",
     ] {
         assert_eq!(legend_fit(&delete, text), None, "{text:?}");
+        let own = seat(&[text], "R4", 1.0);
+        assert_eq!(legend_fit(&own, text), Some(AsDesigned), "{text:?}");
+        assert_eq!(could_fit(&own), [""; 0], "{text:?}");
         assert_eq!(could_fit(&seat(&[text], "R1", 1.0)), [""; 0], "{text:?}");
     }
     for text in ["text:M1", "text:⌘", "text:♥", "text:Caps\nLock", "text:F25"] {
@@ -303,4 +308,23 @@ fn a_seat_accepts_what_its_layout_says() {
     assert_eq!(legend_fit(&letter, "W"), Some(CouldFit(Listed)));
     assert_eq!(legend_fit(&letter, "Command"), Some(CouldFit(Listed)));
     assert_eq!(legend_fit(&letter, "Fn"), None);
+}
+
+#[test]
+fn own_name_strips_key_row_hints_and_matches_standard_legends() {
+    assert_eq!(own_name("key:num:7 / {"), "7 / {");
+    assert_eq!(own_name("key:punct:´ `"), "´ `");
+    assert!(is_literal("num:7 / {"));
+    assert!(is_literal("punct:´ `"));
+    assert!(is_literal("7 / {"));
+    assert!(is_literal("´ `"));
+
+    let seven = seat(&["7 / {"], "R1", 1.0);
+    assert_eq!(legend_fit(&seven, "key:num:7 / {"), Some(AsDesigned));
+    let hinted = seat(&["key:num:7 / {"], "R1", 1.0);
+    assert_eq!(legend_fit(&hinted, "7 / {"), Some(AsDesigned));
+    assert_eq!(
+        legend_fit(&seat(&["Delete"], "R1", 1.0), "key:num:7 / {"),
+        None
+    );
 }

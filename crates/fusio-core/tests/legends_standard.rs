@@ -12,7 +12,9 @@ use fusio_core::surface::InkChannel;
 use fusio_core::surface::legends::context::LegendContext;
 use fusio_core::surface::legends::model::{Content, Form, IconItem, IconName, Item, LegendSet};
 use fusio_core::surface::legends::shape::LegendArt;
-use fusio_core::surface::legends::standard::{find, has_icon, names, standard};
+use fusio_core::surface::legends::standard::{
+    KeySpec, find, has_icon, names, parse_key_spec, standard,
+};
 use kurbo::{BezPath, ParamCurve, Point, Rect, Shape, Size};
 use resvg::{tiny_skia, usvg};
 use serde_json::{Value, json};
@@ -121,6 +123,16 @@ const KEYS: &[(&str, &[&str])] = &[
             "^ °", "§ ½", "½ §", "| §", "2 \" ²", "2 \" @", "3 § ³", "3 # £", "4 $", "4 ¤ $",
             "5 %", "5 % €", "6 &", "7 / {", "8 ( [", "9 ) ]", "0 = }", "ß ? \\", "+ ? \\", "+ ?",
             "´ `", "´ ` |", "\\ ` ´",
+            // UK, FR, IT, ES, PT, CH, BE, NL, CZ, HU, IS, TR
+            "` ¬ ¦", "2 \"", "3 £", "4 $ €", "²", "& 1", "é 2 ~", "\" 3 #", "' 4 {", "( 5 [",
+            "- 6 |", "è 7 `", "_ 8 \\", "ç 9 ^", "à 0 @", ") ° ]", "= + }", "\\ |", "7 /", "8 (",
+            "9 )", "0 =", "' ?", "ì ^", "º ª \\", "1 ! |", "3 · #", "4 $ ~", "6 & ¬", "¡ ¿",
+            "4 $ §", "« »", "§ °", "1 + ¦", "3 * #", "4 ç", "7 / |", "8 ( ¢", "' ? ´", "^ ` ~",
+            "² ³", "& 1 |", "é 2 @", "' 4", "( 5", "§ 6 ^", "è 7", "! 8", "ç 9 {", "à 0 }", ") °",
+            "@ § ¬", "1 ! ¹", "3 # ³", "4 $ ¼", "5 % ½", "6 & ¾", "7 _ £", "8 ( {", "9 ) }", "0 '",
+            "/ ? \\", "° ~ ¸", "; °", "+ 1 ~", "ě 2 ˇ", "š 3 ^", "č 4 ˘", "ř 5 °", "ž 6 ˛",
+            "ý 7 `", "á 8 ˙", "í 9 ´", "é 0 ˝", "= % ¨", "´ ˇ ¸", "0 §", "1 '", "3 +", "4 !",
+            "6 /", "7 =", "° ¨", "\" é", "2 ' £", "3 ^ #", "4 + $", "5 % ½", "* ? \\", "- _ |",
         ],
     ),
     ("R1 1.5u", &["Backspace", "Delete"]),
@@ -133,7 +145,11 @@ const KEYS: &[(&str, &[&str])] = &[
     ),
     (
         "R2 1u",
-        &["Ü", "Å", "Q @", "E €", "+ * ~", "¨ ^ ~", "JIS @", "JIS ["],
+        &[
+            "Ü", "Å", "Ð", "Ó", "Ő", "Ú", "Ğ", "Q @", "E €", "E Ę", "O Ó", "+ * ~", "¨ ^ ~",
+            "JIS @", "JIS [", "^ ¨", "$ £ ¤", "^ ¨ [", "$ * ]", "è é [", "+ * ]", "` ^ [", "+ * ¨",
+            "ü è [", "¨ ! ]", "¨ ^", "* |", "ú /", ") (",
+        ],
     ),
     ("R2 1.5u", &["Tab", "\\"]),
     (
@@ -145,7 +161,10 @@ const KEYS: &[(&str, &[&str])] = &[
     (
         "R3 1u",
         &[
-            "Ö", "Ä", "Æ", "Ø", "Ñ", "Ç", "# '", "' *", "' @", "JIS ;", "JIS :", "JIS ]",
+            "Ö", "Ä", "Æ", "Ø", "Ñ", "Ç", "É", "Á", "Ű", "Ş", "İ", "Ç }", "A Ą", "S Ś", "L Ł",
+            "# '", "' *", "' @", "JIS ;", "JIS :", "JIS ]", "ù %", "* µ", "ù % ´", "µ £ `",
+            "ò ç @", "à ° #", "ù §", "´ ¨ {", "º ª", "~ ^", "ö é", "ä à {", "$ £ }", "+ ±", "ů \"",
+            "§ !", "¨ '", "´ '", "+ *",
         ],
     ),
     ("R3 1u bar", &["F", "J"]),
@@ -164,7 +183,10 @@ const KEYS: &[(&str, &[&str])] = &[
     ),
     (
         "R4 1u",
-        &["M µ", "< >", "< > |", "< > \\", ", ;", ". :", "- _"],
+        &[
+            "M µ", "Z Ż", "X Ź", "C Ć", "N Ń", "Í", "Þ", "< >", "< > |", "< > \\", ", ;", ". :",
+            "- _", ", ?", "; .", ": /", "! §", "= + ~", "] [", "- =",
+        ],
     ),
     ("R4 1.25u", &["Shift"]),
     ("R4 1.75u", &["Shift"]),
@@ -575,10 +597,225 @@ fn a_key_names_a_legend_or_any_text() {
     let macro_key = ink("text:Mn");
     assert!((macro_key.y0 - menu.y0).abs() < 0.01 && (macro_key.x0 - menu.x0).abs() < 0.01);
 
-    for unknown in ["Shfit", "text:", "text: ", ""] {
+    for unknown in [
+        "Shfit",
+        "text:",
+        "text: ",
+        "",
+        "key:",
+        "key: ",
+        "key:a b c d",
+        "key:ab c",
+    ] {
         let error = found(unknown).unwrap_err();
         assert_eq!(error.code(), "unknown-legend", "{unknown}");
     }
+}
+
+#[test]
+fn dynamic_key_legends_render_on_cherry_and_sa() {
+    let context = LegendContext::default();
+    for profile in ProfileId::ALL {
+        let set = set_of(*profile, &json!({}), &context);
+        // Existing standard keys resolve via key: as well.
+        assert!(matches!(
+            find(&set, "key:7 / {", *profile, &context),
+            Ok(Cow::Borrowed(legend)) if *legend == set["7 / {"]
+        ));
+        // Arbitrary custom stacked, AltGr, and number/punctuation hinted keys typeset cleanly.
+        for id in [
+            "key:ă Ă",
+            "key:š 3 ~",
+            "key:C €",
+            "key:num:^ °",
+            "key:punct:ö ä {",
+            "key:num:²",
+        ] {
+            let legend = find(&set, id, *profile, &context)
+                .unwrap_or_else(|e| panic!("{profile} {id}: {e}"))
+                .into_owned();
+            assert_eq!(legend.problems(&context), [], "{profile} {id}");
+            let on = cap_of(*profile, "R1 1u");
+            let form = legend.for_cap(&on);
+            let top = on.top_rect().size();
+            let art = form.draw(top, &context).unwrap();
+            let bounds = art.bounds(InkChannel::Legend).expect("has ink");
+            assert!(
+                top.to_rect().contains_rect(bounds),
+                "{profile} {id}: {bounds:?} outside {top:?}"
+            );
+            assert_eq!(
+                overlap(form, top, &context),
+                None,
+                "{profile} {id}: overlap"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_single_letter_uses_letter_size_unless_hinted() {
+    assert_eq!(parse_key_spec("Ă"), Some(KeySpec::Letter('Ă')));
+    assert!(matches!(
+        parse_key_spec("punct:Ă"),
+        Some(KeySpec::Key {
+            shifted: None,
+            character: 'Ă',
+            altgr: None,
+            ..
+        })
+    ));
+
+    let context = LegendContext::default();
+    for profile in ProfileId::ALL {
+        let set = set_of(*profile, &json!({}), &context);
+        let on = cap_of(*profile, "R3 1u");
+        let top = on.top_rect().size();
+        let draw_bounds = |id: &str| {
+            let legend = find(&set, id, *profile, &context).unwrap().into_owned();
+            assert_eq!(legend.problems(&context), [], "{profile} {id}");
+            legend
+                .for_cap(&on)
+                .draw(top, &context)
+                .unwrap()
+                .bounds(InkChannel::Legend)
+                .unwrap()
+        };
+        let std_a_umlaut = draw_bounds("Ä");
+        let dyn_a_breve = draw_bounds("key:Ă");
+        let hinted_punct = draw_bounds("key:punct:Ă");
+        // `key:Ă` renders at full LETTER size matching `Ä` (same baseline/size family, not shrunk).
+        assert!(
+            (dyn_a_breve.height() - std_a_umlaut.height()).abs() < 0.35,
+            "{profile}: key:Ă {dyn_a_breve:?} vs Ä {std_a_umlaut:?}"
+        );
+        // `key:punct:Ă` uses punctuation sizing/drop, noticeably smaller than full LETTER `key:Ă`.
+        assert!(
+            hinted_punct.height() < dyn_a_breve.height() - 0.8,
+            "{profile}: key:punct:Ă {hinted_punct:?} should be smaller than key:Ă {dyn_a_breve:?}"
+        );
+        if *profile == ProfileId::Cherry {
+            // Cherry `key:Ă` sits at the top-left letter position, not dropped to the lower punct row.
+            assert!(
+                (dyn_a_breve.y0 - std_a_umlaut.y0).abs() < 0.35,
+                "Cherry key:Ă {dyn_a_breve:?} vs Ä {std_a_umlaut:?}"
+            );
+            assert!(
+                hinted_punct.y0 > dyn_a_breve.y0 + 4.0,
+                "Cherry key:punct:Ă {hinted_punct:?} should sit in lower punctuation slot"
+            );
+        }
+    }
+}
+
+#[test]
+fn dynamic_key_edge_clamping_on_cherry_and_sa() {
+    let context = LegendContext::default();
+
+    // Cherry: tall accented shifted characters stay clear of the back edge and don't overlap lower.
+    // `ĺ` (U+013A) and `ĥ` (U+0125) sit above `LETTER_TOP_MARGIN` unclamped, genuinely exercising
+    // the top-edge clamp in `stack()` across both punctuation and number rows.
+    let cherry_set = set_of(ProfileId::Cherry, &json!({}), &context);
+    let cherry_r1 = cap_of(ProfileId::Cherry, "R1 1u");
+    let cherry_top = cherry_r1.top_rect().size();
+    let cherry_edge = cherry_top.to_rect().inset(-0.15);
+    for id in [
+        "key:g Ő",
+        "key:num:; Ő",
+        "key:g ĺ",
+        "key:num:; ĺ",
+        "key:g ĥ",
+        "key:punct:Ä ĺ",
+    ] {
+        let legend = find(&cherry_set, id, ProfileId::Cherry, &context)
+            .unwrap()
+            .into_owned();
+        assert_eq!(legend.problems(&context), [], "cherry {id}");
+        let form = legend.for_cap(&cherry_r1);
+        let bounds = form
+            .draw(cherry_top, &context)
+            .unwrap()
+            .bounds(InkChannel::Legend)
+            .unwrap();
+        assert!(
+            cherry_edge.contains_rect(bounds),
+            "cherry {id}: {bounds:?} outside {cherry_edge:?}"
+        );
+        assert_eq!(
+            overlap(form, cherry_top, &context),
+            None,
+            "cherry {id}: items overlap"
+        );
+    }
+    // Verify `ĺ` shifted legends actually triggered top-edge clamping on both punct and digit rows.
+    for id in ["key:g ĺ", "key:num:; ĺ", "key:punct:Ä ĺ"] {
+        let legend = find(&cherry_set, id, ProfileId::Cherry, &context)
+            .unwrap()
+            .into_owned();
+        let form = legend.for_cap(&cherry_r1);
+        assert!(
+            form.items.len() == 2 && form.items[0].offset.y > 0.0,
+            "cherry {id} should clamp shifted item downward: {:?}",
+            form.items
+        );
+        let bounds = form
+            .draw(cherry_top, &context)
+            .unwrap()
+            .bounds(InkChannel::Legend)
+            .unwrap();
+        assert!(
+            bounds.y0 >= 0.145,
+            "cherry {id} top {:?} should be clamped near LETTER_TOP_MARGIN",
+            bounds.y0
+        );
+    }
+
+    // SA: R1 clamps descenders on both 2-char and 3-char AltGr keys, does not overestimate tall
+    // glyphs like `|`, and leaves R3 punctuation keys unclamped.
+    let sa_set = set_of(ProfileId::Sa, &json!({}), &context);
+    for (id, cap_name) in [
+        ("key:num:| °", "R1 1u"),
+        ("key:num:; ° ~", "R1 1u"),
+        ("key:punct:; °", "R3 1u"),
+    ] {
+        let legend = find(&sa_set, id, ProfileId::Sa, &context)
+            .unwrap()
+            .into_owned();
+        assert_eq!(legend.problems(&context), [], "sa {id} on {cap_name}");
+        let on = cap_of(ProfileId::Sa, cap_name);
+        let top = on.top_rect().size();
+        let edge = top.to_rect().inset(-0.3);
+        let form = legend.for_cap(&on);
+        let bounds = form
+            .draw(top, &context)
+            .unwrap()
+            .bounds(InkChannel::Legend)
+            .unwrap();
+        assert!(
+            edge.contains_rect(bounds),
+            "sa {id} on {cap_name}: {bounds:?} outside {edge:?}"
+        );
+        assert_eq!(
+            overlap(form, top, &context),
+            None,
+            "sa {id} on {cap_name}: items overlap"
+        );
+    }
+    // `key:punct:; °` on SA R3 matches standard `;` bottom (not shifted upward by the R1 clamp).
+    let sa_r3 = cap_of(ProfileId::Sa, "R3 1u");
+    let std_semi = inks(&sa_set, ";", &sa_r3, &context)[0].1;
+    let punct_semi = find(&sa_set, "key:punct:; °", ProfileId::Sa, &context)
+        .unwrap()
+        .into_owned()
+        .for_cap(&sa_r3)
+        .draw(sa_r3.top_rect().size(), &context)
+        .unwrap()
+        .bounds(InkChannel::Legend)
+        .unwrap();
+    assert!(
+        (punct_semi.y1 - std_semi.y1).abs() < 0.01,
+        "sa R3 key:punct:; ° bottom {punct_semi:?} should match standard ; {std_semi:?}"
+    );
 }
 
 #[test]

@@ -5,12 +5,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fusio_core::Diagnostic;
 use fusio_core::colour::HexColour;
+use fusio_core::kit::iso::{IsoBundle, IsoLocale, iso_seat};
 use fusio_core::kit::keyset::DEFAULT_COLOURWAY;
 use fusio_core::kit::kit::Style as Shown;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::profile::{CapShape, SculptRow};
 use fusio_core::schema::{ColourRef, KeyEntry, KeyPrints, LegendOptions, PaletteColour, Style};
-use fusio_core::surface::legends::standard::script_sample;
+use fusio_core::surface::legends::standard::{self, KeySpec, script_sample};
 use fusio_studio::compiled::{MissingCap, key_for};
 use fusio_studio::edit::{Edit, KeyChange, KeyRef, free_name};
 use fusio_studio::kitting::{self, KeyGroup};
@@ -88,6 +89,7 @@ impl Studio {
 
     /// Keep the panel right after a change: close it if what it is about is gone.
     pub fn follow_panel(&mut self) {
+        self.reconcile_iso();
         let mut panel = self.panel.take();
         let Some(seen) = self.seen() else {
             self.panel = panel;
@@ -104,6 +106,30 @@ impl Studio {
         self.panel = panel;
         if !stays {
             self.panel = None;
+        }
+    }
+
+    /// Prune stale custom locale paths, destination kits, full-mode state, and editor paths from
+    /// the ISO builder whenever the project draft changes (e.g. undo, kit deletion, disk reload).
+    fn reconcile_iso(&mut self) {
+        let draft = self.project.now();
+        self.iso
+            .custom_paths
+            .retain(|path| draft.locales.contains_key(path));
+        if let Some(id) = &self.iso.into_kit
+            && let Some(keyset) = draft.keyset.as_deref()
+            && !keyset.kits.iter().any(|entry| entry.kit == *id)
+        {
+            self.iso.into_kit = None;
+        }
+        if self.iso.full && self.iso.total_selected() != 1 {
+            self.iso.full = false;
+        }
+        if let Some(editor) = &mut self.iso.custom_editor
+            && let Some(path) = &editor.editing_path
+            && !draft.locales.contains_key(path)
+        {
+            editor.editing_path = None;
         }
     }
 
@@ -1245,11 +1271,16 @@ impl Studio {
     }
 
     /// Ranked `(size, row, shape)` candidates for the `+ Cap` popover: boards' missing caps first,
-    /// then usual sizes/rows for the typed legend.
+    /// then exact/usual ANSI shapes and standard legend prefixes, then international ISO legends.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "ranked candidate search balances missing caps, key: notation, ANSI shapes, standard prefixes, and ISO locales"
+    )]
     #[must_use]
     pub fn add_cap_candidates(&self, legend: &str) -> Vec<CapCandidate> {
         let query = legend.trim();
         let lower = query.to_ascii_lowercase();
+        let query_lower = query.to_lowercase();
         let mut out: Vec<CapCandidate> = Vec::new();
         let mut push_unique = |cand: CapCandidate| {
             let dup = out.iter().any(|c| {
@@ -1284,15 +1315,176 @@ impl Studio {
         }
 
         let bottom = self.keyset.bottom_row;
-        for (w, h, row, shape) in usual_cap_shapes(&lower, bottom) {
-            push_unique(CapCandidate {
-                legend: None,
-                w,
-                h,
-                row,
-                shape,
-                reason: None,
-            });
+        // Dynamic `key:base shift [altgr]` syntax: offer standard 1u rows right away, ranking R1
+        // first for number-row specs (`key:7 / {`, `key:num:...`).
+        if let Some(rest) = query.strip_prefix(standard::KEY)
+            && let Some(spec) = standard::parse_key_spec(rest)
+        {
+            let is_number_row = rest.starts_with("num:")
+                || (!rest.starts_with("punct:")
+                    && matches!(
+                        spec,
+                        KeySpec::Key {
+                            character,
+                            shifted,
+                            ..
+                        } if character.is_ascii_digit()
+                            || shifted.is_some_and(|c| c.is_ascii_digit())
+                    ));
+            let rows = if is_number_row {
+                [SculptRow::R1, SculptRow::R2, SculptRow::R3, SculptRow::R4]
+            } else {
+                [SculptRow::R3, SculptRow::R1, SculptRow::R2, SculptRow::R4]
+            };
+            for row in rows {
+                push_unique(CapCandidate {
+                    legend: None,
+                    w: 1.0,
+                    h: 1.0,
+                    row,
+                    shape: None,
+                    reason: Some("stacked / AltGr key".to_owned()),
+                });
+            }
+            out.truncate(6);
+            return out;
+        }
+
+        // Exact ANSI / standard cap shapes come first so `"2"`, `"-"`, `"/"`, `"Enter"`, etc. keep
+        // their standard shape at slot 0 instead of being evicted by foreign ISO legends.
+        let known_shapes = known_cap_shapes(&lower, bottom);
+        let has_known = known_shapes.is_some();
+        if let Some(shapes) = known_shapes {
+            for (w, h, row, shape) in shapes {
+                push_unique(CapCandidate {
+                    legend: None,
+                    w,
+                    h,
+                    row,
+                    shape,
+                    reason: None,
+                });
+            }
+        }
+
+        // Standard legend prefix matches (e.g. `"es"` -> `Esc`, `"de"` -> `Delete`/`Del`,
+        // `"iso"` -> `ISO Enter` + physical ISO keys).
+        let mut has_standard_prefix = has_known;
+        if !query.is_empty() && !query.starts_with(standard::KEY) {
+            if lower == "iso" || (lower.len() >= 3 && "iso enter".starts_with(&lower)) {
+                has_standard_prefix = true;
+                push_unique(CapCandidate {
+                    legend: Some("Enter".to_owned()),
+                    w: 1.5,
+                    h: 2.0,
+                    row: SculptRow::R3,
+                    shape: Some(CapShape::Iso),
+                    reason: Some("ISO Enter".to_owned()),
+                });
+                if lower == "iso" {
+                    for (leg, w, row) in [
+                        ("ISO #", 1.0, SculptRow::R3),
+                        ("ISO \\", 1.0, SculptRow::R4),
+                        ("Shift", 1.25, SculptRow::R4),
+                        ("AltGr", 1.25, bottom),
+                    ] {
+                        push_unique(CapCandidate {
+                            legend: Some(leg.to_owned()),
+                            w,
+                            h: 1.0,
+                            row,
+                            shape: None,
+                            reason: Some("ISO".to_owned()),
+                        });
+                    }
+                }
+            }
+            if !has_known && lower.len() >= 2 {
+                for cand in standard_prefix_candidates(&lower, bottom) {
+                    has_standard_prefix = true;
+                    push_unique(cand);
+                }
+            }
+        }
+
+        // Exact international ISO legend matches (e.g. `"ä"`, `"Ä"`, `"Ü"`, `"2 \""`).
+        if !query.is_empty() && !query.starts_with(standard::KEY) {
+            for &locale in IsoLocale::ALL {
+                for &(seat_id, leg) in locale.overrides() {
+                    if leg.to_lowercase() == query_lower
+                        && let Some(seat) = iso_seat(seat_id)
+                    {
+                        push_unique(CapCandidate {
+                            legend: Some(leg.to_owned()),
+                            w: seat.width,
+                            h: 1.0,
+                            row: seat.row,
+                            shape: None,
+                            reason: Some(locale.code().to_owned()),
+                        });
+                    }
+                }
+            }
+
+            // Locale / bundle / substring ISO matches run after exact and standard prefix matches.
+            // 2-letter locale codes (like `"de"`, `"es"`, `"uk"`) only fire when no standard legend
+            // prefix matched (so `"es"` -> `Esc` and `"de"` -> `Delete`, while `"uk"`, `"ch"`,
+            // `"dk"`, `"fi"`, `"no"`, `"pt"`, `"se"`, `"cz"`, `"hu"`, `"pl"`, `"tr"` match).
+            let allow_short_code = !has_standard_prefix;
+            let matched_bundles: Vec<IsoLocale> = if lower.len() >= 3 && lower != "iso" {
+                IsoBundle::ALL
+                    .iter()
+                    .filter(|bundle| {
+                        bundle.as_str() == lower
+                            || bundle.title().to_ascii_lowercase().contains(&lower)
+                    })
+                    .flat_map(|bundle| bundle.locales().iter().copied())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
+            for &locale in IsoLocale::ALL {
+                let short_hit = allow_short_code
+                    && (locale.as_str() == lower
+                        || locale.code().eq_ignore_ascii_case(query)
+                        || locale.as_str().split('-').any(|part| part == lower));
+                let long_hit = lower.len() >= 3
+                    && lower != "iso"
+                    && (locale.as_str() == lower
+                        || locale.title().to_ascii_lowercase().contains(&lower)
+                        || matched_bundles.contains(&locale));
+                let locale_hit = short_hit || long_hit;
+                for &(seat_id, leg) in locale.overrides() {
+                    let leg_lower = leg.to_lowercase();
+                    let char_hit = leg_lower.contains(&query_lower);
+                    if (char_hit || locale_hit)
+                        && let Some(seat) = iso_seat(seat_id)
+                    {
+                        push_unique(CapCandidate {
+                            legend: Some(leg.to_owned()),
+                            w: seat.width,
+                            h: 1.0,
+                            row: seat.row,
+                            shape: None,
+                            reason: Some(locale.code().to_owned()),
+                        });
+                    }
+                }
+            }
+        }
+
+        if !has_known {
+            for (w, h, row, shape) in fallback_cap_shapes(bottom) {
+                push_unique(CapCandidate {
+                    legend: None,
+                    w,
+                    h,
+                    row,
+                    shape,
+                    reason: None,
+                });
+            }
         }
         out.truncate(6);
         out
@@ -1558,11 +1750,10 @@ pub struct CapCandidate {
     pub reason: Option<String>,
 }
 
-fn usual_cap_shapes(
-    lower: &str,
-    bottom: SculptRow,
-) -> Vec<(f64, f64, SculptRow, Option<CapShape>)> {
-    match lower {
+type ShapeSpec = (f64, f64, SculptRow, Option<CapShape>);
+
+fn known_cap_shapes(lower: &str, bottom: SculptRow) -> Option<Vec<ShapeSpec>> {
+    let shapes = match lower {
         "shift" => vec![
             (2.25, 1.0, SculptRow::R4, None),
             (2.75, 1.0, SculptRow::R4, None),
@@ -1581,6 +1772,10 @@ fn usual_cap_shapes(
             (1.5, 2.0, SculptRow::R3, Some(CapShape::Iso)),
             (1.0, 1.0, SculptRow::R3, None),
         ],
+        "iso enter" => vec![
+            (1.5, 2.0, SculptRow::R3, Some(CapShape::Iso)),
+            (2.25, 1.0, SculptRow::R3, None),
+        ],
         "backspace" | "bksp" => vec![
             (2.0, 1.0, SculptRow::R1, None),
             (1.0, 1.0, SculptRow::R1, None),
@@ -1594,36 +1789,315 @@ fn usual_cap_shapes(
             (1.75, 1.0, SculptRow::R3, None),
             (1.75, 1.0, SculptRow::R3, Some(CapShape::Stepped)),
         ],
-        "ctrl" | "control" | "alt" | "win" | "super" | "meta" | "menu" | "fn" => vec![
+        "ctrl" | "control" | "alt" | "altgr" | "alt gr" | "win" | "super" | "meta" | "menu"
+        | "fn" | "option" | "command" | "cmd" => vec![
             (1.25, 1.0, bottom, None),
             (1.0, 1.0, bottom, None),
             (1.5, 1.0, bottom, None),
         ],
         "esc" | "escape" => vec![(1.0, 1.0, SculptRow::R1, None)],
+        "delete" | "del" => vec![
+            (1.0, 1.0, SculptRow::R1, None),
+            (1.0, 1.0, SculptRow::R2, None),
+        ],
+        "insert" | "ins" | "home" | "page up" | "pgup" | "print screen" | "prtsc"
+        | "scroll lock" | "pause" | "break" | "num lock" => {
+            vec![(1.0, 1.0, SculptRow::R1, None)]
+        }
+        "end" | "page down" | "pgdn" => vec![
+            (1.0, 1.0, SculptRow::R2, None),
+            (1.0, 1.0, SculptRow::R3, None),
+            (1.0, 1.0, SculptRow::R4, None),
+        ],
+        "up" | "down" | "left" | "right" => vec![(1.0, 1.0, SculptRow::R4, None)],
+        "blank" => vec![
+            (1.0, 1.0, SculptRow::R3, None),
+            (1.0, 1.0, SculptRow::R1, None),
+            (1.0, 1.0, SculptRow::R4, None),
+            (1.25, 1.0, bottom, None),
+        ],
         s if s.starts_with('f') && s[1..].parse::<u8>().is_ok() => {
             vec![(1.0, 1.0, SculptRow::R1, None)]
         }
         s if s.len() == 1 && s.bytes().all(|b| b.is_ascii_digit()) => {
             vec![(1.0, 1.0, SculptRow::R1, None)]
         }
+        "`" | "-" | "=" => vec![(1.0, 1.0, SculptRow::R1, None)],
         "q" | "w" | "e" | "r" | "t" | "y" | "u" | "i" | "o" | "p" | "[" | "]" => {
             vec![(1.0, 1.0, SculptRow::R2, None)]
         }
-        "a" | "s" | "d" | "f" | "g" | "h" | "j" | "k" | "l" | ";" | "'" => {
+        "a" | "s" | "d" | "f" | "g" | "h" | "j" | "k" | "l" | ";" | "'" | "iso #" => {
             vec![(1.0, 1.0, SculptRow::R3, None)]
         }
-        "z" | "x" | "c" | "v" | "b" | "n" | "m" | "," | "." | "/" => {
+        "z" | "x" | "c" | "v" | "b" | "n" | "m" | "," | "." | "/" | "iso \\" => {
             vec![(1.0, 1.0, SculptRow::R4, None)]
         }
         "\\" => vec![
             (1.5, 1.0, SculptRow::R2, None),
             (1.0, 1.0, SculptRow::R1, None),
         ],
-        _ => vec![
-            (1.0, 1.0, SculptRow::R3, None),
-            (1.0, 1.0, SculptRow::R1, None),
-            (1.0, 1.0, SculptRow::R4, None),
-            (1.25, 1.0, bottom, None),
-        ],
+        _ => return None,
+    };
+    Some(shapes)
+}
+
+fn fallback_cap_shapes(bottom: SculptRow) -> Vec<ShapeSpec> {
+    vec![
+        (1.0, 1.0, SculptRow::R3, None),
+        (1.0, 1.0, SculptRow::R1, None),
+        (1.0, 1.0, SculptRow::R4, None),
+        (1.25, 1.0, bottom, None),
+    ]
+}
+
+const STANDARD_PREFIX_LEGENDS: &[&str] = &[
+    "Esc",
+    "Tab",
+    "Caps Lock",
+    "Shift",
+    "Ctrl",
+    "Control",
+    "Alt",
+    "AltGr",
+    "Win",
+    "Super",
+    "Option",
+    "Command",
+    "Menu",
+    "Fn",
+    "Enter",
+    "Return",
+    "Backspace",
+    "Insert",
+    "Ins",
+    "Home",
+    "Page Up",
+    "PgUp",
+    "Delete",
+    "Del",
+    "End",
+    "Page Down",
+    "PgDn",
+    "Print Screen",
+    "PrtSc",
+    "Scroll Lock",
+    "Pause",
+    "Break",
+    "Num Lock",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "Space",
+    "Blank",
+    "ISO #",
+    "ISO \\",
+];
+
+fn standard_prefix_candidates(lower: &str, bottom: SculptRow) -> Vec<CapCandidate> {
+    let mut out = Vec::new();
+    for &name in STANDARD_PREFIX_LEGENDS {
+        let name_lower = name.to_ascii_lowercase();
+        if name_lower.starts_with(lower)
+            && let Some(shapes) = known_cap_shapes(&name_lower, bottom)
+            && let Some(&(w, h, row, shape)) = shapes.first()
+        {
+            out.push(CapCandidate {
+                legend: Some(name.to_owned()),
+                w,
+                h,
+                row,
+                shape,
+                reason: None,
+            });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use fusio_core::kit::iso::IsoLocale;
+    use fusio_core::profile::{CapShape, SculptRow};
+    use fusio_core::schema::{LocaleFile, NameMap, SchemaVersion};
+    use fusio_studio::edit::Edit;
+
+    use crate::app::Message;
+    use crate::iso;
+    use crate::panel::Panel;
+    use crate::testing::{copy, opened, opened_in};
+    use crate::theme::DARK;
+
+    #[test]
+    fn add_cap_candidates_prioritize_ansi_standard_prefixes_and_key_number_row() {
+        let studio = opened(&DARK);
+
+        // Digit `"2"` keeps ANSI 1u R1 at slot 0 instead of being evicted by ISO legends.
+        let two = studio.add_cap_candidates("2");
+        assert_eq!(two[0].legend, None);
+        assert_eq!(two[0].row, SculptRow::R1);
+        assert!((two[0].w - 1.0).abs() < 1e-6);
+
+        // Punctuation `"-"` and `"/"` keep their standard ANSI row at slot 0.
+        let dash = studio.add_cap_candidates("-");
+        assert_eq!(dash[0].legend, None);
+        assert_eq!(dash[0].row, SculptRow::R1);
+        let slash = studio.add_cap_candidates("/");
+        assert_eq!(slash[0].legend, None);
+        assert_eq!(slash[0].row, SculptRow::R4);
+
+        // `"es"` prioritizes `Esc` and `"de"` prioritizes `Delete` / `Del` (not ES/DE ISO).
+        let es = studio.add_cap_candidates("es");
+        assert_eq!(es[0].legend.as_deref(), Some("Esc"));
+        assert_eq!(es[0].row, SculptRow::R1);
+        assert!(
+            !es.iter().any(|c| c.reason.as_deref() == Some("ES")),
+            "es should not be hijacked by Spanish ISO legends: {es:?}"
+        );
+
+        let de = studio.add_cap_candidates("de");
+        assert_eq!(de[0].legend.as_deref(), Some("Delete"));
+        assert!(de.iter().any(|c| c.legend.as_deref() == Some("Del")));
+        assert!(
+            !de.iter().any(|c| c.reason.as_deref() == Some("DE")),
+            "de should not be hijacked by German ISO legends: {de:?}"
+        );
+
+        // `"iso"` keeps ISO Enter at slot 0 and does not dump UK/DE legends.
+        let iso_cands = studio.add_cap_candidates("iso");
+        assert_eq!(iso_cands[0].legend.as_deref(), Some("Enter"));
+        assert_eq!(iso_cands[0].shape, Some(CapShape::Iso));
+        assert_eq!(iso_cands[0].row, SculptRow::R3);
+        assert!((iso_cands[0].w - 1.5).abs() < 1e-6);
+        assert!((iso_cands[0].h - 2.0).abs() < 1e-6);
+        assert!(
+            !iso_cands.iter().any(|c| c.reason.as_deref() == Some("UK")),
+            "iso should not dump UK ISO legends: {iso_cands:?}"
+        );
+
+        // Non-colliding 2-letter codes (`"uk"`, `"ch"`, `"se"`, `"fi"`, ...) and full names
+        // (`"german"`, `"nordeuk"`, `"azerty"`) still surface ISO locale legends at the top.
+        let uk = studio.add_cap_candidates("uk");
+        assert_eq!(uk[0].reason.as_deref(), Some("UK"));
+
+        for (query, expected_code) in [
+            ("ch", "CH"),
+            ("dk", "DK"),
+            ("fi", "SE/FI"),
+            ("no", "NO"),
+            ("pt", "PT"),
+            ("se", "SE/FI"),
+            ("cz", "CZ"),
+            ("hu", "HU"),
+            ("pl", "PL"),
+            ("tr", "TR"),
+            ("german", "DE"),
+            ("azerty", "FR"),
+        ] {
+            let cands = studio.add_cap_candidates(query);
+            assert_eq!(
+                cands[0].reason.as_deref(),
+                Some(expected_code),
+                "query {query:?} expected {expected_code}, got: {cands:?}"
+            );
+        }
+
+        let nordeuk = studio.add_cap_candidates("nordeuk");
+        assert!(
+            nordeuk.iter().any(|c| matches!(
+                c.reason.as_deref(),
+                Some("UK" | "DE" | "SE/FI" | "DK" | "NO")
+            )),
+            "nordeuk should return NorDeUK legends: {nordeuk:?}"
+        );
+
+        // Non-ASCII lowercase `"ä"` finds exact German `"Ä"` R3 at slot 0.
+        let umlaut = studio.add_cap_candidates("ä");
+        assert_eq!(umlaut[0].legend.as_deref(), Some("Ä"));
+        assert_eq!(umlaut[0].row, SculptRow::R3);
+        assert_eq!(umlaut[0].reason.as_deref(), Some("DE"));
+
+        // `key:` number-row specs rank R1 first; non-number specs rank R3 first.
+        let num_key = studio.add_cap_candidates("key:7 / {");
+        assert_eq!(num_key[0].row, SculptRow::R1);
+        assert_eq!(num_key[0].reason.as_deref(), Some("stacked / AltGr key"));
+
+        let forced_num = studio.add_cap_candidates("key:num:a");
+        assert_eq!(forced_num[0].row, SculptRow::R1);
+
+        let punct_key = studio.add_cap_candidates("key:ă Ă");
+        assert_eq!(punct_key[0].row, SculptRow::R3);
+    }
+
+    #[test]
+    fn follow_panel_prunes_stale_iso_custom_paths_into_kit_and_full_mode() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+
+        // Create a custom locale, open Panel::Iso, select only that custom locale with Full mode,
+        // and target a secondary kit (`kana`).
+        let mut keys = NameMap::default();
+        keys.insert("[".to_owned(), "key:ă Ă".to_owned());
+        studio.change(Message::Edit(Edit::SetLocale {
+            path: "locales/ro.json".to_owned(),
+            locale: LocaleFile {
+                schema: None,
+                schema_version: SchemaVersion,
+                name: "Romanian".to_owned(),
+                base: IsoLocale::Iso,
+                keys,
+            },
+        }));
+        studio.change(Message::InIso(iso::Message::Open));
+        assert_eq!(studio.panel, Some(Panel::Iso));
+        studio.change(Message::InIso(iso::Message::ToggleCustom(
+            "locales/ro.json".to_owned(),
+        )));
+        studio.change(Message::InIso(iso::Message::FullMode(true)));
+        studio.change(Message::InIso(iso::Message::Destination(Some(
+            "kana".to_owned(),
+        ))));
+        studio.change(Message::InIso(iso::Message::OpenEditCustom(
+            "locales/ro.json".to_owned(),
+        )));
+        assert!(studio.iso.custom_paths.contains("locales/ro.json"));
+        assert!(studio.iso.full);
+        assert_eq!(studio.iso.into_kit.as_deref(), Some("kana"));
+        assert_eq!(
+            studio
+                .iso
+                .custom_editor
+                .as_ref()
+                .and_then(|ed| ed.editing_path.as_deref()),
+            Some("locales/ro.json")
+        );
+
+        // Undoing the custom locale while Panel::Iso is open prunes custom_paths, resets full,
+        // and clears editing_path cleanly.
+        studio.change(Message::Undo);
+        assert!(
+            !studio.iso.custom_paths.contains("locales/ro.json"),
+            "undone custom locale should be pruned from custom_paths"
+        );
+        assert!(
+            !studio.iso.full,
+            "full mode must reset when selected locale count drops to 0"
+        );
+        assert_eq!(
+            studio
+                .iso
+                .custom_editor
+                .as_ref()
+                .and_then(|ed| ed.editing_path.as_deref()),
+            None,
+            "stale editing_path must clear when its locale file is gone"
+        );
+
+        // Deleting the destination kit while Panel::Iso is open clears into_kit.
+        studio.change(Message::Edit(Edit::DeleteKit("kana".to_owned())));
+        assert_eq!(
+            studio.iso.into_kit, None,
+            "deleted destination kit must be cleared from iso.into_kit"
+        );
     }
 }

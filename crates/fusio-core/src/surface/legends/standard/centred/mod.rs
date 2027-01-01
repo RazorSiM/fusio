@@ -20,7 +20,7 @@ use self::scripts::Scripts;
 use super::enters::everywhere;
 use super::latin::{
     ALTGR_LETTERS, INTERNATIONAL_NUMBER_ROW, INTERNATIONAL_PUNCTUATION_KEYS, JIS_NUMBER_ROW,
-    JIS_PUNCTUATION_KEYS, Key, LETTERS, NUMBER_ROW, PUNCTUATION_KEYS,
+    JIS_PUNCTUATION_KEYS, Key, KeySpec, LETTERS, NUMBER_ROW, PUNCTUATION_KEYS, Row,
 };
 use super::numpad::{self, DIGITS, DOUBLE_ZERO_SPACING, SIGNS};
 use super::typeset::Type;
@@ -31,7 +31,7 @@ use crate::surface::Anchor;
 use crate::surface::fonts::{BundledFont, FontError};
 use crate::surface::legends::ModifierForm;
 use crate::surface::legends::context::LegendContext;
-use crate::surface::legends::model::{Form, Item, Legend, LegendSet, Typeface};
+use crate::surface::legends::model::{Content, Form, Item, Legend, LegendSet, Typeface};
 
 /// How tall letters are, and the numpad's digits.
 const LETTER: f64 = 5.9;
@@ -93,6 +93,37 @@ impl<'a> Faces<'a> {
     }
 }
 
+/// Typeset a dynamic [`KeySpec`] in centred spherical style.
+pub fn typeset_key(
+    spec: KeySpec,
+    context: &LegendContext,
+    profile: ProfileId,
+) -> Result<Legend, FontError> {
+    let faces = Faces::new(context, profile)?;
+    let form = match spec {
+        KeySpec::Letter(ch) => letter(&faces.letters, ch).into(),
+        KeySpec::LetterAltGr { letter, altgr } => Form::new([
+            letter_beside(&faces.pairs, letter),
+            at_right(sign(&faces.pairs, altgr, PAIR_BESIDE), -PAIR_RISE),
+        ]),
+        KeySpec::Key {
+            row,
+            shifted,
+            character,
+            altgr,
+        } => {
+            let key = Key {
+                id: "",
+                shifted,
+                character,
+                altgr,
+            };
+            Form::new(pair(&faces.pairs, &key, row == Row::Number))
+        }
+    };
+    Ok(everywhere(form))
+}
+
 /// The standard legends as a kit prints them.
 pub fn print(
     options: &LegendOptions,
@@ -118,20 +149,20 @@ pub fn print(
         ];
         insert(id, Form::new(items));
     }
-    for key in [
-        NUMBER_ROW,
-        JIS_NUMBER_ROW,
-        INTERNATIONAL_NUMBER_ROW,
-        PUNCTUATION_KEYS,
-        JIS_PUNCTUATION_KEYS,
-        INTERNATIONAL_PUNCTUATION_KEYS,
-    ]
-    .concat()
-    {
-        let form = scripts
-            .on_pair(&key)
-            .unwrap_or_else(|| Form::new(pair(&faces.pairs, &key)));
-        insert(key.id, form);
+    for (is_r1, keys) in [
+        (true, NUMBER_ROW),
+        (true, JIS_NUMBER_ROW),
+        (true, INTERNATIONAL_NUMBER_ROW),
+        (false, PUNCTUATION_KEYS),
+        (false, JIS_PUNCTUATION_KEYS),
+        (false, INTERNATIONAL_PUNCTUATION_KEYS),
+    ] {
+        for key in keys {
+            let form = scripts
+                .on_pair(key)
+                .unwrap_or_else(|| Form::new(pair(&faces.pairs, key, is_r1)));
+            insert(key.id, form);
+        }
     }
     add_numpad(&mut insert, &faces);
     words::add(&mut set, &faces.words, |word| forms.of(word.id));
@@ -242,29 +273,55 @@ fn letter_beside(face: &Type, character: char) -> Item {
     at_left(letter_of(face, character, cap), rise)
 }
 
+/// Keep a lower character's descender inside SA R1's shorter dish without shifting R3/R4
+/// punctuation keys or overestimating shrunk tall glyphs.
+fn clamp_r1_bottom(face: &Type, item: &mut Item) {
+    const MAX_BOTTOM: f64 = 5.50;
+    let Content::Text(text) = &item.content else {
+        return;
+    };
+    let cap = face.cap(text.size);
+    let ink = face.ink(&text.text, text.size, 0.0);
+    let bottom = cap / 2.0 + item.offset.y + ink.y1;
+    if bottom > MAX_BOTTOM {
+        item.offset.y -= bottom - MAX_BOTTOM;
+    }
+}
+
 /// A key's character under its shifted one, in the middle, or at the left of the one for `AltGr`.
-fn pair(face: &Type, key: &Key) -> Vec<Item> {
+fn pair(face: &Type, key: &Key, is_r1: bool) -> Vec<Item> {
     if key.altgr.is_some() {
-        return pair_beside(face, key);
+        return pair_beside_in(face, key, is_r1);
     }
     let Some(shifted) = key.shifted else {
         return vec![sign(face, key.character, PAIR)];
     };
-    vec![
-        up(sign(face, shifted, PAIR), PAIR_RISE),
-        up(sign(face, key.character, PAIR), -PAIR_RISE),
-    ]
+    let mut lower = up(sign(face, key.character, PAIR), -PAIR_RISE);
+    if is_r1 {
+        clamp_r1_bottom(face, &mut lower);
+    }
+    vec![up(sign(face, shifted, PAIR), PAIR_RISE), lower]
 }
 
 /// The same in the left column, and the one for `AltGr` at the front right.
 fn pair_beside(face: &Type, key: &Key) -> Vec<Item> {
+    pair_beside_in(face, key, Row::of(key.id) == Row::Number)
+}
+
+fn pair_beside_in(face: &Type, key: &Key, is_r1: bool) -> Vec<Item> {
     let shifted = key
         .shifted
         .map(|shifted| at_left(sign(face, shifted, PAIR_BESIDE), PAIR_RISE));
-    let character = at_left(sign(face, key.character, PAIR_BESIDE), -PAIR_RISE);
-    let altgr = key
+    let mut character = at_left(sign(face, key.character, PAIR_BESIDE), -PAIR_RISE);
+    let mut altgr = key
         .altgr
         .map(|altgr| at_right(sign(face, altgr, PAIR_BESIDE), -PAIR_RISE));
+    if is_r1 {
+        clamp_r1_bottom(face, &mut character);
+        if let Some(altgr) = &mut altgr {
+            clamp_r1_bottom(face, altgr);
+        }
+    }
     shifted
         .into_iter()
         .chain([character])

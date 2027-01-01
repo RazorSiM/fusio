@@ -357,6 +357,7 @@ fn what_is_missing_can_be_added_and_a_wrong_row_is_no_error() {
     let mut draft = demo();
     let keyboard = Placement {
         layout: "example:75-ansi".parse::<LayoutRef>().unwrap(),
+        locale: None,
         kits: vec![text("forty")],
         fill: None,
         swap: NameMap::default(),
@@ -1108,4 +1109,98 @@ fn move_keys_to_kit_tidy_source_respects_tall_obstacles() {
     // `End` slid left to close `PgDn`'s gap, stopping cleanly at `enter.x + enter.w` (3.25)
     // instead of colliding with the 2u-tall `Enter` key.
     assert!((end.x - 3.25).abs() < 0.001, "End x was {}", end.x);
+}
+
+#[test]
+fn set_locale_and_set_placement_validate_locale_paths_with_locale_kind() {
+    use fusio_core::kit::iso::IsoLocale;
+    use fusio_core::schema::{LocaleFile, LocaleRef, SchemaVersion};
+
+    let locale = LocaleFile {
+        schema: None,
+        schema_version: SchemaVersion,
+        name: text("Romanian"),
+        base: IsoLocale::Iso,
+        keys: NameMap::default(),
+    };
+    let mut placement = keyset(&demo()).placements.get("hhkb").unwrap().clone();
+
+    for bad in [
+        "../evil.json",
+        "locales/../../evil.json",
+        "locales/foo.txt",
+        "locales/foo.JSON",
+        "keyset.json",
+        "kits/base.json",
+        "locales/CON.json",
+        "",
+    ] {
+        let mut draft = demo();
+        let err = Edit::SetLocale {
+            path: text(bad),
+            locale: locale.clone(),
+        }
+        .apply(&mut draft)
+        .unwrap_err();
+        assert!(
+            matches!(err, EditError::BadName { kind: "locale", .. }),
+            "expected BadName(locale) for SetLocale({bad:?}), got {err:?}"
+        );
+
+        placement.locale = Some(LocaleRef::File(text(bad)));
+        let err = Edit::SetPlacement {
+            name: text("mine"),
+            placement: placement.clone(),
+        }
+        .apply(&mut demo())
+        .unwrap_err();
+        assert!(
+            matches!(err, EditError::BadName { kind: "locale", .. }),
+            "expected BadName(locale) for SetPlacement locale={bad:?}, got {err:?}"
+        );
+    }
+
+    for good in ["locales/ro.json", "./locales/ro.json", "custom/ro.json"] {
+        let mut draft = demo();
+        Edit::SetLocale {
+            path: text(good),
+            locale: locale.clone(),
+        }
+        .apply(&mut draft)
+        .unwrap();
+        assert!(draft.locales.contains_key(good));
+
+        placement.locale = Some(LocaleRef::File(text(good)));
+        Edit::SetPlacement {
+            name: text("mine"),
+            placement: placement.clone(),
+        }
+        .apply(&mut draft)
+        .unwrap();
+    }
+
+    // Existing placement with an already-invalid locale can still have other fields edited,
+    // while changing its locale to another invalid path is rejected.
+    let mut draft = demo();
+    Arc::make_mut(draft.keyset.as_mut().unwrap())
+        .placements
+        .get_mut("hhkb")
+        .unwrap()
+        .locale = Some(LocaleRef::File(text("../existing.json")));
+    let mut existing = keyset(&draft).placements.get("hhkb").unwrap().clone();
+    existing.fill = Some(text("mod"));
+    Edit::SetPlacement {
+        name: text("hhkb"),
+        placement: existing.clone(),
+    }
+    .apply(&mut draft)
+    .unwrap();
+    existing.locale = Some(LocaleRef::File(text("../other.json")));
+    let err = Edit::SetPlacement {
+        name: text("hhkb"),
+        placement: existing,
+    }
+    .apply(&mut draft)
+    .unwrap_err();
+    assert!(matches!(err, EditError::BadName { kind: "locale", .. }));
 }

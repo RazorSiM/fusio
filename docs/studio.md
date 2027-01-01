@@ -39,7 +39,8 @@ to have the others for yourself. Nothing else changes.
   even at Fit zoom, and sheet-only controls hide automatically in **Keyboard** view.
 - **Group chips and `+ Cap`:** chips above the sheet (*Alphas*, *Numbers*, *Punctuation*,
   *Modifiers*, *F row*, *Numpad*, *All*) select functional groups by legend (`Shift` adds). Click
-  *+ Cap* to add a cap from ranked missing-cap or usual-size suggestions with `Enter`.
+  *+ Cap* to add a cap from ranked missing-cap, international ISO legend, `key:` stacked/AltGr, or
+  usual-size suggestions with `Enter`.
 - **Click colour or style to apply:** when caps are selected, choose *Caps* or *Letters* above the
   palette and click a colour or style to apply it in one `Ctrl Z` step (hovering previews it live,
   matching styles are reused or split cleanly per colourway, unused styles are pruned, and *Edit*
@@ -66,6 +67,14 @@ to have the others for yourself. Nothing else changes.
 - **Isolate by board:** when a keyset has multiple keyboards, chips in the toolbar (*All*, *Shared
   core*, `<board>-only`) isolate caps by board usage and dim the rest so board-exclusive caps can be
   extracted into an add-on kit in two clicks.
+- **+ ISO (ISO & International Kits):** click *+ ISO* beside the kits (or search *ISO* in `Ctrl K`)
+  to compose any European or custom ISO kit with live deduplication. Pick quick bundles (*NorDeUK*,
+  *NorDe*, *Nordic*, *Euro*, *ISO Basics*), multi-select any of the 18 built-in European locales
+  with live `+N / M shared` counts, or click *+ Custom Locale…* to map physical ISO seats (`R1`–`R4`)
+  with built-in, `key:`, or `text:` legends saved to `locales/<name>.json`. Choose *Add-on kit* or
+  *Full ISO board*, physical ISO modifiers (*None* / *Basic* / *Both*), destination (*New kit* or
+  *Append into* an existing kit), and optional localized *TKL ISO* board placements in one `Ctrl Z`
+  step.
 - **+ Scaffold:** defaults to *Only missing caps* so adding a preset kit never duplicates alphas or
   modifiers already in your set, with a switch for a *Full standalone kit*.
 
@@ -117,12 +126,13 @@ copy in `layouts/` for built-in keyboards). Missing caps can also be made up in 
 once. A click on any other seat leads to its key. The pointer over a seat shows what it needs, what
 fits it and what pictures show.
 
-**What it is:** its name, the cameras that take its pictures, the kits that dress it and which one is
-first, and caps that are from another kit first. Click *Case Colour* on any keyboard — including
-built-in ones — to pick a palette swatch for `Placement.case` directly in `keyset.json` without
-copying the layout. The typing angle and split geometry live in the layout's file (*Copy to
-layouts/* creates a local copy of a built-in keyboard). *Delete* sits at the bottom of the inspector
-away from the name field.
+**What it is:** its name, its **Locale / Language** (any built-in ISO locale or project
+`locales/*.json` file, immediately localizing coverage, live 2D previews, and one-click *Resolve
+All…*), the cameras that take its pictures, the kits that dress it and which one is first, and caps
+that are from another kit first. Click *Case Colour* on any keyboard — including built-in ones — to
+pick a palette swatch for `Placement.case` directly in `keyset.json` without copying the layout. The
+typing angle and split geometry live in the layout's file (*Copy to layouts/* creates a local copy of
+a built-in keyboard). *Delete* sits at the bottom of the inspector away from the name field.
 
 **QMK Audit** says [how many of QMK's keyboards the kits fit](layouts.md#all-keyboards-of-qmk), as
 designed or with other legends, for all of them and by kind of keyboard. Use the *AUDIT KITS* filter
@@ -206,9 +216,10 @@ This film makes a keyset from the first click to the render, in seven steps. It 
 <Film name="making-of" title="Film, 2 minutes: making the keyset Disc Two from scratch, in seven steps" />
 
 *New Keyset Project* on the first screen defaults to **Pick Keyboards**: choose the target
-[example boards](layouts.md#the-example-boards) your set should fit, and Fusio builds deduplicated
+[example boards](layouts.md#the-example-boards) your set should fit, optionally pick any **ISO /
+Languages** bundles or locales (*NorDeUK*, *UK*, *DE*, *FR*, *IT*, …), and Fusio builds deduplicated
 kits with zero duplicate alphas or modifiers — either as *One Base Kit* or *Base + add-on kits* —
-with live delta cap counts and board previews. Switch to *Pick Raw Kit Presets* to choose
+with live delta cap counts and localized board previews. Switch to *Pick Raw Kit Presets* to choose
 [ready-made kits](cli.md#fusio-kit-scaffold) directly. Whatever you choose, `fusio validate` finds
 nothing wrong with the new project.
 

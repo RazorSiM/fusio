@@ -1,9 +1,12 @@
 //! Board-first kitting, cap deduplication, kit auto-packing, and board isolation / coverage impact.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kurbo::Rect;
 
+use fusio_core::kit::iso::{
+    ISO_SEATS, IsoKitOptions, IsoMods, IsoSeat, ResolvedLocale, build_iso_kit, iso_seat,
+};
 use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
 use fusio_core::kit::kit::{Key, usual_homing};
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
@@ -13,8 +16,12 @@ use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::place;
 use fusio_core::profile::bottom_row::Rows;
 use fusio_core::profile::spec::CapSpec;
-use fusio_core::profile::{ProfileId, SculptRow};
-use fusio_core::schema::{self, KeyEntry, KeysetFile, KitEntry, KitFile, LegendOptions};
+use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
+use fusio_core::schema::{
+    self, KeyEntry, KeyboardCameras, KeysetFile, KitEntry, KitFile, LayoutRef, LegendOptions,
+    LocaleRef, NameMap, Placement,
+};
+use fusio_core::surface::legends::standard::{KeySpec, is_literal, own_name, parse_key_spec};
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::{FusioError, ValidationError};
 
@@ -144,9 +151,10 @@ pub fn default_style_for(legend: &str, available: &[&str]) -> String {
     if matches!(canon, "Esc" | "Enter") && available.contains(&"accent") {
         return "accent".to_owned();
     }
-    let is_alpha = canon.chars().count() == 1
+    let own = own_name(canon);
+    let is_alpha = own.chars().count() == 1
         || matches!(
-            canon,
+            own,
             "Space"
                 | "Blank"
                 | "Num 0"
@@ -166,8 +174,12 @@ pub fn default_style_for(legend: &str, available: &[&str]) -> String {
                 | "Num *"
                 | "Num /"
         )
-        || (canon.starts_with("JIS ") && canon != "JIS Caps")
-        || canon.starts_with("ISO ");
+        || (own.starts_with("JIS ") && own != "JIS Caps")
+        || own.starts_with("ISO ")
+        || parse_key_spec(own).is_some()
+        || (is_literal(own)
+            && !matches!(own, "Up" | "Down" | "Left" | "Right" | "Num Lock")
+            && !own.starts_with('F'));
     if is_alpha { pick("alpha") } else { pick("mod") }
 }
 
@@ -412,33 +424,41 @@ pub fn next_kit_at(keyset: &Keyset) -> [f64; 2] {
     }
 }
 
-/// Create an empty kit edit at a clean sheet position with a unique ID and name.
-#[must_use]
-pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
-    let name = if requested_name.trim().is_empty() {
-        "New Kit"
+/// Derive a valid, collision-free `(id, display_name)` for a new kit, sanitizing both against
+/// `files::unfit` and `"Overview"` camera collisions (when a keyset has no explicit `cameras`).
+fn sanitize_kit_id_and_name(
+    keyset: &Keyset,
+    requested: &str,
+    default_id: &str,
+    default_name: &str,
+) -> (String, String) {
+    let name = if requested.trim().is_empty() {
+        default_name
     } else {
-        requested_name.trim()
+        requested.trim()
     };
-    let taken_ids: Vec<&str> = keyset.kits.iter().map(|k| k.id.as_str()).collect();
-    let slug: String = name
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
+    let mut slug = String::new();
+    for c in name.to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c);
+        } else if !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
     let slug = slug.trim_matches('-');
-    let fallback = format!("kit-{slug}");
+    let fallback = format!("{default_id}-{slug}");
     let base_id = if slug.is_empty() {
-        "kit"
+        default_id
     } else if fusio_core::files::unfit(slug).is_some() {
         if fusio_core::files::unfit(&fallback).is_none() {
             &fallback
         } else {
-            "kit"
+            default_id
         }
     } else {
         slug
     };
+    let taken_ids: Vec<&str> = keyset.kits.iter().map(|k| k.id.as_str()).collect();
     let id = free_name(base_id, "-", taken_ids);
     let safe_name =
         if fusio_core::files::unfit(name).is_some() || name.eq_ignore_ascii_case("Overview") {
@@ -447,18 +467,26 @@ pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
                 && !slug.eq_ignore_ascii_case("Overview")
             {
                 slug
-            } else if fusio_core::files::unfit(&fallback).is_none()
+            } else if !slug.is_empty()
+                && fusio_core::files::unfit(&fallback).is_none()
                 && !fallback.eq_ignore_ascii_case("Overview")
             {
                 &fallback
             } else {
-                "New Kit"
+                default_name
             }
         } else {
             name
         };
     let taken_names: Vec<&str> = keyset.kits.iter().map(|k| k.name.as_str()).collect();
     let display = free_name(safe_name, " ", taken_names);
+    (id, display)
+}
+
+/// Create an empty kit edit at a clean sheet position with a unique ID and name.
+#[must_use]
+pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
+    let (id, display) = sanitize_kit_id_and_name(keyset, requested_name, "kit", "New Kit");
     let kit = KitFile {
         name: display,
         legends: keyset
@@ -529,17 +557,35 @@ pub fn classify_legend(legend: &str) -> KeyGroup {
     {
         return KeyGroup::FRow;
     }
-    let mut chars = trimmed.chars();
+    let own = own_name(trimmed);
+    let mut chars = own.chars();
     if let (Some(ch), None) = (chars.next(), chars.next()) {
-        if ch.is_ascii_alphabetic() {
+        if ch.is_alphabetic() {
             return KeyGroup::Alphas;
         }
-        if ch.is_ascii_digit() {
+        if ch.is_ascii_digit() || matches!(ch, '²' | '³' | '¹') {
             return KeyGroup::Numbers;
         }
-        if ch.is_ascii_punctuation() {
+        if ch.is_ascii_punctuation() || !ch.is_whitespace() {
             return KeyGroup::Punctuation;
         }
+    }
+    if let Some(spec) = parse_key_spec(own) {
+        return match spec {
+            KeySpec::Letter(_) | KeySpec::LetterAltGr { .. } => KeyGroup::Alphas,
+            KeySpec::Key {
+                character, shifted, ..
+            } => {
+                if character.is_ascii_digit()
+                    || shifted.is_some_and(|c| c.is_ascii_digit())
+                    || matches!(character, '²' | '³' | '¹')
+                {
+                    KeyGroup::Numbers
+                } else {
+                    KeyGroup::Punctuation
+                }
+            }
+        };
     }
     if matches!(
         lower.as_str(),
@@ -1089,6 +1135,334 @@ pub fn move_impact(keyset: &Keyset, keys: &[KeyAt], to_kit: &str) -> Vec<BoardIm
     impacts
 }
 
+// ----------------------------------------------------------------------- ISO kit composition
+
+/// Where newly generated ISO caps should be placed in the project.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IsoDestination {
+    /// Create a new kit with this display name (slugified to a free `kits/<id>.json`).
+    NewKit { name: String },
+    /// Append cleanly below existing rows of an existing kit id.
+    IntoKit(String),
+}
+
+/// Live preview of an ISO kit being composed in Studio.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IsoPlan {
+    pub kit: KitFile,
+    /// Caps skipped because the keyset already supplies them.
+    pub duplicates_skipped: usize,
+    /// Total unique caps across the selected locales before deduplicating against the keyset.
+    pub total_before_dedupe: usize,
+}
+
+/// Plan a deduplicated ISO kit against `keyset` for live preview and one-click creation.
+pub fn plan_iso_kit(
+    keyset: &Keyset,
+    locales: Vec<ResolvedLocale>,
+    full: bool,
+    iso_mods: IsoMods,
+    only_missing: bool,
+    name: Option<String>,
+) -> Result<IsoPlan, ValidationError> {
+    let legends = keyset
+        .kits
+        .first()
+        .map(|k| k.options.clone())
+        .unwrap_or_default();
+    let built = build_iso_kit(IsoKitOptions {
+        name,
+        locales,
+        rows: keyset.rows(),
+        full,
+        iso_mods,
+        existing: Some(keyset),
+        dedupe: only_missing,
+        legends,
+    })?;
+    let total_before_dedupe = built.kit.keys.len() + built.duplicates_skipped;
+    Ok(IsoPlan {
+        kit: built.kit,
+        duplicates_skipped: built.duplicates_skipped,
+        total_before_dedupe,
+    })
+}
+
+/// Cap identity for ISO add-on delta computation, matching `build_iso_kit` deduplication.
+type IsoCapId = (SculptRow, String, Option<Homing>);
+
+/// Precomputed existing-keyset supply and physical ISO mod count shared across a batch of delta
+/// queries.
+struct IsoDeltaContext {
+    profile: ProfileId,
+    legends: LegendOptions,
+    existing_supply: Option<HashMap<CapKey, usize>>,
+    phys_remaining: usize,
+}
+
+impl IsoDeltaContext {
+    fn new(keyset: &Keyset, iso_mods: IsoMods, only_missing: bool) -> Self {
+        let profile = keyset.profile;
+        let rows = keyset.rows();
+        let legends = keyset
+            .kits
+            .first()
+            .map(|k| k.options.clone())
+            .unwrap_or_default();
+        let existing_supply = only_missing.then(|| {
+            let mut supply = HashMap::new();
+            for (_, key) in keyset.keys() {
+                let id = (key.cap, own_name(&key.legend).to_owned());
+                *supply.entry(id).or_insert(0) += 1;
+            }
+            supply
+        });
+        let phys_remaining = if iso_mods == IsoMods::None {
+            0
+        } else {
+            let enter_count = if iso_mods == IsoMods::Both { 2 } else { 1 };
+            let phys = [
+                (SculptRow::R4, [1.25, 1.0], CapShape::Plain, "Shift", 1usize),
+                (rows.bottom, [1.25, 1.0], CapShape::Plain, "AltGr", 1usize),
+                (
+                    SculptRow::R3,
+                    [1.5, 2.0],
+                    CapShape::Iso,
+                    "Enter",
+                    enter_count,
+                ),
+            ];
+            let mut remaining = 0;
+            for (row, size, shape, legend, needed) in phys {
+                if let Some(supply) = &existing_supply {
+                    let homing = usual_homing(profile, legend, shape, &legends);
+                    let have = CapSpec::new(profile, row, size, shape, homing, false)
+                        .ok()
+                        .and_then(|cap| supply.get(&(cap, own_name(legend).to_owned())).copied())
+                        .unwrap_or(0);
+                    remaining += needed.saturating_sub(have);
+                } else {
+                    remaining += needed;
+                }
+            }
+            remaining
+        };
+        Self {
+            profile,
+            legends,
+            existing_supply,
+            phys_remaining,
+        }
+    }
+
+    fn collect_locale_caps(&self, locale: &ResolvedLocale, out: &mut HashSet<IsoCapId>) {
+        for seat in ISO_SEATS {
+            let legend = locale.legend_for(seat.id).unwrap_or(seat.id);
+            if seat.in_ansi && legend == seat.id {
+                continue;
+            }
+            let effective_homing =
+                usual_homing(self.profile, seat.id, CapShape::Plain, &self.legends);
+            if is_reused_from_ansi(
+                seat,
+                legend,
+                effective_homing,
+                locale,
+                self.profile,
+                &self.legends,
+            ) {
+                continue;
+            }
+            let canon = own_name(legend);
+            if let Some(supply) = &self.existing_supply
+                && let Ok(cap) = CapSpec::new(
+                    self.profile,
+                    seat.row,
+                    [seat.width, 1.0],
+                    CapShape::Plain,
+                    effective_homing,
+                    false,
+                )
+                && supply.get(&(cap, canon.to_owned())).copied().unwrap_or(0) > 0
+            {
+                continue;
+            }
+            out.insert((seat.row, canon.to_owned(), effective_homing));
+        }
+    }
+}
+
+fn is_reused_from_ansi(
+    seat: &IsoSeat,
+    legend: &str,
+    effective_homing: Option<Homing>,
+    locale: &ResolvedLocale,
+    profile: ProfileId,
+    options: &LegendOptions,
+) -> bool {
+    let canon = own_name(legend);
+    let Some(ansi_seat) = iso_seat(canon) else {
+        return false;
+    };
+    if !ansi_seat.in_ansi || ansi_seat.row != seat.row {
+        return false;
+    }
+    if locale.legend_for(ansi_seat.id).is_none() {
+        return false;
+    }
+    let ansi_homing = usual_homing(profile, ansi_seat.id, CapShape::Plain, options);
+    effective_homing == ansi_homing
+}
+
+/// Compute `(new_caps, shared_caps)` for every locale in `candidates` against `already_selected`
+/// (and optionally `keyset` when `only_missing` is true) in a single pass.
+#[must_use]
+pub fn iso_locale_deltas(
+    keyset: &Keyset,
+    already_selected: &[ResolvedLocale],
+    candidates: &[ResolvedLocale],
+    iso_mods: IsoMods,
+    only_missing: bool,
+) -> Vec<(usize, usize)> {
+    let ctx = IsoDeltaContext::new(keyset, iso_mods, only_missing);
+    let mut base_caps = HashSet::new();
+    for locale in already_selected {
+        ctx.collect_locale_caps(locale, &mut base_caps);
+    }
+    let has_selected = !already_selected.is_empty();
+    candidates
+        .iter()
+        .map(|candidate| {
+            let mut own_caps = HashSet::new();
+            ctx.collect_locale_caps(candidate, &mut own_caps);
+            let own_total = own_caps.len() + ctx.phys_remaining;
+            if !has_selected {
+                return (own_total, 0);
+            }
+            let added = own_caps
+                .iter()
+                .filter(|cap| !base_caps.contains(*cap))
+                .count();
+            let shared = own_total.saturating_sub(added);
+            (added, shared)
+        })
+        .collect()
+}
+
+/// Compute `(new_caps, shared_caps)` that toggling `candidate` adds on top of `already_selected`
+/// (and optionally `keyset` when `only_missing` is true).
+#[must_use]
+pub fn iso_locale_delta(
+    keyset: &Keyset,
+    already_selected: &[ResolvedLocale],
+    candidate: ResolvedLocale,
+    iso_mods: IsoMods,
+    only_missing: bool,
+) -> (usize, usize) {
+    iso_locale_deltas(
+        keyset,
+        already_selected,
+        &[candidate],
+        iso_mods,
+        only_missing,
+    )
+    .into_iter()
+    .next()
+    .unwrap_or((0, 0))
+}
+
+/// Build an atomic [`Edit`] that adds the planned ISO caps to the project (either as a new kit or
+/// appended below an existing kit with cascade shifts) and optionally creates localized `TklIso`
+/// board placement(s) referencing the new kit.
+#[must_use]
+pub fn apply_iso_kit_edit(
+    keyset: &Keyset,
+    plan: &IsoPlan,
+    destination: IsoDestination,
+    placement_locales: &[LocaleRef],
+) -> (String, Edit) {
+    let mut edits = Vec::new();
+    let target_kit_id = match destination {
+        IsoDestination::NewKit { name } => {
+            let requested = if name.trim().is_empty() {
+                plan.kit.name.as_str()
+            } else {
+                name.trim()
+            };
+            let (id, display) = sanitize_kit_id_and_name(keyset, requested, "iso", "ISO");
+            let mut kit = plan.kit.clone();
+            kit.name = display;
+            let at = next_kit_at(keyset);
+            edits.push(Edit::AddKit {
+                id: id.clone(),
+                kit,
+                at,
+            });
+            id
+        }
+        IsoDestination::IntoKit(id) => {
+            let mut keys = plan.kit.keys.clone();
+            let start_y = keyset
+                .kit(&id)
+                .filter(|k| !k.keys.is_empty())
+                .map_or(0.0, |k| round_grid(k.bounds().y1 + 0.5));
+            pack_entries(&mut keys, start_y);
+            if let Some(bounds) = keys.iter().map(entry_bounds).reduce(|a, b| a.union(b)) {
+                edits.extend(kit_shifts_for_growth(keyset, &id, bounds));
+            }
+            edits.push(Edit::AddKeys {
+                kit: id.clone(),
+                keys,
+            });
+            id
+        }
+    };
+
+    if !placement_locales.is_empty() {
+        let mut all_kits: Vec<String> = keyset.kits.iter().map(|k| k.id.clone()).collect();
+        if !all_kits.contains(&target_kit_id) {
+            all_kits.push(target_kit_id.clone());
+        }
+        let mut taken: Vec<String> = keyset.placements.iter().map(|p| p.name.clone()).collect();
+        for locale_ref in placement_locales {
+            let stem = match locale_ref {
+                LocaleRef::Builtin(loc) => format!("tkl-iso-{}", loc.as_str()),
+                LocaleRef::File(path) => std::path::Path::new(path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase(),
+            };
+            let base = if stem.is_empty() || fusio_core::files::unfit(&stem).is_some() {
+                "tkl-iso".to_owned()
+            } else {
+                stem
+            };
+            let name = free_name(&base, "-", taken.iter().map(String::as_str));
+            taken.push(name.clone());
+            edits.push(Edit::SetPlacement {
+                name,
+                placement: Placement {
+                    layout: LayoutRef::Example(ExampleBoard::TklIso),
+                    locale: Some(locale_ref.clone()),
+                    kits: all_kits.clone(),
+                    fill: None,
+                    swap: NameMap::default(),
+                    camera: KeyboardCameras::default(),
+                    case: None,
+                },
+            });
+        }
+    }
+
+    let edit = if edits.len() == 1 {
+        edits.remove(0)
+    } else {
+        Edit::Several(edits)
+    };
+    (target_kit_id, edit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1347,6 +1721,7 @@ mod tests {
                 file: "layouts/dup.json".to_owned(),
                 layout: layout_file,
             },
+            locale: None,
             kits: vec![0],
             fill: None,
             swap: fusio_core::schema::NameMap::default(),
@@ -1416,5 +1791,231 @@ mod tests {
         )
         .unwrap();
         assert_eq!(hhkb_full.per_board_added[&ExampleBoard::Hhkb7u], 60);
+    }
+
+    #[test]
+    fn international_and_key_legends_classify_and_style_as_alphas_numbers_or_punctuation() {
+        let styles = ["alpha", "mod", "accent"];
+        for (legend, expected_group) in [
+            ("Ä", KeyGroup::Alphas),
+            ("Ö", KeyGroup::Alphas),
+            ("Q @", KeyGroup::Alphas),
+            ("E €", KeyGroup::Alphas),
+            ("text:Ă", KeyGroup::Alphas),
+            ("key:C €", KeyGroup::Alphas),
+            ("2 \" ²", KeyGroup::Numbers),
+            ("é 2 ~", KeyGroup::Numbers),
+            ("3 £", KeyGroup::Numbers),
+            ("²", KeyGroup::Numbers),
+            ("key:7 / {", KeyGroup::Numbers),
+            ("è é [", KeyGroup::Punctuation),
+            ("ò ç @", KeyGroup::Punctuation),
+            ("< > |", KeyGroup::Punctuation),
+            (", ;", KeyGroup::Punctuation),
+            ("key:ä à {", KeyGroup::Punctuation),
+        ] {
+            assert_eq!(classify_legend(legend), expected_group, "{legend}");
+            assert_eq!(default_style_for(legend, &styles), "alpha", "{legend}");
+        }
+        assert_eq!(classify_legend("AltGr"), KeyGroup::Modifiers);
+        assert_eq!(default_style_for("AltGr", &styles), "mod");
+    }
+
+    #[test]
+    fn iso_plan_and_apply_edit_add_deduplicated_nordeuk_and_placement() {
+        use fusio_core::kit::iso::{IsoBundle, IsoLocale};
+        let keyset = demo();
+        let nordeuk: Vec<ResolvedLocale> = IsoBundle::Nordeuk
+            .locales()
+            .iter()
+            .copied()
+            .map(ResolvedLocale::builtin)
+            .collect();
+        let plan = plan_iso_kit(
+            &keyset,
+            nordeuk,
+            false,
+            IsoMods::Basic,
+            true,
+            Some("NorDeUK".to_owned()),
+        )
+        .unwrap();
+        assert!(plan.kit.keys.len() > 20);
+
+        let (added_de, shared_de) = iso_locale_delta(
+            &keyset,
+            &[ResolvedLocale::builtin(IsoLocale::SeFi)],
+            ResolvedLocale::builtin(IsoLocale::De),
+            IsoMods::Basic,
+            true,
+        );
+        assert!(added_de > 0 && shared_de > 0, "DE shares keys with SE-FI");
+
+        let (kit_id, edit) = apply_iso_kit_edit(
+            &keyset,
+            &plan,
+            IsoDestination::NewKit {
+                name: "NorDeUK".to_owned(),
+            },
+            &[LocaleRef::Builtin(IsoLocale::De)],
+        );
+        assert_eq!(kit_id, "nordeuk");
+        assert!(matches!(edit, Edit::Several(_)));
+    }
+
+    #[test]
+    fn apply_iso_kit_edit_sanitizes_unfit_and_overview_kit_names_for_validation() {
+        use fusio_core::kit::iso::IsoLocale;
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+        let base_disk = crate::disk::read(&folder);
+        // Clear cameras so `Keyset::load` enforces filename validity and Overview avoidance on kit names.
+        let mut base_draft = base_disk.draft;
+        std::sync::Arc::make_mut(base_draft.keyset.as_mut().unwrap()).cameras = NameMap::default();
+        let loaded_base = Keyset::load_draft(&folder, &base_draft.memory().unwrap())
+            .keyset
+            .expect("base keyset loads");
+        let plan = plan_iso_kit(
+            &loaded_base,
+            vec![ResolvedLocale::builtin(IsoLocale::De)],
+            false,
+            IsoMods::Basic,
+            true,
+            None,
+        )
+        .unwrap();
+
+        for requested in ["DE / AT", "Overview", "CON"] {
+            let mut draft = base_draft.clone();
+            let (kit_id, edit) = apply_iso_kit_edit(
+                &loaded_base,
+                &plan,
+                IsoDestination::NewKit {
+                    name: requested.to_owned(),
+                },
+                &[],
+            );
+            assert!(
+                fusio_core::files::unfit(&kit_id).is_none(),
+                "unfit id for {requested:?}: {kit_id}"
+            );
+            edit.apply(&mut draft).unwrap();
+            let kit = &draft.kits[&kit_id];
+            assert!(
+                fusio_core::files::unfit(&kit.name).is_none(),
+                "unfit kit name for {requested:?}: {:?}",
+                kit.name
+            );
+            assert!(
+                !kit.name.eq_ignore_ascii_case("Overview"),
+                "kit name must not collide with Overview: {:?}",
+                kit.name
+            );
+            let loaded = Keyset::load_draft(&folder, &draft.memory().unwrap());
+            assert!(
+                loaded.diagnostics.is_empty(),
+                "requested={requested:?} produced diagnostics: {:?}",
+                loaded.diagnostics
+            );
+            let ks = loaded.keyset.expect("valid keyset");
+            fusio_core::manifest::check_keyboards(&ks).unwrap();
+        }
+    }
+
+    fn reference_iso_locale_delta(
+        keyset: &Keyset,
+        already_selected: &[ResolvedLocale],
+        candidate: &ResolvedLocale,
+        iso_mods: IsoMods,
+        only_missing: bool,
+    ) -> (usize, usize) {
+        let legends = keyset
+            .kits
+            .first()
+            .map(|k| k.options.clone())
+            .unwrap_or_default();
+        let existing = only_missing.then_some(keyset);
+        let build_count = |locales: Vec<ResolvedLocale>| {
+            build_iso_kit(IsoKitOptions {
+                name: None,
+                locales,
+                rows: keyset.rows(),
+                full: false,
+                iso_mods,
+                existing,
+                dedupe: only_missing,
+                legends: legends.clone(),
+            })
+            .map_or(0, |b| b.kit.keys.len())
+        };
+        let own = build_count(vec![candidate.clone()]);
+        if already_selected.is_empty() {
+            return (own, 0);
+        }
+        let before = build_count(already_selected.to_vec());
+        let mut combined = already_selected.to_vec();
+        combined.push(candidate.clone());
+        let after = build_count(combined);
+        let added = after.saturating_sub(before);
+        (added, own.saturating_sub(added))
+    }
+
+    #[test]
+    fn iso_locale_deltas_matches_build_iso_kit_across_all_locales_and_modes() {
+        use fusio_core::kit::iso::IsoLocale;
+
+        let keyset = demo();
+        let all_candidates: Vec<ResolvedLocale> = IsoLocale::ALL
+            .iter()
+            .copied()
+            .map(ResolvedLocale::builtin)
+            .collect();
+        let selections: Vec<Vec<ResolvedLocale>> = vec![
+            vec![],
+            vec![ResolvedLocale::builtin(IsoLocale::Iso)],
+            vec![ResolvedLocale::builtin(IsoLocale::De)],
+            vec![
+                ResolvedLocale::builtin(IsoLocale::SeFi),
+                ResolvedLocale::builtin(IsoLocale::Fr),
+            ],
+        ];
+
+        for selected in &selections {
+            for iso_mods in [IsoMods::None, IsoMods::Basic, IsoMods::Both] {
+                for only_missing in [false, true] {
+                    let batch = iso_locale_deltas(
+                        &keyset,
+                        selected,
+                        &all_candidates,
+                        iso_mods,
+                        only_missing,
+                    );
+                    assert_eq!(batch.len(), all_candidates.len());
+                    for (candidate, &got) in all_candidates.iter().zip(&batch) {
+                        let expected = reference_iso_locale_delta(
+                            &keyset,
+                            selected,
+                            candidate,
+                            iso_mods,
+                            only_missing,
+                        );
+                        assert_eq!(
+                            got, expected,
+                            "mismatch for candidate={} mods={iso_mods:?} only_missing={only_missing}",
+                            candidate.name
+                        );
+                        assert_eq!(
+                            iso_locale_delta(
+                                &keyset,
+                                selected,
+                                candidate.clone(),
+                                iso_mods,
+                                only_missing
+                            ),
+                            expected
+                        );
+                    }
+                }
+            }
+        }
     }
 }

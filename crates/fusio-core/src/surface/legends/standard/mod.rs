@@ -26,6 +26,7 @@ mod words;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
+pub use self::latin::{KeySpec, parse_key_spec};
 pub use self::names::{LegendName, is_literal, names, own_name};
 
 use self::typeset::Type;
@@ -42,6 +43,8 @@ use crate::{JsonPath, ValidationError};
 
 /// Starts a legend that is any text, as in `text:Macro`.
 pub const TEXT: &str = "text:";
+/// Starts a dynamic letter, stacked, or `AltGr` keycap legend, as in `key:Ă`, `key:é 2 ~`, or `key:C €`.
+pub const KEY: &str = "key:";
 
 /// Other names of standard legends.
 const ALIASES: [(&str, &str); 9] = [
@@ -243,24 +246,53 @@ fn add_sub(set: &mut LegendSet, id: &str, sub: impl Into<Legend>) {
 
 // ------------------------------------------------------------------------------ keys' legends
 
-/// The legend a key names on a cap of a profile: one of the set, or after `text:` one of the set or
-/// else the text itself.
+/// The legend a key names on a cap of a profile: one of the set, after `key:` a standard keycap
+/// legend (or dynamically typeset stacked/`AltGr` key), or after `text:` one of the set or else
+/// the text itself.
 pub fn find<'a>(
     set: &'a LegendSet,
     id: &str,
     profile: ProfileId,
     context: &LegendContext,
 ) -> Result<Cow<'a, Legend>, LegendError> {
-    let text = id.strip_prefix(TEXT);
-    if let Some(legend) = set.get(text.unwrap_or(id)) {
+    if let Some(legend) = set.get(id) {
         return Ok(Cow::Borrowed(legend));
     }
-    match text {
-        Some(text) if !text.trim().is_empty() => Ok(Cow::Owned(literal(text, profile, context)?)),
-        _ => Err(LegendError::UnknownLegend {
+    if let Some(spec) = id.strip_prefix(KEY) {
+        if let Some(legend) = set.get(spec) {
+            return Ok(Cow::Borrowed(legend));
+        }
+        if let Some(parsed) = parse_key_spec(spec) {
+            return Ok(Cow::Owned(key_legend(parsed, profile, context)?));
+        }
+        return Err(LegendError::UnknownLegend {
             name: id.to_owned(),
-        }),
+        });
     }
+    if let Some(text) = id.strip_prefix(TEXT) {
+        if let Some(legend) = set.get(text) {
+            return Ok(Cow::Borrowed(legend));
+        }
+        if !text.trim().is_empty() {
+            return Ok(Cow::Owned(literal(text, profile, context)?));
+        }
+    }
+    Err(LegendError::UnknownLegend {
+        name: id.to_owned(),
+    })
+}
+
+/// Typeset a dynamic [`KeySpec`] (from `key:...`) in the profile's standard keycap style.
+pub fn key_legend(
+    spec: KeySpec,
+    profile: ProfileId,
+    context: &LegendContext,
+) -> Result<Legend, FontError> {
+    if profile.profile().legends == LegendStyle::Centred {
+        return centred::typeset_key(spec, context, profile);
+    }
+    let latin = Type::latin(context, profile, usual_face(profile))?;
+    Ok(latin::typeset_key(&latin, spec))
 }
 
 /// Any text as the standard legends would print it: a single character as a letter, else as the

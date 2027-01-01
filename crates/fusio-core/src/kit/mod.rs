@@ -10,6 +10,7 @@
 
 pub mod footprint;
 pub mod import;
+pub mod iso;
 pub mod keyset;
 #[expect(clippy::module_inception)]
 pub mod kit;

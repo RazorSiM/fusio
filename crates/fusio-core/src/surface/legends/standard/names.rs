@@ -3,7 +3,7 @@
 use super::latin::{self, Key};
 use super::numpad::{self, DIGITS, SIGNS};
 use super::words::{ARROWS, WORDS, function_keys};
-use super::{ALIASES, BLANK, TEXT, hangul, japanese};
+use super::{ALIASES, BLANK, KEY, TEXT, hangul, japanese};
 
 /// A standard legend's name, and what it prints.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub fn names() -> Vec<LegendName> {
     keys("Number row", &[latin::NUMBER_ROW]);
     keys("Punctuation", &[latin::PUNCTUATION_KEYS]);
     keys(
-        "German and Nordic layouts",
+        "International ISO layouts",
         &[
             latin::INTERNATIONAL_NUMBER_ROW,
             latin::INTERNATIONAL_PUNCTUATION_KEYS,
@@ -93,10 +93,16 @@ pub fn names() -> Vec<LegendName> {
 }
 
 /// The standard legend that this one is another name of, or else the legend itself: `Enter` for
-/// `Return` and for `text:Enter`.
+/// `Return` and for `text:Enter`, `7 / {` for `key:7 / {` and `key:num:7 / {`.
 #[must_use]
 pub fn own_name(id: &str) -> &str {
-    let id = id.strip_prefix(TEXT).unwrap_or(id);
+    let id = if let Some(rest) = id.strip_prefix(KEY) {
+        rest.strip_prefix("num:")
+            .or_else(|| rest.strip_prefix("punct:"))
+            .unwrap_or(rest)
+    } else {
+        id.strip_prefix(TEXT).unwrap_or(id)
+    };
     let alias = ALIASES.iter().find(|(alias, _)| *alias == id);
     alias.map_or(id, |(_, id)| id)
 }
@@ -129,6 +135,7 @@ pub fn is_literal(id: &str) -> bool {
     };
     TABLES.iter().copied().flatten().any(|key| key.id == id)
         || latin::ALTGR_LETTERS.iter().any(|(name, ..)| *name == id)
+        || latin::parse_key_spec(id.strip_prefix(KEY).unwrap_or(id)).is_some()
         || ARROWS.iter().any(|(name, ..)| *name == id)
         || (id.starts_with('F') && function_keys().any(|name| name == id))
         || id.strip_prefix("Num ").is_some_and(is_on_numpad)

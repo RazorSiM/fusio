@@ -16,11 +16,12 @@ use super::body::{self, ANGLES, Body, Design, Obstacle, Plan};
 use super::names::Names;
 use crate::colour::HexColour;
 use crate::kit::footprint::{Footprint, Spare, each_overlap};
+use crate::kit::iso::{ResolvedLocale, iso_seat};
 use crate::kit::keyset::{Placement, PlacementLayout};
 use crate::kit::kit::{usual_homing, usual_shape};
 use crate::profile::bottom_row::{self, Place, Rows};
 use crate::profile::spec::{CapSpec, SpecError};
-use crate::profile::{ProfileId, SculptRow};
+use crate::profile::{CapShape, ProfileId, SculptRow};
 use crate::schema::{self, CaseEntry, LayoutFile, LayoutRef, LegendOptions, SeatEntry};
 use crate::{Diagnostic, FusioError, JsonPath, ValidationError};
 
@@ -81,6 +82,9 @@ pub struct Seat {
     pub rotation_deg: f64,
     /// The ids of the legends it accepts, the first choice first. There is at least one.
     pub legends: Vec<String>,
+    /// True when localization moved a normally-homed legend (`F`/`J`) onto a non-index seat so
+    /// [`Self::cap_from`] does not infer homing on it.
+    pub suppress_homing: bool,
 }
 
 impl Layout {
@@ -132,16 +136,120 @@ impl Layout {
         }
     }
 
-    /// The layout of a placement with any placement-level case colour override applied.
+    /// The layout of a placement with any placement-level locale and case colour override applied.
     pub fn for_placement(
         placement: &Placement,
         rows: impl Into<Rows>,
     ) -> Result<Self, ValidationError> {
         let mut layout = Self::of(&placement.layout, rows)?;
+        if let Some(locale) = &placement.locale {
+            layout = layout.with_locale(locale);
+        }
         if let (Some(case), Some(colour)) = (&mut layout.case, &placement.case) {
             case.colour = colour.hex;
         }
         Ok(layout)
+    }
+
+    /// Remap physical ISO seats to the legends of an ISO national layout.
+    ///
+    /// Expects an unlocalized US-ISO layout. Only 1u plain seats matching the canonical physical ISO
+    /// seat's sculpt row (or all-R3 flat layouts) are remapped; non-conflicting secondary
+    /// `accepted_legends` are preserved (except `"\\"` on `"ISO \\"`), physical index-finger homing
+    /// on `"F"`/`"J"` is preserved when those seats are remapped, all seat IDs are regenerated
+    /// without collisions, and the title suffix is guarded against double-appending.
+    #[must_use]
+    pub fn with_locale(mut self, locale: &ResolvedLocale) -> Self {
+        let is_flat_layout = self.seats.len() > 1
+            && self.seats.iter().all(|s| s.cap.row() == SculptRow::R3)
+            && self
+                .seats
+                .iter()
+                .any(|s| matches!(s.legend(), "1" | "Q" | "Z"));
+        let mut remapped_seats = vec![false; self.seats.len()];
+        let mut any_remapped = false;
+
+        for (seat, was_remapped) in self.seats.iter_mut().zip(&mut remapped_seats) {
+            let primary = seat.legends.first().cloned().unwrap_or_default();
+            let Some(iso) = iso_seat(&primary) else {
+                continue;
+            };
+            let size_matches = (seat.cap.width() - iso.width).abs() <= 1e-3
+                && (seat.cap.height() - 1.0).abs() <= 1e-3
+                && seat.cap.shape() == CapShape::Plain;
+            let row_matches = seat.cap.row() == iso.row || is_flat_layout;
+            if !size_matches || !row_matches {
+                continue;
+            }
+            let Some(mapped) = locale.legend_for(&primary) else {
+                continue;
+            };
+
+            *was_remapped = true;
+            any_remapped = true;
+
+            let mut legends = vec![mapped.to_owned()];
+            for alt in seat.legends.iter().skip(1) {
+                if alt == mapped || (primary == "ISO \\" && alt == "\\") {
+                    continue;
+                }
+                legends.push(alt.clone());
+            }
+            seat.legends = legends;
+
+            // Preserve physical home-row homing when F/J seats are remapped to another letter, and
+            // explicitly suppress inferred homing when a non-F/J seat is remapped to F/J (including
+            // R3-to-R3 remaps and flat all-R3 layouts).
+            if matches!(primary.as_str(), "F" | "J")
+                && seat.cap.homing().is_none()
+                && !matches!(mapped, "F" | "J")
+            {
+                let cap = seat.cap;
+                let homing = usual_homing(
+                    cap.profile(),
+                    &primary,
+                    cap.shape(),
+                    &LegendOptions::default(),
+                );
+                seat.cap = CapSpec::new(
+                    cap.profile(),
+                    cap.row(),
+                    [cap.width(), cap.height()],
+                    cap.shape(),
+                    homing,
+                    false,
+                )
+                .unwrap_or(cap);
+            } else if !matches!(primary.as_str(), "F" | "J")
+                && seat.cap.homing().is_none()
+                && matches!(mapped, "F" | "J")
+            {
+                seat.suppress_homing = true;
+            }
+        }
+
+        // Regenerate seat IDs cleanly across all seats so remapped seats can never collide with
+        // existing (including disambiguated `.2`) seat IDs.
+        let mut names = Names::default();
+        for (seat, &was_remapped) in self.seats.iter_mut().zip(&remapped_seats) {
+            if !was_remapped {
+                seat.id = names.unique(&seat.id);
+            }
+        }
+        for (seat, &was_remapped) in self.seats.iter_mut().zip(&remapped_seats) {
+            if was_remapped {
+                let base = seat.legend().to_owned();
+                seat.id = names.unique(&base);
+            }
+        }
+
+        if any_remapped && !locale.name.is_empty() {
+            let suffix = format!(" ({})", locale.name);
+            if !self.name.ends_with(&suffix) {
+                self.name.push_str(&suffix);
+            }
+        }
+        self
     }
 
     /// The layout that a command names: an example, or a file whose path is from the working
@@ -226,9 +334,15 @@ impl Seat {
     #[must_use]
     pub fn cap_from(&self, options: &LegendOptions) -> CapSpec {
         let cap = self.cap;
-        let homing = cap
-            .homing()
-            .or_else(|| usual_homing(cap.profile(), self.legend(), cap.shape(), options));
+        let homing = cap.homing().or_else(|| {
+            if self.suppress_homing
+                || (matches!(self.legend(), "F" | "J") && cap.row() != SculptRow::R3)
+            {
+                None
+            } else {
+                usual_homing(cap.profile(), self.legend(), cap.shape(), options)
+            }
+        });
         let size = [cap.width(), cap.height()];
         CapSpec::new(cap.profile(), cap.row(), size, cap.shape(), homing, false).unwrap_or(cap)
     }
@@ -330,6 +444,7 @@ impl Checked<'_> {
             rect: rect + (turn * middle - middle),
             rotation_deg: seat.rotation_deg,
             legends: seat.accepted_legends.clone(),
+            suppress_homing: false,
         })
     }
 

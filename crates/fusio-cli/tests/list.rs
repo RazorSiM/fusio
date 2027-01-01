@@ -122,7 +122,7 @@ fn legends_are_listed_by_the_names_that_keys_use() {
     for (name, says) in [
         ("A", "The letter A."),
         ("/", "Punctuation: ? over /"),
-        ("7 / {", "German and Nordic layouts: / over 7, { with AltGr"),
+        ("7 / {", "International ISO layouts: / over 7, { with AltGr"),
         (
             "Caps Lock",
             "The word Caps over Lock, Caps Lock on wider caps, or its icon.",

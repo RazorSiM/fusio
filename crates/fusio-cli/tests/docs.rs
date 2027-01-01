@@ -377,7 +377,7 @@ fn fields(schema: &Value, names: &mut BTreeSet<String>) {
 #[test]
 fn every_field_is_described() {
     let mut names = BTreeSet::new();
-    for file in ["keyset", "kit", "layout"] {
+    for file in ["keyset", "kit", "layout", "locale"] {
         let file = repository().join(format!("schema/{file}.schema.json"));
         let schema = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
         fields(&schema, &mut names);

@@ -323,15 +323,19 @@ fn kits_sidebar(studio: &Studio) -> Element<'_, Message> {
     let kits_head = row![
         label("KITS", SANS_SEMIBOLD, XS, tokens.muted),
         label(keyset.kits.len().to_string(), MONO, TINY, tokens.subtle),
-        space::horizontal(),
-        link(tokens, "+ Empty", Message::AddEmptyKit),
-        link(tokens, "+ Scaffold", Message::Open(Panel::Presets)),
-        link(tokens, "+ Import", Message::InImport(import::Message::Open)),
     ]
     .spacing(6)
     .align_y(alignment::Vertical::Center);
-    let kits_title = column![kits_head, hairline(tokens)]
-        .spacing(6)
+    let kits_actions = row![
+        link(tokens, "+ Empty", Message::AddEmptyKit),
+        link(tokens, "+ ISO", crate::iso::tell(crate::iso::Message::Open)),
+        link(tokens, "+ Scaffold", Message::Open(Panel::Presets)),
+        link(tokens, "+ Import", Message::InImport(import::Message::Open)),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center);
+    let kits_title = column![kits_head, kits_actions, hairline(tokens)]
+        .spacing(5)
         .padding([6, 0]);
     let lower = container(column![kits_title, drag_hint, kits].spacing(4));
     lower
@@ -963,7 +967,7 @@ fn add_cap_popover(studio: &Studio) -> Option<Element<'_, Message>> {
     let tokens = studio.tokens;
     let candidates = studio.add_cap_candidates(&pop.legend);
 
-    let legend_input = text_input("Legend (e.g. Shift, Fn, A, Space)…", &pop.legend)
+    let legend_input = text_input("Legend (e.g. Shift, Ä, key:ă Ă, text:€)…", &pop.legend)
         .id(iced::widget::Id::new(ADD_CAP_INPUT_ID))
         .on_input(Message::AddCapLegend)
         .on_submit(Message::CommitAddCap)

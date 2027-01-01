@@ -3,10 +3,13 @@
 use std::collections::BTreeSet;
 
 use fusio_core::colour::HexColour;
+use fusio_core::kit::iso::IsoLocale;
 use fusio_core::kit::keyset::KEYSET_FILE;
 use fusio_core::layout::body::Design;
 use fusio_core::layout::coverage::SeatStatus;
-use fusio_core::schema::{CaseEntry, ColourRef, KeyboardCamera, LayoutFile, LayoutRef, Placement};
+use fusio_core::schema::{
+    CaseEntry, ColourRef, KeyboardCamera, LayoutFile, LayoutRef, LocaleRef, Placement,
+};
 use iced::widget::{Column, button, canvas, column, container, row, scrollable, space, text};
 use iced::{Element, Length, alignment};
 
@@ -320,8 +323,13 @@ fn of_board<'a>(
         LayoutRef::File(_) => "File",
     };
     let title = container(label(name, SANS_SEMIBOLD, MD, tokens.ink));
+    let locale_badge = own.locale.as_ref().map(|loc| {
+        let (tone, tag) = locale_badge_info(studio, loc);
+        badge_mono(tokens, tone, tag)
+    });
     let title = row![
         title.width(Length::Fill).clip(true),
+        locale_badge,
         badge_mono(tokens, Tone::Brand, kind),
     ];
     let layout = studio.board_place();
@@ -378,7 +386,7 @@ fn of_board<'a>(
     .spacing(8)
     .align_y(alignment::Vertical::Center);
     column![
-        title.spacing(7),
+        title.spacing(6),
         resolve_banner,
         notes.spacing(6),
         field(studio, "Name", Field::BoardName, name, ""),
@@ -388,7 +396,7 @@ fn of_board<'a>(
         hairline(tokens),
         delete_row,
     ]
-    .spacing(12)
+    .spacing(8)
     .into()
 }
 
@@ -412,6 +420,13 @@ fn placement<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, app::Mes
         label("Pictures From", SANS_MEDIUM, XS, tokens.muted),
         segments(tokens, cameras, Length::Fill),
     ];
+    let locale_picker = select(
+        tokens,
+        "Locale / Language",
+        locale_choices(studio, own),
+        Some(&own.locale),
+        |locale| tell(Message::Locale(locale)),
+    );
     let styles = studio.keyset.styles.iter();
     let styles = styles.map(|style| Choice::new(Some(style.name.clone()), &style.name));
     let fills = std::iter::once(Choice::new(None, "Error")).chain(styles);
@@ -428,12 +443,13 @@ fn placement<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, app::Mes
     };
     column![
         section_header(tokens, "Placement Rules", None),
+        locale_picker,
         cameras.spacing(4),
         column![fill, label(hint, SANS, XS, tokens.subtle)].spacing(4),
         kits(studio, own),
         swaps(studio, own),
     ]
-    .spacing(10)
+    .spacing(8)
     .into()
 }
 
@@ -901,4 +917,153 @@ fn signs(studio: &Studio) -> Option<Element<'_, app::Message>> {
     let rows = Column::with_children(rows).spacing(10);
     let title = section_header(tokens, "What the Lines Mean", None);
     Some(column![title, rows].spacing(8).into())
+}
+
+fn locale_badge_info(studio: &Studio, loc: &LocaleRef) -> (Tone, String) {
+    match loc {
+        LocaleRef::Builtin(iso) => (Tone::Ok, iso.code().to_owned()),
+        LocaleRef::File(path) => {
+            if studio.project.locked().any(|p| p == path) {
+                return (Tone::Error, format!("{path} (broken)"));
+            }
+            match studio.project.now().locales.get(path) {
+                Some(file) => {
+                    let tag = if file.name.trim().is_empty() {
+                        path.clone()
+                    } else {
+                        file.name.clone()
+                    };
+                    (Tone::Ok, tag)
+                }
+                None => (Tone::Error, format!("{path} (missing)")),
+            }
+        }
+    }
+}
+
+fn locale_choices(studio: &Studio, own: &Placement) -> Vec<Choice<Option<LocaleRef>>> {
+    let draft = studio.project.now();
+    let mut choices = vec![Choice::new(None, "Default (US / layout native)")];
+    for &iso in IsoLocale::ALL {
+        choices.push(Choice::new(
+            Some(LocaleRef::Builtin(iso)),
+            format!("{} ({})", iso.title(), iso.code()),
+        ));
+    }
+    for (path, file) in &draft.locales {
+        let display = if studio.project.locked().any(|p| p == path) {
+            format!("{path} (broken)")
+        } else if file.name.trim().is_empty() {
+            path.clone()
+        } else {
+            format!("{} ({path})", file.name)
+        };
+        choices.push(Choice::new(Some(LocaleRef::File(path.clone())), display));
+    }
+    if let Some(LocaleRef::File(path)) = &own.locale
+        && !draft.locales.contains_key(path)
+    {
+        let status = if studio.project.locked().any(|p| p == path) {
+            "broken"
+        } else {
+            "missing"
+        };
+        choices.push(Choice::new(
+            Some(LocaleRef::File(path.clone())),
+            format!("{path} ({status})"),
+        ));
+    }
+    choices
+}
+
+#[cfg(test)]
+mod tests {
+    use fusio_core::kit::iso::IsoLocale;
+    use fusio_core::layout::ExampleBoard;
+    use fusio_core::schema::{LocaleFile, LocaleRef, NameMap, SchemaVersion};
+    use fusio_studio::edit::Edit;
+    use fusio_studio::watch::Change;
+
+    use super::*;
+    use crate::app::{self, Tab};
+    use crate::boards::{Message as BoardsMessage, tell};
+    use crate::testing::{copy, opened_in, settle, window};
+    use crate::theme::DARK;
+
+    #[test]
+    fn missing_and_broken_custom_locale_show_error_badge_and_fallback_picker_choice() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        studio.change(app::Message::Go(Tab::Boards));
+        studio.change(tell(BoardsMessage::AddExample(ExampleBoard::TklIso)));
+        settle(&mut studio);
+
+        // Create and save a valid custom locale file, and assign it to the board.
+        let path = "locales/ro.json".to_owned();
+        let mut keys = NameMap::default();
+        keys.insert("[".to_owned(), "key:ă Ă".to_owned());
+        studio.change(app::Message::Edit(Edit::SetLocale {
+            path: path.clone(),
+            locale: LocaleFile {
+                schema: None,
+                schema_version: SchemaVersion,
+                name: "Romanian".to_owned(),
+                base: IsoLocale::Iso,
+                keys,
+            },
+        }));
+        studio.change(tell(BoardsMessage::Locale(Some(LocaleRef::File(
+            path.clone(),
+        )))));
+        settle(&mut studio);
+        assert!(studio.finish());
+
+        // Valid custom locale renders in Tone::Ok with its display name.
+        let own = studio.own_board().unwrap().1;
+        let loc = own.locale.as_ref().unwrap();
+        assert_eq!(
+            locale_badge_info(&studio, loc),
+            (Tone::Ok, "Romanian".to_owned())
+        );
+
+        // Corrupt the custom locale file on disk -> Tone::Error badge + fallback choice.
+        std::fs::write(folder.path().join(&path), "{").unwrap();
+        studio.change(app::Message::Follow(Change::Files(vec![path.clone()])));
+        settle(&mut studio);
+        let own = studio.own_board().unwrap().1;
+        let loc = own.locale.as_ref().unwrap();
+        assert_eq!(
+            locale_badge_info(&studio, loc),
+            (Tone::Error, "locales/ro.json (broken)".to_owned())
+        );
+        let choices = locale_choices(&studio, own);
+        assert!(
+            choices
+                .iter()
+                .any(|c| c.value == Some(LocaleRef::File(path.clone()))
+                    && c.name == "locales/ro.json (broken)"),
+            "broken locale must have a fallback picker choice: {choices:?}"
+        );
+        assert!(window(&studio).find("locales/ro.json (broken)").is_ok());
+
+        // Delete the custom locale file on disk -> Tone::Error badge + missing fallback choice.
+        std::fs::remove_file(folder.path().join(&path)).unwrap();
+        studio.change(app::Message::Follow(Change::Files(vec![path.clone()])));
+        settle(&mut studio);
+        let own = studio.own_board().unwrap().1;
+        let loc = own.locale.as_ref().unwrap();
+        assert_eq!(
+            locale_badge_info(&studio, loc),
+            (Tone::Error, "locales/ro.json (missing)".to_owned())
+        );
+        let choices = locale_choices(&studio, own);
+        assert!(
+            choices
+                .iter()
+                .any(|c| c.value == Some(LocaleRef::File(path.clone()))
+                    && c.name == "locales/ro.json (missing)"),
+            "missing locale must have a fallback picker choice: {choices:?}"
+        );
+        assert!(window(&studio).find("locales/ro.json (missing)").is_ok());
+    }
 }

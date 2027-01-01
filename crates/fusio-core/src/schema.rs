@@ -1,10 +1,11 @@
-//! The four Fusio files as plain data, their JSON Schemas, and reading and writing them.
+//! The five Fusio files as plain data, their JSON Schemas, and reading and writing them.
 //!
 //! | File | Type | Written by |
 //! | --- | --- | --- |
 //! | `keyset.json` | [`KeysetFile`] | people, agents, `fusio init` |
 //! | `kits/<name>.json` | [`KitFile`] | people, agents, scaffolds, imports |
 //! | `layouts/<name>.json` | [`LayoutFile`] | people, agents, imports |
+//! | `locales/<name>.json` | [`LocaleFile`] | people, agents, Studio |
 //! | `manifest.json` | [`Manifest`] | `fusio export` |
 //!
 //! These types say what a file says and check what one value can tell: names from a registry,
@@ -17,6 +18,7 @@ mod json;
 mod keyset;
 mod kit;
 mod layout;
+mod locale;
 mod manifest;
 
 use schemars::generate::SchemaSettings;
@@ -34,6 +36,7 @@ pub use keyset::{
 };
 pub use kit::{Art, KeyEntry, KeyHoming, KeyPrints, KitFile, LegendOptions};
 pub use layout::{CaseEntry, CaseOptions, LayoutFile, LayoutRef, SeatEntry};
+pub use locale::{LocaleFile, LocaleRef};
 pub use manifest::{
     Atlas, CapInstance, CapMesh, CaseMesh, FlowArc, FlowLine, FlowMarks, Inks, KitCamera, KitSheet,
     LegendUv, Manifest, MaterialSlot, NamedCamera, PlacedCamera, PlacedLayout, Probe,
@@ -49,6 +52,8 @@ registry! {
         Kit = "kit",
         /// `layouts/<name>.json`: a keyboard's seats.
         Layout = "layout",
+        /// `locales/<name>.json`: a custom ISO national layout.
+        Locale = "locale",
         /// `manifest.json`: what `fusio export` hands to a renderer.
         Manifest = "manifest",
     }
@@ -62,6 +67,7 @@ impl FileKind {
             Self::Keyset => schema_of::<KeysetFile>(),
             Self::Kit => schema_of::<KitFile>(),
             Self::Layout => schema_of::<LayoutFile>(),
+            Self::Locale => schema_of::<LocaleFile>(),
             Self::Manifest => schema_of::<Manifest>(),
         }
     }

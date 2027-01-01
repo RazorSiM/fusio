@@ -5,7 +5,7 @@ terminal.
 
 | To | Use |
 | --- | --- |
-| start | [`init`](#fusio-init), [`kit scaffold`](#fusio-kit-scaffold), [`import qmk`](#fusio-import-qmk), [`import kle`](#fusio-import-kle) |
+| start | [`init`](#fusio-init), [`kit scaffold`](#fusio-kit-scaffold), [`kit iso`](#fusio-kit-iso), [`import qmk`](#fusio-import-qmk), [`import kle`](#fusio-import-kle) |
 | check | [`validate`](#fusio-validate), [`coverage`](#fusio-coverage) |
 | look | [`preview`](#fusio-preview) |
 | render | [`blender build`](#fusio-blender-build), [`blender render`](#fusio-blender-render), [`sheet`](#fusio-sheet), [`web`](#fusio-web) |
@@ -15,7 +15,7 @@ terminal.
 ## For all commands
 
 - `<PROJECT>` is the keyset's folder or the `keyset.json` in it.
-- **Files you work on are never written over.** `init`, `kit scaffold`, `import qmk`, `import kle`
+- **Files you work on are never written over.** `init`, `kit scaffold`, `kit iso`, `import qmk`, `import kle`
   and `cap template` stop with `file-exists` instead. Generated files are replaced.
 - `--json` prints one JSON document on stdout, also if the command fails. Messages for people about
   a failure are on stderr either way.
@@ -74,6 +74,7 @@ name is that of the document's file: a link to `surface.md` is `fusio guide surf
 fusio init my-keyset --template tkl
 fusio init my-keyset --profile sa
 fusio init my-keyset --profile sa --bottom-row R4
+fusio init my-keyset --template tkl --iso nordeuk
 ```
 
 Creates the folder of a new keyset. The keyset is named after the folder.
@@ -83,6 +84,9 @@ Creates the folder of a new keyset. The keyset is named after the folder.
   `cherry`.
 - `--bottom-row` is the row of the caps in [the bottom row](profiles.md#the-bottom-row), if it is not
   the usual one of the profile.
+- `--iso` adds a deduplicated ISO add-on kit to the new project for one or more built-in locales or
+  bundles (repeatable, e.g. `--iso nordeuk` or `--iso fr --iso it`). Run `fusio list locales` for
+  every built-in name.
 
 `--json`: `name`, `project`, `template`, `files`.
 
@@ -102,6 +106,7 @@ Checks the whole project and reports every problem at once, including seats of a
 
 ```sh
 fusio coverage my-keyset --layout example:hhkb-7u
+fusio coverage my-keyset --layout example:tkl-iso --locale nordeuk
 fusio coverage my-keyset --qmk
 ```
 
@@ -111,6 +116,10 @@ One of these has to be there:
 - `--layout` is a layout file, from the working folder, or a built-in example. Placements on that
   layout are checked one by one, as they are. If there are none, all kits are used in their order.
   The exit code is 2 if a seat has no cap, or only one of a wrong row.
+- `--locale` localizes the physical ISO seats of `--layout` before checking coverage. Accepts any
+  built-in locale (`de`, `fr`, `uk`, …), a multi-region bundle (`nordeuk`, `euro`, … — checking every
+  member locale), or a custom `locales/<name>.json` file (relative paths are looked up from the
+  working folder first, then the project folder).
 - `--qmk` looks at [all keyboards of QMK](layouts.md#all-keyboards-of-qmk) with 30 keys or more,
   with all kits. The exit code is 0, however few they fit.
 
@@ -154,6 +163,9 @@ Draws kits and keyboards as SVG and PNG, see [Previews](pictures.md#previews).
 - `--out` (`-o`) is the folder to write to.
 - `--kit` draws only that kit.
 - `--layout` draws only a keyboard: a placement's name, a layout file or a built-in example.
+- `--locale` localizes the physical ISO seats of `--layout` to a built-in locale (`de`, `fr`, `uk`,
+  …) or a custom `locales/<name>.json` file (relative paths are looked up from the working folder
+  first, then the project folder) when drawing a keyboard preview.
 - `--colourway` chooses one or more [colourways](format.md#colourways) (`default` for the base
   palette). Can be given several times.
 - `--compare` draws only the `compare_*` comparison pictures, without each colourway's own folder.
@@ -268,6 +280,43 @@ has all three. List the kit under `kits` in `keyset.json` to use it.
 
 `--json`: `file`, `name`, `preset`, `keys`, `styles`.
 
+## `fusio kit iso`
+
+```sh
+fusio kit iso nordeuk --project my-keyset
+fusio kit iso fr it es --project my-keyset --id south-eu --name "South Europe"
+fusio kit iso de --full -o my-keyset/kits/de-full.json
+fusio kit iso --locale-file locales/ro.json --project my-keyset
+```
+
+Builds a composable ISO or international language kit from any combination of built-in locales
+(`uk`, `de`, `se-fi`, `dk`, `no`, `fr`, `it`, `es`, `pt`, `ch`, `be`, `nl`, `pl`, `cz`, `hu`, `is`,
+`tr`, `iso`), multi-region bundles (`iso-addon`, `nordic`, `norde`, `nordeuk`, `euro`), and custom
+[`locales/<name>.json`](format.md#localesnamejson) files. Shared keys and sculpt-row alpha swaps
+(such as QWERTZ `Y`/`Z` or AZERTY `A`/`Q`/`W`/`Z`/`M`) are deduplicated automatically and packed
+cleanly.
+
+- `--project` adds the kit directly into an existing project: inherits its profile, bottom row and
+  legend options, deduplicates against existing kits, writes `kits/<id>.json`, and registers it in
+  `keyset.json`.
+- `--out` (`-o`) writes a standalone kit file instead of editing a project.
+- `--locale-file` adds a custom ISO locale JSON file (repeatable and combinable with built-in names;
+  with `--project`, relative paths are looked up from the working folder first, then the project
+  folder).
+- `--id` sets the kit filename stem under `kits/` when using `--project`.
+- `--name` sets the kit's display name.
+- `--full` builds a full standalone 88-key localized TKL ISO kit instead of a delta add-on kit
+  (single locale).
+- `--iso-mods` chooses which physical ISO conversion keys to include in add-on mode: `none`,
+  `basic` (accent ISO Enter, 1.25u Shift, AltGr), or `both` (accent + mod ISO Enter, 1.25u Shift,
+  AltGr).
+- `--no-dedupe` keeps caps already supplied by existing kits in `--project`.
+- `--profile` and `--bottom-row` set the cap profile and bottom row when writing a standalone file
+  with `--out`.
+
+`--json`: `file`, `id`, `name`, `locales`, `keys`, `duplicates_skipped`, `full`, `iso_mods`,
+`styles`, `added_to_keyset`.
+
 ## `fusio import qmk`
 
 ```sh
@@ -357,19 +406,21 @@ fusio list icons --json
 ```
 
 Prints the names that can go into the files: `profiles`, `shapes`, `homings`, `legends`, `icons`,
-`novelties`, `scripts`, `finishes`, `processes`, `cameras` or `examples`.
+`novelties`, `scripts`, `finishes`, `processes`, `cameras`, `examples` or `locales`.
 
-`--json`: `registry`, and `items` with `name` and `description` each.
+`--json`: `registry`, and `items` with `name` and `description` each (`locales` items also include
+`kind` and `locales`).
 
 ## `fusio schema`
 
 ```sh
 fusio schema keyset
+fusio schema locale
 fusio schema --write my-keyset/schema
 ```
 
-Prints the JSON Schema of `keyset`, `kit`, `layout` or `manifest`. Without a name it is all four in
-one object. The same files are in `schema/`.
+Prints the JSON Schema of `keyset`, `kit`, `layout`, `locale` or `manifest`. Without a name it is
+all five in one object. The same files are in `schema/`.
 
 - `--write` writes `<name>.schema.json` into a folder instead.
 

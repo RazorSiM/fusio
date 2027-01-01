@@ -44,7 +44,7 @@ pub fn editor(studio: &Studio) -> Option<Element<'_, Message>> {
     match studio.panel.as_ref()? {
         Panel::Colour { name, hsv } => Some(of_colour(studio, name, *hsv, None)),
         Panel::Style { name } => Some(of_style(studio, name, None)),
-        Panel::Problems(_) | Panel::Presets => None,
+        Panel::Problems(_) | Panel::Presets | Panel::Iso => None,
     }
 }
 
@@ -67,6 +67,7 @@ fn placed<'a>(studio: &'a Studio, panel: &'a Panel, room: f32) -> Element<'a, Me
         Panel::Style { name } => (of_style(studio, name, room), EDITOR),
         Panel::Problems(shelf) => (problems(studio, *shelf, room), 480.0),
         Panel::Presets => (presets(studio, room), EDITOR),
+        Panel::Iso => (super::iso::view(studio, room), 540.0),
     };
     let tokens = studio.tokens;
     let panel = container(content)
@@ -89,7 +90,7 @@ fn placed<'a>(studio: &'a Studio, panel: &'a Panel, room: f32) -> Element<'a, Me
         Some(Panel::Problems(_)) => around
             .align_right(Length::Fill)
             .padding(iced::padding::top(56).right(12).bottom(12)),
-        Some(Panel::Presets) => around
+        Some(Panel::Presets | Panel::Iso) => around
             .align_bottom(Length::Fill)
             .padding(iced::padding::left(276).bottom(12).top(56)),
         _ => around.padding(iced::padding::left(276).top(56).bottom(12)),
@@ -99,7 +100,7 @@ fn placed<'a>(studio: &'a Studio, panel: &'a Panel, room: f32) -> Element<'a, Me
 
 /// A panel's title, what it is about, and what is below that. `room`: as high as what it is about may
 /// be. `None`: something round it scrolls.
-fn frame<'a>(
+pub(super) fn frame<'a>(
     tokens: &'static Tokens,
     title: Element<'a, Message>,
     content: Element<'a, Message>,
@@ -131,11 +132,14 @@ fn frame<'a>(
     .into()
 }
 
-fn title<'a>(tokens: &Tokens, words: impl text::IntoFragment<'a>) -> Element<'a, Message> {
+pub(super) fn title<'a>(
+    tokens: &Tokens,
+    words: impl text::IntoFragment<'a>,
+) -> Element<'a, Message> {
     label(words, SANS_SEMIBOLD, MD, tokens.ink).into()
 }
 
-fn centred(row: iced::widget::Row<'_, Message>, spacing: f32) -> Element<'_, Message> {
+pub(super) fn centred(row: iced::widget::Row<'_, Message>, spacing: f32) -> Element<'_, Message> {
     row.spacing(spacing)
         .align_y(alignment::Vertical::Center)
         .into()

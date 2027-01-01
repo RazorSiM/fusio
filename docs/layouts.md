@@ -215,6 +215,10 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
 ```
 
 - `kits` is in order of preference.
+- `locale` localizes physical ISO seats of the layout to a built-in ISO locale (such as `"de"`,
+  `"fr"`, `"uk"`, `"se-fi"`; see `fusio list locales`) or a project
+  [`locales/<name>.json`](format.md#localesnamejson) file, for both coverage checks and 2D/3D
+  previews.
 - `swap` takes the caps of a legend from one kit first, for example a novelty Esc.
 - `fill` makes up caps in this style for seats that no kit covers. Without it such a seat is an
   error, which `fusio validate` reports.

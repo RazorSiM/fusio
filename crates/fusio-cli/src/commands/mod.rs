@@ -16,6 +16,8 @@ pub mod sheet;
 pub mod validate;
 pub mod web;
 
+use std::path::{Path, PathBuf};
+
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
 use fusio_core::Diagnostic;
 use fusio_core::profile::bottom_row::Rows;
@@ -39,4 +41,19 @@ fn sculpt_rows() -> impl TypedValueParser<Value = SculptRow> {
 fn rows(profile: ProfileId, bottom_row: Option<SculptRow>) -> Result<Rows, Diagnostic> {
     Rows::new(profile, bottom_row)
         .map_err(|error| Diagnostic::new("", "", error.code(), error.to_string()))
+}
+
+/// Resolve a locale file path: relative to the working directory first, falling back to the
+/// project folder when present.
+pub(crate) fn resolve_locale_path(path: &Path, project_folder: Option<&Path>) -> PathBuf {
+    if path.is_relative()
+        && !path.exists()
+        && let Some(folder) = project_folder
+    {
+        let candidate = folder.join(path);
+        if candidate.exists() {
+            return candidate;
+        }
+    }
+    path.to_path_buf()
 }

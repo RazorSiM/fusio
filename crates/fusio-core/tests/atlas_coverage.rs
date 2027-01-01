@@ -10,7 +10,7 @@ use fusio_core::surface::legends::model::{Art, Form, Item, LegendSet, Text, Type
 use fusio_core::surface::legends::shape::Shape;
 use fusio_core::surface::legends::standard::{names, standard};
 use fusio_core::surface::novelties::Novelty;
-use kurbo::{BezPath, PathEl, Point, Rect, Shape as _, Size, Vec2};
+use kurbo::{BezPath, ParamCurveNearest as _, PathEl, Point, Rect, Shape as _, Size};
 use rayon::prelude::*;
 use resvg::tiny_skia::FillRule;
 
@@ -225,8 +225,8 @@ fn every_channel_covers_what_its_ink_does() {
     });
 }
 
-/// Pixels here and there on a cap are full where the shapes are all round them, and empty where no
-/// shape is near. Returns how many of each there were.
+/// Pixels here and there on a cap are full where the shapes cover all of them (no outline edge
+/// within reach), and empty where no shape is near. Returns how many of each there were.
 fn check_points<'a>(
     sheet: &Sheet,
     cap: usize,
@@ -234,23 +234,25 @@ fn check_points<'a>(
     place: &str,
 ) -> [usize; 2] {
     let reach = 1.5 / PX_PER_MM;
-    let round = [-reach, 0.0, reach];
-    let round = round.map(|x| round.map(|y| Vec2::new(x, y)));
+    let reach_sq = reach * reach;
     let mut seen = [0; 2];
     for (at, channels) in sheet.pixels(cap).step_by(397) {
         for &ink in InkChannel::ALL {
-            let inked = |by: &Vec2| shapes(ink).iter().any(|s| s.path.contains(at + *by));
+            let ink_shapes = shapes(ink);
+            let near_edge = ink_shapes
+                .iter()
+                .flat_map(|s| s.path.segments())
+                .any(|seg| seg.nearest(at, 1e-4).distance_sq <= reach_sq);
+            if near_edge {
+                continue;
+            }
             let covered = channels[ink as usize];
-            match round.as_flattened().iter().filter(|by| inked(by)).count() {
-                9 => {
-                    assert_eq!(covered, 255, "{place}: {ink} at {at:?}");
-                    seen[0] += 1;
-                }
-                0 => {
-                    assert_eq!(covered, 0, "{place}: {ink} at {at:?}");
-                    seen[1] += 1;
-                }
-                _ => {}
+            if ink_shapes.iter().any(|s| s.path.contains(at)) {
+                assert_eq!(covered, 255, "{place}: {ink} at {at:?}");
+                seen[0] += 1;
+            } else {
+                assert_eq!(covered, 0, "{place}: {ink} at {at:?}");
+                seen[1] += 1;
             }
         }
     }

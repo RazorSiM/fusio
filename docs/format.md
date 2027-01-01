@@ -5,8 +5,9 @@ A keyset project is a folder:
 | Path | What it is | Written by |
 | --- | --- | --- |
 | `keyset.json` | colours, styles, legends, the list of kits, cameras, keyboards | you |
-| `kits/<kit>.json` | the keys of one kit | you, `fusio kit scaffold`, `fusio import kle` |
+| `kits/<kit>.json` | the keys of one kit | you, `fusio kit scaffold`, `fusio kit iso`, `fusio import kle` |
 | `layouts/<layout>.json` | the seats of a keyboard, see [layouts](layouts.md) | you, `fusio import qmk`, `fusio import kle` |
+| `locales/<locale>.json` | a custom ISO national layout, see [`locales/<name>.json`](#localesnamejson) | you, Fusio Studio |
 | `icons/<name>.svg`, `novelties/<name>.svg` | artwork, see [surface](surface.md) | you, `fusio cap template` |
 | `build/` | an [export](export.md) and Blender's files | `fusio blender build` |
 | `renders/` | [pictures](pictures.md#files-in-renders) | `fusio blender render`, `fusio sheet`, `fusio web` |
@@ -188,6 +189,36 @@ A key is one cap:
 | `art` | a [novelty](surface.md#novelties) to print instead of the legend | none |
 
 Keys of a kit must not overlap, nor kits on the kit sheet.
+
+## `locales/<name>.json`
+
+A custom ISO locale file defines any national or alternative ISO layout by starting from a built-in
+ISO locale and overriding only the physical ISO seats whose legends differ:
+
+```json
+{
+  "schema_version": 1,
+  "name": "Romanian",
+  "base": "iso",
+  "keys": {
+    "[": "key:ă Ă",
+    "]": "key:î Î",
+    ";": "text:Ș",
+    "'": "text:Ț"
+  }
+}
+```
+
+| Field | What it is | If left out |
+| --- | --- | --- |
+| `schema_version`, `name` | the version of the format, and the locale's display name | required |
+| `base` | the built-in ISO locale to inherit from (`fusio list locales`) | `iso` (US-ISO baseline) |
+| `keys` | map of physical ISO seat names (`` ` ``, `1`..`=`, `Q`..`]`, `A`..`'`, `ISO #`, `ISO \`, `Z`..`/`) to legends (built-in, `key:`, or `text:`) | none |
+
+Use a locale file with [`fusio kit iso --locale-file`](cli.md#fusio-kit-iso),
+[`fusio coverage --locale`](cli.md#fusio-coverage), [`fusio preview --locale`](cli.md#fusio-preview),
+a placement's [`locale`](layouts.md#placements), or Fusio Studio's ISO Kit Builder and Custom Locale
+editor.
 
 ## Other files
 
