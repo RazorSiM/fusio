@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/RazorSiM/fusio/compare/v0.11.1...v0.12.0) (2027-01-01)
+
+
+### Features
+
+* add composable ISO and international kit support ([#46](https://github.com/RazorSiM/fusio/issues/46)) ([14d08d9](https://github.com/RazorSiM/fusio/commit/14d08d98cf6f83e1fb345083c69dab5710509a3b))
+
 ## [0.11.1](https://github.com/RazorSiM/fusio/compare/v0.11.0...v0.11.1) (2027-01-01)
 
 
