@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.11.0](https://github.com/RazorSiM/fusio/compare/v0.10.1...v0.11.0) (2027-01-01)
+
+
+### ⚠ BREAKING CHANGES
+
+* in the JSON of `fusio coverage --layout` and `fusio preview`, `covered` in `totals` is now `as_designed` and `could_fit`, and the status `covered` of a seat is `as-designed` or `could-fit`. The exit code of `fusio coverage --layout` is also 2 if a key only has a cap of a wrong row. In the JSON of `fusio coverage --qmk`, `covered` is now `as_designed` and `could_fit` in `totals` and `families`, `status` for a keyboard, and `fitting` in a step of the `advice`, and the `wrong_row` of a keyboard is a list of caps. In the Rust library, `SeatStatus::Covered` is `AsDesigned` or `CouldFit`, the fields called `covered` are gone, and `Worn` has the new field `fit`.
+
+### Features
+
+* name the caps that would make QMK's keyboards as designed ([a2428c2](https://github.com/RazorSiM/fusio/commit/a2428c2f1c48930b69ccfe2248468e26bad055c8))
+* say which caps could fit a keyboard, and which it was designed with ([#39](https://github.com/RazorSiM/fusio/issues/39)) ([a2428c2](https://github.com/RazorSiM/fusio/commit/a2428c2f1c48930b69ccfe2248468e26bad055c8))
+* show in Fusio Studio which caps could fit a keyboard ([a2428c2](https://github.com/RazorSiM/fusio/commit/a2428c2f1c48930b69ccfe2248468e26bad055c8))
+* **studio:** direct manipulation, board-first kitting, and deep UX overhaul ([#41](https://github.com/RazorSiM/fusio/issues/41)) ([653a4cb](https://github.com/RazorSiM/fusio/commit/653a4cba23d8d1a93d272699545fae3f2276bd80))
+
 ## [0.10.1](https://github.com/RazorSiM/fusio/compare/v0.10.0...v0.10.1) (2026-12-30)
 
 
