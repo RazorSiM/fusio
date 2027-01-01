@@ -673,21 +673,15 @@ pub(crate) fn check_free(draft: &ProjectDraft, id: &str) -> Done {
     })
 }
 
-/// How many distinct standard glyphs for `script` are covered by `family`: `(covered, total)`.
+/// How many distinct standard font-rendered glyphs for `script` are covered by `family`:
+/// `(covered, total)`.
 #[must_use]
 pub fn script_coverage(
     context: &fusio_core::surface::legends::context::LegendContext,
     family: &str,
     script: Script,
 ) -> (usize, usize) {
-    let mut chars = std::collections::BTreeSet::new();
-    for entry in standard::names() {
-        if let Some(ch) = standard::script_sample(&entry.name, script)
-            && !ch.is_whitespace()
-        {
-            chars.insert(ch);
-        }
-    }
+    let chars = standard::script_font_chars(script);
     let total = chars.len();
     if total == 0 {
         return (0, 0);
@@ -813,5 +807,24 @@ mod grapheme_tests {
         assert_eq!(split_graphemes("か\u{3099}き"), ["か\u{3099}", "き"]);
         assert_eq!(split_graphemes("A\nB"), ["A", "B"]);
         assert_eq!(split_graphemes("❤\u{FE0F}★"), ["❤\u{FE0F}", "★"]);
+    }
+
+    #[test]
+    fn script_coverage_uses_font_chars_not_voicing_icons() {
+        let context = fusio_core::surface::legends::context::LegendContext::default();
+        let hira_expected = standard::script_font_chars(Script::Hiragana).len();
+        assert!(!standard::script_font_chars(Script::Hiragana).contains(&'゛'));
+        let (covered, total) =
+            script_coverage(&context, BundledFont::NotoSansJp.as_str(), Script::Hiragana);
+        assert_eq!(total, hira_expected);
+        assert_eq!(covered, total);
+
+        let (hangul_covered, hangul_total) =
+            script_coverage(&context, BundledFont::NotoSansKr.as_str(), Script::Hangul);
+        assert_eq!(
+            hangul_total,
+            standard::script_font_chars(Script::Hangul).len()
+        );
+        assert_eq!(hangul_covered, hangul_total);
     }
 }

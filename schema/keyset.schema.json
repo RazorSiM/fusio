@@ -330,7 +330,7 @@
           "description": "Where the camera stands that takes the keyboard's picture, or a list for a picture from each."
         },
         "case": {
-          "description": "The colour of the keyboard's case: a colour name from `palette` or a `#RRGGBB` hex value (beats the layout's own case colour; left out: the layout's colour).",
+          "description": "The colour of the keyboard's case: a colour name from `palette` or a `#RRGGBB` hex value (beats the layout's own case colour; left out: the layout's colour; ignored if the layout has no case).",
           "pattern": "^(#[0-9A-Fa-f]{6}|[^#].*)$",
           "type": "string"
         },

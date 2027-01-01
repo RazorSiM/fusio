@@ -872,7 +872,8 @@ pub struct Placement {
     #[schemars(extend("default" = KeyboardCamera::default()))]
     pub camera: KeyboardCameras,
     /// The colour of the keyboard's case: a colour name from `palette` or a `#RRGGBB` hex value
-    /// (beats the layout's own case colour; left out: the layout's colour).
+    /// (beats the layout's own case colour; left out: the layout's colour; ignored if the layout
+    /// has no case).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub case: Option<ColourRef>,
 }

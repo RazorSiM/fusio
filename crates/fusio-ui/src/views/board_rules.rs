@@ -581,6 +581,7 @@ fn layout_and_case<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, ap
         return column![title, words].spacing(10).into();
     };
     let has_case = layout.case != Some(CaseEntry::None);
+    let can_paint_case = has_case && !leans_too_far(layout);
     let options = case_options(layout);
     let angle = field(
         studio,
@@ -600,9 +601,9 @@ fn layout_and_case<'a>(studio: &'a Studio, own: &'a Placement) -> Element<'a, ap
             .spacing(6)
             .align_y(alignment::Vertical::Center),
     ];
-    let paint = has_case.then(|| container(paint.spacing(4)).width(Length::Fill));
+    let paint = can_paint_case.then(|| container(paint.spacing(4)).width(Length::Fill));
     let default_hex = case_colour(options.colour);
-    let picker = (has_case && studio.boards.case_picker.is_open())
+    let picker = (can_paint_case && studio.boards.case_picker.is_open())
         .then(|| case_swatch_picker(studio, own, default_hex));
     let split = has_case.then(|| {
         toggle_row(

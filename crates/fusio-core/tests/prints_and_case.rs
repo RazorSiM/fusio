@@ -255,7 +255,7 @@ fn placement_case_colour_overrides_layout_and_follows_colourways() {
         "preview uses colourway case"
     );
 
-    // Export succeeds with distinct case meshes for both placements on the same layout.
+    // Export succeeds with distinct case meshes (different bytes/materials) for both placements.
     let export = Export::new(
         &keyset,
         Target::All,
@@ -264,8 +264,31 @@ fn placement_case_colour_overrides_layout_and_follows_colourways() {
     )
     .unwrap();
     assert_eq!(export.manifest.placements.len(), 2);
-    assert!(export.files.iter().any(|f| f.name == "case_hhkb.glb"));
-    assert!(export.files.iter().any(|f| f.name == "case_hhkb-blue.glb"));
+    let case_hhkb = export
+        .files
+        .iter()
+        .find(|f| f.name == "case_hhkb.glb")
+        .expect("case_hhkb.glb");
+    let case_blue = export
+        .files
+        .iter()
+        .find(|f| f.name == "case_hhkb-blue.glb")
+        .expect("case_hhkb-blue.glb");
+    assert_ne!(
+        case_hhkb.bytes, case_blue.bytes,
+        "case meshes with different colours must differ"
+    );
+
+    // Round-tripping back to "default" restores the palette-backed case colour.
+    let back = ocean.with_colourway("default").unwrap();
+    assert_eq!(
+        back.placements[0].case.as_ref().unwrap().hex.to_string(),
+        "#D9773F"
+    );
+    assert_eq!(
+        back.placements[1].case.as_ref().unwrap().hex.to_string(),
+        "#123456"
+    );
 }
 
 #[test]
@@ -590,4 +613,175 @@ fn key_prints_reports_all_problems_at_once_and_form_with_prints() {
         codes.contains(&("keys[1].legend", "unknown-legend")),
         "{codes:?}"
     );
+}
+
+#[test]
+fn key_prints_sa_profile_form_with_script_missing_glyph_and_overflow() {
+    let folder = demo_folder();
+    let (mut keyset_file, mut base) = demo_files();
+    keyset_file.profile = fusio_core::profile::ProfileId::Sa;
+    let q_idx = base.keys.iter().position(|k| k.legend == "Q").unwrap();
+    let w_idx = base.keys.iter().position(|k| k.legend == "W").unwrap();
+    let e_idx = base.keys.iter().position(|k| k.legend == "E").unwrap();
+    let shift_idx = base.keys.iter().position(|k| k.legend == "Shift").unwrap();
+
+    // SA single-char literal text, multi-char literal text, and key-level script override.
+    base.keys[q_idx].prints = Some(KeyPrints {
+        text: Some("あ".to_owned()),
+        family: Some("Rounded Mplus 1c".to_owned()),
+        ..KeyPrints::default()
+    });
+    base.keys[w_idx].prints = Some(KeyPrints {
+        text: Some("OK".to_owned()),
+        ..KeyPrints::default()
+    });
+    base.keys[e_idx].prints = Some(KeyPrints {
+        script: Some(Script::Hiragana),
+        ..KeyPrints::default()
+    });
+    // `form` + `prints.script` is valid on modifiers.
+    base.keys[shift_idx].form = Some(fusio_core::surface::legends::ModifierForm::Icon);
+    base.keys[shift_idx].prints = Some(KeyPrints {
+        script: Some(Script::Hiragana),
+        ..KeyPrints::default()
+    });
+
+    // Drop any Cherry-only R5 rows on SA or remap kits cleanly to SA rows (base is R1-R4).
+    keyset_file.kits.retain(|k| k.kit == "base");
+    keyset_file.cameras = fusio_core::schema::NameMap::default();
+    keyset_file.placements = fusio_core::schema::NameMap::default();
+
+    let mut memory = MemoryFiles::default();
+    memory
+        .files
+        .insert(KEYSET_FILE.to_owned(), schema::write(&keyset_file).unwrap());
+    memory
+        .files
+        .insert("kits/base.json".to_owned(), schema::write(&base).unwrap());
+    let loaded = Keyset::load_draft(&folder, &memory);
+    assert_eq!(
+        loaded.diagnostics,
+        [],
+        "SA prints overrides should load cleanly"
+    );
+    let ks = loaded.keyset.unwrap();
+    assert_eq!(ks.kit("base").unwrap().keys[q_idx].form.items.len(), 1);
+    assert_eq!(ks.kit("base").unwrap().keys[w_idx].form.items.len(), 1);
+    assert!(ks.kit("base").unwrap().keys[e_idx].form.items.len() > 1);
+
+    // missing-glyph and ink-overflow on prints.text report at `keys[i].prints.text`.
+    base.keys[q_idx].prints = Some(KeyPrints {
+        text: Some("あ".to_owned()),
+        family: Some("Fusio Sans".to_owned()),
+        ..KeyPrints::default()
+    });
+    base.keys[w_idx].prints = Some(KeyPrints {
+        text: Some("SUPERCALIFRAGILISTICEXPIALIDOCIOUS".to_owned()),
+        ..KeyPrints::default()
+    });
+    let mut mem_err = MemoryFiles::default();
+    mem_err
+        .files
+        .insert(KEYSET_FILE.to_owned(), schema::write(&keyset_file).unwrap());
+    mem_err
+        .files
+        .insert("kits/base.json".to_owned(), schema::write(&base).unwrap());
+    let loaded_err = Keyset::load_draft(&folder, &mem_err);
+    let codes: Vec<(&str, &str)> = loaded_err
+        .diagnostics
+        .iter()
+        .map(|d| (d.path.as_str(), &*d.code))
+        .collect();
+    let q_path = format!("keys[{q_idx}].prints.text");
+    let w_path = format!("keys[{w_idx}].prints.text");
+    assert!(
+        codes.contains(&(q_path.as_str(), "missing-glyph")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&(w_path.as_str(), "ink-overflow")),
+        "{codes:?}"
+    );
+}
+
+#[test]
+fn placement_swap_accepts_hangul_legends_added_via_prints_script() {
+    let folder = demo_folder();
+    let (mut keyset_file, mut base) = demo_files();
+    let mut hanja = fusio_core::schema::KeyEntry::new(
+        0.0,
+        10.0,
+        fusio_core::profile::SculptRow::R4,
+        "mod",
+        "Hanja",
+    );
+    hanja.prints = Some(KeyPrints {
+        script: Some(Script::Hangul),
+        ..KeyPrints::default()
+    });
+    let mut han_yeong = fusio_core::schema::KeyEntry::new(
+        1.5,
+        10.0,
+        fusio_core::profile::SculptRow::R4,
+        "mod",
+        "Han/Yeong",
+    );
+    han_yeong.prints = Some(KeyPrints {
+        script: Some(Script::Hangul),
+        ..KeyPrints::default()
+    });
+    base.keys.push(hanja);
+    base.keys.push(han_yeong);
+
+    keyset_file.kits.retain(|k| k.kit == "base");
+    keyset_file.cameras = fusio_core::schema::NameMap::default();
+    let hhkb = keyset_file.placements.get_mut("hhkb").unwrap();
+    hhkb.kits = vec!["base".to_owned()];
+    hhkb.swap = fusio_core::schema::NameMap::default();
+    hhkb.swap.insert("Hanja", "base".to_owned());
+    hhkb.swap.insert("Han/Yeong", "base".to_owned());
+
+    let mut memory = MemoryFiles::default();
+    memory
+        .files
+        .insert(KEYSET_FILE.to_owned(), schema::write(&keyset_file).unwrap());
+    memory
+        .files
+        .insert("kits/base.json".to_owned(), schema::write(&base).unwrap());
+    let loaded = Keyset::load_draft(&folder, &memory);
+    assert_eq!(
+        loaded.diagnostics,
+        [],
+        "swap should accept Hanja/Han-Yeong provided via per-key prints.script"
+    );
+}
+
+#[test]
+fn script_sample_and_font_chars_include_shifted_and_exclude_icon_marks() {
+    use fusio_core::surface::legends::standard::{script_font_chars, script_sample};
+
+    assert_eq!(script_sample("3", Script::Cyrillic), Some('№'));
+    assert_eq!(script_sample("2", Script::Cyrillic), Some('"'));
+    assert_eq!(script_sample("\\", Script::Cyrillic), Some('/'));
+    assert_eq!(script_sample("ISO \\", Script::Cyrillic), Some('/'));
+    assert_eq!(script_sample("ISO #", Script::Cyrillic), Some('/'));
+    assert_eq!(script_sample("\\", Script::Hangul), Some('₩'));
+    assert_eq!(script_sample("Han/Yeong", Script::Hangul), Some('한'));
+    assert_eq!(script_sample("Hanja", Script::Hangul), Some('한'));
+    assert_eq!(script_sample("Zenkaku", Script::Katakana), Some('半'));
+    assert_eq!(script_sample("Zenkaku", Script::Hiragana), None);
+
+    let hira = script_font_chars(Script::Hiragana);
+    assert!(!hira.contains(&'゛'));
+    assert!(!hira.contains(&'゜'));
+    let kata = script_font_chars(Script::Katakana);
+    assert!(!kata.contains(&'゛'));
+    assert!(!kata.contains(&'゜'));
+    assert!(kata.contains(&'半') && kata.contains(&'/') && kata.contains(&'全'));
+    let cyr = script_font_chars(Script::Cyrillic);
+    assert!(cyr.contains(&'№'));
+    let hangul = script_font_chars(Script::Hangul);
+    for ch in ['ㅃ', 'ㅉ', 'ㄸ', 'ㄲ', 'ㅆ', '한', '영', '자'] {
+        assert!(hangul.contains(&ch), "missing hangul font char {ch}");
+    }
 }

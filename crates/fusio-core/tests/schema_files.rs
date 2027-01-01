@@ -72,12 +72,13 @@ const KEYSET: &str = r##"{
   "size": [3000, 2000],
   "margin": 0.75,
   "placements": {
-    "Desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha"},
+    "Desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha", "case": "Sand"},
     "Travel": {
       "layout": "layouts/65.json",
       "kits": ["base", "numpad"],
       "swap": {"Esc": "numpad"},
-      "camera": "high"
+      "camera": "high",
+      "case": "#123456"
     }
   }
 }
@@ -94,7 +95,10 @@ const KIT: &str = r#"{
     {"x": 2, "y": 1.25, "row": "R3", "style": "kana", "legend": "F", "homing": "none"},
     {"x": 0, "y": 2.25, "w": 2.25, "row": "R4", "style": "alpha", "legend": "Shift", "form": "both"},
     {"x": 5, "y": 0, "row": "R1", "style": "accent", "legend": "Esc", "art": "fusio/pour"},
-    {"x": 6, "y": 0, "row": "R1", "style": "accent", "legend": "Esc", "art": {"name": "wave", "at": "tl", "offset": [0.5, 0.8]}, "rotation_deg": -12}
+    {"x": 6, "y": 0, "row": "R1", "style": "accent", "legend": "Esc", "art": {"name": "wave", "at": "tl", "offset": [0.5, 0.8]}, "rotation_deg": -12},
+    {"x": 7, "y": 0, "row": "R2", "style": "alpha", "legend": "Q", "prints": {"text": "Macro", "family": "Fusio Sans"}},
+    {"x": 8, "y": 0, "row": "R2", "style": "alpha", "legend": "W", "prints": {"script": "hiragana", "script_only": true, "small_kana": true}},
+    {"x": 9, "y": 0, "row": "R2", "style": "alpha", "legend": "E", "prints": {"blank": true}}
   ]
 }
 "#;

@@ -219,8 +219,8 @@ impl Keyset {
     }
 
     /// This keyset resolved in one of its colourways, whichever it is in: `default` borrows a
-    /// keyset that is in it already; any other replaces its palette, styles, backdrop, novelty inks
-    /// and placement fills.
+    /// keyset that is in it already; any other replaces its palette, styles, style processes,
+    /// backdrop, novelty inks, placement fills, and named placement case colours.
     pub fn with_colourway(&self, name: &str) -> Result<Cow<'_, Self>, Diagnostic> {
         if name == DEFAULT_COLOURWAY {
             return Ok(match &self.own {

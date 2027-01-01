@@ -1414,3 +1414,30 @@ fn audit_scope_family_drilldown_new_kit_target_and_near_miss_preview_work() {
     settle(&mut studio);
     assert_eq!(studio.keyset.kits.len(), kits_before);
 }
+
+#[test]
+fn steep_typing_angle_hides_case_colour_picker() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    click(&mut studio, "Copy to layouts/");
+    settle(&mut studio);
+    save(&mut studio);
+    let file = match &studio.own_board().unwrap().1.layout {
+        fusio_core::schema::LayoutRef::File(file) => file.clone(),
+        fusio_core::schema::LayoutRef::Example(_) => panic!("expected local layout copy"),
+    };
+    let mut layout = json_of(folder.path(), &file);
+    layout["typing_angle_deg"] = json!(20);
+    if let Some(obj) = layout.as_object_mut() {
+        obj.remove("case");
+    }
+    write(&mut studio, folder.path(), &file, &layout.to_string());
+    assert_eq!(studio.own_layout().unwrap().1.typing_angle_deg, 20.0);
+    let mut shown = window(&studio);
+    assert!(
+        shown
+            .find("It leans too far for a case, which can have 0 to 15 degrees.")
+            .is_ok()
+    );
+    assert!(shown.find("Case Colour").is_err());
+}

@@ -609,8 +609,7 @@ impl Studio {
                             script: Some(script),
                             script_only,
                             small_kana,
-                            text: None,
-                            family: None,
+                            ..KeyPrints::default()
                         })
                     };
                     edits.push(Edit::ChangeKeys {
@@ -644,8 +643,7 @@ impl Studio {
                             script: Some(script),
                             script_only: only,
                             small_kana,
-                            text: None,
-                            family: None,
+                            ..KeyPrints::default()
                         })
                     };
                     edits.push(Edit::ChangeKeys {
@@ -676,8 +674,7 @@ impl Studio {
                             script: Some(script),
                             script_only,
                             small_kana: small,
-                            text: None,
-                            family: None,
+                            ..KeyPrints::default()
                         })
                     };
                     edits.push(Edit::ChangeKeys {

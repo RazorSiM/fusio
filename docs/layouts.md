@@ -222,7 +222,8 @@ A placement in `keyset.json` says which kits dress a keyboard, for previews, exp
   out, `left`, `high` or `front`. For pictures from several sides write a list, `["right", "front"]`.
 - `case` sets the colour of the keyboard's case for this placement, as a palette colour name or a
   `#RRGGBB` hex value. It beats the layout's own case colour, needs no copy of a built-in layout,
-  and follows colourways when given a palette name.
+  and follows colourways when given a palette name. It has no effect when the layout has no case
+  (`"case": false`, or a typing angle outside 0 to 15 degrees with `case` left out).
 
 ![The same keyboard four times: from the right, from the left, from higher up and from the front](images/cameras.webp)
 

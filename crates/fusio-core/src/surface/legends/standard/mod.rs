@@ -86,6 +86,9 @@ pub fn usual_script_face(profile: ProfileId, script: Script) -> Option<BundledFo
 pub fn script_sample(legend: &str, script: Script) -> Option<char> {
     match script {
         Script::Hiragana | Script::Katakana => {
+            if script == Script::Katakana && legend == japanese::ZENKAKU {
+                return Some('半');
+            }
             let (_, ch, _) = kana::KEYS.iter().find(|&&(id, _, _)| id == legend)?;
             if script == Script::Katakana && ('\u{3041}'..='\u{3096}').contains(ch) {
                 char::from_u32(*ch as u32 + 0x60)
@@ -93,14 +96,68 @@ pub fn script_sample(legend: &str, script: Script) -> Option<char> {
                 Some(*ch)
             }
         }
-        Script::Hangul => hangul::KEYS
-            .iter()
-            .find(|&&(id, _, _)| id == legend)
-            .map(|&(_, ch, _)| ch),
+        Script::Hangul => {
+            if let Some(&(_, ch, _)) = hangul::KEYS.iter().find(|&&(id, _, _)| id == legend) {
+                return Some(ch);
+            }
+            if legend == "\\" {
+                return Some('₩');
+            }
+            hangul::LANGUAGE_KEYS
+                .iter()
+                .find(|&&(id, _, _)| id == legend)
+                .and_then(|&(_, _, own)| own.chars().next())
+        }
         Script::Cyrillic | Script::Greek | Script::GreekFull => {
-            alphabets::of(script)?.on_key(legend)
+            let alphabet = alphabets::of(script)?;
+            alphabet
+                .on_key(legend)
+                .or_else(|| alphabet.shifted_on(legend))
         }
     }
+}
+
+/// Distinct font-rendered characters used by `script` (excluding SVG-icon marks such as kana
+/// voicing squares `゛` and `゜`).
+#[must_use]
+pub fn script_font_chars(script: Script) -> BTreeSet<char> {
+    let mut chars = BTreeSet::new();
+    match script {
+        Script::Hiragana | Script::Katakana => {
+            for &(_, ch, _) in kana::KEYS {
+                if matches!(ch, '゛' | '゜') {
+                    continue;
+                }
+                let mapped =
+                    if script == Script::Katakana && ('\u{3041}'..='\u{3096}').contains(&ch) {
+                        char::from_u32(ch as u32 + 0x60).unwrap_or(ch)
+                    } else {
+                        ch
+                    };
+                chars.insert(mapped);
+            }
+            if script == Script::Katakana {
+                chars.extend(['半', '/', '全']);
+            }
+        }
+        Script::Hangul => {
+            for &(_, plain, shifted) in &hangul::KEYS {
+                chars.insert(plain);
+                if let Some(ch) = shifted {
+                    chars.insert(ch);
+                }
+            }
+            for (_, _, own) in hangul::LANGUAGE_KEYS {
+                chars.extend(own.chars());
+            }
+        }
+        Script::Cyrillic | Script::Greek | Script::GreekFull => {
+            if let Some(alphabet) = alphabets::of(script) {
+                alphabet.font_chars(&mut chars);
+            }
+        }
+    }
+    chars
 }
 
 /// The standard legends as a kit prints them on caps of a profile, or what is wrong with its options,
