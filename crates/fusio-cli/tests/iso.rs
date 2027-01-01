@@ -674,7 +674,21 @@ fn kit_iso_deduplicates_slugs_and_checks_ids_case_insensitively() {
 
     // Case-insensitive duplicate kit IDs are rejected without touching disk.
     let keyset_path = dir.path().join("s1/keyset.json");
+    let uk_kit_path = dir.path().join("s1/kits/uk.json");
+    let base_kit_path = dir.path().join("s1/kits/base.json");
+    let kits_dir = dir.path().join("s1/kits");
+    let list_kit_files = || -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(&kits_dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
     let before = fs::read_to_string(&keyset_path).unwrap();
+    let uk_before = fs::read_to_string(&uk_kit_path).unwrap();
+    let base_before = fs::read_to_string(&base_kit_path).unwrap();
+    let kit_files_before = list_kit_files();
     for colliding_id in ["UK", "BASE"] {
         let out = run(
             dir.path(),
@@ -691,13 +705,11 @@ fn kit_iso_deduplicates_slugs_and_checks_ids_case_insensitively() {
         );
         assert_eq!(out.status.code(), Some(2), "{colliding_id}");
         assert_eq!(json(&out)["errors"][0]["code"], "duplicate-kit");
-        assert!(
-            !dir.path()
-                .join(format!("s1/kits/{colliding_id}.json"))
-                .exists()
-        );
+        assert_eq!(list_kit_files(), kit_files_before, "{colliding_id}");
     }
     assert_eq!(fs::read_to_string(&keyset_path).unwrap(), before);
+    assert_eq!(fs::read_to_string(&uk_kit_path).unwrap(), uk_before);
+    assert_eq!(fs::read_to_string(&base_kit_path).unwrap(), base_before);
 }
 
 #[test]
