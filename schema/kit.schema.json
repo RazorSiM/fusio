@@ -84,6 +84,11 @@
       "additionalProperties": false,
       "description": "What a single cap prints, overriding its kit's script options while keeping `legend` as the key's identity for layout matching and coverage.",
       "properties": {
+        "blank": {
+          "default": false,
+          "description": "Whether to print nothing on this cap while keeping `legend` as the key's identity.",
+          "type": "boolean"
+        },
         "family": {
           "description": "The font face (a name from `fonts.faces`, or a bundled font) used for `text`.",
           "type": "string"

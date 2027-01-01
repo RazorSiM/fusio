@@ -161,10 +161,11 @@ impl Loader<'_> {
             self.report(&kit.file, prints_path.clone(), "prints-with-art", message);
         }
         let has_script = prints.script.is_some() || prints.script_only || prints.small_kana;
-        if prints.text.is_some() && has_script {
-            let message = "choose either a script or `text`, not both";
-            self.report(&kit.file, prints_path, "prints-conflict", message);
-            return Form::default();
+        let has_conflict = (prints.text.is_some() && has_script)
+            || (prints.blank && (has_script || prints.text.is_some() || prints.family.is_some()));
+        if has_conflict {
+            let message = "choose one of a script, `text`, or `blank`, not several";
+            self.report(&kit.file, prints_path.clone(), "prints-conflict", message);
         }
         if prints.text.is_none() && prints.family.is_some() {
             let message = "`family` only applies to `prints.text`";
@@ -174,6 +175,25 @@ impl Loader<'_> {
                 "family-without-text",
                 message,
             );
+        }
+        if has_conflict {
+            if prints.text.is_some() || prints.blank {
+                self.check_legend_identity(kit, path, key);
+                self.check_form_with_prints(kit, path, key);
+            }
+            if let Some(text) = &prints.text {
+                if text.trim().is_empty() {
+                    let message = "`prints.text` cannot be empty";
+                    self.report(&kit.file, prints_path.key("text"), "empty-text", message);
+                }
+                self.check_prints_family(kit, &prints_path, prints.family.as_ref());
+            }
+            self.check_script_flags(kit, &prints_path, prints);
+            return Form::default();
+        }
+        if prints.blank {
+            self.check_legend_identity(kit, path, key);
+            self.check_form_with_prints(kit, path, key);
             return Form::default();
         }
         if let Some(text) = &prints.text {
@@ -190,75 +210,62 @@ impl Loader<'_> {
         self.printed_script(kit, path, &prints_path, key, prints, cap)
     }
 
-    #[expect(clippy::too_many_arguments, reason = "internal loader helper")]
-    fn printed_text(
-        &mut self,
-        kit: &KitContext,
-        path: &JsonPath,
-        prints_path: &JsonPath,
-        key: &KeyEntry,
-        text: &str,
-        family: Option<&String>,
-        cap: Option<&CapSpec>,
-    ) -> Form {
-        // `legend` still identifies the key for coverage and swap, so validate it too.
+    fn check_legend_identity(&mut self, kit: &KitContext, path: &JsonPath, key: &KeyEntry) {
         if let Err((code, message)) =
             self.printer
                 .legend(&key.legend, &kit.legends, kit.options_known)
         {
             self.report(&kit.file, path.key("legend"), code, message);
         }
-        if key.form.is_some() && key.art.is_none() {
-            let error = LegendError::NoIcon {
-                name: text.to_owned(),
-            };
-            self.report(&kit.file, path.key("form"), error.code(), error.to_string());
-        }
-        if text.trim().is_empty() {
-            let message = "`prints.text` cannot be empty";
-            self.report(&kit.file, prints_path.key("text"), "empty-text", message);
-            return Form::default();
-        }
-        let (Some(cap), None) = (cap, &key.art) else {
-            return Form::default();
-        };
-        if let Some(fam) = family
-            && self.printer.is_face_unread(fam)
-        {
-            return Form::default();
-        }
-        let face = family.cloned().map(Typeface::from);
-        let legend =
-            match standard::literal_with_face(text, kit.profile, self.printer.context(), face) {
-                Ok(legend) => legend,
-                Err(error) => {
-                    let where_at = match error {
-                        FontError::UnknownFamily { .. } => prints_path.key("family"),
-                        _ => prints_path.key("text"),
-                    };
-                    if self.printer.is_of_note(error.code()) {
-                        self.report(&kit.file, where_at, error.code(), error.to_string());
-                    }
-                    return Form::default();
-                }
-            };
-        let form = legend.for_cap(cap).clone();
-        let (can_be_drawn, problems) = self.problems_on(&form, cap, text);
-        for (code, message) in problems {
-            self.report(&kit.file, prints_path.key("text"), code, message);
-        }
-        if can_be_drawn { form } else { Form::default() }
     }
 
-    fn printed_script(
+    fn check_form_with_prints(&mut self, kit: &KitContext, path: &JsonPath, key: &KeyEntry) {
+        if key.form.is_none() {
+            return;
+        }
+        if key.art.is_some() {
+            let message = "a novelty prints instead of the legend: leave out `form` or `art`";
+            self.report(&kit.file, path.key("form"), "form-with-art", message);
+        } else {
+            let message = "custom `prints` prints instead of the modifier legend: leave out `form` or `prints`";
+            self.report(&kit.file, path.key("form"), "form-with-prints", message);
+        }
+    }
+
+    /// Returns `true` when `family` is unreadable or unknown (already reported if unknown).
+    fn check_prints_family(
         &mut self,
         kit: &KitContext,
-        path: &JsonPath,
         prints_path: &JsonPath,
-        key: &KeyEntry,
+        family: Option<&String>,
+    ) -> bool {
+        let Some(fam) = family else {
+            return false;
+        };
+        if self.printer.is_face_unread(fam) {
+            return true;
+        }
+        if let Err(error) = self.printer.context().fonts().face(fam) {
+            if self.printer.is_of_note(error.code()) {
+                self.report(
+                    &kit.file,
+                    prints_path.key("family"),
+                    error.code(),
+                    error.to_string(),
+                );
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Validate `script_only` and `small_kana` flags on `prints`. Returns `true` if invalid.
+    fn check_script_flags(
+        &mut self,
+        kit: &KitContext,
+        prints_path: &JsonPath,
         prints: &KeyPrints,
-        cap: Option<&CapSpec>,
-    ) -> Form {
+    ) -> bool {
         let mut bad = false;
         if prints.script_only && prints.script.is_none() {
             let error = LegendError::ScriptOnlyWithoutScript;
@@ -281,10 +288,77 @@ impl Loader<'_> {
             );
             bad = true;
         }
-        if bad {
+        bad
+    }
+
+    #[expect(clippy::too_many_arguments, reason = "internal loader helper")]
+    fn printed_text(
+        &mut self,
+        kit: &KitContext,
+        path: &JsonPath,
+        prints_path: &JsonPath,
+        key: &KeyEntry,
+        text: &str,
+        family: Option<&String>,
+        cap: Option<&CapSpec>,
+    ) -> Form {
+        // `legend` still identifies the key for coverage and swap, so validate it too.
+        self.check_legend_identity(kit, path, key);
+        self.check_form_with_prints(kit, path, key);
+        let text_empty = text.trim().is_empty();
+        if text_empty {
+            let message = "`prints.text` cannot be empty";
+            self.report(&kit.file, prints_path.key("text"), "empty-text", message);
+        }
+        let family_bad = self.check_prints_family(kit, prints_path, family);
+        if text_empty || family_bad || key.art.is_some() {
             return Form::default();
         }
-        let effective = key.effective_options(&kit.legends.options);
+        let face = family.cloned().map(Typeface::from);
+        let legend =
+            match standard::literal_with_face(text, kit.profile, self.printer.context(), face) {
+                Ok(legend) => legend,
+                Err(error) => {
+                    let where_at = match error {
+                        FontError::UnknownFamily { .. } => prints_path.key("family"),
+                        _ => prints_path.key("text"),
+                    };
+                    if self.printer.is_of_note(error.code()) {
+                        self.report(&kit.file, where_at, error.code(), error.to_string());
+                    }
+                    return Form::default();
+                }
+            };
+        let Some(cap) = cap else {
+            return Form::default();
+        };
+        let form = legend.for_cap(cap).clone();
+        let (can_be_drawn, problems) = self.problems_on(&form, cap, text);
+        for (code, message) in problems {
+            self.report(&kit.file, prints_path.key("text"), code, message);
+        }
+        if can_be_drawn { form } else { Form::default() }
+    }
+
+    fn printed_script(
+        &mut self,
+        kit: &KitContext,
+        path: &JsonPath,
+        prints_path: &JsonPath,
+        key: &KeyEntry,
+        prints: &KeyPrints,
+        cap: Option<&CapSpec>,
+    ) -> Form {
+        let bad = self.check_script_flags(kit, prints_path, prints);
+        let mut effective = key.effective_options(&kit.legends.options);
+        if bad {
+            if effective.script.is_none() {
+                effective.script_only = false;
+            }
+            if !matches!(effective.script, Some(Script::Hiragana | Script::Katakana)) {
+                effective.small_kana = false;
+            }
+        }
         let key_legends = self.printer.for_key(
             &effective,
             kit.profile,
@@ -292,7 +366,7 @@ impl Loader<'_> {
             prints_path,
             &mut self.problems,
         );
-        self.legend_in_set(
+        let form = self.legend_in_set(
             &kit.file,
             &key_legends,
             kit.options_known,
@@ -300,7 +374,8 @@ impl Loader<'_> {
             prints_path,
             key,
             cap,
-        )
+        );
+        if bad { Form::default() } else { form }
     }
 
     /// What keeps a form from being printed on a cap: glyphs that are missing, or too little room.

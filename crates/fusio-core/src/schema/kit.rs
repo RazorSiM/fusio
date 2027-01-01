@@ -164,6 +164,10 @@ pub struct KeyPrints {
     /// The font face (a name from `fonts.faces`, or a bundled font) used for `text`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub family: Option<String>,
+    /// Whether to print nothing on this cap while keeping `legend` as the key's identity.
+    #[serde(default, skip_serializing_if = "is_default")]
+    #[schemars(extend("default" = false))]
+    pub blank: bool,
 }
 
 registry! {

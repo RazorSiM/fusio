@@ -139,12 +139,12 @@ impl KeyEntry {
     }
 
     /// The legend options that apply to this key: its own `prints` script settings if present
-    /// (with literal `prints.text` clearing script sublegends so homing stays standard), otherwise
-    /// the kit's `options`.
+    /// (with literal `prints.text` or `prints.blank` clearing script sublegends so homing stays
+    /// standard), otherwise the kit's `options`.
     #[must_use]
     pub fn effective_options(&self, kit: &LegendOptions) -> LegendOptions {
         match &self.prints {
-            Some(prints) if prints.text.is_some() => LegendOptions {
+            Some(prints) if prints.text.is_some() || prints.blank => LegendOptions {
                 script: None,
                 script_only: false,
                 small_kana: false,

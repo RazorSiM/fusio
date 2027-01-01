@@ -61,8 +61,12 @@ without changing which key it is:
   `{}` overrides a kit's script back to plain Latin).
 - `text` prints literal text instead of the standard legend, with an optional `family` naming a
   bundled font or one of `fonts.faces`.
+- `blank` prints nothing on the cap while keeping `legend` as the key's identity.
 
-`prints` cannot be combined with `art`, and `text` cannot be combined with `script`.
+`prints` cannot be combined with `art`, and `blank` cannot be combined with any other `prints`
+field. `script_only` and `small_kana` cannot be combined with `text`. `family` cannot be used
+without `text`, and `text` cannot be empty or whitespace only. `form` cannot be combined with
+`prints.text` or `prints.blank`.
 
 ### Words, icons or a mix
 

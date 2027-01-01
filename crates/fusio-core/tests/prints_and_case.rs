@@ -398,3 +398,196 @@ fn key_prints_script_missing_glyph_reports_on_prints_path() {
         loaded.diagnostics
     );
 }
+
+#[test]
+fn key_prints_blank_preserves_coverage_and_validates_conflicts() {
+    let folder = demo_folder();
+    let (_, mut base) = demo_files();
+    let q_idx = base.keys.iter().position(|k| k.legend == "Q").unwrap();
+    base.keys[q_idx].prints = Some(KeyPrints {
+        blank: true,
+        ..KeyPrints::default()
+    });
+    let mut memory = MemoryFiles::default();
+    memory
+        .files
+        .insert("kits/base.json".to_owned(), schema::write(&base).unwrap());
+    let loaded = Keyset::load_draft(&folder, &memory);
+    assert_eq!(loaded.diagnostics, []);
+    let ks = loaded.keyset.unwrap();
+    let q_key = &ks.kit("base").unwrap().keys[q_idx];
+    assert_eq!(q_key.legend, "Q");
+    assert!(q_key.form.items.is_empty(), "blank prints nothing");
+    let placement = &ks.placements[0];
+    let layout = Layout::for_placement(placement, ks.rows()).unwrap();
+    let placed = place(&ks, &layout, Some(placement));
+    let cov = Coverage::new(&placed);
+    assert_eq!(
+        cov.seats.iter().find(|s| s.seat == "Q").unwrap().status,
+        SeatStatus::AsDesigned
+    );
+
+    // Blank in a Kana kit keeps Bar homing on F.
+    let mut kana_kit: KitFile = schema::read(
+        &std::fs::read_to_string(folder.join("kits/kana.json")).unwrap(),
+        "kits/kana.json",
+        &mut fusio_core::ValidationError::new(),
+    )
+    .unwrap();
+    let f_idx = kana_kit.keys.iter().position(|k| k.legend == "F").unwrap();
+    kana_kit.keys[f_idx].prints = Some(KeyPrints {
+        blank: true,
+        ..KeyPrints::default()
+    });
+    let mut mem_kana = MemoryFiles::default();
+    mem_kana.files.insert(
+        "kits/kana.json".to_owned(),
+        schema::write(&kana_kit).unwrap(),
+    );
+    let loaded_kana = Keyset::load_draft(&folder, &mem_kana);
+    assert_eq!(loaded_kana.diagnostics, []);
+    assert_eq!(
+        loaded_kana.keyset.unwrap().kit("kana").unwrap().keys[f_idx]
+            .cap
+            .homing(),
+        Some(fusio_core::profile::Homing::Bar)
+    );
+
+    // Blank combined with other fields reports prints-conflict (and still checks family/form/legend).
+    let mut bad = base.clone();
+    bad.keys[0].legend = "NoSuchLegend".to_owned();
+    bad.keys[0].form = Some(fusio_core::surface::legends::ModifierForm::Icon);
+    bad.keys[0].prints = Some(KeyPrints {
+        blank: true,
+        text: Some(" ".to_owned()),
+        family: Some("NoSuchFont".to_owned()),
+        script_only: true,
+        ..KeyPrints::default()
+    });
+    let mut mem_bad = MemoryFiles::default();
+    mem_bad
+        .files
+        .insert("kits/base.json".to_owned(), schema::write(&bad).unwrap());
+    let loaded_bad = Keyset::load_draft(&folder, &mem_bad);
+    let codes: Vec<(&str, &str)> = loaded_bad
+        .diagnostics
+        .iter()
+        .map(|d| (d.path.as_str(), &*d.code))
+        .collect();
+    assert!(
+        codes.contains(&("keys[0].prints", "prints-conflict")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].legend", "unknown-legend")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].form", "form-with-prints")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].prints.text", "empty-text")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].prints.family", "unknown-font")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].prints.script_only", "script-only-without-script")),
+        "{codes:?}"
+    );
+}
+
+#[test]
+fn key_prints_reports_all_problems_at_once_and_form_with_prints() {
+    let folder = demo_folder();
+    let (_, mut base) = demo_files();
+
+    // form + prints.text where text is an icon-bearing word must emit form-with-prints, not no-icon-form.
+    let shift_idx = base.keys.iter().position(|k| k.legend == "Shift").unwrap();
+    base.keys[shift_idx].form = Some(fusio_core::surface::legends::ModifierForm::Icon);
+    base.keys[shift_idx].prints = Some(KeyPrints {
+        text: Some("Shift".to_owned()),
+        ..KeyPrints::default()
+    });
+
+    // Empty text + unknown family + bad legend + form + art must report all independent diagnostics.
+    base.keys[0].legend = "NoSuchLegend".to_owned();
+    base.keys[0].form = Some(fusio_core::surface::legends::ModifierForm::Icon);
+    base.keys[0].art = Some(fusio_core::schema::Art::from("fusio/pour".to_owned()));
+    base.keys[0].prints = Some(KeyPrints {
+        text: Some("   ".to_owned()),
+        family: Some("NoSuchFont".to_owned()),
+        ..KeyPrints::default()
+    });
+
+    // family-without-text + small_kana + unknown legend must all be reported together.
+    base.keys[1].legend = "AlsoNoSuchLegend".to_owned();
+    base.keys[1].prints = Some(KeyPrints {
+        family: Some("Fusio Sans".to_owned()),
+        small_kana: true,
+        script_only: true,
+        ..KeyPrints::default()
+    });
+
+    let mut memory = MemoryFiles::default();
+    memory
+        .files
+        .insert("kits/base.json".to_owned(), schema::write(&base).unwrap());
+    let loaded = Keyset::load_draft(&folder, &memory);
+    let codes: Vec<(&str, &str)> = loaded
+        .diagnostics
+        .iter()
+        .map(|d| (d.path.as_str(), &*d.code))
+        .collect();
+
+    let shift_form = format!("keys[{shift_idx}].form");
+    assert!(
+        codes.contains(&(shift_form.as_str(), "form-with-prints")),
+        "{codes:?}"
+    );
+    assert!(
+        !codes.iter().any(|(_, c)| *c == "no-icon-form"),
+        "{codes:?}"
+    );
+
+    assert!(
+        codes.contains(&("keys[0].prints", "prints-with-art")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].legend", "unknown-legend")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].form", "form-with-art")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].prints.text", "empty-text")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[0].prints.family", "unknown-font")),
+        "{codes:?}"
+    );
+
+    assert!(
+        codes.contains(&("keys[1].prints.family", "family-without-text")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[1].prints.script_only", "script-only-without-script")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[1].prints.small_kana", "small-kana-without-kana")),
+        "{codes:?}"
+    );
+    assert!(
+        codes.contains(&("keys[1].legend", "unknown-legend")),
+        "{codes:?}"
+    );
+}
