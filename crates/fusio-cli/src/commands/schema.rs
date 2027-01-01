@@ -14,6 +14,7 @@ pub enum SchemaName {
     Keyset,
     Kit,
     Layout,
+    Locale,
     Manifest,
 }
 
@@ -23,6 +24,7 @@ impl From<SchemaName> for FileKind {
             SchemaName::Keyset => Self::Keyset,
             SchemaName::Kit => Self::Kit,
             SchemaName::Layout => Self::Layout,
+            SchemaName::Locale => Self::Locale,
             SchemaName::Manifest => Self::Manifest,
         }
     }
@@ -30,7 +32,7 @@ impl From<SchemaName> for FileKind {
 
 #[derive(Debug, ClapArgs)]
 pub struct Args {
-    /// Which schema (default: all four).
+    /// Which schema (default: all five).
     #[arg(value_enum)]
     pub name: Option<SchemaName>,
     /// Write `<name>.schema.json` into this folder instead of printing.

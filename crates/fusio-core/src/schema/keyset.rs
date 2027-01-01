@@ -14,6 +14,7 @@ use super::common::{
     NameMap, SchemaVersion, at_least_one, is_default, positive, some_positive, string_or_object,
 };
 use super::layout::LayoutRef;
+use super::locale::LocaleRef;
 use crate::colour::{HexColour, ParseHexColourError};
 use crate::material::{Finish, InkProcess};
 use crate::profile::{ProfileId, SculptRow};
@@ -856,6 +857,10 @@ pub struct KitEntry {
 #[serde(deny_unknown_fields)]
 pub struct Placement {
     pub layout: LayoutRef,
+    /// Optional ISO national layout to apply to the board's physical ISO seats: a built-in locale
+    /// such as `de`, `fr`, `uk`, or a file such as `locales/ro.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<LocaleRef>,
     /// The kits (by file name) that seats take caps from, the first choice first.
     #[serde(deserialize_with = "at_least_one")]
     #[schemars(length(min = 1))]

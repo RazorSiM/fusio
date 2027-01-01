@@ -4,11 +4,19 @@ use std::path::{Path, PathBuf};
 
 use clap::Args as ClapArgs;
 use clap::builder::{PossibleValue, PossibleValuesParser, TypedValueParser};
+use fusio_core::kit::iso::{IsoKitOptions, IsoMods, build_iso_kit};
+use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
 use fusio_core::kit::templates::ProjectTemplate;
+use fusio_core::layout::ExampleBoard;
 use fusio_core::profile::{ProfileId, SculptRow};
+use fusio_core::schema::{
+    self, KeyboardCameras, KeysetFile, KitEntry, LayoutRef, LegendOptions, LocaleRef, NameMap,
+    Placement,
+};
 use fusio_core::{Diagnostic, ValidationError, files};
 use serde_json::json;
 
+use super::kit::resolve_iso_inputs;
 use super::{profiles, rows, sculpt_rows};
 use crate::output::{CommandResult, Context, Outcome};
 
@@ -26,6 +34,9 @@ pub struct Args {
     /// cherry and R3 for sa.
     #[arg(long, value_name = "ROW", ignore_case = true, value_parser = sculpt_rows())]
     pub bottom_row: Option<SculptRow>,
+    /// Add an ISO / regional language kit (repeatable: `nordeuk`, `uk`, `de`, `fr`, `it`, `es`, …).
+    #[arg(long = "iso", value_name = "LOCALE")]
+    pub iso: Vec<String>,
 }
 
 fn templates() -> impl TypedValueParser<Value = ProjectTemplate> {
@@ -36,9 +47,65 @@ fn templates() -> impl TypedValueParser<Value = ProjectTemplate> {
 
 pub fn run(args: &Args, _context: Context) -> CommandResult {
     let name = name_of(&args.dir);
-    let project = args
-        .template
-        .files(&name, rows(args.profile, args.bottom_row)?)?;
+    let rows = rows(args.profile, args.bottom_row)?;
+    let mut project = args.template.files(&name, rows)?;
+    if !args.iso.is_empty() {
+        let inputs = resolve_iso_inputs(&args.iso, &[], None)?;
+        let resolved: Vec<_> = inputs.resolved.into_iter().map(|(loc, _)| loc).collect();
+        let labels = inputs.labels;
+        let slug = inputs.default_slug;
+        let mut memory = MemoryFiles::default();
+        for (file, text) in &project {
+            memory.files.insert(file.clone(), text.clone());
+        }
+        let loaded = Keyset::load_draft(Path::new(""), &memory);
+        let existing = loaded.keyset.as_ref();
+        let built = build_iso_kit(IsoKitOptions {
+            name: None,
+            locales: resolved,
+            rows,
+            full: false,
+            iso_mods: IsoMods::Basic,
+            existing,
+            dedupe: true,
+            legends: LegendOptions::default(),
+        })?;
+        let mut problems = ValidationError::new();
+        let mut keyset_file: KeysetFile =
+            schema::read(&project[0].1, KEYSET_FILE, &mut problems).ok_or(problems)?;
+        let y = existing.map_or(7.5, |k| {
+            let bottom = k
+                .kits
+                .iter()
+                .map(|kit| kit.at.y + kit.bounds().y1)
+                .fold(0.0_f64, f64::max);
+            ((bottom + 1.0) * 4.0).ceil() / 4.0
+        });
+        keyset_file.kits.push(KitEntry {
+            kit: slug.clone(),
+            at: [0.0, y],
+        });
+        if args.template == ProjectTemplate::Tkl
+            && let [only] = labels.as_slice()
+            && let Ok(locale_ref) = only.parse::<LocaleRef>()
+        {
+            let kits = keyset_file.kits.iter().map(|k| k.kit.clone()).collect();
+            keyset_file.placements.insert(
+                format!("iso-{only}"),
+                Placement {
+                    layout: LayoutRef::Example(ExampleBoard::TklIso),
+                    locale: Some(locale_ref),
+                    kits,
+                    fill: None,
+                    swap: NameMap::default(),
+                    camera: KeyboardCameras::default(),
+                    case: None,
+                },
+            );
+        }
+        project[0].1 = schema::write(&keyset_file)?;
+        project.push((format!("kits/{slug}.json"), schema::write(&built.kit)?));
+    }
     // Before anything is written, so that there is a whole project or none.
     let there = project.iter().map(|(file, _)| args.dir.join(file));
     let there = there.filter(|path| path.symlink_metadata().is_ok());

@@ -1,18 +1,19 @@
-//! The four file types, their JSON Schemas and the committed copies in `schema/` agree.
+//! The five file types, their JSON Schemas and the committed copies in `schema/` agree.
 
 use std::fmt::Debug;
 use std::path::Path;
 
 use fusio_core::ValidationError;
 use fusio_core::colour::HexColour;
+use fusio_core::kit::iso::IsoLocale;
 use fusio_core::material::{Finish, GrainFilter, InkProcess, KeycapMaterials};
 use fusio_core::profile::{CapShape, Homing, ProfileId, SculptRow};
 use fusio_core::schema::{
     self, Art, Atlas, CapInstance, CapMesh, CaseEntry, CaseMesh, CaseOptions, ColourRef, FileKind,
     FlowArc, FlowLine, FlowMarks, Glyph, Inks, KeyEntry, KeyHoming, KeyboardCamera, KeysetFile,
     KitCamera, KitFile, KitSheet, LayoutFile, LayoutRef, LegendContent, LegendEntry, LegendUv,
-    Manifest, MaterialSlot, NameMap, PlacedCamera, PlacedLayout, Probe, ResolvedColour,
-    ResolvedInk, ResolvedStyle, SchemaVersion, SeatEntry, Tool,
+    LocaleFile, LocaleRef, Manifest, MaterialSlot, NameMap, PlacedCamera, PlacedLayout, Probe,
+    ResolvedColour, ResolvedInk, ResolvedStyle, SchemaVersion, SeatEntry, Tool,
 };
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::surface::{Anchor, InkChannel};
@@ -75,6 +76,7 @@ const KEYSET: &str = r##"{
     "Desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "alpha", "case": "Sand"},
     "Travel": {
       "layout": "layouts/65.json",
+      "locale": "de",
       "kits": ["base", "numpad"],
       "swap": {"Esc": "numpad"},
       "camera": "high",
@@ -116,6 +118,15 @@ const LAYOUT: &str = r##"{
   ]
 }
 "##;
+
+const LOCALE: &str = r#"{
+  "$schema": "../schema/locale.schema.json",
+  "schema_version": 1,
+  "name": "Romanian",
+  "base": "uk",
+  "keys": {"[": "key:ă Ă", ";": "text:Ș"}
+}
+"#;
 
 fn read<T: DeserializeOwned>(text: &str) -> T {
     let mut problems = ValidationError::new();
@@ -184,6 +195,7 @@ fn registries_are_closed_enums() {
     let keyset = FileKind::Keyset.schema();
     let kit = FileKind::Kit.schema();
     let layout = FileKind::Layout.schema();
+    let locale = FileKind::Locale.schema();
     let manifest = FileKind::Manifest.schema();
     for (schema, name, all) in [
         (&keyset, "ProfileId", json!(ProfileId::ALL)),
@@ -198,6 +210,7 @@ fn registries_are_closed_enums() {
         (&kit, "ModifierForm", json!(ModifierForm::ALL)),
         (&kit, "Script", json!(Script::ALL)),
         (&layout, "Homing", json!(Homing::ALL)),
+        (&locale, "IsoLocale", json!(IsoLocale::ALL)),
         (&manifest, "MaterialSlot", json!(MaterialSlot::ALL)),
     ] {
         assert_eq!(schema["$defs"][name]["enum"], all, "{name}");
@@ -277,6 +290,17 @@ fn a_kit_round_trips() {
 fn a_layout_round_trips() {
     let layout: LayoutFile = assert_round_trip(FileKind::Layout, LAYOUT);
     assert_eq!(layout.seats[3].accepted_legends, ["Win", "Super"]);
+}
+
+#[test]
+fn a_locale_round_trips() {
+    let locale: LocaleFile = assert_round_trip(FileKind::Locale, LOCALE);
+    assert_eq!(locale.base, IsoLocale::Uk);
+    assert_eq!(locale.keys.get("[").map(String::as_str), Some("key:ă Ă"));
+    assert_eq!(
+        "locales/ro.json".parse::<LocaleRef>().unwrap(),
+        LocaleRef::File("locales/ro.json".into())
+    );
 }
 
 const MATRIX: [[f64; 4]; 4] = [
@@ -725,6 +749,7 @@ fn schema_and_reader_agree_whatever_a_value_is_replaced_with() {
     check::<KeysetFile>(FileKind::Keyset, KEYSET);
     check::<KitFile>(FileKind::Kit, KIT);
     check::<LayoutFile>(FileKind::Layout, LAYOUT);
+    check::<LocaleFile>(FileKind::Locale, LOCALE);
 }
 
 #[test]

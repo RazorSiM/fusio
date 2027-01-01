@@ -769,3 +769,241 @@ fn the_watcher_tells_of_others_and_saving_goes_round_in_no_circle() {
     }
     assert_eq!(files, ["keyset.json"]);
 }
+
+fn sample_locale(name: &str) -> fusio_core::schema::LocaleFile {
+    fusio_core::schema::LocaleFile {
+        schema: None,
+        schema_version: fusio_core::schema::SchemaVersion,
+        name: name.to_owned(),
+        base: fusio_core::kit::iso::IsoLocale::Iso,
+        keys: fusio_core::schema::NameMap::default(),
+    }
+}
+
+fn write_locale(folder: &TempDir, rel_path: &str, name: &str) {
+    let text = fusio_core::schema::write(&sample_locale(name)).unwrap();
+    let full = folder.path().join(rel_path);
+    fs::create_dir_all(full.parent().unwrap()).unwrap();
+    fs::write(full, text).unwrap();
+}
+
+#[test]
+fn external_edit_to_referenced_locale_reloads_and_save_does_not_overwrite() {
+    let folder = demo();
+    write_locale(&folder, "locales/ro.json", "Romanian");
+    replace(
+        &folder,
+        "keyset.json",
+        r#""layout": "example:hhkb-7u","#,
+        r#""layout": "example:hhkb-7u", "locale": "locales/ro.json","#,
+    );
+    let mut project = Project::open(folder.path());
+    assert_eq!(project.now().locales["locales/ro.json"].name, "Romanian");
+    let mark_before = project.mark();
+
+    write_locale(&folder, "locales/ro.json", "Romanian External");
+    let disk_text = read(&folder, "locales/ro.json");
+    let reloaded = project.reload(paths(&["locales/ro.json"]));
+    assert_eq!(reloaded.files, ["locales/ro.json"]);
+    assert_eq!(reloaded.broken, [""; 0]);
+    assert_eq!(
+        project.now().locales["locales/ro.json"].name,
+        "Romanian External"
+    );
+    assert_ne!(project.mark(), mark_before);
+    assert_eq!(project.unsaved(), [""; 0]);
+
+    let saved = project.save();
+    assert_eq!(saved.written, [""; 0]);
+    assert_eq!(read(&folder, "locales/ro.json"), disk_text);
+}
+
+#[test]
+fn unreferenced_locale_files_reload_discover_lock_and_track_mark() {
+    let folder = demo();
+    write_locale(&folder, "locales/extra.json", "Extra");
+    // Uppercase `.JSON` must not be picked up as a valid locale file.
+    write_locale(&folder, "locales/ignored.JSON", "Ignored");
+
+    let mut project = Project::open(folder.path());
+    assert!(project.now().locales.contains_key("locales/extra.json"));
+    assert!(!project.now().locales.contains_key("locales/ignored.JSON"));
+    let mark_initial = project.mark();
+
+    // External edit via `reload`.
+    write_locale(&folder, "locales/extra.json", "Extra V2");
+    let reloaded = project.reload(paths(&["locales/extra.json"]));
+    assert_eq!(reloaded.files, ["locales/extra.json"]);
+    assert_eq!(project.now().locales["locales/extra.json"].name, "Extra V2");
+    let mark_v2 = project.mark();
+    assert_ne!(mark_v2, mark_initial);
+
+    // External addition picked up via `reload_all` (`Change::Anything`).
+    write_locale(&folder, "locales/added.json", "Added");
+    let reloaded = project.follow(Change::Anything);
+    assert_eq!(reloaded.files, ["locales/added.json"]);
+    assert_eq!(project.now().locales["locales/added.json"].name, "Added");
+    assert!(!project.now().locales.contains_key("locales/ignored.JSON"));
+
+    // External corruption locks the unreferenced locale and blocks edits.
+    fs::write(folder.path().join("locales/extra.json"), "{").unwrap();
+    let reloaded = project.reload(paths(&["locales/extra.json"]));
+    assert_eq!(reloaded.broken, ["locales/extra.json"]);
+    assert_eq!(
+        project.locked().collect::<Vec<_>>(),
+        vec!["locales/extra.json"]
+    );
+    let err = project
+        .edit(&Edit::SetLocale {
+            path: "locales/extra.json".to_owned(),
+            locale: sample_locale("Studio"),
+        })
+        .unwrap_err();
+    assert_eq!(err, EditError::Locked("locales/extra.json".to_owned()));
+    assert_eq!(read(&folder, "locales/extra.json"), "{");
+
+    // External deletion removes it cleanly from `now().locales` and clears lock.
+    fs::remove_file(folder.path().join("locales/extra.json")).unwrap();
+    let reloaded = project.reload(paths(&["locales/extra.json"]));
+    assert_eq!(reloaded.files, ["locales/extra.json"]);
+    assert_eq!(reloaded.broken, ["locales/extra.json"]);
+    assert!(!project.now().locales.contains_key("locales/extra.json"));
+    assert_eq!(project.locked().count(), 0);
+}
+
+#[test]
+fn dirty_locale_and_external_edit_triggers_conflict_instead_of_silent_overwrite() {
+    let folder = demo();
+    write_locale(&folder, "locales/ro.json", "Romanian");
+    replace(
+        &folder,
+        "keyset.json",
+        r#""layout": "example:hhkb-7u","#,
+        r#""layout": "example:hhkb-7u", "locale": "locales/ro.json","#,
+    );
+    let mut project = Project::open(folder.path());
+
+    // Dirty in-memory edit in Studio.
+    project
+        .edit(&Edit::SetLocale {
+            path: "locales/ro.json".to_owned(),
+            locale: sample_locale("Studio Edit"),
+        })
+        .unwrap();
+    assert_eq!(project.unsaved(), ["locales/ro.json"]);
+
+    // Concurrent external edit on disk before save.
+    write_locale(&folder, "locales/ro.json", "External Edit");
+    let external_text = read(&folder, "locales/ro.json");
+
+    // Save must NOT overwrite the external edit; instead it reports conflict via `reloaded.over`.
+    let saved = project.save();
+    assert_eq!(saved.written, [""; 0]);
+    assert_eq!(saved.reloaded.files, ["locales/ro.json"]);
+    assert_eq!(saved.reloaded.over, ["locales/ro.json"]);
+    assert_eq!(read(&folder, "locales/ro.json"), external_text);
+    assert_eq!(
+        project.now().locales["locales/ro.json"].name,
+        "External Edit"
+    );
+
+    // Undo restores Studio's edit as one step back.
+    assert!(project.undo().is_some());
+    assert_eq!(project.now().locales["locales/ro.json"].name, "Studio Edit");
+}
+
+#[test]
+fn custom_and_dot_slash_locale_paths_load_reload_and_save_cleanly() {
+    for (ref_path, disk_rel, watch_path) in [
+        ("./locales/ro.json", "locales/ro.json", "locales/ro.json"),
+        ("custom/ro.json", "custom/ro.json", "custom/ro.json"),
+    ] {
+        let folder = demo();
+        write_locale(&folder, disk_rel, "Romanian");
+        replace(
+            &folder,
+            "keyset.json",
+            r#""layout": "example:hhkb-7u","#,
+            &format!(r#""layout": "example:hhkb-7u", "locale": "{ref_path}","#),
+        );
+
+        let mut project = Project::open(folder.path());
+        assert_eq!(project.locked().count(), 0, "{ref_path}");
+        assert_eq!(codes(&project), [""; 0], "{ref_path}");
+        assert_eq!(
+            project.now().locales.get(ref_path).map(|l| l.name.as_str()),
+            Some("Romanian"),
+            "{ref_path}"
+        );
+        // No duplicate plain alias loaded alongside `./locales/ro.json`.
+        assert_eq!(project.now().locales.len(), 1, "{ref_path}");
+
+        // Edit and save through Studio.
+        project
+            .edit(&Edit::SetLocale {
+                path: ref_path.to_owned(),
+                locale: sample_locale("Romanian Edited"),
+            })
+            .unwrap();
+        let saved = project.save();
+        assert_eq!(saved.written, [ref_path], "{ref_path}");
+        assert!(read(&folder, disk_rel).contains("Romanian Edited"));
+
+        // External edit detected through watcher path (plain form without `./`).
+        write_locale(&folder, disk_rel, "Romanian External");
+        let reloaded = project.reload(paths(&[watch_path]));
+        assert_eq!(reloaded.files, [ref_path], "{ref_path}");
+        assert_eq!(
+            project.now().locales[ref_path].name,
+            "Romanian External",
+            "{ref_path}"
+        );
+        assert_eq!(project.unsaved(), [""; 0], "{ref_path}");
+    }
+}
+
+#[test]
+fn adding_and_removing_dot_slash_locale_ref_in_keyset_reconciles_disk_aliases() {
+    let folder = demo();
+    write_locale(&folder, "locales/ro.json", "Romanian");
+
+    // 1. Open with unreferenced `locales/ro.json` discovered under plain path.
+    let mut project = Project::open(folder.path());
+    assert_eq!(
+        project.now().locales.keys().collect::<Vec<_>>(),
+        vec!["locales/ro.json"]
+    );
+
+    // 2. External keyset.json edit adds `"./locales/ro.json"` reference -> plain alias forgotten,
+    // no duplicate entries in `locales`.
+    replace(
+        &folder,
+        "keyset.json",
+        r#""layout": "example:hhkb-7u","#,
+        r#""layout": "example:hhkb-7u", "locale": "./locales/ro.json","#,
+    );
+    project.reload(paths(&["keyset.json"]));
+    assert_eq!(
+        project.now().locales.keys().collect::<Vec<_>>(),
+        vec!["./locales/ro.json"]
+    );
+    assert_eq!(project.now().locales["./locales/ro.json"].name, "Romanian");
+    assert_eq!(project.unsaved(), [""; 0]);
+
+    // 3. External keyset.json edit removes `"./locales/ro.json"` reference -> unreferenced
+    // `locales/ro.json` is immediately re-loaded under its canonical plain path.
+    replace(
+        &folder,
+        "keyset.json",
+        r#""layout": "example:hhkb-7u", "locale": "./locales/ro.json","#,
+        r#""layout": "example:hhkb-7u","#,
+    );
+    project.reload(paths(&["keyset.json"]));
+    assert_eq!(
+        project.now().locales.keys().collect::<Vec<_>>(),
+        vec!["locales/ro.json"]
+    );
+    assert_eq!(project.now().locales["locales/ro.json"].name, "Romanian");
+    assert_eq!(project.locked().count(), 0);
+    assert_eq!(project.unsaved(), [""; 0]);
+}

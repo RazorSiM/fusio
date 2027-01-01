@@ -1,15 +1,16 @@
 //! What shows the kits: the kit sheet's cameras, and keyboards wearing their caps.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use super::print::KitLegends;
 use super::sources::{OUTSIDE, leads_outside};
 use super::{Loader, at};
+use crate::kit::iso::ResolvedLocale;
 use crate::kit::keyset::{Camera, KEYSET_FILE, Placement, PlacementLayout};
 use crate::kit::kit::Kit;
 use crate::layout::model::Layout;
-use crate::schema::{self, LayoutRef, NameMap};
+use crate::schema::{self, LayoutRef, LocaleFile, LocaleRef, NameMap};
 use crate::{JsonPath, files};
 
 /// The name of the usual picture with all the kits in it.
@@ -107,6 +108,10 @@ impl Loader<'_> {
         for (name, placement) in self.file.placements.iter() {
             let path = at(&["placements", name]);
             let layout = self.layout(&placement.layout, &path.key("layout"));
+            let locale = placement
+                .locale
+                .as_ref()
+                .and_then(|locale| self.locale(locale, &path.key("locale")));
             let from = self.kits_named(&placement.kits, &path.key("kits"));
             let fill = placement.fill.as_ref();
             let fill = fill.map(|style| self.style(style, KEYSET_FILE, path.key("fill")));
@@ -136,6 +141,7 @@ impl Loader<'_> {
             placements.extend(layout.map(|layout| Placement {
                 name: name.to_owned(),
                 layout,
+                locale,
                 kits: from,
                 fill,
                 swap,
@@ -144,6 +150,48 @@ impl Loader<'_> {
             }));
         }
         placements
+    }
+
+    fn locale(&mut self, locale: &LocaleRef, path: &JsonPath) -> Option<ResolvedLocale> {
+        let file = match locale {
+            LocaleRef::Builtin(builtin) => return Some(ResolvedLocale::builtin(*builtin)),
+            LocaleRef::File(file) => file,
+        };
+        let text = leads_outside(file)
+            .map_or(Ok(()), |message| Err((OUTSIDE, message)))
+            .and_then(|()| self.source.read_text(file));
+        match text {
+            Ok(text) => {
+                let parsed: LocaleFile = schema::read(&text, file, &mut self.problems)?;
+                match ResolvedLocale::from_file(&parsed, file) {
+                    Ok(resolved) => {
+                        if !self.lost.field("legends") {
+                            let unread: HashSet<&str> = self.lost.names("legends").collect();
+                            for diagnostic in resolved.validate_legends(file, &self.file.legends) {
+                                let is_unread = !unread.is_empty()
+                                    && resolved.overrides.iter().any(|(seat, legend)| {
+                                        JsonPath::root().key("keys").key(seat).to_string()
+                                            == diagnostic.path
+                                            && unread.contains(legend.as_str())
+                                    });
+                                if !is_unread {
+                                    self.problems.push(diagnostic);
+                                }
+                            }
+                        }
+                        Some(resolved)
+                    }
+                    Err(wrong) => {
+                        self.problems.extend(wrong);
+                        None
+                    }
+                }
+            }
+            Err((code, message)) => {
+                self.report(KEYSET_FILE, path.clone(), code, message);
+                None
+            }
+        }
     }
 
     fn layout(&mut self, layout: &LayoutRef, path: &JsonPath) -> Option<PlacementLayout> {

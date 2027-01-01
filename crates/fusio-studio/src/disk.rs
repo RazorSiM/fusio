@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::{fs, io};
 
 use fusio_core::kit::keyset::KEYSET_FILE;
-use fusio_core::schema::{self, KeysetFile};
+use fusio_core::schema::{self, KeysetFile, LayoutRef, LocaleRef};
 use fusio_core::{Diagnostic, ValidationError, files};
 use sha2::{Digest, Sha256};
 
@@ -129,37 +129,139 @@ pub fn read(folder: &Path) -> OnDisk {
         Content::Missing => return disk,
     };
     for path in ProjectDraft::named(&keyset) {
-        disk.take_in(folder, &path);
+        let role = file_role(&path, Some(&keyset));
+        disk.take_in_as(folder, &path, role);
+    }
+    // Also discover any custom ISO locale files in `locales/*.json` so Studio offers them before
+    // any placement references them.
+    for path in discover_locales(folder) {
+        let already = disk
+            .draft
+            .locales
+            .keys()
+            .chain(disk.broken.keys())
+            .any(|existing| existing == &path || files::plain(existing) == path);
+        if !already {
+            disk.take_in_as(folder, &path, FileRole::Locale);
+        }
     }
     disk.draft.keyset = Some(keyset);
     disk
 }
 
+/// What kind of project file a path represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FileRole {
+    Kit,
+    Layout,
+    Locale,
+}
+
+/// Determine a file's role from the keyset's explicit references first, falling back to its path.
+#[must_use]
+pub fn file_role(path: &str, keyset: Option<&KeysetFile>) -> FileRole {
+    if kit_id(path).is_some() {
+        return FileRole::Kit;
+    }
+    if let Some(keyset) = keyset {
+        let plain = files::plain(path);
+        let is_ref = |file: &str| file == path || files::plain(file) == plain;
+        if keyset
+            .placements
+            .iter()
+            .any(|(_, p)| matches!(&p.locale, Some(LocaleRef::File(file)) if is_ref(file)))
+        {
+            return FileRole::Locale;
+        }
+        if keyset
+            .placements
+            .iter()
+            .any(|(_, p)| matches!(&p.layout, LayoutRef::File(file) if is_ref(file)))
+        {
+            return FileRole::Layout;
+        }
+    }
+    if is_locale_path(path) {
+        FileRole::Locale
+    } else {
+        FileRole::Layout
+    }
+}
+
+/// Discover custom ISO locale files in `locales/*.json` (lowercase `.json` only).
+#[must_use]
+pub fn discover_locales(folder: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(folder.join("locales")) else {
+        return Vec::new();
+    };
+    let mut paths: Vec<String> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            let is_dir = entry.path().is_dir();
+            (!is_dir && Path::new(&name).extension() == Some("json".as_ref()))
+                .then(|| format!("locales/{name}"))
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
 impl OnDisk {
-    /// Read a kit or a layout again and take it in as it is now.
+    /// Read a kit, layout, or locale again and take it in as it is now.
     pub fn take_in(&mut self, folder: &Path, path: &str) {
+        let role = file_role(path, self.draft.keyset.as_deref());
+        self.take_in_as(folder, path, role);
+    }
+
+    /// Read a kit, layout, or locale with an explicit role and take it in as it is now.
+    pub fn take_in_as(&mut self, folder: &Path, path: &str, role: FileRole) {
         self.broken.remove(path);
         self.hashes.remove(path);
-        let hash = if let Some(id) = kit_id(path) {
-            let (content, hash) = read_file(folder, path);
-            self.draft.kits.remove(id);
-            match content {
-                Content::Good(kit) => drop(self.draft.kits.insert(id.to_owned(), kit)),
-                Content::Broken(problems) => drop(self.broken.insert(path.to_owned(), problems)),
-                Content::Missing => {}
-            }
-            hash
-        } else {
-            let (content, hash) = read_file(folder, path);
-            self.draft.layouts.remove(path);
-            match content {
-                Content::Good(layout) => {
-                    self.draft.layouts.insert(path.to_owned(), layout);
+        let hash = match role {
+            FileRole::Kit => {
+                let id = kit_id(path).unwrap_or(path);
+                let (content, hash) = read_file(folder, path);
+                self.draft.kits.remove(id);
+                match content {
+                    Content::Good(kit) => drop(self.draft.kits.insert(id.to_owned(), kit)),
+                    Content::Broken(problems) => {
+                        drop(self.broken.insert(path.to_owned(), problems));
+                    }
+                    Content::Missing => {}
                 }
-                Content::Broken(problems) => drop(self.broken.insert(path.to_owned(), problems)),
-                Content::Missing => {}
+                hash
             }
-            hash
+            FileRole::Locale => {
+                let (content, hash) = read_file(folder, path);
+                self.draft.locales.remove(path);
+                self.draft.layouts.remove(path);
+                match content {
+                    Content::Good(locale) => {
+                        self.draft.locales.insert(path.to_owned(), locale);
+                    }
+                    Content::Broken(problems) => {
+                        drop(self.broken.insert(path.to_owned(), problems));
+                    }
+                    Content::Missing => {}
+                }
+                hash
+            }
+            FileRole::Layout => {
+                let (content, hash) = read_file(folder, path);
+                self.draft.layouts.remove(path);
+                self.draft.locales.remove(path);
+                match content {
+                    Content::Good(layout) => {
+                        self.draft.layouts.insert(path.to_owned(), layout);
+                    }
+                    Content::Broken(problems) => {
+                        drop(self.broken.insert(path.to_owned(), problems));
+                    }
+                    Content::Missing => {}
+                }
+                hash
+            }
         };
         self.hashes.extend(hash.map(|hash| (path.to_owned(), hash)));
     }
@@ -169,6 +271,16 @@ impl OnDisk {
 #[must_use]
 pub fn kit_id(path: &str) -> Option<&str> {
     path.strip_prefix("kits/")?.strip_suffix(".json")
+}
+
+/// Whether `path` refers to a custom ISO locale file (`locales/<name>.json`).
+#[must_use]
+pub fn is_locale_path(path: &str) -> bool {
+    if files::leads_outside(path) {
+        return false;
+    }
+    let plain = files::plain(path);
+    plain.starts_with("locales/") && Path::new(&plain).extension() == Some("json".as_ref())
 }
 
 #[cfg(test)]
@@ -184,5 +296,27 @@ mod tests {
         assert_eq!(plain(&deep), None);
         assert_eq!(plain(r"C:\keysets"), None);
         assert_eq!(plain("/home/keysets"), None);
+    }
+
+    #[test]
+    fn locale_path_normalizes_and_requires_lowercase_json() {
+        assert!(is_locale_path("locales/ro.json"));
+        assert!(is_locale_path("./locales/ro.json"));
+        assert!(is_locale_path("locales//ro.json"));
+        assert!(!is_locale_path("locales/ro.JSON"));
+        assert!(!is_locale_path("./locales/ro.JSON"));
+        assert!(!is_locale_path("locales/ro.txt"));
+        assert!(!is_locale_path("locales/../evil.json"));
+        assert!(!is_locale_path("custom/ro.json"));
+    }
+
+    #[test]
+    fn discover_locales_ignores_uppercase_json_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("locales")).unwrap();
+        fs::write(dir.path().join("locales/ro.json"), "{}").unwrap();
+        fs::write(dir.path().join("locales/upper.JSON"), "{}").unwrap();
+        fs::write(dir.path().join("locales/readme.txt"), "hi").unwrap();
+        assert_eq!(discover_locales(dir.path()), vec!["locales/ro.json"]);
     }
 }

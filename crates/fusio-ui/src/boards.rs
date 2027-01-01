@@ -14,7 +14,7 @@ use fusio_core::layout::model::TYPING_ANGLES;
 use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::{
     CaseEntry, CaseOptions, ColourRef, KeyboardCamera, KeyboardCameras, LayoutFile, LayoutRef,
-    Placement,
+    LocaleRef, Placement,
 };
 use fusio_studio::audit::mark;
 use fusio_studio::compiled::{MissingCap, key_for};
@@ -93,6 +93,8 @@ pub enum Message {
 
     /// Have this camera take a picture or not.
     Turn(KeyboardCamera),
+    /// Localize this placement to an ISO national or custom locale (`None` = US / layout default).
+    Locale(Option<LocaleRef>),
     /// Make up caps in this style, or none.
     Fill(Option<String>),
     /// Try the kit at this place earlier or later than the one before or after it.
@@ -430,6 +432,10 @@ impl Studio {
     fn on_placement_rule(&mut self, message: Message) {
         match message {
             Message::Turn(camera) => self.turn(camera),
+            Message::Locale(locale) => {
+                self.boards.open = None;
+                self.change_placement(|own| own.locale = locale);
+            }
             Message::Fill(style) => {
                 self.boards.open = None;
                 self.change_placement(|own| own.fill = style);

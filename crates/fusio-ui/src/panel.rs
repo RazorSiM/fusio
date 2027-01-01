@@ -17,6 +17,8 @@ pub enum Panel {
     Problems(Shelf),
     /// The kits that can be added.
     Presets,
+    /// Composable ISO / international kit builder and custom locale editor.
+    Iso,
 }
 
 /// Which of the problems show.

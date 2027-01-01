@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use fusio_core::kit::iso::{IsoBundle, IsoLocale};
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::ExampleBoard;
@@ -42,6 +43,10 @@ pub enum Message {
     Grouping(KitGrouping),
     /// Take a kit, or leave it out (raw kit presets mode).
     Kit(KitPreset),
+    /// Toggle an ISO language bundle (`NorDeUK`, `Euro`, …) in the starter project.
+    IsoBundle(IsoBundle),
+    /// Toggle a single ISO national locale (`uk`, `de`, `fr`, `it`, …) in the starter project.
+    IsoLocale(IsoLocale),
     /// `None`: the usual one.
     BottomRow(Option<SculptRow>),
     Palette(&'static Palette),
@@ -287,6 +292,8 @@ impl Wizard {
             Message::Board(board) => self.start.turn_board(board),
             Message::Grouping(grouping) => self.start.grouping = grouping,
             Message::Kit(preset) => self.start.turn(preset),
+            Message::IsoBundle(bundle) => self.start.toggle_iso_bundle(bundle),
+            Message::IsoLocale(locale) => self.start.turn_iso_locale(locale),
             Message::BottomRow(row) => self.start.bottom_row = row,
             Message::Palette(palette) => self.start.palette = palette,
             Message::Modifiers(form) => self.start.modifiers = form,

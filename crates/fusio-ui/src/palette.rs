@@ -328,6 +328,13 @@ fn push_project_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
     }
     out.push(PaletteItem {
         group: PaletteGroup::DoIt,
+        title: "Add ISO / international kit (+ ISO)".to_owned(),
+        meta: "Kits".to_owned(),
+        keywords: "iso nordeuk norde nordic euro uk de fr it es pt ch be nl pl cz hu is tr locale international language custom".to_owned(),
+        action: Message::InIso(crate::iso::Message::Open),
+    });
+    out.push(PaletteItem {
+        group: PaletteGroup::DoIt,
         title: "Add an empty kit".to_owned(),
         meta: "Kits".to_owned(),
         keywords: "new empty kit add-on create".to_owned(),

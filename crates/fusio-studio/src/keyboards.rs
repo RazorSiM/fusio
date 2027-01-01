@@ -162,6 +162,7 @@ pub fn adding(project: &Project, new: New) -> Option<(String, Edit)> {
     };
     let placement = Placement {
         layout,
+        locale: None,
         kits: keyset.kits.iter().map(|kit| kit.kit.clone()).collect(),
         fill: None,
         swap: NameMap::default(),

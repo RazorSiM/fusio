@@ -313,6 +313,13 @@
       },
       "type": "object"
     },
+    "LocaleRef": {
+      "anyOf": [
+        {"enum": ["iso", "uk", "de", "se-fi", "dk", "no", "fr", "it", "es", "pt", "ch", "be", "nl", "pl", "cz", "hu", "is", "tr"], "type": "string"},
+        {"pattern": "[^/]\\.json$", "type": "string"}
+      ],
+      "description": "An ISO locale: one built into Fusio (such as `de`, `fr`, `uk`), or a file such as `locales/ro.json`."
+    },
     "PaletteColour": {
       "anyOf": [{"$ref": "#/$defs/HexColour"}, {"$ref": "#/$defs/FullPaletteColour"}],
       "description": "A palette colour: `\"#RRGGBB\"`, or with its plastic, `{\"hex\": \"#RRGGBB\", \"finish\": \"metallic\"}`."
@@ -345,6 +352,10 @@
           "type": "array"
         },
         "layout": {"$ref": "#/$defs/LayoutRef"},
+        "locale": {
+          "$ref": "#/$defs/LocaleRef",
+          "description": "Optional ISO national layout to apply to the board's physical ISO seats: a built-in locale such as `de`, `fr`, `uk`, or a file such as `locales/ro.json`."
+        },
         "swap": {
           "additionalProperties": {"type": "string"},
           "description": "Legend id to the kit (by file name) that seats of that legend try before the others.",

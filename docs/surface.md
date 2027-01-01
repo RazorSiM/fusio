@@ -9,9 +9,17 @@ front. Names are those that `fusio list legends`, `fusio list icons`, `fusio lis
 A key's `legend` is one of these, looked for in this order:
 
 1. A name under `legends` in `keyset.json`. See [your own legends](#your-own-legends).
-2. A standard legend, such as `Q`, `1`, `Esc`, `Page Up`, `Num 5`, `JIS @` or `Blank`. Some have
-   short names too, such as `PgUp`, `Del`, `Return` or `Control`.
-3. Any text after `text:`, such as `text:Macro`. `\n` starts a new line.
+2. A standard legend, such as `Q`, `1`, `Esc`, `Page Up`, `Num 5`, `JIS @`, `Ü`, `2 " @`, `E €`, or
+   `Blank` (including European ISO national letters, stacked symbols and AltGr legends; see
+   `fusio list legends`). Some have short names too, such as `PgUp`, `Del`, `Return` or `Control`.
+3. A dynamic letter, stacked, or AltGr legend after `key:`, such as `key:Ă`, `key:ă Ă`, `key:é 2 ~`,
+   or `key:C €`. Tokens are separated by spaces: a single alphabetic `key:<X>` prints at full letter
+   size, `<UPPER> <altgr>` prints a full-size uppercase letter with a front-right AltGr legend, and
+   `<base> <shifted> [altgr]` prints a stacked pair or triple, typeset cleanly for both Cherry and
+   SA profiles. Prefix with `key:num:` or `key:punct:` to force number-row or punctuation sizing and
+   placement — for example, `key:punct:<X>` prints a single character at punctuation size instead of
+   full letter size, and `key:punct:´ '` or `key:num:7 / {` forces punctuation or number-row style.
+4. Any text after `text:`, such as `text:Macro`. `\n` starts a new line.
 
 Ink that would leave the printed top is the error `ink-overflow`. That includes the corner that an ISO
 Enter and a Big Enter do not have. Words stand clear of it, where the standard Enter is.

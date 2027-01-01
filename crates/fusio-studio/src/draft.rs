@@ -7,7 +7,7 @@ use fusio_core::FusioError;
 use fusio_core::colour::HexColour;
 use fusio_core::kit::keyset::{KEYSET_FILE, MemoryFiles};
 use fusio_core::schema::{
-    self, KeysetFile, KitFile, LayoutFile, LayoutRef, NameMap, PaletteColour,
+    self, KeysetFile, KitFile, LayoutFile, LayoutRef, LocaleFile, LocaleRef, NameMap, PaletteColour,
 };
 
 /// The files of a project that Studio can change. A copy shares all that is the same, so keeping
@@ -20,6 +20,8 @@ pub struct ProjectDraft {
     pub kits: BTreeMap<String, Arc<KitFile>>,
     /// The layouts that its placements name, by their paths in the project.
     pub layouts: BTreeMap<String, Arc<LayoutFile>>,
+    /// Custom ISO locale files (`locales/<name>.json`), by their paths in the project.
+    pub locales: BTreeMap<String, Arc<LocaleFile>>,
 }
 
 /// One of a draft's files.
@@ -28,6 +30,7 @@ pub enum FileRef<'a> {
     Keyset(&'a Arc<KeysetFile>),
     Kit(&'a Arc<KitFile>),
     Layout(&'a Arc<LayoutFile>),
+    Locale(&'a Arc<LocaleFile>),
 }
 
 impl FileRef<'_> {
@@ -38,6 +41,7 @@ impl FileRef<'_> {
             (Self::Keyset(a), Self::Keyset(b)) => Arc::ptr_eq(a, b) || a == b,
             (Self::Kit(a), Self::Kit(b)) => Arc::ptr_eq(a, b) || a == b,
             (Self::Layout(a), Self::Layout(b)) => Arc::ptr_eq(a, b) || a == b,
+            (Self::Locale(a), Self::Locale(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
         }
     }
@@ -48,6 +52,7 @@ impl FileRef<'_> {
             Self::Keyset(file) => schema::write(file.as_ref()),
             Self::Kit(file) => schema::write(file.as_ref()),
             Self::Layout(file) => schema::write(file.as_ref()),
+            Self::Locale(file) => schema::write(file.as_ref()),
         }
     }
 }
@@ -58,6 +63,12 @@ pub fn kit_path(id: &str) -> String {
     format!("kits/{id}.json")
 }
 
+/// The path of a custom ISO locale file in its project.
+#[must_use]
+pub fn locale_path(id: &str) -> String {
+    format!("locales/{id}.json")
+}
+
 impl ProjectDraft {
     /// One with nothing in it.
     #[must_use]
@@ -66,6 +77,7 @@ impl ProjectDraft {
             keyset: None,
             kits: BTreeMap::new(),
             layouts: BTreeMap::new(),
+            locales: BTreeMap::new(),
         }
     }
 
@@ -78,7 +90,9 @@ impl ProjectDraft {
         let kits = kits.map(|(id, file)| (kit_path(id), FileRef::Kit(file)));
         let layouts = self.layouts.iter();
         let layouts = layouts.map(|(path, file)| (path.clone(), FileRef::Layout(file)));
-        keyset.chain(kits).chain(layouts).collect()
+        let locales = self.locales.iter();
+        let locales = locales.map(|(path, file)| (path.clone(), FileRef::Locale(file)));
+        keyset.chain(kits).chain(layouts).chain(locales).collect()
     }
 
     /// The paths of the files that say something else than in another draft, or are not in it.
@@ -119,6 +133,7 @@ impl ProjectDraft {
         };
         self.kits.len() == other.kits.len()
             && self.layouts.len() == other.layouts.len()
+            && self.locales.len() == other.locales.len()
             && self.differs_from(other).iter().all(|path| {
                 let kits = self.kits.iter().zip(&other.kits);
                 let mut kits = kits.filter(|((id, _), _)| kit_path(id) == *path);
@@ -148,7 +163,13 @@ impl ProjectDraft {
             LayoutRef::File(file) => Some(file.clone()),
             LayoutRef::Example(_) => None,
         });
-        kits.chain(layouts).collect()
+        let locales = keyset.placements.iter().filter_map(|(_, placement)| {
+            match placement.locale.as_ref()? {
+                LocaleRef::File(file) => Some(file.clone()),
+                LocaleRef::Builtin(_) => None,
+            }
+        });
+        kits.chain(layouts).chain(locales).collect()
     }
 }
 

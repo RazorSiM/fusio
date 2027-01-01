@@ -12,7 +12,9 @@ use super::{Target, Underside};
 use crate::kit::keyset::KEYSET_FILE;
 use crate::kit::load::kits;
 use crate::kit::load::sources::{OUTSIDE, leads_outside};
-use crate::schema::{self, Glyph, KeysetFile, KitFile, LayoutRef, LegendContent, LegendEntry};
+use crate::schema::{
+    self, Glyph, KeysetFile, KitFile, LayoutRef, LegendContent, LegendEntry, LocaleRef,
+};
 use crate::surface::icons::BuiltinIcon;
 use crate::surface::legends::context::is_icon_name;
 use crate::surface::legends::error::LegendError;
@@ -68,6 +70,9 @@ pub fn fingerprint(
     if target != Target::Kits {
         for (_, placement) in placements.iter() {
             if let LayoutRef::File(file) = &placement.layout {
+                input.read(file)?;
+            }
+            if let Some(LocaleRef::File(file)) = &placement.locale {
                 input.read(file)?;
             }
         }

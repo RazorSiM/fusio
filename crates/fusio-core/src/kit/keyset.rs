@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use super::iso::ResolvedLocale;
 use super::kit::{Key, KeyArt, Kit, Style};
 use super::load::load;
 use super::load::names::unknown;
@@ -89,6 +90,8 @@ pub struct Camera {
 pub struct Placement {
     pub name: String,
     pub layout: PlacementLayout,
+    /// Optional ISO national layout applied to the board's physical ISO seats.
+    pub locale: Option<ResolvedLocale>,
     /// The kits that seats take caps from, by their place in the keyset's `kits`, the first choice
     /// first.
     pub kits: Vec<usize>,
@@ -315,6 +318,7 @@ impl Keyset {
                 Placement {
                     name: placement.name.clone(),
                     layout: placement.layout.clone(),
+                    locale: placement.locale.clone(),
                     kits: placement.kits.clone(),
                     fill: placement
                         .fill

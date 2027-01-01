@@ -5,6 +5,7 @@
 //! what no legend is called or prints.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use crate::ValidationError;
 use crate::profile::ProfileId;
@@ -12,7 +13,7 @@ use crate::schema::LegendOptions;
 use crate::surface::InkChannel;
 use crate::surface::legends::context::LegendContext;
 use crate::surface::legends::model::{Content, Form};
-use crate::surface::legends::standard::{TEXT, has_icon, names, standard};
+use crate::surface::legends::standard::{TEXT, has_icon, names, script_sample, standard};
 use crate::surface::legends::{ModifierForm, Script};
 
 /// Labels have slots, three rows of three on a key's top from the top left on, and then those on its
@@ -318,7 +319,12 @@ impl LegendIndex {
         for (_, name) in &names {
             words.entry(squash(name)).or_insert_with(|| name.clone());
         }
+        let kana = options
+            .script
+            .filter(|s| matches!(s, Script::Hiragana | Script::Katakana));
         // Where two print the same, it is the first: ANSI's keys are before the others'.
+        // With a Japanese kana script, JIS keys take precedence over international keys that have
+        // no kana sublegend (such as `2 "` vs `JIS 2`), while ANSI keys stay first.
         for (legend, name) in &names {
             for texts in legend.forms().filter_map(texts) {
                 let index = if is_characters(&texts) {
@@ -327,7 +333,19 @@ impl LegendIndex {
                     &mut words
                 };
                 let text = squash(&texts.concat());
-                index.entry(text).or_insert_with(|| name.clone());
+                match index.entry(text) {
+                    Entry::Vacant(slot) => {
+                        slot.insert(name.clone());
+                    }
+                    Entry::Occupied(mut slot)
+                        if kana.is_some_and(|script| {
+                            name.starts_with("JIS ") && script_sample(slot.get(), script).is_none()
+                        }) =>
+                    {
+                        slot.insert(name.clone());
+                    }
+                    Entry::Occupied(_) => {}
+                }
             }
         }
         Ok(Self {
@@ -644,7 +662,7 @@ mod tests {
     #[test]
     fn labels_together_are_what_a_key_prints() {
         let index = latin();
-        let cases: [(Labels, &str, &[&str]); 16] = [
+        let cases: [(Labels, &str, &[&str]); 18] = [
             (&[(0, "!"), (6, "1")], "1", &[]),
             // The other way up it is the same key.
             (&[(0, "1"), (6, "!")], "1", &[]),
@@ -652,15 +670,17 @@ mod tests {
             (&[(0, "<"), (6, ",")], ",", &[]),
             (&[(0, "|"), (6, "\\")], "\\", &[]),
             (&[(0, "/"), (6, "7"), (8, "{")], "7 / {", &[]),
+            (&[(0, "/"), (6, "7")], "7 /", &[]),
             (&[(0, "Q"), (8, "@")], "Q @", &[]),
-            (&[(0, "\""), (6, "2")], "JIS 2", &[]),
+            (&[(0, "\""), (6, "2")], "2 \"", &[]),
+            (&[(0, "`"), (6, "@")], "JIS @", &[]),
             (&[(0, "Caps"), (6, "Lock")], "Caps Lock", &[]),
             (&[(0, "Pause"), (6, "Break")], "Pause", &[]),
             (&[(0, "7"), (6, "Home")], "Num 7", &[]),
             (&[(0, "8"), (6, "↑")], "Num 8", &[]),
             (&[(0, "."), (6, "Del")], "Num .", &[]),
             // No key has these two.
-            (&[(0, "/"), (6, "7")], "text:/\n7", &[]),
+            (&[(0, "~"), (6, "7")], "text:~\n7", &[]),
             // Not F1.
             (&[(0, "F"), (6, "1")], "F", &["1"]),
             (
@@ -772,5 +792,52 @@ mod tests {
             (without.sub, without.dropped),
             (None, vec!["た".to_owned()])
         );
+    }
+
+    #[test]
+    fn japanese_kana_scripts_prefer_jis_legends_over_international() {
+        for (script, cases) in [
+            (
+                Script::Hiragana,
+                [
+                    ([(0, "\""), (6, "2"), (8, "ふ")], "JIS 2"),
+                    ([(0, "&"), (6, "6"), (8, "お")], "JIS 6"),
+                    ([(0, "("), (6, "8"), (8, "ゆ")], "JIS 8"),
+                    ([(0, ")"), (6, "9"), (8, "よ")], "JIS 9"),
+                    ([(0, "="), (6, "-"), (8, "ほ")], "JIS -"),
+                ],
+            ),
+            (
+                Script::Katakana,
+                [
+                    ([(0, "\""), (6, "2"), (8, "フ")], "JIS 2"),
+                    ([(0, "&"), (6, "6"), (8, "オ")], "JIS 6"),
+                    ([(0, "("), (6, "8"), (8, "ユ")], "JIS 8"),
+                    ([(0, ")"), (6, "9"), (8, "ヨ")], "JIS 9"),
+                    ([(0, "="), (6, "-"), (8, "ホ")], "JIS -"),
+                ],
+            ),
+        ] {
+            let options = LegendOptions {
+                script: Some(script),
+                ..LegendOptions::default()
+            };
+            let index = LegendIndex::new(&options).unwrap();
+            for (labels, expected) in cases {
+                let printed = printed(&labels, &index);
+                assert_eq!(
+                    (printed.legend.as_str(), printed.sub),
+                    (expected, Some(8)),
+                    "{script:?} {labels:?}"
+                );
+                assert_eq!(
+                    printed.dropped,
+                    Vec::<String>::new(),
+                    "{script:?} {labels:?}"
+                );
+            }
+        }
+        // Without a Japanese script, international legends stay preferred over JIS.
+        assert_eq!(printed(&[(0, "\""), (6, "2")], &latin()).legend, "2 \"");
     }
 }

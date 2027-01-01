@@ -1511,3 +1511,94 @@ fn audit_scope_cache_and_delta_kit_guards() {
     };
     assert_eq!(placement.fill.as_deref(), Some(expected_style.as_str()));
 }
+
+#[test]
+fn boards_locale_picker_localizes_coverage_and_resolves_missing_caps() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+
+    // Add a TKL ISO board, switch its locale to German, and verify missing German caps appear.
+    send(&mut studio, Message::AddExample(ExampleBoard::TklIso));
+    settle(&mut studio);
+    let board_name = studio.own_board().unwrap().0.to_owned();
+    send(
+        &mut studio,
+        Message::Locale(Some(fusio_core::schema::LocaleRef::Builtin(
+            fusio_core::kit::iso::IsoLocale::De,
+        ))),
+    );
+    settle(&mut studio);
+    assert_eq!(
+        own(&studio).locale,
+        Some(fusio_core::schema::LocaleRef::Builtin(
+            fusio_core::kit::iso::IsoLocale::De
+        ))
+    );
+    let de_board = studio
+        .compiled
+        .boards
+        .iter()
+        .find(|b| b.name == board_name)
+        .expect("de board");
+    assert!(
+        de_board.missing.iter().any(|m| m.legend == "Ü"),
+        "expected German Ü in missing caps, got: {:?}",
+        de_board.missing
+    );
+
+    // One-click Resolve All adds every missing German ISO cap, and FixAll replaces any stand-ins!
+    send(&mut studio, Message::OpenDelta);
+    send(&mut studio, Message::ApplyDelta);
+    settle(&mut studio);
+    assert_eq!(studio.refused, None);
+    let after_delta = studio
+        .compiled
+        .boards
+        .iter()
+        .find(|b| b.name == board_name)
+        .expect("after delta de board");
+    assert_eq!(after_delta.totals.missing, 0);
+    send(&mut studio, Message::FixAll);
+    settle(&mut studio);
+    assert_eq!(studio.refused, None);
+    let resolved = studio
+        .compiled
+        .boards
+        .iter()
+        .find(|b| b.name == board_name)
+        .expect("resolved de board");
+    assert_eq!(resolved.totals.missing, 0);
+    assert_eq!(resolved.totals.as_designed, resolved.totals.seats);
+
+    // Switching to a custom project locale (`locales/ro.json`) also localizes coverage live.
+    let mut keys = fusio_core::schema::NameMap::default();
+    keys.insert("[".to_owned(), "key:ă Ă".to_owned());
+    studio.change(app::Message::Edit(Edit::SetLocale {
+        path: "locales/ro.json".to_owned(),
+        locale: fusio_core::schema::LocaleFile {
+            schema: None,
+            schema_version: fusio_core::schema::SchemaVersion,
+            name: "Romanian".to_owned(),
+            base: fusio_core::kit::iso::IsoLocale::Iso,
+            keys,
+        },
+    }));
+    send(
+        &mut studio,
+        Message::Locale(Some(fusio_core::schema::LocaleRef::File(
+            "locales/ro.json".to_owned(),
+        ))),
+    );
+    settle(&mut studio);
+    let ro_board = studio
+        .compiled
+        .boards
+        .iter()
+        .find(|b| b.name == board_name)
+        .expect("ro board");
+    assert!(
+        ro_board.missing.iter().any(|m| m.legend == "key:ă Ă"),
+        "expected custom key:ă Ă in missing caps, got: {:?}",
+        ro_board.missing
+    );
+}

@@ -17,11 +17,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fusio_core::kit::keyset::KEYSET_FILE;
-use fusio_core::schema::LayoutFile;
+use fusio_core::schema::{LayoutFile, LayoutRef, LocaleRef};
 use fusio_core::{Diagnostic, FusioError, files};
 
 use crate::compiled::{Compiled, compile_after};
-use crate::disk::{self, Content, OnDisk, hash, kit_id, read_file};
+use crate::disk::{self, Content, FileRole, OnDisk, hash, is_locale_path, kit_id, read_file};
 use crate::draft::{FileRef, ProjectDraft};
 use crate::edit::{Edit, EditError};
 use crate::history::History;
@@ -203,7 +203,44 @@ impl Project {
     /// Know files as they are on disk now.
     fn see_again(&mut self, files: Vec<String>) {
         for path in files {
-            self.disk.take_in(&self.folder, &path);
+            let role = self.role_of(&path, self.now());
+            self.disk.take_in_as(&self.folder, &path, role);
+        }
+    }
+
+    /// Determine a file's role from the draft's keyset references, loaded maps, and path.
+    fn role_of(&self, path: &str, draft: &ProjectDraft) -> FileRole {
+        if kit_id(path).is_some() {
+            return FileRole::Kit;
+        }
+        if let Some(keyset) = draft.keyset.as_deref() {
+            let plain = files::plain(path);
+            let is_ref = |file: &str| file == path || files::plain(file) == plain;
+            if keyset
+                .placements
+                .iter()
+                .any(|(_, p)| matches!(&p.locale, Some(LocaleRef::File(file)) if is_ref(file)))
+            {
+                return FileRole::Locale;
+            }
+            if keyset
+                .placements
+                .iter()
+                .any(|(_, p)| matches!(&p.layout, LayoutRef::File(file) if is_ref(file)))
+            {
+                return FileRole::Layout;
+            }
+        }
+        if draft.locales.contains_key(path) || self.disk.draft.locales.contains_key(path) {
+            return FileRole::Locale;
+        }
+        if draft.layouts.contains_key(path) || self.disk.draft.layouts.contains_key(path) {
+            return FileRole::Layout;
+        }
+        if is_locale_path(path) {
+            FileRole::Locale
+        } else {
+            FileRole::Layout
         }
     }
 
@@ -226,6 +263,21 @@ impl Project {
         };
         let more = (2..).map(|n| format!("layouts/{name}-{n}.json"));
         let mut paths = std::iter::once(format!("layouts/{name}.json")).chain(more);
+        paths.find(is_free).unwrap_or_default()
+    }
+
+    /// Where a new custom ISO locale can go: `locales/<name>.json`, or with a number behind the
+    /// name if another file is there.
+    #[must_use]
+    pub fn locale_path(&self, name: &str, locale: &fusio_core::schema::LocaleFile) -> String {
+        let locale = Arc::new(locale.clone());
+        let is_free = |path: &String| {
+            !self.now().locales.contains_key(path)
+                && (!self.folder.join(path).exists()
+                    || self.says(path, Some(&FileRef::Locale(&locale))))
+        };
+        let more = (2..).map(|n| format!("locales/{name}-{n}.json"));
+        let mut paths = std::iter::once(format!("locales/{name}.json")).chain(more);
         paths.find(is_free).unwrap_or_default()
     }
 
@@ -311,9 +363,23 @@ impl Project {
     /// The paths of the project's own files, whether they are there or not. One that was broken when
     /// the keyset named it is nobody's concern any more when it does not.
     fn named(&self) -> BTreeSet<String> {
-        let keyset = self.now().keyset.iter();
-        let named = keyset.flat_map(|keyset| ProjectDraft::named(keyset));
-        named.chain([KEYSET_FILE.to_owned()]).collect()
+        let mut named: BTreeSet<String> = self
+            .now()
+            .keyset
+            .iter()
+            .flat_map(|keyset| ProjectDraft::named(keyset))
+            .chain([KEYSET_FILE.to_owned()])
+            .collect();
+        named.extend(self.now().locales.keys().cloned());
+        named.extend(self.disk.draft.locales.keys().cloned());
+        named.extend(
+            self.disk
+                .broken
+                .keys()
+                .filter(|path| is_locale_path(path))
+                .cloned(),
+        );
+        named
     }
 
     /// Write what is unsaved. While something is dragged, nothing is.
@@ -389,6 +455,7 @@ impl Project {
     /// Take in all of the project's files, and these.
     fn reload_all(&mut self, mut files: BTreeSet<String>) -> Reloaded {
         files.extend(self.named());
+        files.extend(disk::discover_locales(&self.folder));
         Reloaded {
             assets: true,
             ..self.reload(files)
@@ -413,16 +480,27 @@ impl Project {
                 paths.extend(self.follow_names(&mut next));
             }
         }
-        let named: BTreeSet<String> = next
+        let mut named: BTreeSet<String> = next
             .keyset
             .iter()
             .flat_map(|keyset| ProjectDraft::named(keyset))
             .collect();
+        named.extend(next.locales.keys().cloned());
+        named.extend(self.disk.draft.locales.keys().cloned());
+        named.extend(
+            self.disk
+                .broken
+                .keys()
+                .filter(|path| is_locale_path(path))
+                .cloned(),
+        );
         for path in paths {
-            // The keyset may say `./layouts/65.json` for it.
-            let as_named = named.iter().find(|own| files::plain(own) == path).cloned();
+            // The keyset may say `./layouts/65.json` or `./locales/ro.json` for it.
+            let plain = files::plain(&path);
+            let as_named = named.iter().find(|own| files::plain(own) == plain).cloned();
             let path = as_named.unwrap_or(path);
-            if !named.contains(&path) {
+            let is_tracked = named.contains(&path) || is_locale_path(&path);
+            if !is_tracked {
                 // A kit that nobody names makes no difference, nor does one's `.json` elsewhere.
                 reloaded.assets |= Path::new(&path).extension() != Some("json".as_ref());
             } else if self.is_changed(&path) {
@@ -495,10 +573,42 @@ impl Project {
         next.kits
             .retain(|id, _| keyset.kits.iter().any(|kit| kit.kit == *id));
         next.layouts.retain(|path, _| named.contains(path));
-        let new: Vec<String> = named
+        let keep_locale = |path: &str| {
+            named.iter().any(|own| own == path)
+                || (is_locale_path(path)
+                    && path == files::plain(path)
+                    && !named.iter().any(|own| files::plain(own) == path))
+        };
+        next.locales.retain(|path, _| keep_locale(path));
+        // Forget dropped locale keys (e.g. `./locales/ro.json` <-> `locales/ro.json` when
+        // keyset.json adds or removes a `./` reference) from `self.disk` too so `reload` and
+        // `named` do not keep stale hashes/drafts/broken entries under the old key.
+        let dropped_disk_locales: Vec<String> = self
+            .disk
+            .draft
+            .locales
+            .keys()
+            .chain(self.disk.broken.keys().filter(|path| is_locale_path(path)))
+            .filter(|path| !keep_locale(path))
+            .cloned()
+            .collect();
+        for path in dropped_disk_locales {
+            self.disk.forget(&path);
+        }
+        let mut new: Vec<String> = named
             .into_iter()
             .filter(|path| !before.contains(path))
             .collect();
+        for path in disk::discover_locales(&self.folder) {
+            let already = next
+                .locales
+                .keys()
+                .chain(new.iter())
+                .any(|existing| existing == &path || files::plain(existing) == path);
+            if !already {
+                new.push(path);
+            }
+        }
         for path in &new {
             // Whatever was known of it is from before it was forgotten.
             self.disk.hashes.remove(path);
@@ -509,7 +619,8 @@ impl Project {
 
     fn reload_file(&mut self, path: &str, next: &mut ProjectDraft, reloaded: &mut Reloaded) {
         let was_broken = self.disk.broken.contains_key(path);
-        self.disk.take_in(&self.folder, path);
+        let role = self.role_of(path, next);
+        self.disk.take_in_as(&self.folder, path, role);
         let is_broken = self.disk.broken.contains_key(path);
         if was_broken || is_broken {
             reloaded.broken.push(path.to_owned());
@@ -517,15 +628,27 @@ impl Project {
         if is_broken {
             return;
         }
-        if let Some(id) = kit_id(path) {
-            match self.disk.draft.kits.get(id) {
-                Some(kit) => drop(next.kits.insert(id.to_owned(), Arc::clone(kit))),
-                None => drop(next.kits.remove(id)),
+        match role {
+            FileRole::Kit => {
+                let id = kit_id(path).unwrap_or(path);
+                match self.disk.draft.kits.get(id) {
+                    Some(kit) => drop(next.kits.insert(id.to_owned(), Arc::clone(kit))),
+                    None => drop(next.kits.remove(id)),
+                }
             }
-        } else {
-            match self.disk.draft.layouts.get(path) {
-                Some(layout) => drop(next.layouts.insert(path.to_owned(), Arc::clone(layout))),
-                None => drop(next.layouts.remove(path)),
+            FileRole::Locale => {
+                next.layouts.remove(path);
+                match self.disk.draft.locales.get(path) {
+                    Some(locale) => drop(next.locales.insert(path.to_owned(), Arc::clone(locale))),
+                    None => drop(next.locales.remove(path)),
+                }
+            }
+            FileRole::Layout => {
+                next.locales.remove(path);
+                match self.disk.draft.layouts.get(path) {
+                    Some(layout) => drop(next.layouts.insert(path.to_owned(), Arc::clone(layout))),
+                    None => drop(next.layouts.remove(path)),
+                }
             }
         }
         reloaded.files.push(path.to_owned());
@@ -537,9 +660,11 @@ impl OnDisk {
     fn forget(&mut self, path: &str) {
         self.hashes.remove(path);
         self.broken.remove(path);
-        match kit_id(path) {
-            Some(id) => drop(self.draft.kits.remove(id)),
-            None => drop(self.draft.layouts.remove(path)),
+        if let Some(id) = kit_id(path) {
+            self.draft.kits.remove(id);
+        } else {
+            self.draft.locales.remove(path);
+            self.draft.layouts.remove(path);
         }
     }
 
@@ -555,6 +680,11 @@ impl OnDisk {
                 self.draft
                     .layouts
                     .insert(path.to_owned(), Arc::clone(layout));
+            }
+            FileRef::Locale(locale) => {
+                self.draft
+                    .locales
+                    .insert(path.to_owned(), Arc::clone(locale));
             }
         }
     }
