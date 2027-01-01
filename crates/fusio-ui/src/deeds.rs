@@ -176,21 +176,53 @@ impl Studio {
                 },
             ])
         } else {
-            // In a non-default colourway, seed the new style in `default` (and other colourways)
-            // from the first selected cap's current style so other colourways stay untouched.
-            let old_name = self.key(self.selected[0]).1.style.name.clone();
+            self.add_style_in_colourway_edit(keyset, &name, &style)
+        };
+        let is_added = self.edited(false, |_| edit);
+        if is_added {
+            self.panel = Some(Panel::Style { name });
+        }
+    }
+
+    /// In a non-default colourway, split selected keys by original style so `default` and other
+    /// colourways keep each cap's existing style appearance untouched.
+    fn add_style_in_colourway_edit(
+        &self,
+        keyset: &fusio_core::schema::KeysetFile,
+        name: &str,
+        style: &Style,
+    ) -> Edit {
+        let mut by_style: BTreeMap<String, Vec<KeyRef>> = BTreeMap::new();
+        for &at in &self.selected {
+            let old_name = self.key(at).1.style.name.clone();
+            by_style
+                .entry(old_name)
+                .or_default()
+                .push(at.in_file(&self.keyset));
+        }
+        let mut taken: Vec<String> = keyset.styles.names().map(str::to_owned).collect();
+        let mut edits: Vec<Edit> = Vec::new();
+        for (idx, (old_name, keys)) in by_style.into_iter().enumerate() {
+            let group_name = if idx == 0 {
+                taken.push(name.to_owned());
+                name.to_owned()
+            } else {
+                let g = free_name(name, "-", taken.iter().map(String::as_str));
+                taken.push(g.clone());
+                g
+            };
             let default_base = keyset
                 .styles
                 .get(&old_name)
                 .cloned()
                 .unwrap_or_else(|| style.clone());
-            let mut edits = vec![Edit::InColourway {
+            edits.push(Edit::InColourway {
                 name: DEFAULT_COLOURWAY.to_owned(),
                 edit: Box::new(Edit::SetStyle {
-                    name: name.clone(),
+                    name: group_name.clone(),
                     style: default_base,
                 }),
-            }];
+            });
             for (cw_name, cw) in keyset.colourways.iter() {
                 if cw_name != self.colourway
                     && let Some(cw_old) = cw.styles.get(&old_name)
@@ -198,7 +230,7 @@ impl Studio {
                     edits.push(Edit::InColourway {
                         name: cw_name.to_owned(),
                         edit: Box::new(Edit::SetStyle {
-                            name: name.clone(),
+                            name: group_name.clone(),
                             style: cw_old.clone(),
                         }),
                     });
@@ -207,23 +239,19 @@ impl Studio {
             edits.push(Edit::InColourway {
                 name: self.colourway.clone(),
                 edit: Box::new(Edit::SetStyle {
-                    name: name.clone(),
-                    style,
+                    name: group_name.clone(),
+                    style: style.clone(),
                 }),
             });
             edits.push(Edit::ChangeKeys {
-                keys: selected,
+                keys,
                 change: KeyChange {
-                    style: Some(name.clone()),
+                    style: Some(group_name),
                     ..KeyChange::default()
                 },
             });
-            Edit::Several(edits)
-        };
-        let is_added = self.edited(false, |_| edit);
-        if is_added {
-            self.panel = Some(Panel::Style { name });
         }
+        Edit::Several(edits)
     }
 
     /// Apply an existing style directly to all selected caps in one Undo step. When editing a
@@ -892,10 +920,15 @@ impl Studio {
                 for &at in &ordered {
                     let kref = at.in_file(&self.keyset);
                     let orig = baseline_for(&kref);
+                    let next = if orig.as_ref().is_some_and(|p| p.text.is_some()) {
+                        None
+                    } else {
+                        orig
+                    };
                     edits.push(Edit::ChangeKeys {
                         keys: vec![kref],
                         change: KeyChange {
-                            prints: Some(orig),
+                            prints: Some(next),
                             ..KeyChange::default()
                         },
                     });
@@ -974,6 +1007,7 @@ impl Studio {
             Edit::Several(edits)
         };
         if self.edited(true, |_| edit) {
+            self.typed();
             self.catch_up();
         }
     }
@@ -1046,9 +1080,28 @@ impl Studio {
                     return;
                 }
             }
+        } else if self
+            .entry(inline.key)
+            .and_then(|e| e.prints.as_ref())
+            .is_some_and(|p| p.text.is_some())
+        {
+            let kref = inline.key.in_file(&self.keyset);
+            self.edit(false, |_| Edit::ChangeKeys {
+                keys: vec![kref],
+                change: KeyChange {
+                    prints: Some(None),
+                    ..KeyChange::default()
+                },
+            });
         }
         if advance && let Some(next) = self.next_cap_in_reading_order(inline.key) {
             self.start_inline_type(next);
+        } else if self.selected == [inline.key] {
+            self.custom_print.text = self
+                .entry(inline.key)
+                .and_then(|e| e.prints.as_ref()?.text.clone())
+                .unwrap_or_default();
+            self.capture_custom_print_baseline();
         }
     }
 
@@ -1244,6 +1297,10 @@ impl Studio {
         let Some(pop) = self.add_cap.clone() else {
             return;
         };
+        let Some(w) = crate::typing::number(&pop.custom_w).filter(|&v| v > 0.0 && v <= 12.0) else {
+            self.refused = Some("enter a cap width between 0 and 12u".to_owned());
+            return;
+        };
         let Some(kit) = self.kit() else {
             return;
         };
@@ -1266,9 +1323,9 @@ impl Studio {
             self.refused = Some("add a style before adding a cap".to_owned());
             return;
         }
-        let place = spatial::free_place_in_kit(kit, [pop.w, pop.h]);
+        let place = spatial::free_place_in_kit(kit, [w, pop.h]);
         let mut entry = KeyEntry::new(place.x, place.y, pop.row, style, legend);
-        entry.w = pop.w;
+        entry.w = w;
         entry.h = pop.h;
         entry.shape = pop.shape;
         let entry_bounds = kitting::entry_bounds(&entry);
@@ -1512,7 +1569,7 @@ fn usual_cap_shapes(
         ],
         "enter" | "return" => vec![
             (2.25, 1.0, SculptRow::R3, None),
-            (1.5, 2.0, SculptRow::R2, Some(CapShape::Iso)),
+            (1.5, 2.0, SculptRow::R3, Some(CapShape::Iso)),
             (1.0, 1.0, SculptRow::R3, None),
         ],
         "backspace" | "bksp" => vec![

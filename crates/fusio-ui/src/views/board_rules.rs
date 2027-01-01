@@ -701,9 +701,15 @@ fn case_swatch_picker<'a>(
         tell(Message::SetBoardCase(None)),
     );
     let mut rows = vec![usual_row];
-    if let Some(seen) = studio.seen() {
-        for name in seen.colours() {
-            if let Some(c) = seen.colour(name) {
+    if let Some(default_seen) = studio.project.now().keyset.as_deref().and_then(|ks| {
+        fusio_studio::colourways::Seen::of(ks, fusio_core::kit::keyset::DEFAULT_COLOURWAY)
+    }) {
+        for name in default_seen.colours() {
+            if let Some(c) = studio
+                .seen()
+                .and_then(|s| s.colour(name))
+                .or_else(|| default_seen.colour(name))
+            {
                 let is_on = matches!(&own.case, Some(ColourRef::Name(n)) if n == name);
                 rows.push(list_row(
                     tokens,

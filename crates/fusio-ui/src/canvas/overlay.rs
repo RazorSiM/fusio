@@ -367,7 +367,7 @@ impl Overlay<'_> {
                 was_selected,
                 ..
             } => {
-                if adds && self.0.sheet_mode == SheetMode::Select {
+                if adds {
                     let selected = if was_selected {
                         self.0
                             .selected
@@ -380,11 +380,7 @@ impl Overlay<'_> {
                     };
                     return Some(Action::publish(Message::Select(selected)).and_capture());
                 }
-                if pointer.modifiers.shift() {
-                    Some(Action::capture())
-                } else {
-                    Some(Action::publish(Message::Select(vec![key])).and_capture())
-                }
+                Some(Action::publish(Message::Select(vec![key])).and_capture())
             }
             Does::Pan(_) => Some(Action::capture()),
             Does::RightHold { origin, panned, .. } => {
@@ -444,6 +440,9 @@ impl Overlay<'_> {
             let area = kit.bounds() + kit.at.to_vec2();
             let tl = camera.to_screen(kurbo::Point::new(area.x0, area.y0), size);
             let br = camera.to_screen(kurbo::Point::new(area.x1, area.y1), size);
+            if br.x < -8.0 || tl.x > size.width + 8.0 || br.y < -8.0 || tl.y > size.height + 8.0 {
+                continue;
+            }
             let is_active = n == self.0.kit;
 
             // Subtle frame around each kit so separate kits read clearly at Fit zoom.
@@ -475,14 +474,17 @@ impl Overlay<'_> {
             let full = format!("{title} · {} caps", kit.keys.len());
             let compact = format!("{title} · {}", kit.keys.len());
             let span_w = (br.x - tl.x).max(0.0);
-            let text_str = if (full.len() as f32) * SIZE * 0.6 <= span_w + 24.0 {
+            let text_str = if (full.chars().count() as f32) * SIZE * 0.6 <= span_w + 24.0 {
                 full
-            } else if (compact.len() as f32) * SIZE * 0.6 <= span_w + 24.0 {
+            } else if (compact.chars().count() as f32) * SIZE * 0.6 <= span_w + 24.0 {
                 compact
             } else {
                 title
             };
             let pill_h = SIZE + 4.0;
+            if br.y < pill_h {
+                continue;
+            }
             let pill_w = (text_str.chars().count() as f32) * SIZE * 0.6 + 8.0;
             let pill_y = (box_tl.y - pill_h - 1.0).max(2.0);
             let pill_tl = Point::new(box_tl.x, pill_y);

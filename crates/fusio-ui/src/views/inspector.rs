@@ -364,14 +364,17 @@ impl<'a> Keys<'a> {
 
         let is_mixed = counts.len() > 1;
         let only_mods = any_mod_capable && !any_scriptable;
+        if only_mods {
+            active_scripts.clear();
+        }
         let custom_open = studio.custom_print.open;
 
         let sample_key = (self.keys.len() == 1).then(|| self.keys[0].2.legend.as_str());
+        let mod_common = (mod_able_forms.len() == self.keys.len())
+            .then(|| common(mod_able_forms.iter().copied()))
+            .flatten();
+        let mod_mixed = mod_common.is_none() && !mod_able_forms.is_empty();
         let tiles = if only_mods {
-            let mod_common = (mod_able_forms.len() == self.keys.len())
-                .then(|| common(mod_able_forms.iter().copied()))
-                .flatten();
-            let mod_mixed = mod_common.is_none() && !mod_able_forms.is_empty();
             let row1 = row![
                 print_tile(
                     tokens,
@@ -476,7 +479,7 @@ impl<'a> Keys<'a> {
                     tokens,
                     "Abc",
                     "Your own",
-                    custom_open && !is_mixed,
+                    custom_open || (!is_mixed && counts.contains_key(&EffectivePrint::Custom)),
                     is_mixed && counts.contains_key(&EffectivePrint::Custom),
                     Message::ToggleCustomPrint(!studio.custom_print.open),
                 ),
@@ -491,18 +494,66 @@ impl<'a> Keys<'a> {
             column![row1, row2].spacing(4)
         };
 
-        let mixed_note = is_mixed.then(|| {
-            let parts: Vec<String> = counts
-                .iter()
-                .map(|(eff, n)| format!("{} · {n}", eff.label()))
-                .collect();
-            label(
-                format!("Mixed: {}", parts.join(", ")),
-                MONO,
-                TINY,
-                tokens.warn,
-            )
-        });
+        let mixed_note = if only_mods {
+            let mut parts: Vec<String> = Vec::new();
+            let mut form_counts = [0usize; 3];
+            for (at, kit, _) in &self.keys {
+                if let Some(entry) = studio.entry(*at)
+                    && entry.art.is_none()
+                    && entry
+                        .prints
+                        .as_ref()
+                        .is_none_or(|p| !p.blank && p.text.is_none())
+                {
+                    let form = entry.form.unwrap_or(kit.options.mods);
+                    let idx = match form {
+                        ModifierForm::Text => 0,
+                        ModifierForm::Icon => 1,
+                        ModifierForm::Both => 2,
+                    };
+                    form_counts[idx] += 1;
+                }
+            }
+            for (label_name, n) in [
+                ("Word", form_counts[0]),
+                ("Icon", form_counts[1]),
+                ("Both", form_counts[2]),
+            ] {
+                if n > 0 {
+                    parts.push(format!("{label_name} · {n}"));
+                }
+            }
+            for eff in [
+                EffectivePrint::Custom,
+                EffectivePrint::Blank,
+                EffectivePrint::Novelty,
+            ] {
+                if let Some(&n) = counts.get(&eff) {
+                    parts.push(format!("{} · {n}", eff.label()));
+                }
+            }
+            (parts.len() > 1 || (mod_mixed && !parts.is_empty())).then(|| {
+                label(
+                    format!("Mixed: {}", parts.join(", ")),
+                    MONO,
+                    TINY,
+                    tokens.warn,
+                )
+            })
+        } else {
+            is_mixed.then(|| {
+                let parts: Vec<String> = counts
+                    .iter()
+                    .map(|(eff, n)| format!("{} · {n}", eff.label()))
+                    .collect();
+                label(
+                    format!("Mixed: {}", parts.join(", ")),
+                    MONO,
+                    TINY,
+                    tokens.warn,
+                )
+            })
+        };
 
         let mod_strip = (!only_mods && any_mod_capable).then(|| {
             let own = common(mod_able_forms.iter().copied());
@@ -557,9 +608,11 @@ impl<'a> Keys<'a> {
                 let unmapped = studio.selected.len().saturating_sub(mapped);
                 (unmapped > 0).then(|| {
                     text(format!(
-                        "{unmapped} selected cap{} have no {} legend and stay Latin",
+                        "{unmapped} selected cap{} ha{} no {} legend and stay{} Latin",
                         if unmapped == 1 { "" } else { "s" },
-                        script_name(s)
+                        if unmapped == 1 { "s" } else { "ve" },
+                        script_name(s),
+                        if unmapped == 1 { "s" } else { "" },
                     ))
                     .font(SANS)
                     .size(XS)
@@ -672,6 +725,7 @@ enum EffectivePrint {
     Script(Script),
     Custom,
     Blank,
+    Novelty,
 }
 
 impl EffectivePrint {
@@ -681,6 +735,7 @@ impl EffectivePrint {
             Self::Script(s) => script_name(s),
             Self::Custom => "Your own",
             Self::Blank => "Blank",
+            Self::Novelty => "Novelty",
         }
     }
 }
@@ -690,6 +745,9 @@ fn effective_print(
     key: &Key,
     entry: Option<&fusio_core::schema::KeyEntry>,
 ) -> (EffectivePrint, Option<(Script, bool, bool)>) {
+    if entry.is_some_and(|e| e.art.is_some()) {
+        return (EffectivePrint::Novelty, None);
+    }
     if let Some(prints) = entry.and_then(|e| e.prints.as_ref()) {
         if prints.blank {
             return (EffectivePrint::Blank, None);
@@ -1022,7 +1080,13 @@ fn coverage_impact_card<'a>(studio: &'a Studio, dest: &MoveDestination) -> Eleme
             .kits
             .iter()
             .find(|k| k.id == *id)
-            .map_or(id.as_str(), |k| k.name.as_str())
+            .map_or(id.as_str(), |k| {
+                if k.name.is_empty() {
+                    id.as_str()
+                } else {
+                    k.name.as_str()
+                }
+            })
             .to_owned(),
         MoveDestination::NewKit => match &studio.isolation {
             Some(BoardIsolation::BoardOnly(board)) => format!("{} Extras", capital(board)),
@@ -1049,10 +1113,18 @@ fn coverage_impact_card<'a>(studio: &'a Studio, dest: &MoveDestination) -> Eleme
             .spacing(2)
             .into()
         } else {
+            let is_clean = impact.after_missing == 0
+                && impact.after_wrong_row == 0
+                && impact.after_filled == 0;
+            let (status_text, status_color) = if is_clean {
+                ("✓ 100% ok", tokens.ok)
+            } else {
+                ("No new gaps", tokens.muted)
+            };
             row![
                 label(impact.board, MONO, XS, tokens.muted),
                 space::horizontal(),
-                label("✓ 100% ok", MONO, MONO_SMALL, tokens.ok),
+                label(status_text, MONO, MONO_SMALL, status_color),
             ]
             .align_y(alignment::Vertical::Center)
             .into()
@@ -1132,9 +1204,15 @@ fn of_case(studio: &Studio) -> Element<'_, Message> {
     );
 
     let mut palette_rows = Vec::new();
-    if let Some(seen) = studio.seen() {
-        for name in seen.colours() {
-            if let Some(c) = seen.colour(name) {
+    if let Some(default_seen) =
+        own_keyset.and_then(|ks| Seen::of(ks, fusio_core::kit::keyset::DEFAULT_COLOURWAY))
+    {
+        for name in default_seen.colours() {
+            if let Some(c) = studio
+                .seen()
+                .and_then(|s| s.colour(name))
+                .or_else(|| default_seen.colour(name))
+            {
                 let is_on = matches!(&own_case, Some(ColourRef::Name(n)) if n == name);
                 palette_rows.push(list_row(
                     tokens,
@@ -1185,22 +1263,6 @@ fn of_case(studio: &Studio) -> Element<'_, Message> {
         )
     });
 
-    let finish_card = container(
-        column![
-            label("CASE FINISH", SANS_SEMIBOLD, XS, tokens.muted),
-            label(
-                "Anodised aluminium (more finishes coming soon)",
-                SANS,
-                XS,
-                tokens.subtle
-            ),
-        ]
-        .spacing(3),
-    )
-    .padding([8, 10])
-    .width(Length::Fill)
-    .style(move |_| card(tokens.canvas, tokens.divider));
-
     let more_btn = button(
         container(label("Angle, Split & Layout…", SANS_MEDIUM, XS, tokens.ink))
             .center_x(Length::Fill),
@@ -1224,7 +1286,6 @@ fn of_case(studio: &Studio) -> Element<'_, Message> {
         swatches,
         custom_hex,
         backdrop_select,
-        finish_card,
         more_btn,
     ]
     .spacing(10)

@@ -435,7 +435,11 @@ impl Shell {
                     if !crate::components::take_escape_closed_list() {
                         self.hub.new = None;
                     }
-                } else if !self.studio.as_ref().is_some_and(|s| s.is_covered()) {
+                } else if !self
+                    .studio
+                    .as_ref()
+                    .is_some_and(|s| s.is_covered() || s.add_cap.is_some())
+                {
                     // Clear any flag recorded when a non-modal dropdown closed so it never lingers.
                     let _ = crate::components::take_escape_closed_list();
                 }

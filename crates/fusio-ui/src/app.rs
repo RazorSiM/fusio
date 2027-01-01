@@ -1075,8 +1075,13 @@ impl Studio {
             Message::LetGo if self.typing.is_none() => self.let_go(),
             Message::Save(change) if change == self.changes => self.save(),
             // If somebody types no more, what goes on is something else, such as a drag.
-            Message::Rest(typed) if typed == self.typed && self.typing.is_some() => {
-                self.keep_going_on();
+            Message::Rest(typed) if typed == self.typed => {
+                if self.typing.is_some() {
+                    self.keep_going_on();
+                } else if self.custom_print.open && self.project.history().is_live() {
+                    self.keep_going_on();
+                    self.capture_custom_print_baseline();
+                }
             }
             Message::Snap => {
                 self.snap = match self.snap {
@@ -1190,6 +1195,7 @@ impl Studio {
                 self.custom_print.open = open;
                 self.custom_print.warning = None;
                 if open {
+                    self.panel = None;
                     self.capture_custom_print_baseline();
                     self.custom_print.text = if self.selected.len() == 1 {
                         self.entry(self.selected[0])
@@ -1208,7 +1214,10 @@ impl Studio {
                 }
             }
             Message::CustomPrintChanged(text) => self.apply_custom_print_text(&text),
-            Message::CommitCustomPrint => self.keep_going_on(),
+            Message::CommitCustomPrint => {
+                self.keep_going_on();
+                self.capture_custom_print_baseline();
+            }
             Message::StartInlineType(key) => self.start_inline_type(key),
             Message::InlineTypeChanged(text) => self.inline_type_changed(text),
             Message::CommitInlineType { advance } => self.commit_inline_type(advance),
@@ -1253,15 +1262,7 @@ impl Studio {
                     pop.custom_w = format!("{w}");
                 }
             }
-            Message::AddCapWidth(text) => {
-                if let Some(pop) = &mut self.add_cap {
-                    if let Some(w) = crate::typing::number(&text).filter(|&v| v > 0.0 && v <= 12.0)
-                    {
-                        pop.w = w;
-                    }
-                    pop.custom_w = text;
-                }
-            }
+            Message::AddCapWidth(text) => self.add_cap_width_changed(text),
             Message::AddCapRow(row) => {
                 if let Some(pop) = &mut self.add_cap {
                     pop.row = row;
@@ -1274,6 +1275,27 @@ impl Studio {
             }
             Message::CommitAddCap => self.commit_add_cap(),
             _ => {}
+        }
+    }
+
+    fn add_cap_width_changed(&mut self, text: String) {
+        if let Some(pop) = &mut self.add_cap {
+            if let Some(w) = crate::typing::number(&text).filter(|&v| v > 0.0 && v <= 12.0) {
+                if (w - pop.w).abs() > 1e-6
+                    && matches!(
+                        pop.shape,
+                        Some(
+                            fusio_core::profile::CapShape::Iso
+                                | fusio_core::profile::CapShape::BigEnter
+                        )
+                    )
+                {
+                    pop.h = 1.0;
+                    pop.shape = None;
+                }
+                pop.w = w;
+            }
+            pop.custom_w = text;
         }
     }
 
@@ -1317,7 +1339,7 @@ impl Studio {
         self.caps.clear();
     }
 
-    fn capture_custom_print_baseline(&mut self) {
+    pub(crate) fn capture_custom_print_baseline(&mut self) {
         self.custom_print.baseline = self
             .selected
             .iter()
@@ -1953,6 +1975,24 @@ impl Studio {
             }
         }
         self.follow_panel();
+        if self.keyset.kits.is_empty() {
+            self.add_cap = None;
+        } else if let Some(pop) = &mut self.add_cap
+            && self.keyset.profile.profile().row(pop.row).is_none()
+        {
+            pop.row = self.keyset.bottom_row;
+        }
+        if self.custom_print.open && !self.project.history().is_live() {
+            if self.selected.len() == 1 {
+                self.custom_print.text = self
+                    .entry(self.selected[0])
+                    .and_then(|e| e.prints.as_ref()?.text.clone())
+                    .unwrap_or_default();
+                self.capture_custom_print_baseline();
+            } else if self.selected.is_empty() {
+                self.custom_print = CustomPrintState::default();
+            }
+        }
         self.placement = self
             .placement
             .min(self.keyset.placements.len().saturating_sub(1));
@@ -4919,5 +4959,84 @@ mod tests {
         assert_eq!(studio.selected_case, CaseFocus::None);
         assert!(!studio.custom_print.open);
         assert_eq!(studio.kit, 0);
+    }
+
+    #[test]
+    fn wave4_custom_print_autosave_clear_add_cap_and_mixed_add_style() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+        let key_shift = named(&studio, "Shift");
+
+        // .10: Your own idle-autosaves on Rest, clears existing text, and closes docked panels (.16).
+        studio.change(Message::Select(vec![key_a]));
+        studio.change(Message::OpenColour("Ember".to_owned()));
+        assert!(studio.panel.is_some());
+        studio.change(Message::ToggleCustomPrint(true));
+        assert!(studio.panel.is_none());
+        studio.change(Message::CustomPrintChanged("HI".to_owned()));
+        assert!(studio.project.history().is_live());
+        studio.change(Message::Rest(studio.typed));
+        assert!(!studio.project.history().is_live());
+        studio.change(Message::CustomPrintChanged(String::new()));
+        studio.change(Message::CommitCustomPrint);
+        assert_eq!(studio.entry(key_a).unwrap().prints, None);
+
+        // .14: ISO Enter candidate uses R3, width edit resets Iso shape, invalid width refused.
+        studio.change(Message::ToggleAddCap);
+        studio.change(Message::AddCapLegend("Enter".to_owned()));
+        let iso = studio
+            .add_cap_candidates("Enter")
+            .into_iter()
+            .find(|c| c.shape == Some(fusio_core::profile::CapShape::Iso))
+            .expect("ISO Enter candidate");
+        assert_eq!(iso.row, fusio_core::profile::SculptRow::R3);
+        studio.change(Message::AddCapCandidate {
+            legend: None,
+            w: iso.w,
+            h: iso.h,
+            row: iso.row,
+            shape: iso.shape,
+        });
+        studio.change(Message::AddCapWidth("1.75".to_owned()));
+        let pop = studio.add_cap.as_ref().unwrap();
+        assert_eq!(pop.shape, None);
+        assert!((pop.h - 1.0).abs() < 1e-9);
+        studio.change(Message::AddCapWidth("abc".to_owned()));
+        let before_len = studio.keyset.kits[0].keys.len();
+        studio.change(Message::CommitAddCap);
+        assert_eq!(studio.keyset.kits[0].keys.len(), before_len);
+        studio.change(Message::ToggleAddCap);
+
+        // .22: add_style in non-default colourway preserves default appearance on mixed styles.
+        studio.change(Message::Edit(Edit::AddColourway {
+            name: "night".to_owned(),
+            like: DEFAULT_COLOURWAY.to_owned(),
+        }));
+        assert_eq!(studio.colourway, "night");
+        let default_a_cap = studio.compiled.keyset.as_ref().unwrap().kits[key_a.kit].keys
+            [key_a.key]
+            .style
+            .cap
+            .hex;
+        let default_shift_cap = studio.compiled.keyset.as_ref().unwrap().kits[key_shift.kit].keys
+            [key_shift.key]
+            .style
+            .cap
+            .hex;
+        studio.change(Message::Select(vec![key_a, key_shift]));
+        studio.change(Message::AddStyle);
+        let default_ks = studio.compiled.keyset.as_ref().unwrap();
+        assert_eq!(
+            default_ks.kits[key_a.kit].keys[key_a.key].style.cap.hex,
+            default_a_cap
+        );
+        assert_eq!(
+            default_ks.kits[key_shift.kit].keys[key_shift.key]
+                .style
+                .cap
+                .hex,
+            default_shift_cap
+        );
     }
 }

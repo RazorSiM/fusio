@@ -195,8 +195,9 @@ fn contrast_row<'a>(
         });
     let top = row![
         sample,
-        label(heading, SANS_MEDIUM, XS, tokens.ink),
-        space::horizontal(),
+        container(label(heading, SANS_MEDIUM, XS, tokens.ink))
+            .width(Length::Fill)
+            .clip(true),
         label(format!("{ratio:.1}:1"), MONO, MONO_SMALL, tokens.muted),
         badge_mono(tokens, tone, verdict),
     ]

@@ -121,10 +121,11 @@ fn lists(studio: &Studio) -> Element<'_, Message> {
             .map(|&at| of(&studio.key(at).1.style));
         styles.flatten().collect::<Vec<_>>()
     };
-    let (chosen_colours, chosen_styles) = (
-        chosen(|style| style.cap.name.as_deref()),
-        chosen(|style| Some(&style.name)),
-    );
+    let colour_of: fn(&fusio_core::kit::kit::Style) -> Option<&str> = match studio.colour_target {
+        ColourTarget::Caps => |style| style.cap.name.as_deref(),
+        ColourTarget::Letters => |style| style.inks.legend.colour.name.as_deref(),
+    };
+    let (chosen_colours, chosen_styles) = (chosen(colour_of), chosen(|style| Some(&style.name)));
 
     let has_selection = !studio.selected.is_empty();
     let colours = keyset.palette.iter().map(|(name, of)| {
@@ -305,12 +306,13 @@ fn kits_sidebar(studio: &Studio) -> Element<'_, Message> {
     let kits = Column::with_children(kits).spacing(3);
     let drop_new = has_selection.then(|| drop_new_kit_zone(studio));
     let drag_hint = has_selection.then(|| {
-        label(
-            "Click or drag selected caps onto a kit below.",
-            SANS,
-            TINY,
-            tokens.subtle,
-        )
+        let hint = match studio.sheet_mode {
+            SheetMode::Select => {
+                "Click a kit below to move selected caps (switch to Arrange to drag)."
+            }
+            SheetMode::Arrange => "Click or drag selected caps onto a kit below.",
+        };
+        label(hint, SANS, TINY, tokens.subtle)
     });
     // However many kits there are, palette and styles stay comfortably visible above.
     let kits = container(thin_scrollbar(
@@ -893,20 +895,25 @@ fn context_menu_popover(studio: &Studio) -> Option<Element<'_, Message>> {
                 dests
             }
         };
-        container(opaque(Column::with_children(sub_rows).spacing(2)))
-            .width(172.0)
-            .padding(6)
-            .style(move |_| container::Style {
-                background: Some(tokens.surface.into()),
-                border: line(tokens.border, MEDIUM),
-                shadow: Shadow {
-                    color: Color::BLACK.scale_alpha(0.4),
-                    offset: Vector::new(0.0, 6.0),
-                    blur_radius: 18.0,
-                },
-                ..container::Style::default()
-            })
-            .into()
+        let sub_max_h = (studio.sheet_size.height - 24.0).max(120.0);
+        container(opaque(thin_scrollbar(
+            tokens,
+            scrollable(Column::with_children(sub_rows).spacing(2)),
+        )))
+        .width(172.0)
+        .max_height(sub_max_h)
+        .padding(6)
+        .style(move |_| container::Style {
+            background: Some(tokens.surface.into()),
+            border: line(tokens.border, MEDIUM),
+            shadow: Shadow {
+                color: Color::BLACK.scale_alpha(0.4),
+                offset: Vector::new(0.0, 6.0),
+                blur_radius: 18.0,
+            },
+            ..container::Style::default()
+        })
+        .into()
     });
 
     let main_card = container(opaque(Column::with_children(rows).spacing(2)))
@@ -924,7 +931,11 @@ fn context_menu_popover(studio: &Studio) -> Option<Element<'_, Message>> {
         });
 
     let total_w = if sub_panel.is_some() { 376.0 } else { 200.0 };
-    let est_h = 250.0_f32;
+    let est_h = if sub_panel.is_some() {
+        310.0_f32
+    } else {
+        250.0_f32
+    };
     let size = studio.sheet_size;
     let left = menu.at.x.clamp(8.0, (size.width - total_w - 8.0).max(8.0));
     let top = menu.at.y.clamp(8.0, (size.height - est_h - 8.0).max(8.0));
@@ -936,7 +947,9 @@ fn context_menu_popover(studio: &Studio) -> Option<Element<'_, Message>> {
             .height(Length::Fill)
             .padding(iced::padding::left(left).top(top)),
     )
-    .on_press(Message::CloseContextMenu);
+    .on_press(Message::CloseContextMenu)
+    .on_right_press(Message::CloseContextMenu)
+    .on_middle_press(Message::CloseContextMenu);
     Some(backdrop.into())
 }
 
@@ -1025,6 +1038,7 @@ fn add_cap_popover(studio: &Studio) -> Option<Element<'_, Message>> {
         .iter()
         .map(|s| Choice::new(s.name.clone(), s.name.clone()))
         .collect();
+    let valid_w = crate::typing::number(&pop.custom_w).is_some_and(|v| v > 0.0 && v <= 12.0);
     let width_input = text_input("1", &pop.custom_w)
         .on_input(Message::AddCapWidth)
         .on_submit(Message::CommitAddCap)
@@ -1032,7 +1046,7 @@ fn add_cap_popover(studio: &Studio) -> Option<Element<'_, Message>> {
         .size(XS)
         .padding([5, 7])
         .width(58)
-        .style(move |_, status| input_style(tokens, status, true));
+        .style(move |_, status| input_style(tokens, status, valid_w));
 
     let custom_row = row![
         column![
@@ -1064,7 +1078,12 @@ fn add_cap_popover(studio: &Studio) -> Option<Element<'_, Message>> {
         label("Enter adds & stays ready", SANS, TINY, tokens.subtle),
         space::horizontal(),
         ghost(tokens, "Done", Some(Message::ToggleAddCap)),
-        primary(tokens, "Add Cap", "", Some(Message::CommitAddCap)),
+        primary(
+            tokens,
+            "Add Cap",
+            "",
+            valid_w.then_some(Message::CommitAddCap),
+        ),
     ]
     .spacing(6)
     .align_y(alignment::Vertical::Center);
@@ -1130,10 +1149,10 @@ fn inline_type_popover(studio: &Studio) -> Option<Element<'_, Message>> {
     let bl = camera.to_screen(kurbo::Point::new(rect.x0, rect.y1), size);
     let tl = camera.to_screen(kurbo::Point::new(rect.x0, rect.y0), size);
     let pop_w = 276.0_f32;
-    let pop_h = 160.0_f32;
+    let pop_h = 224.0_f32;
     let left = bl.x.clamp(10.0, (size.width - pop_w - 10.0).max(10.0));
     let top = if bl.y + pop_h + 12.0 <= size.height {
-        bl.y + 8.0
+        (bl.y + 8.0).max(10.0)
     } else {
         (tl.y - pop_h - 8.0).max(10.0)
     };
@@ -1257,7 +1276,7 @@ fn inline_type_popover(studio: &Studio) -> Option<Element<'_, Message>> {
 
 /// Floating selection action bar anchored at the top-center of the kit sheet when caps are selected.
 fn floating_selection_bar(studio: &Studio) -> Option<Element<'_, Message>> {
-    if studio.selected.is_empty() {
+    if studio.selected.is_empty() || studio.add_cap.is_some() {
         return None;
     }
     let tokens = studio.tokens;
