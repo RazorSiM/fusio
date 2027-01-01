@@ -348,74 +348,75 @@ pub(super) fn key_picker<'a>(
         .padding(iced::padding::horizontal(9).vertical(6))
         .style(move |_, status| input_style(tokens, status, true));
 
-    if query.is_empty() {
-        return input.into();
-    }
-    let needle = query.to_lowercase();
-    let query_tokens: Vec<&str> = needle.split_whitespace().collect();
-    let mut ranked: Vec<((u8, usize, usize), KeyRef, String)> = Vec::new();
-    for (order, (at, _, key)) in spatial::keys(&studio.keyset).enumerate() {
-        let key_ref = at.in_file(&studio.keyset);
-        if !allow(&key_ref) {
-            continue;
+    // Keep `input` at a stable position inside `column!` whether results are open or empty,
+    // otherwise toggling the root widget type drops keyboard focus after the first character.
+    let dropdown = (!query.is_empty()).then(|| {
+        let needle = query.to_lowercase();
+        let query_tokens: Vec<&str> = needle.split_whitespace().collect();
+        let mut ranked: Vec<((u8, usize, usize), KeyRef, String)> = Vec::new();
+        for (order, (at, _, key)) in spatial::keys(&studio.keyset).enumerate() {
+            let key_ref = at.in_file(&studio.keyset);
+            if !allow(&key_ref) {
+                continue;
+            }
+            let label_text = name_of(studio, at);
+            let label_lower = label_text.to_lowercase();
+            if !query_tokens.iter().all(|tok| label_lower.contains(tok)) {
+                continue;
+            }
+            let legend_lower = key.legend.to_lowercase();
+            let rank = if legend_lower == needle {
+                0
+            } else if query_tokens.iter().any(|tok| legend_lower == *tok) {
+                1
+            } else if legend_lower.starts_with(&needle) {
+                2
+            } else if query_tokens.iter().any(|tok| legend_lower.contains(tok)) {
+                3
+            } else {
+                4
+            };
+            ranked.push(((rank, legend_lower.len(), order), key_ref, label_text));
         }
-        let label_text = name_of(studio, at);
-        let label_lower = label_text.to_lowercase();
-        if !query_tokens.iter().all(|tok| label_lower.contains(tok)) {
-            continue;
-        }
-        let legend_lower = key.legend.to_lowercase();
-        let rank = if legend_lower == needle {
-            0
-        } else if query_tokens.iter().any(|tok| legend_lower == *tok) {
-            1
-        } else if legend_lower.starts_with(&needle) {
-            2
-        } else if query_tokens.iter().any(|tok| legend_lower.contains(tok)) {
-            3
+        ranked.sort_by_key(|(key, _, _)| *key);
+        let total = ranked.len();
+        let matches: Vec<(KeyRef, String)> = ranked
+            .into_iter()
+            .take(MAX_MATCHES)
+            .map(|(_, key_ref, label_text)| (key_ref, label_text))
+            .collect();
+        let body: Element<'a, Message> = if matches.is_empty() {
+            container(label("No matching keys", SANS, XS, tokens.muted))
+                .padding([6, 8])
+                .into()
         } else {
-            4
+            let rows = matches.into_iter().map(|(key_ref, text_label)| {
+                list_row(
+                    tokens,
+                    row![label(text_label, MONO, MONO_SMALL, tokens.ink)].width(Length::Fill),
+                    [5, 8],
+                    false,
+                    on_pick(key_ref),
+                )
+            });
+            let more = total.checked_sub(MAX_MATCHES).filter(|&n| n > 0).map(|n| {
+                container(label(
+                    format!("+{n} more — keep typing to narrow"),
+                    SANS,
+                    XS,
+                    tokens.subtle,
+                ))
+                .padding([3, 8])
+            });
+            column![Column::with_children(rows).spacing(1), more]
+                .spacing(2)
+                .into()
         };
-        ranked.push(((rank, legend_lower.len(), order), key_ref, label_text));
-    }
-    ranked.sort_by_key(|(key, _, _)| *key);
-    let total = ranked.len();
-    let matches: Vec<(KeyRef, String)> = ranked
-        .into_iter()
-        .take(MAX_MATCHES)
-        .map(|(_, key_ref, label_text)| (key_ref, label_text))
-        .collect();
-    let body: Element<'a, Message> = if matches.is_empty() {
-        container(label("No matching keys", SANS, XS, tokens.muted))
-            .padding([6, 8])
-            .into()
-    } else {
-        let rows = matches.into_iter().map(|(key_ref, text_label)| {
-            list_row(
-                tokens,
-                row![label(text_label, MONO, MONO_SMALL, tokens.ink)],
-                [5, 8],
-                false,
-                on_pick(key_ref),
-            )
-        });
-        let more = total.checked_sub(MAX_MATCHES).filter(|&n| n > 0).map(|n| {
-            container(label(
-                format!("+{n} more — keep typing to narrow"),
-                SANS,
-                XS,
-                tokens.subtle,
-            ))
-            .padding([3, 8])
-        });
-        column![Column::with_children(rows).spacing(1), more]
-            .spacing(2)
-            .into()
-    };
-    let dropdown = container(body)
-        .padding(4)
-        .width(Length::Fill)
-        .style(move |_| card(tokens.surface, tokens.brand_line));
+        container(body)
+            .padding(4)
+            .width(Length::Fill)
+            .style(move |_| card(tokens.surface, tokens.brand_line))
+    });
     column![input, dropdown].spacing(4).into()
 }
 
