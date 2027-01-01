@@ -419,7 +419,7 @@ impl Render {
     pub fn can_take(&self) -> bool {
         let overview = self.overview.as_ref();
         let has_blender = overview.is_some_and(|overview| overview.trouble.is_none());
-        has_blender && self.run.is_none() && !self.is_reading()
+        self.blind.is_none() && has_blender && self.run.is_none() && !self.is_reading()
     }
 }
 
@@ -874,6 +874,9 @@ impl Studio {
             }
             Err(error) => {
                 self.render.blind = Some(error);
+                self.render.overview = None;
+                self.render.chosen = None;
+                self.render.begun.clear();
                 self.render.final_sheets = FinalSheets::Absent;
             }
         }
@@ -1608,6 +1611,8 @@ mod tests {
             studio.change(App::Follow(change));
             settle(&mut studio);
             assert_eq!(studio.render.blind.is_none(), is_right);
+            assert_eq!(studio.render.can_take(), is_right);
+            assert_eq!(studio.render.overview.is_some(), is_right);
         }
     }
 

@@ -93,6 +93,11 @@ pub fn dialog<'a, M: Clone + 'a>(
     })
 }
 
+/// Wrap an overlay element in a [`ModalBarrier`] so unhandled keyboard events cannot fall through.
+pub fn modal_barrier<'a, M: 'a>(inner: Element<'a, M>) -> Element<'a, M> {
+    Element::new(ModalBarrier { inner })
+}
+
 /// Captures unhandled keyboard events so they never fall through a modal dialog to focused fields
 /// or open dropdowns on covered layers beneath it.
 struct ModalBarrier<'a, M> {

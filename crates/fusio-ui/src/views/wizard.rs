@@ -196,6 +196,12 @@ fn wizard_board_info(board: ExampleBoard) -> (&'static str, &'static str, &'stat
     }
 }
 
+/// The active preview snapshot, returning `None` when nothing is selected so stale counts/images
+/// never show beside an empty-selection prompt.
+fn active_drawn(wizard: &Wizard) -> Option<&std::sync::Arc<crate::wizard::Drawn>> {
+    (!wizard.start.is_empty()).then(|| wizard.drawn()).flatten()
+}
+
 /// Board-first target keyboard picker and kit-grouping toggle.
 fn board_first_section<'a>(
     tokens: &'static Tokens,
@@ -205,7 +211,7 @@ fn board_first_section<'a>(
     let start = &wizard.start;
     let ordered = start.ordered_boards();
     let primary_board = ordered.first().copied();
-    let drawn = wizard.drawn();
+    let drawn = active_drawn(wizard);
     let total_caps = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
     let deduped = drawn.map_or(0, |d| d.outlook.deduped_count);
 
@@ -703,7 +709,7 @@ fn palettes<'a>(tokens: &'static Tokens, chosen: &Palette, columns: usize) -> Pi
 /// What will be written, and how many keyboards the kits are for.
 fn summary<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
     let words = if wizard.start.mode == StartMode::BoardFirst {
-        let drawn = wizard.drawn();
+        let drawn = active_drawn(wizard);
         let kit_count = drawn.map_or(1, |d| d.outlook.keyset.kits.len());
         let cap_count = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
         let boards = wizard.start.boards.len();
@@ -792,7 +798,7 @@ fn failed<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Option<Piece<'a>> 
 
 /// The example boards that the kits cover, and the one that is chosen.
 fn keyboards(wizard: &Wizard) -> (&[ExampleBoard], Option<ExampleBoard>) {
-    wizard.drawn().map_or((&[], None), |drawn| {
+    active_drawn(wizard).map_or((&[], None), |drawn| {
         (&drawn.outlook.keyboards, drawn.outlook.keyboard)
     })
 }
@@ -823,16 +829,13 @@ fn without_picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a>
         };
         canvas(art).width(1).height(1)
     };
-    row![
-        first_keyboard(tokens, wizard),
-        none(Message::SheetSized),
-        none(Message::BoardSized),
-    ]
-    .into()
+    let first =
+        (wizard.start.mode == StartMode::RawPresets).then(|| first_keyboard(tokens, wizard));
+    row![first, none(Message::SheetSized), none(Message::BoardSized)].into()
 }
 
 fn picture<'a>(tokens: &'static Tokens, wizard: &'a Wizard, scale: f32) -> Piece<'a> {
-    let drawn = wizard.drawn();
+    let drawn = active_drawn(wizard);
     let (keyboards, keyboard) = keyboards(wizard);
     let sheet = framed(
         tokens,
@@ -882,7 +885,7 @@ fn board_first_picture<'a>(
     sheet: Piece<'a>,
     board: Piece<'a>,
 ) -> Piece<'a> {
-    let drawn = wizard.drawn();
+    let drawn = active_drawn(wizard);
     let (keyboards, keyboard) = keyboards(wizard);
     let total_caps = drawn.map_or(0, |d| d.outlook.keyset.keys().count());
     let deduped = drawn.map_or(0, |d| d.outlook.deduped_count);
@@ -1012,7 +1015,7 @@ fn framed<'a>(
     scale: f32,
     sized: fn(Size) -> Message,
 ) -> Piece<'a> {
-    let backdrop = wizard.drawn().map_or(tokens.canvas, |drawn| {
+    let backdrop = active_drawn(wizard).map_or(tokens.canvas, |drawn| {
         colour(drawn.outlook.keyset.backdrop.hex)
     });
     let art = PictureCanvas {
@@ -1034,7 +1037,7 @@ fn framed<'a>(
 
 /// The colours of the palette by their names.
 fn chips<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
-    let Some(drawn) = wizard.drawn() else {
+    let Some(drawn) = active_drawn(wizard) else {
         return space().into();
     };
     let colours = drawn.outlook.keyset.palette.iter().map(|(name, of)| {

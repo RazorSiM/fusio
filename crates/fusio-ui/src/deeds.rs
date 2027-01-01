@@ -779,8 +779,8 @@ impl Studio {
                             ..KeyChange::default()
                         },
                     });
+                    self.custom_print.open = false;
                 }
-                self.custom_print.open = false;
             }
             PrintChoice::Blank => {
                 edits.push(Edit::ChangeKeys {

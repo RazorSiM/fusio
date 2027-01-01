@@ -1354,6 +1354,11 @@ impl Studio {
 
     fn run_palette_action(&mut self, action: Message) {
         match &action {
+            Message::Duplicate | Message::Delete | Message::SetSelectedPrints(_)
+                if self.tab != Tab::Kits || self.shown == Shown::Keyboard =>
+            {
+                return;
+            }
             Message::Show(_)
             | Message::ShowBoard(_)
             | Message::SelectCase
@@ -1613,9 +1618,13 @@ impl Studio {
                 self.caps.clear();
                 sheet.map(|sheet| self.sheet = Some(sheet))
             }
-            Done::Board(board) => {
+            Done::Board(placement, board) => {
                 self.drawing_board = false;
-                board.map(|board| self.board = Some(board))
+                if placement == self.placement {
+                    board.map(|board| self.board = Some(board))
+                } else {
+                    Ok(())
+                }
             }
             Done::Attempt(name, picture) => {
                 let (picture, error) = match picture {
@@ -1701,7 +1710,8 @@ impl Studio {
         let fill_tag = self.preview_fill_style().map_or(0_u64, |idx| {
             (idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
         });
-        (self.looks.boards ^ fill_tag, self.assets)
+        let place_tag = (self.placement as u64 + 1).wrapping_mul(0x517C_C1B7_2722_0A95);
+        (self.looks.boards ^ fill_tag ^ place_tag, self.assets)
     }
 
     /// How many pixels a millimetre of the keyboard has, so that all of it is in its place.
@@ -2411,7 +2421,12 @@ pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> 
     } else if studio.palette.open {
         event::listen_with(event_in_palette)
     } else if studio.is_covered() {
-        event::listen_with(|event, _, _| is_escape(&event).then_some(Message::Leave))
+        event::listen_with(|event, _, _| match event {
+            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
+                Some(Message::ModifiersChanged(m))
+            }
+            _ => is_escape(&event).then_some(Message::Leave),
+        })
     } else if studio.inline_type.is_some() {
         event::listen_with(event_in_inline_type)
     } else if studio.add_cap.is_some() {
@@ -2531,7 +2546,13 @@ fn event_in_add_cap(event: Event, _: iced::event::Status, _: iced::window::Id) -
 
 /// Events handled while the `Ctrl+K` command palette is open (even with search input focused).
 fn event_in_palette(event: Event, _: iced::event::Status, _: iced::window::Id) -> Option<Message> {
-    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
+    let Event::Keyboard(event) = event else {
+        return None;
+    };
+    if let keyboard::Event::ModifiersChanged(m) = event {
+        return Some(Message::ModifiersChanged(m));
+    }
+    let keyboard::Event::KeyPressed { key, modifiers, .. } = event else {
         return None;
     };
     match key.as_ref() {
@@ -5038,5 +5059,93 @@ mod tests {
                 .hex,
             default_shift_cap
         );
+    }
+
+    #[test]
+    fn wave5a_stale_board_job_and_palette_guards_work() {
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        let key_a = named(&studio, "A");
+
+        // .18: board_look incorporates self.placement and stale Done::Board is ignored.
+        let look0 = studio.board_look();
+        studio.placement = 1;
+        assert_ne!(studio.board_look(), look0);
+        studio.board = None;
+        studio.drawing_board = true;
+        studio.drawn(Done::Board(0, Err("stale board error".to_owned())));
+        assert!(!studio.drawing_board);
+        assert!(studio.board.is_none());
+        assert!(studio.failed.is_none());
+        studio.placement = 0;
+
+        // .20 & .48: palette hides selection items outside Tab::Kits and guards inapplicable ones.
+        studio.change(Message::Select(vec![key_a]));
+        let on_kits = crate::palette::items_for(&studio, "delete");
+        assert!(on_kits.iter().any(|i| i.title.contains("Delete")));
+        let latin_script = crate::palette::items_for(&studio, "replace latin");
+        assert!(
+            !latin_script
+                .iter()
+                .any(|i| i.title.contains("Replace Latin"))
+        );
+        let mod_items = crate::palette::items_for(&studio, "print selected modifiers");
+        assert!(mod_items.is_empty());
+
+        studio.change(Message::Go(Tab::Boards));
+        let on_boards = crate::palette::items_for(&studio, "delete");
+        assert!(!on_boards.iter().any(|i| i.title.contains("Delete")));
+        let before_keys = studio.keyset.kits[key_a.kit].keys.len();
+        studio.run_palette_action(Message::Delete);
+        assert_eq!(studio.keyset.kits[key_a.kit].keys.len(), before_keys);
+
+        // .19: Print <script> on all of <kit> clears small_kana on non-kana scripts.
+        studio.change(Message::Go(Tab::Kits));
+        let kana_idx = studio
+            .keyset
+            .kits
+            .iter()
+            .position(|k| k.id == "kana")
+            .unwrap();
+        studio.kit = kana_idx;
+        let opts = fusio_core::schema::LegendOptions {
+            script: Some(fusio_core::surface::legends::Script::Hiragana),
+            small_kana: true,
+            ..Default::default()
+        };
+        studio.change(Message::Edit(Edit::SetKitLegends {
+            id: "kana".to_owned(),
+            options: opts,
+        }));
+        let hangul_item = crate::palette::items_for(&studio, "print hangul on all")
+            .into_iter()
+            .find(|i| i.title.contains("Print Hangul on all"))
+            .expect("Print Hangul on all item");
+        studio.run_palette_action(hangul_item.action);
+        let kana = studio.keyset.kits.iter().find(|k| k.id == "kana").unwrap();
+        assert_eq!(
+            kana.options.script,
+            Some(fusio_core::surface::legends::Script::Hangul)
+        );
+        assert!(!kana.options.small_kana);
+        assert_eq!(studio.compiled.errors, []);
+
+        // .48: Font of script legends navigates to Typography; fill style navigates to Placements.
+        let font_item = crate::palette::items_for(&studio, "font of the hangul")
+            .into_iter()
+            .find(|i| i.title.contains("Font of the hangul"))
+            .unwrap();
+        assert!(matches!(
+            font_item.action,
+            Message::InLegends(legends::Message::Show(legends::Screen::Typography))
+        ));
+        let fill_item = crate::palette::items_for(&studio, "seats without a cap")
+            .into_iter()
+            .find(|i| i.title.contains("Seats Without a Cap"))
+            .unwrap();
+        assert!(matches!(
+            fill_item.action,
+            Message::InBoards(boards::Message::See(boards::View::Placements))
+        ));
     }
 }

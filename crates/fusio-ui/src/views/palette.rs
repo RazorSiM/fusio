@@ -98,7 +98,9 @@ pub fn view(studio: &Studio) -> Option<Element<'_, Message>> {
         .align_x(alignment::Horizontal::Center)
         .padding(iced::padding::top(88));
 
-    Some(opaque(iced::widget::stack![backdrop, centered]))
+    Some(crate::components::modal_barrier(opaque(
+        iced::widget::stack![backdrop, centered],
+    )))
 }
 
 fn palette_footer<'a>(tokens: &'static Tokens) -> Element<'a, Message> {

@@ -133,11 +133,39 @@ fn push_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
     push_project_do_items(studio, out);
 }
 
+fn selection_flags(studio: &Studio) -> (bool, bool) {
+    let keyset_file = studio.project.now().keyset.as_deref();
+    let has_script = studio.selected.iter().any(|&at| {
+        let (kit, _) = studio.key(at);
+        match studio.entry(at).and_then(|e| e.prints.as_ref()) {
+            Some(p) if p.blank || p.text.is_some() => false,
+            Some(p) => p.script.is_some(),
+            None => kit.options.script.is_some(),
+        }
+    });
+    let has_form = keyset_file.is_some_and(|kf| {
+        studio.selected.iter().any(|&at| {
+            let Some(entry) = studio.entry(at) else {
+                return false;
+            };
+            let mut probe = entry.clone();
+            probe.art = None;
+            probe.prints = None;
+            fusio_studio::typography::takes_form(kf, &probe)
+        })
+    });
+    (has_script, has_form)
+}
+
 fn push_selection_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
+    if studio.tab != Tab::Kits || studio.shown == Shown::Keyboard {
+        return;
+    }
     let sel_n = studio.selected.len();
     if sel_n == 0 {
         return;
     }
+    let (has_active_script, has_form_capable) = selection_flags(studio);
     let sel_word = if sel_n == 1 {
         "the selected cap".to_owned()
     } else {
@@ -154,20 +182,22 @@ fn push_selection_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
             action: Message::SetSelectedPrints(PrintChoice::Script(script)),
         });
     }
-    out.push(PaletteItem {
-        group: PaletteGroup::DoIt,
-        title: "Replace Latin with script only on selected caps".to_owned(),
-        meta: format!("{sel_n} caps"),
-        keywords: "script only replace latin hide".to_owned(),
-        action: Message::SetSelectedPrints(PrintChoice::ScriptOnly(true)),
-    });
-    out.push(PaletteItem {
-        group: PaletteGroup::DoIt,
-        title: "Keep Latin beside script on selected caps".to_owned(),
-        meta: format!("{sel_n} caps"),
-        keywords: "script beside latin keep sublegend".to_owned(),
-        action: Message::SetSelectedPrints(PrintChoice::ScriptOnly(false)),
-    });
+    if has_active_script {
+        out.push(PaletteItem {
+            group: PaletteGroup::DoIt,
+            title: "Replace Latin with script only on selected caps".to_owned(),
+            meta: format!("{sel_n} caps"),
+            keywords: "script only replace latin hide".to_owned(),
+            action: Message::SetSelectedPrints(PrintChoice::ScriptOnly(true)),
+        });
+        out.push(PaletteItem {
+            group: PaletteGroup::DoIt,
+            title: "Keep Latin beside script on selected caps".to_owned(),
+            meta: format!("{sel_n} caps"),
+            keywords: "script beside latin keep sublegend".to_owned(),
+            action: Message::SetSelectedPrints(PrintChoice::ScriptOnly(false)),
+        });
+    }
     out.push(PaletteItem {
         group: PaletteGroup::DoIt,
         title: format!("Print Latin only on {sel_word}"),
@@ -182,18 +212,20 @@ fn push_selection_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
         keywords: "blank empty clear no legend print".to_owned(),
         action: Message::SetSelectedPrints(PrintChoice::Blank),
     });
-    for (form, word, extra) in [
-        (ModifierForm::Icon, "icons", "icon symbols modifier"),
-        (ModifierForm::Text, "words", "text word modifier"),
-        (ModifierForm::Both, "icons and words", "both modifier"),
-    ] {
-        out.push(PaletteItem {
-            group: PaletteGroup::DoIt,
-            title: format!("Print selected modifiers as {word}"),
-            meta: format!("{sel_n} caps"),
-            keywords: format!("print modifiers {extra}"),
-            action: Message::SetSelectedPrints(PrintChoice::Modifier(form)),
-        });
+    if has_form_capable {
+        for (form, word, extra) in [
+            (ModifierForm::Icon, "icons", "icon symbols modifier"),
+            (ModifierForm::Text, "words", "text word modifier"),
+            (ModifierForm::Both, "icons and words", "both modifier"),
+        ] {
+            out.push(PaletteItem {
+                group: PaletteGroup::DoIt,
+                title: format!("Print selected modifiers as {word}"),
+                meta: format!("{sel_n} caps"),
+                keywords: format!("print modifiers {extra}"),
+                action: Message::SetSelectedPrints(PrintChoice::Modifier(form)),
+            });
+        }
     }
     out.push(PaletteItem {
         group: PaletteGroup::DoIt,
@@ -222,8 +254,8 @@ fn push_kit_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
         for &script in Script::ALL {
             let name = script_name(script);
             let syn = script_synonyms(script);
-            let mut options = kit_file.legends.clone();
-            options.script = Some(script);
+            let mut options =
+                fusio_studio::typography::with_script(&kit_file.legends, Some(script));
             options.script_only = false;
             out.push(PaletteItem {
                 group: PaletteGroup::DoIt,
@@ -282,7 +314,7 @@ fn push_project_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
             title: "Set Seats Without a Cap (fill style)".to_owned(),
             meta: "Boards".to_owned(),
             keywords: "seats without a cap fill missing empty fallback style board".to_owned(),
-            action: Message::Go(Tab::Boards),
+            action: Message::InBoards(crate::boards::Message::See(crate::boards::View::Placements)),
         });
     }
     if !studio.keyset.kits.is_empty() {
@@ -464,7 +496,9 @@ fn push_dynamic_go_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
             title: format!("Font of the {} legends", name.to_lowercase()),
             meta: "Legends & Art".to_owned(),
             keywords: format!("font face typography {}", script_synonyms(script)),
-            action: Message::Go(Tab::Legends),
+            action: Message::InLegends(crate::legends::Message::Show(
+                crate::legends::Screen::Typography,
+            )),
         });
     }
 

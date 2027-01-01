@@ -83,7 +83,7 @@ pub enum Job {
 #[derive(Debug, Clone)]
 pub enum Done {
     Sheet(Result<Arc<Sheet>, String>),
-    Board(Result<Arc<Board>, String>),
+    Board(usize, Result<Arc<Board>, String>),
     Attempt(String, Result<Arc<Picture>, String>),
     Legends(crate::legends::drawing::Done),
 }
@@ -104,7 +104,10 @@ impl Job {
                     own.fill = Some(Arc::clone(style));
                 }
                 let board = Board::draw(&keyset, &own, scale, look);
-                Done::Board(board.map(Arc::new).map_err(|error| error.to_string()))
+                Done::Board(
+                    placement,
+                    board.map(Arc::new).map_err(|error| error.to_string()),
+                )
             }
             Self::Attempt(name, keyset, placement, scale, look) => {
                 let picture = match placement {

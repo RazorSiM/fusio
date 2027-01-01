@@ -274,7 +274,15 @@ impl canvas::Program<Message> for KeyboardOverlay<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Interaction {
-        if cursor.is_over(bounds) && (state.seat.is_some() || state.over_case) {
+        let on_clickable_seat = state.seat.is_some_and(|idx| {
+            self.0
+                .board
+                .as_ref()
+                .and_then(|board| board.seats.0.get(idx))
+                .and_then(|seat| seat.key(&self.0.keyset))
+                .is_some()
+        });
+        if cursor.is_over(bounds) && (on_clickable_seat || state.over_case) {
             Interaction::Pointer
         } else {
             Interaction::None

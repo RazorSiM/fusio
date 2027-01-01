@@ -28,7 +28,7 @@ pub use color_swatch_row::color_swatch_row;
 pub use colour_change::colour_change;
 pub use colour_strip::{chip, colour_strip};
 pub use cross::cross;
-pub use dialog::{dialog, dialog_head, room};
+pub use dialog::{dialog, dialog_head, modal_barrier, room};
 pub use drop_zone::drop_zone;
 pub use inputs::{
     Choice, beside_unit, entry, field, list, list_or, named, plain_entry, segments, select,
