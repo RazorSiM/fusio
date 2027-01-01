@@ -187,10 +187,15 @@ impl Counts {
     #[must_use]
     pub fn to_csv(&self) -> String {
         fn escape(field: &str) -> String {
-            if field.contains([',', '"', '\n', '\r']) {
-                format!("\"{}\"", field.replace('"', "\"\""))
+            let neutralized = if field.starts_with(['=', '+', '-', '@', '\t', '\r']) {
+                std::borrow::Cow::Owned(format!("'{field}"))
             } else {
-                field.to_owned()
+                std::borrow::Cow::Borrowed(field)
+            };
+            if neutralized.contains([',', '"', '\n', '\r']) {
+                format!("\"{}\"", neutralized.replace('"', "\"\""))
+            } else {
+                neutralized.into_owned()
             }
         }
         let mut out = String::from("CapSpec");
@@ -214,5 +219,34 @@ impl Counts {
             out.push('\n');
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn to_csv_neutralizes_formula_injection_in_kit_names() {
+        let counts = Counts {
+            kits: vec![
+                "=SUM(1,2)".to_owned(),
+                "+cmd|' /C calc'!A0".to_owned(),
+                "-1+2".to_owned(),
+                "@foo".to_owned(),
+                "\tbar".to_owned(),
+                "\rbaz".to_owned(),
+                "Base, \"1\"".to_owned(),
+            ],
+            caps: Vec::new(),
+            keys: 0,
+            legends: 0,
+            plastics: Vec::new(),
+        };
+        let csv = counts.to_csv();
+        assert_eq!(
+            csv,
+            "CapSpec,\"'=SUM(1,2)\",'+cmd|' /C calc'!A0,'-1+2,'@foo,'\tbar,\"'\rbaz\",\"Base, \"\"1\"\"\",All\n"
+        );
     }
 }

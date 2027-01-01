@@ -277,3 +277,39 @@ fn what_differs_is_told() {
         ]
     );
 }
+
+#[test]
+fn difference_revert_applies_only_to_its_colourway_and_preserves_default() {
+    let before = looks(&demo());
+    for diff in differences(file(&demo()), "night") {
+        let Some(revert) = diff.revert else {
+            continue;
+        };
+        let mut draft = demo();
+        let before_diff_default = looks(&draft)[DEFAULT].clone();
+        done(&mut draft, &revert);
+        let after = looks(&draft);
+        assert_eq!(
+            after[DEFAULT], before_diff_default,
+            "reverting '{}' must not touch default",
+            diff.what
+        );
+        assert_ne!(
+            after["night"], before["night"],
+            "reverting '{}' must update night",
+            diff.what
+        );
+    }
+    // Reverting only `mod · cap` keeps `mod · legend` at night's value.
+    let mut draft = demo();
+    let mod_cap = differences(file(&draft), "night")
+        .into_iter()
+        .find(|d| d.what == "mod · cap")
+        .and_then(|d| d.revert)
+        .unwrap();
+    done(&mut draft, &mod_cap);
+    let night = &file(&draft).colourways.get("night").unwrap().styles;
+    let mod_style = night.get("mod").unwrap();
+    assert_eq!(mod_style.cap, "Damson");
+    assert_eq!(mod_style.legend, "Ink");
+}

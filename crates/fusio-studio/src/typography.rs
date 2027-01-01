@@ -693,15 +693,27 @@ pub fn script_coverage(
     (covered, total)
 }
 
+/// Why [`font_for_text`] could not pick a single font face for a string.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FontLookupError {
+    /// Text was empty or contained only whitespace.
+    Empty,
+    /// These distinct characters are missing from every bundled and project font.
+    MissingGlyphs(Vec<char>),
+    /// Every character exists in at least one font, but no single font covers them all together.
+    NoSingleFont(Vec<char>),
+}
+
 /// Choose a font face that covers every non-whitespace character in `text`:
 /// - `Ok(None)` when the keyset's default face already covers all characters,
 /// - `Ok(Some(family))` when a project or bundled font covers them,
-/// - `Err(missing)` listing the characters that no bundled or project font has.
+/// - `Err(FontLookupError)` when empty, glyphs are missing from all fonts, or disjoint fonts are
+///   required.
 pub fn font_for_text(
     context: &fusio_core::surface::legends::context::LegendContext,
     project_faces: &[&str],
     text: &str,
-) -> Result<Option<String>, Vec<char>> {
+) -> Result<Option<String>, FontLookupError> {
     const ORDER: [BundledFont; 6] = [
         BundledFont::FusioSans,
         BundledFont::NotoSansJp,
@@ -710,9 +722,14 @@ pub fn font_for_text(
         BundledFont::FusioGorton,
         BundledFont::Jost,
     ];
-    let chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut chars: Vec<char> = Vec::new();
+    for ch in text.chars().filter(|c| !c.is_whitespace()) {
+        if !chars.contains(&ch) {
+            chars.push(ch);
+        }
+    }
     if chars.is_empty() {
-        return Ok(None);
+        return Err(FontLookupError::Empty);
     }
     if let Ok(default) = context.face(None)
         && chars.iter().all(|&c| default.has(c))
@@ -734,7 +751,8 @@ pub fn font_for_text(
         }
     }
     let missing: Vec<char> = chars
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|&c| {
             let in_project = project_faces
                 .iter()
@@ -745,22 +763,22 @@ pub fn font_for_text(
             !in_project && !in_bundled
         })
         .collect();
-    Err(if missing.is_empty() {
-        text.chars().filter(|c| !c.is_whitespace()).collect()
+    if missing.is_empty() {
+        Err(FontLookupError::NoSingleFont(chars))
     } else {
-        missing
-    })
+        Err(FontLookupError::MissingGlyphs(missing))
+    }
 }
 
 /// Split text into extended grapheme-like clusters for 1-character-per-cap assignment: keeps
 /// combining marks, variation selectors, skin-tone modifiers, and ZWJ sequences together with
-/// their base character, while skipping bare newlines/carriage returns.
+/// their base character, while skipping whitespace.
 #[must_use]
 pub fn split_graphemes(text: &str) -> Vec<String> {
     let mut clusters: Vec<String> = Vec::new();
     let mut join_next = false;
     for ch in text.chars() {
-        if matches!(ch, '\r' | '\n') {
+        if ch.is_whitespace() {
             join_next = false;
             continue;
         }
@@ -806,7 +824,30 @@ mod grapheme_tests {
         assert_eq!(split_graphemes("e\u{0301}a"), ["e\u{0301}", "a"]);
         assert_eq!(split_graphemes("か\u{3099}き"), ["か\u{3099}", "き"]);
         assert_eq!(split_graphemes("A\nB"), ["A", "B"]);
+        assert_eq!(split_graphemes("A B\tC"), ["A", "B", "C"]);
         assert_eq!(split_graphemes("❤\u{FE0F}★"), ["❤\u{FE0F}", "★"]);
+    }
+
+    #[test]
+    fn font_for_text_distinguishes_empty_disjoint_and_deduplicates_missing() {
+        let context = fusio_core::surface::legends::context::LegendContext::default();
+        assert_eq!(
+            font_for_text(&context, &[], "   \t\n "),
+            Err(FontLookupError::Empty)
+        );
+        // '桜' is in JP fonts, '한' is in KR font; neither covers both.
+        assert_eq!(
+            font_for_text(&context, &[], "桜한桜"),
+            Err(FontLookupError::NoSingleFont(vec!['桜', '한']))
+        );
+        // Repeated missing chars are deduplicated in first-seen order.
+        assert_eq!(
+            font_for_text(&context, &[], "\u{10FFFF}\u{10FFFF}\u{10FFFE}"),
+            Err(FontLookupError::MissingGlyphs(vec![
+                '\u{10FFFF}',
+                '\u{10FFFE}'
+            ]))
+        );
     }
 
     #[test]

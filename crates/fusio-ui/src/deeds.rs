@@ -803,9 +803,20 @@ impl Studio {
             .as_deref()
             .map(|ks| ks.fonts.faces.names().collect())
             .unwrap_or_default();
-        font_for_text(&self.keyset.context, &project_faces, text).map_err(|missing| {
-            let preview: String = missing.into_iter().take(4).collect();
-            format!("No bundled or project font has '{preview}' — add a font in Legends & Art")
+        font_for_text(&self.keyset.context, &project_faces, text).map_err(|err| match err {
+            fusio_studio::typography::FontLookupError::Empty => {
+                "Enter at least one visible character.".to_owned()
+            }
+            fusio_studio::typography::FontLookupError::MissingGlyphs(missing) => {
+                let preview: String = missing.into_iter().take(4).collect();
+                format!("No bundled or project font has '{preview}' — add a font in Legends & Art")
+            }
+            fusio_studio::typography::FontLookupError::NoSingleFont(chars) => {
+                let preview: String = chars.into_iter().take(4).collect();
+                format!(
+                    "No single font has all of '{preview}' together — split across caps or add a font in Legends & Art"
+                )
+            }
         })
     }
 
@@ -1209,12 +1220,13 @@ impl Studio {
         entry.w = pop.w;
         entry.h = pop.h;
         entry.shape = pop.shape;
-        let new_max_y = if kit.keys.is_empty() {
-            place.y + pop.h
+        let entry_bounds = kitting::entry_bounds(&entry);
+        let new_bounds = if kit.keys.is_empty() {
+            entry_bounds
         } else {
-            (place.y + pop.h).max(kit.bounds().y1)
+            kit.bounds().union(entry_bounds)
         };
-        let shifts = kitting::kit_shifts_for_growth(&self.keyset, &kit_id, new_max_y);
+        let shifts = kitting::kit_shifts_for_growth(&self.keyset, &kit_id, new_bounds);
         let mut edits = vec![Edit::AddKeys {
             kit: kit_id.clone(),
             keys: vec![entry],

@@ -764,10 +764,13 @@ impl Studio {
         let mut keys =
             self.delta_key_entries(missing, question.style.as_deref(), &target_kit.legends);
         kitting::pack_entries(&mut keys, start_y);
-        let new_max_y = keys
+        let new_bounds = target_kit
+            .keys
             .iter()
-            .map(|k| kitting::entry_bounds(k).y1)
-            .fold(start_y, f64::max);
+            .chain(keys.iter())
+            .map(kitting::entry_bounds)
+            .reduce(|a, b| a.union(b))
+            .unwrap_or_default();
         let mut edits = vec![Edit::AddKeys {
             kit: target_id.clone(),
             keys,
@@ -775,7 +778,7 @@ impl Studio {
         edits.extend(kitting::kit_shifts_for_growth(
             &self.keyset,
             &target_id,
-            new_max_y,
+            new_bounds,
         ));
         if !placement.kits.contains(&target_id) {
             let mut updated = placement;

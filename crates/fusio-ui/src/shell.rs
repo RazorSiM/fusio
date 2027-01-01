@@ -50,6 +50,8 @@ pub enum Message {
 
     /// Put a new project together, beginning with these choices.
     New(Scaffold),
+    /// Put a new project together using the default board-first starter (TKL only).
+    NewProject,
     /// The same with the usual ones, from wherever somebody is.
     NewFromAnywhere,
     InNew(wizard::Message),
@@ -280,13 +282,9 @@ impl Shell {
             Message::ImportInto(source) => return self.import_into(source),
             Message::OpenFolder(folder) => show(&folder.to_string_lossy()),
             Message::NewFromAnywhere => return self.new_from_anywhere(),
-            Message::New(scaffold) => {
-                self.hub.refused = None;
-                let parent = self.config.projects_folder();
-                self.hub.new = Some(Wizard::new(scaffold.board_first(), &parent));
-                // Whoever makes a keyset names it first.
-                return operation::focus(views::wizard::NAME)
-                    .chain(operation::select_all(views::wizard::NAME));
+            Message::New(scaffold) => return self.open_wizard(scaffold.board_first()),
+            Message::NewProject => {
+                return self.open_wizard(fusio_studio::scaffold::Start::board_first());
             }
             Message::Blender(path) => {
                 self.blender = path;
@@ -350,10 +348,18 @@ impl Shell {
         Task::none()
     }
 
+    fn open_wizard(&mut self, start: fusio_studio::scaffold::Start) -> Task<Message> {
+        self.hub.refused = None;
+        let parent = self.config.projects_folder();
+        self.hub.new = Some(Wizard::new(start, &parent));
+        // Whoever makes a keyset names it first.
+        operation::focus(views::wizard::NAME).chain(operation::select_all(views::wizard::NAME))
+    }
+
     fn new_from_anywhere(&mut self) -> Task<Message> {
         let closed = self.close_project();
         if self.studio.is_none() {
-            return Task::batch([closed, self.act(Message::New(Scaffold::Tkl))]);
+            return Task::batch([closed, self.act(Message::NewProject)]);
         }
         closed
     }

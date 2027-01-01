@@ -120,7 +120,11 @@ impl Scaffold {
         };
         let boards: &[ExampleBoard] = match self {
             Self::Tkl | Self::Sa => &[ExampleBoard::TklAnsi, ExampleBoard::FullAnsi],
-            Self::Alice => &[ExampleBoard::TklAnsi, ExampleBoard::Alice],
+            Self::Alice => &[
+                ExampleBoard::TklAnsi,
+                ExampleBoard::Alice,
+                ExampleBoard::Hhkb7u,
+            ],
             Self::Forty => &[ExampleBoard::Ortho4x12, ExampleBoard::Split3x6],
         };
         Start {
@@ -143,9 +147,6 @@ impl Scaffold {
     pub fn board_first(self) -> Start {
         let mut start = self.start();
         start.mode = StartMode::BoardFirst;
-        if self == Self::Tkl {
-            start.boards = [ExampleBoard::TklAnsi].into_iter().collect();
-        }
         start
     }
 }
@@ -177,10 +178,12 @@ pub struct Outlook {
 }
 
 impl Start {
-    /// Default board-first starter: TKL + 65% + HHKB + Alice ready to toggle cleanly.
+    /// Default board-first starter: starts with TKL so extra keyboards can be toggled cleanly.
     #[must_use]
     pub fn board_first() -> Self {
-        Scaffold::Tkl.board_first()
+        let mut start = Scaffold::Tkl.board_first();
+        start.boards = [ExampleBoard::TklAnsi].into_iter().collect();
+        start
     }
 
     /// Whether no kits or boards are currently selected.
@@ -250,7 +253,16 @@ impl Start {
     /// How many caps all of it has.
     #[must_use]
     pub fn caps(&self) -> usize {
-        self.kits.iter().map(|&preset| self.keys_of(preset)).sum()
+        match self.mode {
+            StartMode::RawPresets => self.kits.iter().map(|&preset| self.keys_of(preset)).sum(),
+            StartMode::BoardFirst => kitting::build_board_first_kits(
+                &self.ordered_boards(),
+                self.rows(),
+                self.modifiers,
+                self.script,
+            )
+            .map_or(0, |plan| plan.total_caps),
+        }
     }
 
     /// Its kits, and the keyset without a keyboard.

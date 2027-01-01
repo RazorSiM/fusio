@@ -119,6 +119,7 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
     ) else {
         return Vec::new();
     };
+    let in_cw = |edit: Edit| edit.in_colourway(colourway);
     let colours = seen.colours().filter_map(|name| {
         let (before, now) = (usual.colour(name), seen.colour(name)?);
         if before == Some(now) {
@@ -133,9 +134,9 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
             Some(_) => now.swatch.clone().unwrap_or_else(|| "No ref".to_owned()),
             None => now.hex.to_string(),
         };
-        let revert = before.map(|before| Edit::SetColour {
-            name: name.to_owned(),
-            colour: before.clone(),
+        let revert = before.map(|before| {
+            let (name, colour) = (name.to_owned(), before.clone());
+            in_cw(Edit::SetColour { name, colour })
         });
         Some(Difference {
             what: name.to_owned(),
@@ -190,10 +191,10 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
                 before: hex(usual, before),
                 now: hex(seen, now)?,
                 says: says.to_owned(),
-                revert: Some(Edit::SetStyle {
+                revert: Some(in_cw(Edit::SetStyle {
                     name: name.to_owned(),
                     style: reverted,
-                }),
+                })),
             })
         })
     });
@@ -203,7 +204,7 @@ pub fn differences(keyset: &KeysetFile, colourway: &str) -> Vec<Difference> {
             before: usual.hex(usual.backdrop()),
             now: seen.hex(seen.backdrop())?,
             says: seen.backdrop().to_string(),
-            revert: Some(Edit::SetBackdrop(usual.backdrop().clone())),
+            revert: Some(Edit::SetBackdrop(usual.backdrop().clone()).in_colourway(colourway)),
         })
     });
     let all = colours.chain(styles).chain(backdrop.flatten());

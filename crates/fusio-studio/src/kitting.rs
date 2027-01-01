@@ -2,6 +2,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use kurbo::Rect;
+
 use fusio_core::kit::keyset::{KEYSET_FILE, Keyset, MemoryFiles};
 use fusio_core::kit::kit::{Key, usual_homing};
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
@@ -98,9 +100,13 @@ impl BoardImpact {
     /// Whether this placement loses coverage quality unless the destination kit is added to it.
     #[must_use]
     pub fn regressed(&self) -> bool {
+        let before_unfilled = self.before_missing + self.before_filled;
+        let after_unfilled = self.after_missing + self.after_filled;
+        let before_bad = before_unfilled + self.before_wrong_row;
+        let after_bad = after_unfilled + self.after_wrong_row;
         self.after_missing > self.before_missing
-            || self.after_wrong_row > self.before_wrong_row
-            || self.after_filled > self.before_filled
+            || after_unfilled > before_unfilled
+            || after_bad > before_bad
             || self.after_as_designed < self.before_as_designed
     }
 }
@@ -159,7 +165,7 @@ pub fn default_style_for(legend: &str, available: &[&str]) -> String {
                 | "Num *"
                 | "Num /"
         )
-        || canon.starts_with("JIS ")
+        || (canon.starts_with("JIS ") && canon != "JIS Caps")
         || canon.starts_with("ISO ");
     if is_alpha { pick("alpha") } else { pick("mod") }
 }
@@ -381,7 +387,7 @@ fn row_rank(row: SculptRow) -> u8 {
 }
 
 fn round_grid(units: f64) -> f64 {
-    ((units * 4.0).ceil() / 4.0) + 0.0
+    ((units * 4.0 - 1e-9).ceil() / 4.0) + 0.0
 }
 
 /// Find a clean non-overlapping sheet origin `[x, y]` for a newly added or empty kit.
@@ -433,8 +439,25 @@ pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
         slug
     };
     let id = free_name(base_id, "-", taken_ids);
+    let safe_name =
+        if fusio_core::files::unfit(name).is_some() || name.eq_ignore_ascii_case("Overview") {
+            if !slug.is_empty()
+                && fusio_core::files::unfit(slug).is_none()
+                && !slug.eq_ignore_ascii_case("Overview")
+            {
+                slug
+            } else if fusio_core::files::unfit(&fallback).is_none()
+                && !fallback.eq_ignore_ascii_case("Overview")
+            {
+                &fallback
+            } else {
+                "New Kit"
+            }
+        } else {
+            name
+        };
     let taken_names: Vec<&str> = keyset.kits.iter().map(|k| k.name.as_str()).collect();
-    let display = free_name(name, " ", taken_names);
+    let display = free_name(safe_name, " ", taken_names);
     let kit = KitFile {
         name: display,
         legends: keyset
@@ -530,6 +553,8 @@ pub fn classify_legend(legend: &str) -> KeyGroup {
             | "comma"
             | "period"
             | "slash"
+            | "iso #"
+            | "iso \\"
             | "iso hash"
             | "iso backslash"
             | "non-us #"
@@ -599,15 +624,15 @@ pub fn push_kits_below(draft: &mut ProjectDraft, grown_id: &str) {
 }
 
 /// Compute `Edit::MoveKit` shifts needed when appending keys into `grown_id` expands its local
-/// vertical extent to `new_max_y`.
+/// bounding box to `new_bounds`.
 #[must_use]
-pub fn kit_shifts_for_growth(keyset: &Keyset, grown_id: &str, new_max_y: f64) -> Vec<Edit> {
+pub fn kit_shifts_for_growth(keyset: &Keyset, grown_id: &str, new_bounds: Rect) -> Vec<Edit> {
     let mut boxes: Vec<(String, [f64; 4])> = keyset
         .kits
         .iter()
         .map(|kit| {
             let b = kit.bounds();
-            let (x0, y0, x1, mut y1) = if kit.keys.is_empty() {
+            let (mut x0, mut y0, mut x1, mut y1) = if kit.keys.is_empty() {
                 (kit.at.x, kit.at.y, kit.at.x + 1.0, kit.at.y + 1.0)
             } else {
                 (
@@ -618,7 +643,17 @@ pub fn kit_shifts_for_growth(keyset: &Keyset, grown_id: &str, new_max_y: f64) ->
                 )
             };
             if kit.id == grown_id {
-                y1 = y1.max(kit.at.y + new_max_y);
+                if kit.keys.is_empty() {
+                    x0 = kit.at.x + new_bounds.x0;
+                    y0 = kit.at.y + new_bounds.y0;
+                    x1 = kit.at.x + new_bounds.x1;
+                    y1 = kit.at.y + new_bounds.y1;
+                } else {
+                    x0 = x0.min(kit.at.x + new_bounds.x0);
+                    y0 = y0.min(kit.at.y + new_bounds.y0);
+                    x1 = x1.max(kit.at.x + new_bounds.x1);
+                    y1 = y1.max(kit.at.y + new_bounds.y1);
+                }
             }
             (kit.id.clone(), [x0, y0, x1, y1])
         })
@@ -662,8 +697,8 @@ fn compute_cascade_shifts(boxes: &mut [(String, [f64; 4])], root: &str) -> Vec<(
             }
             let [ox0, oy0, ox1, oy1] = *other_box;
             let horiz_overlap = ox0 < gx1 + GAP - 0.01 && ox1 > gx0 - GAP + 0.01;
-            let is_below_or_overlapping = oy0 >= gy0 - 0.01 && oy0 < gy1 + GAP - 0.01;
-            if horiz_overlap && is_below_or_overlapping {
+            let vert_overlap = oy1 > gy0 - GAP + 0.01 && oy0 < gy1 + GAP - 0.01;
+            if horiz_overlap && vert_overlap {
                 let needed = round_grid((gy1 + GAP) - oy0);
                 if needed > 0.0 {
                     *other_box = [ox0, oy0 + needed, ox1, oy1 + needed];
@@ -674,42 +709,6 @@ fn compute_cascade_shifts(boxes: &mut [(String, [f64; 4])], root: &str) -> Vec<(
         }
     }
     total_dy.into_iter().collect()
-}
-
-/// Choose the cleanest primary starter preset for a set of selected target boards.
-fn primary_preset(boards: &[ExampleBoard]) -> KitPreset {
-    if boards.iter().any(|b| {
-        matches!(
-            b,
-            ExampleBoard::FullAnsi | ExampleBoard::TklAnsi | ExampleBoard::SeventyFiveAnsi
-        )
-    }) {
-        return KitPreset::TklBase;
-    }
-    if boards.contains(&ExampleBoard::AliceArrowsIso) {
-        return KitPreset::Iso;
-    }
-    if boards.iter().any(|b| {
-        matches!(
-            b,
-            ExampleBoard::SixtyFiveAnsi | ExampleBoard::Alice | ExampleBoard::AliceArrows
-        )
-    }) {
-        return KitPreset::SixtyFive;
-    }
-    if boards.contains(&ExampleBoard::Hhkb7u) {
-        return KitPreset::Hhkb;
-    }
-    if boards.contains(&ExampleBoard::SixtyAnsi) {
-        return KitPreset::TklBase;
-    }
-    if boards.contains(&ExampleBoard::Ortho4x12) {
-        return KitPreset::Forty;
-    }
-    if boards.contains(&ExampleBoard::FortyStaggered) {
-        return KitPreset::FortyStaggered;
-    }
-    KitPreset::Forty
 }
 
 /// Short kit id & display name for a secondary board's delta kit.
@@ -838,13 +837,12 @@ fn initial_base_kit(
     options: &LegendOptions,
     base_keyset: &KeysetFile,
 ) -> Result<KitFile, FusioError> {
-    let exact_single = match boards {
-        [ExampleBoard::TklAnsi] => Some(KitPreset::TklBase),
-        [ExampleBoard::Hhkb7u] => Some(KitPreset::Hhkb),
-        [ExampleBoard::Ortho4x12] => Some(KitPreset::Forty),
-        [ExampleBoard::FortyStaggered] => Some(KitPreset::FortyStaggered),
-        [_] => None,
-        _ => Some(primary_preset(boards)),
+    let exact_single = match boards[0] {
+        ExampleBoard::TklAnsi => Some(KitPreset::TklBase),
+        ExampleBoard::Hhkb7u => Some(KitPreset::Hhkb),
+        ExampleBoard::Ortho4x12 => Some(KitPreset::Forty),
+        ExampleBoard::FortyStaggered => Some(KitPreset::FortyStaggered),
+        _ => None,
     };
     if let Some(preset) = exact_single {
         let mut kit = preset.kit_of(rows);
@@ -1043,7 +1041,15 @@ pub fn move_impact(keyset: &Keyset, keys: &[KeyAt], to_kit: &str) -> Vec<BoardIm
         after.kits[idx].keys.extend(extracted);
     }
 
-    let is_degraded = |s: SeatStatus| s != SeatStatus::AsDesigned;
+    let status_rank = |s: SeatStatus| -> u8 {
+        match s {
+            SeatStatus::AsDesigned => 0,
+            SeatStatus::CouldFit => 1,
+            SeatStatus::WrongRow => 2,
+            SeatStatus::Filled => 3,
+            SeatStatus::Missing => 4,
+        }
+    };
     let mut impacts = Vec::new();
     for (before_p, after_p) in keyset.placements.iter().zip(&after.placements) {
         let Ok(layout) = Layout::for_placement(before_p, keyset.rows()) else {
@@ -1051,16 +1057,18 @@ pub fn move_impact(keyset: &Keyset, keys: &[KeyAt], to_kit: &str) -> Vec<BoardIm
         };
         let before_cov = Coverage::new(&place(keyset, &layout, Some(before_p)));
         let after_cov = Coverage::new(&place(&after, &layout, Some(after_p)));
-        let before_bad: BTreeSet<&str> = before_cov
+        let before_ranks: BTreeMap<&str, u8> = before_cov
             .seats
             .iter()
-            .filter(|s| is_degraded(s.status))
-            .map(|s| s.seat.as_str())
+            .map(|s| (s.seat.as_str(), status_rank(s.status)))
             .collect();
         let lost_seats: Vec<String> = after_cov
             .seats
             .iter()
-            .filter(|s| is_degraded(s.status) && !before_bad.contains(s.seat.as_str()))
+            .filter(|s| {
+                let prev = before_ranks.get(s.seat.as_str()).copied().unwrap_or(0);
+                status_rank(s.status) > prev
+            })
             .map(|s| s.seat.clone())
             .collect();
         impacts.push(BoardImpact {
@@ -1209,11 +1217,128 @@ mod tests {
     #[test]
     fn empty_kit_edit_sanitises_reserved_device_names() {
         let keyset = demo();
-        let (id, edit) = empty_kit_edit(&keyset, "CON");
+        for requested in ["CON", "a/b", "Overview"] {
+            let (id, edit) = empty_kit_edit(&keyset, requested);
+            assert!(
+                fusio_core::files::unfit(&id).is_none(),
+                "reserved filename should be sanitised: {id}"
+            );
+            let Edit::AddKit { kit, .. } = edit else {
+                panic!("expected AddKit");
+            };
+            assert!(
+                fusio_core::files::unfit(&kit.name).is_none(),
+                "kit name should be valid filename when cameras is empty: {:?}",
+                kit.name
+            );
+            assert!(
+                !kit.name.eq_ignore_ascii_case("Overview"),
+                "kit name should not collide with reserved Overview: {:?}",
+                kit.name
+            );
+        }
+    }
+
+    #[test]
+    fn classify_legend_and_default_style_handle_iso_and_jis_caps() {
+        assert_eq!(classify_legend("ISO #"), KeyGroup::Punctuation);
+        assert_eq!(classify_legend("ISO \\"), KeyGroup::Punctuation);
+        assert_eq!(default_style_for("JIS Caps", &["alpha", "mod"]), "mod");
+        assert_eq!(default_style_for("JIS 2", &["alpha", "mod"]), "alpha");
+    }
+
+    #[test]
+    fn board_impact_regressed_does_not_flag_missing_to_wrong_row_improvement() {
+        let improved = BoardImpact {
+            board: "b".to_owned(),
+            before_missing: 1,
+            after_missing: 0,
+            before_wrong_row: 0,
+            after_wrong_row: 1,
+            before_filled: 0,
+            after_filled: 0,
+            before_as_designed: 0,
+            after_as_designed: 0,
+            lost_seats: Vec::new(),
+        };
+        assert!(!improved.regressed());
+        let degraded = BoardImpact {
+            before_missing: 0,
+            after_missing: 0,
+            before_wrong_row: 0,
+            after_wrong_row: 1,
+            before_as_designed: 1,
+            after_as_designed: 0,
+            ..improved.clone()
+        };
+        assert!(degraded.regressed());
+        let wrong_to_filled = BoardImpact {
+            board: "b".to_owned(),
+            before_missing: 0,
+            after_missing: 0,
+            before_wrong_row: 1,
+            after_wrong_row: 0,
+            before_filled: 0,
+            after_filled: 1,
+            before_as_designed: 0,
+            after_as_designed: 0,
+            lost_seats: Vec::new(),
+        };
+        assert!(wrong_to_filled.regressed());
+    }
+
+    #[test]
+    fn round_grid_handles_cardinal_rotation_epsilon() {
+        assert_eq!(round_grid(1.0 + 1e-12), 1.0);
+        assert_eq!(round_grid(6.25 + 4e-12), 6.25);
+        assert_eq!(round_grid(1.01), 1.25);
+        let mut r = KeyEntry::new(0.0, 0.0, SculptRow::R3, "alpha", "A");
+        r.w = 6.25;
+        r.h = 1.0;
+        r.rotation_deg = 90.0;
+        let b = entry_bounds(&r);
+        assert_eq!(round_grid(b.width()), 1.0);
+        assert_eq!(round_grid(b.height()), 6.25);
+    }
+
+    #[test]
+    fn cascade_shifts_handle_horizontal_growth_and_staggered_kits() {
+        // Staggered kit B (y=0..4) beside growing kit A (y=1..3).
+        let mut boxes = vec![
+            ("a".to_owned(), [0.0, 1.0, 6.0, 3.0]),
+            ("b".to_owned(), [4.0, 0.0, 8.0, 4.0]),
+        ];
+        let shifts = compute_cascade_shifts(&mut boxes, "a");
+        assert_eq!(shifts.len(), 1);
+        assert_eq!(shifts[0].0, "b");
+        assert!(shifts[0].1 >= 3.0 + GAP - 1e-9);
+    }
+
+    #[test]
+    fn board_first_kits_build_base_from_first_board_without_unused_tkl_keys() {
+        let rows = Rows::from(ProfileId::Cherry);
+        let plan = build_board_first_kits(
+            &[ExampleBoard::SixtyFiveAnsi, ExampleBoard::AliceArrowsIso],
+            rows,
+            ModifierForm::Text,
+            None,
+        )
+        .unwrap();
         assert!(
-            fusio_core::files::unfit(&id).is_none(),
-            "reserved filename should be prefixed: {id}"
+            !plan
+                .kits
+                .iter()
+                .flat_map(|k| k.kit.keys.iter())
+                .any(|e| e.legend == "F1"),
+            "65% + Alice should not inject unused F-row keys"
         );
-        assert!(matches!(edit, Edit::AddKit { .. }));
+        let hhkb_full = build_board_first_kits(
+            &[ExampleBoard::Hhkb7u, ExampleBoard::FullAnsi],
+            rows,
+            ModifierForm::Text,
+            None,
+        )
+        .unwrap();
+        assert_eq!(hhkb_full.per_board_added[&ExampleBoard::Hhkb7u], 60);
     }
 }

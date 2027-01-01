@@ -165,8 +165,11 @@ impl Audit {
             if lacks_total > 0 && lacks_total <= JUST_MISSED && report.unknown == 0 {
                 near_misses.push((report, lacks_total));
             }
+            let mut seen_on_board: BTreeSet<(CapSpec, &str)> = BTreeSet::new();
             for cap in &report.lacks {
-                *blockers.entry((cap.cap, cap.legend.clone())).or_insert(0) += 1;
+                if seen_on_board.insert((cap.cap, cap.legend.as_str())) {
+                    *blockers.entry((cap.cap, cap.legend.clone())).or_insert(0) += 1;
+                }
             }
         }
         near_misses.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.name.cmp(&b.0.name)));
@@ -318,5 +321,67 @@ pub fn family_name(family: Family) -> &'static str {
         Family::Alice => "Alice",
         Family::Split => "Split",
         Family::Other => "Other shapes",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fusio_core::layout::survey::{BoardStatus, FamilyShare, Totals};
+
+    #[test]
+    fn family_drilldown_deduplicates_top_blocker_per_board() {
+        let cap: CapSpec = "cherry R4 1.25u".parse().unwrap();
+        let report = KeyboardReport {
+            name: "board/one".to_owned(),
+            layout: "LAYOUT".to_owned(),
+            family: Family::Sixty,
+            status: BoardStatus::Missing,
+            lacks: vec![
+                NeededCap {
+                    cap,
+                    legend: "Alt".to_owned(),
+                    or: vec!["Win".to_owned()],
+                    count: 1,
+                },
+                NeededCap {
+                    cap,
+                    legend: "Alt".to_owned(),
+                    or: vec!["Ctrl".to_owned()],
+                    count: 1,
+                },
+            ],
+            unknown: 0,
+            guessed: false,
+            wrong_row: Vec::new(),
+            could_fit: Vec::new(),
+        };
+        let survey = Survey {
+            totals: Totals {
+                keyboards: 1,
+                ..Totals::default()
+            },
+            families: vec![FamilyShare {
+                family: Family::Sixty,
+                keyboards: 1,
+                as_designed: 0,
+                could_fit: 0,
+                wrong_row: 0,
+            }],
+            standard: Vec::new(),
+            near_misses: Vec::new(),
+            advice: Vec::new(),
+            own_legends: Vec::new(),
+            keyboards: vec![report],
+            unchecked: Vec::new(),
+        };
+        let archive = Arc::new(Archive::from_files("deadbeef", "2026-01-01", []));
+        let audit = Audit {
+            survey,
+            archive,
+            kits: vec!["Base".to_owned()],
+        };
+        let drill = audit.family_drilldown(Family::Sixty, 5, 3);
+        assert_eq!(drill.top_blocker, Some((cap, "Alt".to_owned(), 1)));
     }
 }

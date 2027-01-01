@@ -65,7 +65,7 @@ fn side(shell: &Shell) -> Element<'_, Message> {
     let content = column![
         logo.align_y(alignment::Vertical::Center),
         column![
-            wide_primary(tokens, "New Keyset Project", Message::New(Scaffold::Tkl)),
+            wide_primary(tokens, "New Keyset Project", Message::NewProject),
             wide_secondary(tokens, "Open Project Folder…", Message::Browse),
         ]
         .spacing(8),
@@ -740,7 +740,7 @@ fn about(scaffold: Scaffold) -> (&'static str, &'static str) {
 
 fn scaffold_card<'a>(tokens: &'static Tokens, scaffold: Scaffold) -> Element<'a, Message> {
     let (name, hint) = about(scaffold);
-    let hint = format!("{hint} · {} caps", scaffold.start().caps());
+    let hint = format!("{hint} · {} caps", scaffold.board_first().caps());
     let copy = column![
         label(name, SANS_MEDIUM, BASE, tokens.ink),
         label(hint, MONO, XS, tokens.subtle),

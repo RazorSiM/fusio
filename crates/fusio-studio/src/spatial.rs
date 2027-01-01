@@ -90,6 +90,7 @@ pub fn keys_centered_in<'a>(
     keys: impl Iterator<Item = (KeyAt, &'a Kit, &'a Key)>,
     area: Rect,
 ) -> Vec<KeyAt> {
+    let area = area.abs();
     keys.filter(|(_, kit, key)| {
         let c = rect(kit, key).center();
         c.x >= area.x0 && c.x <= area.x1 && c.y >= area.y0 && c.y <= area.y1
@@ -281,6 +282,20 @@ mod tests {
         assert_eq!(
             keys_in(keys(&keyset), Rect::new(-1.0, 0.0, 0.4, 1.0)).len(),
             0
+        );
+    }
+
+    #[test]
+    fn keys_centered_in_normalizes_inverted_rect() {
+        let keyset = with("plain", 1.0, 1.0, 0.0);
+        // Key centre is (0.5, 0.5); inverted rect from (1, 1) to (0, 0) must still include it.
+        assert_eq!(
+            keys_centered_in(keys(&keyset), Rect::new(1.0, 1.0, 0.0, 0.0)),
+            vec![FIRST.unwrap()]
+        );
+        assert_eq!(
+            keys_centered_in(keys(&keyset), Rect::new(2.0, 2.0, 1.0, 1.0)),
+            vec![]
         );
     }
 
