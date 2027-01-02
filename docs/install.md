@@ -117,21 +117,10 @@ without one, set `MANIFOLD3D_LIB_DIR` to a folder that has the library already.
 | [Blender](https://www.blender.org/download/) 5.3 or newer | [renders](pictures.md#renders) |
 | [OctaneRender](https://home.otoy.com/render/octane-render/) for Blender | [renders with Octane](pictures.md#octanerender) instead of Blender's own Cycles |
 | `avifenc` from [libavif](https://github.com/AOMediaCodec/libavif) | [AVIF files](pictures.md#for-the-web). The devenv has it |
-| [curl](https://curl.se) | [keyboards from QMK](layouts.md#importing-from-qmk). Windows, macOS and most Linux systems have it |
 
 Fusio finds them on the `PATH`. Everything else works without them. On a Mac, Blender is not on it by
 itself. For the terminal, add its folder, `/Applications/Blender.app/Contents/MacOS`, and in Fusio
 Studio, name `/Applications/Blender.app/Contents/MacOS/Blender` in the settings.
-
-What curl fetches is QMK's repository as one file of about 15 MB, `qmk_firmware.tar.gz`. Fusio keeps
-it in its cache folder and reads it from there the next time. `fusio import qmk` and `fusio coverage
---qmk` fetch a newer one with `--refresh`. You can delete it at any time.
-
-| System | Cache folder |
-| --- | --- |
-| Linux | `$XDG_CACHE_HOME/fusio`, or `~/.cache/fusio` |
-| macOS | `~/Library/Caches/fusio` |
-| Windows | `%LOCALAPPDATA%\fusio` |
 
 ## A skill for AI agents
 

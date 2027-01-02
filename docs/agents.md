@@ -9,9 +9,9 @@ A keyset is a folder of JSON and SVG files. You write them, and Fusio checks and
 
 Ask for these, or choose and say what you chose:
 
-- **The keyboard**, because it decides which caps there are. The best answer is its name, if
-  [QMK](layouts.md#importing-from-qmk) knows it, or a download from keyboard-layout-editor.com. ISO
-  and ANSI boards need different kits.
+- **The keyboard**, because it decides which caps there are. The best answer is a built-in curated
+  board name (`fusio list examples`), a `layout.json` file, or a [KLE](layouts.md#importing-from-kle)
+  export from keyboard-layout-editor.com. ISO and ANSI boards need different kits.
 - **The colours** of letters, modifiers and accents, as `#RRGGBB`. Take a colour that you are given
   as it is: it is what the [cap measures](materials.md#colour).
 - **What the caps print**: words or icons on the modifiers, and a script beside the letters or not.
@@ -21,7 +21,7 @@ Ask for these, or choose and say what you chose:
 ```sh
 fusio init lantern
 fusio kit scaffold iso -o lantern/kits/iso.json
-fusio import qmk 60_ansi_tsangan -o lantern/layouts/60.json
+fusio kit build --board 60-ansi,tkl-ansi --project lantern --id extras --place
 fusio import kle board.json --as layout -o lantern/layouts/board.json
 fusio validate lantern
 fusio preview lantern -o lantern/previews
@@ -29,14 +29,16 @@ fusio preview lantern -o lantern/previews
 
 1. **Read** `fusio guide format`, and `fusio guide surface` for all that is printed on caps. They
    have every field with examples, and are shorter than the output of `fusio schema`.
-2. **Start from ready-made kits.** `fusio init` makes a project, and `fusio kit scaffold` more kits.
-   They have the right sizes, rows and places. List each in `keyset.json` and take out those that
-   you do not need. Then change styles and legends.
+2. **Start from ready-made or composed kits.** `fusio init` makes a project, `fusio kit scaffold`
+   adds starter kits, `fusio kit build` composes deduplicated kits from any mix of curated or custom
+   layouts, and `fusio kit iso` adds composable regional ISO kits. They have the right sizes, rows
+   and places. List each in `keyset.json` and take out those that you do not need. Then change
+   styles and legends.
 3. **Add the keyboard as a [placement](layouts.md#placements)** early. From then on `fusio validate`
    also lists the caps that it lacks, and `fusio preview` draws it. If the kits are to fit several
    keyboards, make a placement for each. What it lacks is then the list of keys for an extra kit.
-   If they are to fit as many as possible, `fusio coverage lantern --qmk` says [which caps win the
-   most](layouts.md#all-keyboards-of-qmk).
+   If they are to fit as many built-in keyboards as possible, `fusio coverage lantern --all` says
+   [which caps win the most](layouts.md#all-built-in-keyboards).
    Read the `notes` of an import: they say which legends and rows are a guess.
 4. **Validate** until there are no problems. All are listed at once, so fix all before you run it
    again. If a message is not enough, look up its code in `fusio guide problems`.
@@ -70,12 +72,8 @@ A project can be valid and still be wrong. Look for
 
 ## Short answers
 
-- `fusio import qmk` with a board that has several layouts lists them. Take the one that the
-  keyboard has, and not `LAYOUT_all`, which has all options at once. If `loads` is `false` in the
-  answer, take one of its `layouts_that_load`.
 - `fusio coverage` without `--json` lists only what is not as the keyboard was designed. With it,
-  every seat is listed. With `--qmk --json` it is over a megabyte, with every keyboard: take the
-  fields that you need.
+  every seat is listed. With `--all --json` it surveys every built-in curated keyboard offline.
 - `fusio list legends` has some 200 lines. Search it for the key that you need.
 - `fusio cap template` writes an SVG that explains in a comment how to draw on it.
 
@@ -85,7 +83,7 @@ A project can be valid and still be wrong. Look for
 | --- | --- |
 | [Project files](format.md) | the folder, and every field of `keyset.json` and the kits |
 | [Legends, icons and novelties](surface.md) | what a cap prints: scripts, fonts, your own artwork |
-| [Keyboards](layouts.md) | layout files, imports from QMK and KLE, coverage, placements, cases |
+| [Keyboards](layouts.md) | layout files, imports from KLE, coverage, placements, cases |
 | [Profiles, caps and meshes](profiles.md) | rows, sizes, shapes, homing marks, mesh files |
 | [Materials and colour](materials.md) | metallic plastics, inks, what each output shows |
 | [Problems](problems.md) | every code, and what to do about it |

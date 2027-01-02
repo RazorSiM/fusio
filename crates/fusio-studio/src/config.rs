@@ -155,6 +155,23 @@ pub fn usual_file() -> Option<PathBuf> {
     Some(folder?.join("fusio").join("studio.json"))
 }
 
+/// The folder where Fusio keeps per-user cache data (such as Studio sessions).
+#[must_use]
+pub fn cache_folder() -> Option<PathBuf> {
+    let set = |name: &str| {
+        let folder = env::var_os(name).map(PathBuf::from);
+        folder.filter(|folder| folder.is_absolute())
+    };
+    let folder = if cfg!(windows) {
+        set("LOCALAPPDATA")
+    } else if cfg!(target_os = "macos") {
+        home().map(|home| home.join("Library/Caches"))
+    } else {
+        set("XDG_CACHE_HOME").or_else(|| Some(home()?.join(".cache")))
+    };
+    Some(folder?.join("fusio"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -30,7 +30,7 @@ use crate::components::{
 };
 use crate::icons::colour;
 use crate::import;
-use crate::panel::Panel;
+use crate::panel::{AddKitTab, Panel};
 use crate::theme::{
     BASE, MD, MEDIUM, MONO, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SMALL, TINY, Tokens, XS, line,
 };
@@ -327,9 +327,13 @@ fn kits_sidebar(studio: &Studio) -> Element<'_, Message> {
     .spacing(6)
     .align_y(alignment::Vertical::Center);
     let kits_actions = row![
-        link(tokens, "+ Empty", Message::AddEmptyKit),
+        link(
+            tokens,
+            "+ Add Kit",
+            crate::kit_builder::tell(crate::kit_builder::Message::Open(AddKitTab::FromBoards)),
+        ),
         link(tokens, "+ ISO", crate::iso::tell(crate::iso::Message::Open)),
-        link(tokens, "+ Scaffold", Message::Open(Panel::Presets)),
+        link(tokens, "+ Empty", Message::AddEmptyKit),
         link(tokens, "+ Import", Message::InImport(import::Message::Open)),
     ]
     .spacing(8)
@@ -716,7 +720,8 @@ fn context_menu_popover(studio: &Studio) -> Option<Element<'_, Message>> {
     let mut group_counts: std::collections::BTreeMap<fusio_studio::kitting::KeyGroup, usize> =
         std::collections::BTreeMap::new();
     for &at in &studio.selected {
-        let g = fusio_studio::kitting::classify_legend(&studio.key(at).1.legend);
+        let key = studio.key(at).1;
+        let g = fusio_studio::kitting::classify_key(&key.legend, key.cap.shape());
         *group_counts.entry(g).or_default() += 1;
     }
     let keep_only = (group_counts.len() > 1).then(|| {
@@ -1352,7 +1357,14 @@ fn no_kit(tokens: &'static Tokens) -> Element<'static, Message> {
             tokens.muted
         ),
         space().height(2),
-        primary(tokens, "Add a Kit", "", Some(Message::Open(Panel::Presets))),
+        primary(
+            tokens,
+            "Add a Kit",
+            "",
+            Some(crate::kit_builder::tell(crate::kit_builder::Message::Open(
+                AddKitTab::FromBoards,
+            ))),
+        ),
     ];
     let content = content.spacing(8).align_x(alignment::Horizontal::Center);
     container(content).center(Length::Fill).into()

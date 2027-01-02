@@ -424,19 +424,35 @@ fn layouts() -> Vec<(Layout, usize, usize)> {
         .into_iter()
         .map(|(name, seats, openings, islands)| (layout(name, seats), openings, islands));
     let openings = |board: ExampleBoard| match board {
-        ExampleBoard::SeventyFiveAnsi | ExampleBoard::SeventyFiveWkl | ExampleBoard::FullAnsi => {
-            (9, 0)
-        }
+        ExampleBoard::SeventyFiveAnsi
+        | ExampleBoard::SeventyFiveIso
+        | ExampleBoard::SeventyFiveWkl
+        | ExampleBoard::TklF13Ansi
+        | ExampleBoard::TklF13Wkl
+        | ExampleBoard::TklF13Iso
+        | ExampleBoard::FullAnsi
+        | ExampleBoard::FullIso => (9, 0),
         ExampleBoard::TklAnsi
         | ExampleBoard::TklIso
         | ExampleBoard::TklTsangan
         | ExampleBoard::TklWkl
-        | ExampleBoard::Compact1800 => (8, 0),
+        | ExampleBoard::Compact1800
+        | ExampleBoard::Compact1800Iso
+        | ExampleBoard::Compact1800Southpaw => (8, 0),
         // One for each half, and one for the arrows. The islands are beside the column, and on the
-        // ISO one beside the Enter.
-        ExampleBoard::Alice => (2, 2),
+        // ISO one beside the Enter. Split 4x6 has an island on each half behind its thumb cluster.
+        ExampleBoard::Alice | ExampleBoard::AliceSplitBs | ExampleBoard::Split4x6 => (2, 2),
         ExampleBoard::AliceArrows | ExampleBoard::AliceArrowsIso => (3, 1),
-        ExampleBoard::Split3x6 => (2, 0),
+        ExampleBoard::Alice75 => (7, 1),
+        ExampleBoard::TklFrl => (3, 0),
+        ExampleBoard::SixtyFiveXt
+        | ExampleBoard::Split3x6
+        | ExampleBoard::Split3x5
+        | ExampleBoard::Split4x6Splay
+        | ExampleBoard::SplitThumb76
+        | ExampleBoard::SplitOrtho4x12
+        | ExampleBoard::Split60Staggered
+        | ExampleBoard::Split65Staggered => (2, 0),
         _ => (1, 0),
     };
     let examples = ExampleBoard::ALL.iter().map(|&board| {
@@ -556,6 +572,23 @@ fn every_layout_has_a_sound_body() {
             let plan = Plan::new(&layout, &design).unwrap();
             let of_outlines: Vec<Plan> = outlines.iter().map(Plan::of).collect();
             assert_eq!(plan, of_outlines, "{name}");
+        }
+    }
+}
+
+#[test]
+fn every_example_board_has_a_sound_body_and_clearance_in_sa() {
+    let design = Design::default();
+    for &board in ExampleBoard::ALL {
+        let mut layout = Layout::new(&board.layout(), "example", ProfileId::Sa).unwrap();
+        let (body, outlines) = body(&mut layout, &design);
+        let name = format!("{} (SA)", layout.name);
+        assert_eq!(outlines.len(), pieces(&layout), "{name}");
+        body_checks::check(&name, &body, &outlines, &design);
+        stands_flat(&name, &body, &layout, &design);
+        feet_have_room(&layout, &body, &design);
+        for at_a_wall in caps_have_room(&layout, &body, &design) {
+            assert!(at_a_wall > 0, "{name}");
         }
     }
 }
@@ -947,6 +980,10 @@ fn a_small_body_is_only_as_round_as_its_leaning_walls_have_room_for() {
 type Change = fn(&mut Design);
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "sweeps 34 design parameters across all layouts"
+)]
 fn any_number_can_be_tuned() {
     let changes: [(&str, Change); 34] = [
         ("typing angle 0", |d| d.typing_angle_deg = 0.0),
@@ -1032,8 +1069,13 @@ fn any_number_can_be_tuned() {
             if name == "one key with plinth inset 12" {
                 continue;
             }
-            // The halves of the example are as far apart as the usual frame needs, and not this one.
-            if name == "Split 3x6 with side 20" {
+            // The halves of these splits are as far apart as the usual frame needs, and not this one.
+            if matches!(
+                name.as_str(),
+                "Split 3x6 with side 20"
+                    | "Split 3x5 with side 20"
+                    | "Split 4x6 Splay with side 20"
+            ) {
                 let found = obstacles(&layout, true, &design);
                 assert!(matches!(found[..], [Obstacle::HalvesTooClose(Some(_))]));
                 assert!(Body::new(&layout, &design).is_none());

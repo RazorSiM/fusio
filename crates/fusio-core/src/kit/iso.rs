@@ -20,7 +20,7 @@ use std::sync::OnceLock;
 
 use super::keyset::Keyset;
 use super::kit::usual_homing;
-use super::templates::KitPreset;
+use super::templates;
 use crate::profile::SculptRow::{self, R1, R2, R3, R4};
 use crate::profile::bottom_row::Rows;
 use crate::profile::spec::CapSpec;
@@ -83,7 +83,7 @@ registry! {
 registry! {
     /// A named multi-region ISO kit bundle, combining and deduplicating its member locales.
     pub enum IsoBundle ("ISO bundle") {
-        /// Physical ISO conversion keys for an ANSI base kit (ISO Enter, 1.25u Shift, `AltGr`, ISO #, ISO \).
+        /// Physical ISO conversion keys for an ANSI base kit (ISO Enter, 1.25u Shift, 1.25u/1u/1.5u `AltGr`, ISO #, ISO \).
         IsoAddon = "iso-addon",
         /// Nordic: Swedish/Finnish, Danish, and Norwegian.
         Nordic = "nordic",
@@ -102,10 +102,10 @@ registry! {
     pub enum IsoMods ("ISO mods") {
         /// Language keys only (no ISO Enter, 1.25u Shift, or `AltGr`).
         None = "none",
-        /// Accent ISO Enter, 1.25u Left Shift, and `AltGr`.
+        /// Accent ISO Enter, 1.25u Left Shift, and 1.25u/1u/1.5u `AltGr`.
         #[default]
         Basic = "basic",
-        /// Both accent and mod ISO Enter, 1.25u Left Shift, and `AltGr`.
+        /// Both accent and mod ISO Enter, 1.25u Left Shift, and 1.25u/1u/1.5u `AltGr`.
         Both = "both",
     }
 }
@@ -686,7 +686,7 @@ pub struct IsoSeat {
     pub style: &'static str,
     /// Width in units (1.0 for all main-block keys, 1.25 for `AltGr`).
     pub width: f64,
-    /// Whether this seat already exists on a US-ANSI `tkl-base` kit with the same row and legend.
+    /// Whether this seat already exists on a US-ANSI `base` kit with the same row and legend.
     pub in_ansi: bool,
 }
 
@@ -927,7 +927,7 @@ impl ResolvedLocale {
         self.overrides.get(seat).map(String::as_str)
     }
 
-    /// Every main-block cap `(seat, legend)` that differs from a US-ANSI `tkl-base` kit (including
+    /// Every main-block cap `(seat, legend)` that differs from a US-ANSI `base` kit (including
     /// `ISO #`, `ISO \`, and any sculpt-row alpha swaps such as R2 `Z` / R4 `Y`).
     #[must_use]
     pub fn delta_caps(&self) -> Vec<(&'static IsoSeat, String)> {
@@ -955,7 +955,7 @@ pub struct IsoKitOptions<'a> {
     pub rows: Rows,
     /// When true, build a full standalone 88-key localized TKL ISO kit (requires exactly 1 locale).
     pub full: bool,
-    /// Which physical ISO conversion keys (ISO Enter, 1.25u Shift, `AltGr`) to include in add-on mode.
+    /// Which physical ISO conversion keys (ISO Enter, 1.25u Shift, 1.25u/1u/1.5u `AltGr`) to include in add-on mode.
     pub iso_mods: IsoMods,
     /// Optional existing keyset for style remapping and (when `dedupe` is true in add-on mode)
     /// deduplicating caps already supplied.
@@ -1007,7 +1007,7 @@ pub fn build_iso_kit(options: IsoKitOptions<'_>) -> Result<IsoKitBuilt, Validati
 
     if options.full {
         let locale = &options.locales[0];
-        let mut kit = KitPreset::Iso.kit_of(options.rows);
+        let mut kit = templates::tkl_iso_kit(options.rows);
         kit.name = kit_name;
         kit.legends = options.legends;
         for key in &mut kit.keys {
@@ -1078,16 +1078,18 @@ pub fn build_iso_kit(options: IsoKitOptions<'_>) -> Result<IsoKitBuilt, Validati
 
     let mut keys: Vec<KeyEntry> = by_row.into_values().flatten().collect();
 
-    // Append physical ISO conversion keys (ISO Enter, 1.25u Shift, AltGr).
+    // Append physical ISO conversion keys (ISO Enter, 1.25u Shift, 1.25u/1u/1.5u AltGr).
     let mut phys: Vec<KeyEntry> = Vec::new();
     if options.iso_mods != IsoMods::None {
         let mut shift = KeyEntry::new(0.0, 0.0, R4, MOD, "Shift");
         shift.w = 1.25;
         phys.push(shift);
 
-        let mut altgr = KeyEntry::new(0.0, 0.0, options.rows.bottom, MOD, "AltGr");
-        altgr.w = 1.25;
-        phys.push(altgr);
+        for width in [1.25, 1.0, 1.5] {
+            let mut altgr = KeyEntry::new(0.0, 0.0, options.rows.bottom, MOD, "AltGr");
+            altgr.w = width;
+            phys.push(altgr);
+        }
 
         let mut accent_enter = KeyEntry::new(0.0, 0.0, R3, ACCENT, "Enter");
         accent_enter.w = 1.5;
@@ -1291,7 +1293,7 @@ fn seat_homing_override(
     }
 }
 
-/// Whether a US-ANSI `tkl-base` kit already supplies this cap on the exact same sculpt row with
+/// Whether a US-ANSI `base` kit already supplies this cap on the exact same sculpt row with
 /// matching homing, and the original ANSI seat itself is remapped away in `locale` (so that cap is
 /// free to reuse without duplication).
 fn is_reused_from_ansi(

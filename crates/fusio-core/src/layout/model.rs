@@ -300,6 +300,14 @@ impl Layout {
         let boxes = self.seats.iter().map(|seat| seat.footprint().bounds());
         boxes.reduce(|a, b| a.union(b)).unwrap_or_default()
     }
+
+    /// Whether this layout has physical ISO seats (ISO Enter, `ISO #`, or `ISO \`).
+    #[must_use]
+    pub fn is_iso(&self) -> bool {
+        self.seats
+            .iter()
+            .any(|s| s.cap.shape() == CapShape::Iso || matches!(s.legend(), "ISO #" | "ISO \\"))
+    }
 }
 
 impl Seat {

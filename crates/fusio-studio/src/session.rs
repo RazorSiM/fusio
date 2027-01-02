@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use fusio_core::qmk::archive::Cache;
 use fusio_core::{FusioError, files};
 use serde::{Deserialize, Serialize};
 
+use crate::config;
 use crate::disk::{hash, hex};
 
 /// A part of the studio.
@@ -115,7 +115,7 @@ fn file_of(sessions: &Path, project: &Path) -> PathBuf {
 /// The folder that they are in, among Fusio's caches.
 #[must_use]
 pub fn usual_folder() -> Option<PathBuf> {
-    Some(Cache::of_this_system().ok()?.folder.join("sessions"))
+    Some(config::cache_folder()?.join("sessions"))
 }
 
 #[cfg(test)]

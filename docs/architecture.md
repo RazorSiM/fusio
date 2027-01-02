@@ -27,8 +27,7 @@ icons, novelties          +--layout-->  caps on seats, coverage
 | `schema` | the JSON files as Rust types, and their JSON Schemas |
 | `registry` | closed sets of names (rows, shapes, icons) that are enums in Rust, JSON and the command line |
 | `error` | `Diagnostic`: file, path, code and message of a problem, and lists of them |
-| `kit` | loads a project (`Keyset::load`) and finds all problems, ready-made kits, KLE import, and what every import has to find out |
-| `qmk` | QMK's repository: fetching and reading its archive, its boards, their legends, all that as a layout, and all boards for a survey |
+| `kit` | loads a project (`Keyset::load`) and finds all problems, layout-driven composition (`kit::compose`), composable ISO locales (`kit::iso`), ready-made kits, KLE import, and what every import has to find out |
 | `profile` | a cap's name (`CapSpec`), the profiles' design numbers, and the rules that make a cap and its underside from them |
 | `mesh` | cap meshes, booleans for caps of several parts, `.glb`, `.obj` and `.stl` |
 | `surface` | fonts, icons, legends, novelties, and the legend atlas |
@@ -53,9 +52,8 @@ are `kit::keyset::Keyset`, `profile::spec::CapSpec` and `manifest::Export`.
 | SVG and drawing | `resvg` with `usvg` and `tiny-skia`, `roxmltree` |
 | images | `png`, `image-webp` |
 | fingerprints | `sha2` |
-| QMK's archive | `flate2`, `tar` |
 
-The writers for `.glb`, `.obj` and `.stl` are Fusio's own. `avifenc`, curl and Blender are separate
+The writers for `.glb`, `.obj` and `.stl` are Fusio's own. `avifenc` and Blender are separate
 programs that it runs if they are there.
 
 ## Frames and units
@@ -83,9 +81,7 @@ table but for the scale from metres.
   `fingerprint` is a hash of the Fusio version, the target, `--underside` and the files that are used.
 - **`f64` inside**, `f32` only in mesh files.
 - **No system fonts.**
-- **No network**, but for one file: `fusio import qmk` and `fusio coverage --qmk` have curl fetch
-  QMK's repository, the first time and with `--refresh`, and Fusio Studio does when somebody asks for
-  it. Everything else, also a second import, works without one.
+- **No network**: every command, preview, and compatibility audit runs completely offline.
 
 ## Adding things
 
@@ -111,7 +107,7 @@ messages, and the compiler points at the places that have to handle it. Afterwar
   `names.rs` there, and lines in `tests/golden/legends_standard.tsv`.
 - **A ready-made kit:** a variant of `KitPreset` in `kit/templates.rs`.
 - **An example board:** a variant of `ExampleBoard` in `layout/mod.rs`, its rows in
-  `layout/boards.rs`, and a line in `tests/layout_boards.rs` with starter kits that cover it. It gets
+  `layout/boards.rs` (or `layout/boards/`), and a line in `tests/layout_boards.rs` with starter kits that cover it. It gets
   its case by itself. Only standard layouts go into the repository, written from their measures. In
   [the documents](layouts.md#the-example-boards) it has a row with a picture, which `node
   docs/images/make.mjs boards` draws.

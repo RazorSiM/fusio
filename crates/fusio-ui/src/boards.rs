@@ -3,7 +3,7 @@
 //! A keyboard goes by the name of its placement in `keyset.json`. One whose layout cannot be read is
 //! none of the loaded keyset, but it is in that file, and here is where somebody can repair it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use fusio_core::kit::keyset::Keyset;
@@ -11,7 +11,6 @@ use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::body::ANGLES;
 use fusio_core::layout::coverage::{SeatStatus, WornCap};
 use fusio_core::layout::model::TYPING_ANGLES;
-use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::{
     CaseEntry, CaseOptions, ColourRef, KeyboardCamera, KeyboardCameras, LayoutFile, LayoutRef,
     LocaleRef, Placement,
@@ -19,7 +18,7 @@ use fusio_core::schema::{
 use fusio_studio::audit::mark;
 use fusio_studio::compiled::{MissingCap, key_for};
 use fusio_studio::edit::Edit;
-use fusio_studio::keyboards::{self, New, Taken};
+use fusio_studio::keyboards;
 use fusio_studio::kitting;
 use fusio_studio::seats::Seats;
 use iced::Size;
@@ -28,17 +27,139 @@ use crate::app::{self, Studio, Tab};
 use crate::audit::{self, Counting};
 use crate::jobs::{self, Picture};
 use crate::typing::{Field, number};
-use crate::views::inspector::capital;
+
+/// Human-readable title for a suggested per-board add-on kit (using curated board names and
+/// locale titles instead of raw slugs).
+pub(crate) fn addon_kit_title(
+    placement_name: &str,
+    placement: &Placement,
+    draft: &fusio_studio::draft::ProjectDraft,
+) -> String {
+    let base = match &placement.layout {
+        LayoutRef::Example(board) => crate::views::wizard::board_name(*board).to_owned(),
+        LayoutRef::File(_) => humanize_slug(placement_name),
+    };
+    let Some(locale) = &placement.locale else {
+        return sanitize_addon_title(&base);
+    };
+    let suffix = match locale {
+        LocaleRef::Builtin(fusio_core::kit::iso::IsoLocale::Iso) => {
+            return sanitize_addon_title(&base);
+        }
+        LocaleRef::Builtin(loc) => {
+            let title = loc.title();
+            if base.to_ascii_lowercase().contains("iso") {
+                title.strip_suffix(" ISO").unwrap_or(title).to_owned()
+            } else {
+                title.to_owned()
+            }
+        }
+        LocaleRef::File(path) => {
+            if let Some(name) = draft.locales.get(path).map(|f| clean_title_chars(&f.name))
+                && name.chars().any(char::is_alphanumeric)
+            {
+                name
+            } else {
+                let stem = std::path::Path::new(path)
+                    .file_stem()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                humanize_slug(&stem)
+            }
+        }
+    };
+    let clean_suffix = clean_title_chars(&suffix);
+    if clean_suffix.is_empty() {
+        sanitize_addon_title(&base)
+    } else {
+        sanitize_addon_title(&format!("{base} ({clean_suffix})"))
+    }
+}
+
+/// Normalize slashes, strip forbidden/control characters, collapse whitespace, and trim
+/// leading/trailing dashes and trailing dots without substituting fallback names.
+fn clean_title_chars(raw: &str) -> String {
+    const FORBIDDEN: &str = r#"\:*?"<>|"#;
+    let normalized = raw.replace(" / ", " - ").replace('/', "-");
+    let mut cleaned = String::with_capacity(normalized.len());
+    let mut last_space = false;
+    for ch in normalized.chars() {
+        if FORBIDDEN.contains(ch) || ch.is_control() {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !last_space && !cleaned.is_empty() {
+                cleaned.push(' ');
+                last_space = true;
+            }
+        } else {
+            cleaned.push(ch);
+            last_space = false;
+        }
+    }
+    cleaned
+        .trim()
+        .trim_matches('-')
+        .trim_end_matches('.')
+        .trim()
+        .to_owned()
+}
+
+/// Replace or strip characters that `fusio_core::files::unfit` rejects (and avoid the reserved
+/// `"Overview"` kit name) so the previewed title and created `KitFile.name` always match without
+/// silently falling back to a raw hyphenated slug.
+fn sanitize_addon_title(raw: &str) -> String {
+    let cleaned = clean_title_chars(raw);
+    if cleaned.eq_ignore_ascii_case("Overview") {
+        return "Overview Add-on".to_owned();
+    }
+    if cleaned.is_empty() || fusio_core::files::unfit(&cleaned).is_some() {
+        "Add-on".to_owned()
+    } else {
+        cleaned
+    }
+}
+
+fn humanize_slug(slug: &str) -> String {
+    slug.split(['-', '_'])
+        .filter(|part| !part.is_empty())
+        .map(|part| match part.to_ascii_lowercase().as_str() {
+            "tkl" => "TKL".to_owned(),
+            "iso" => "ISO".to_owned(),
+            "ansi" => "ANSI".to_owned(),
+            "hhkb" => "HHKB".to_owned(),
+            "wkl" => "WKL".to_owned(),
+            "xt" => "XT".to_owned(),
+            "frl" => "FRL".to_owned(),
+            "uk" => "UK".to_owned(),
+            "us" => "US".to_owned(),
+            _ => {
+                let mut chars = part.chars();
+                match chars.next() {
+                    Some(first) => {
+                        let mut out = first.to_uppercase().to_string();
+                        out.push_str(chars.as_str());
+                        out
+                    }
+                    None => String::new(),
+                }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
 
 /// What scrolls if there are many keyboards.
 pub const CARDS: &str = "keyboards";
+/// Stable widget ID for the built-in board search input.
+pub const SEARCH: &str = "boards-search";
 
 /// How many pictures of keyboards are drawn at once.
 const AT_ONCE: usize = 2;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// See the keyboards, or what the kits cover of QMK's.
+    /// See the keyboards, or what the kits cover of the built-in curated boards.
     See(View),
     /// See a keyboard, by the name of its placement.
     Choose(String),
@@ -47,13 +168,7 @@ pub enum Message {
 
     /// This is what somebody looks for.
     Search(String),
-    /// See or hide the layouts that a keyboard of QMK's has.
-    Unfold(String),
     AddExample(ExampleBoard),
-    /// Take one of QMK's keyboards, with one of its layouts if it has several.
-    Take(String, Option<String>),
-    /// What came of taking the keyboard of this name.
-    Took(String, Result<Box<Taken>, String>),
     /// What there was to know about it is known.
     HideNotes,
 
@@ -125,7 +240,7 @@ impl Message {
     /// Whether it only tells what has come of something, and nobody has done anything.
     pub fn is_passive(&self) -> bool {
         match self {
-            Self::Over(_) | Self::CardSized(_) | Self::Drawn(..) | Self::Took(..) => true,
+            Self::Over(_) | Self::CardSized(_) | Self::Drawn(..) => true,
             Self::InAudit(message) => message.is_passive(),
             _ => false,
         }
@@ -232,10 +347,6 @@ pub struct Boards {
     is_sought: bool,
 
     pub search: String,
-    /// The keyboard of QMK's whose layouts show.
-    pub unfolded: Option<String>,
-    /// The keyboards that are being taken in, in the order that somebody clicked them.
-    pub taking: Vec<String>,
     /// What there is to know about the keyboard that was taken in last, with its name.
     notes: Option<(String, Vec<String>)>,
 
@@ -262,8 +373,8 @@ pub struct Boards {
 
     cards: BTreeMap<String, Card>,
     card_size: Size,
-    /// What tells whether QMK's keyboards have to be counted again.
-    mark: Option<u64>,
+    /// What tells whether the curated compatibility audit has to be counted again.
+    pub(crate) mark: Option<u64>,
     pub counting: Counting,
 }
 
@@ -344,11 +455,6 @@ pub fn tell(message: Message) -> app::Message {
 }
 
 impl Studio {
-    /// The archive that was read last, and the mark of what is to be counted.
-    pub fn to_count(&self) -> Option<(&Arc<Archive>, u64)> {
-        Some((self.catalogue.as_ref()?.archive(), self.boards.mark?))
-    }
-
     /// Something happened in this part.
     pub fn in_boards(&mut self, message: Message) {
         match message {
@@ -361,15 +467,8 @@ impl Studio {
 
             Message::Search(text) => {
                 self.boards.search = text;
-                self.boards.unfolded = None;
             }
-            Message::Unfold(name) => {
-                let is_open = self.boards.unfolded.as_ref() == Some(&name);
-                self.boards.unfolded = (!is_open).then_some(name);
-            }
-            Message::AddExample(board) => self.add_board(New::Example(board), Vec::new()),
-            Message::Take(board, layout) => self.take_board(board, layout),
-            Message::Took(board, taken) => self.took(&board, taken),
+            Message::AddExample(board) => self.add_board(board, Vec::new()),
             Message::HideNotes => self.boards.notes = None,
 
             Message::CardSized(size) => self.boards.card_size = size,
@@ -563,8 +662,17 @@ impl Studio {
 
     // ------------------------------------------------------------------------ getting another
 
-    fn add_board(&mut self, new: New, notes: Vec<String>) {
-        let Some((name, edit)) = keyboards::adding(&self.project, new) else {
+    pub(crate) fn add_board(&mut self, board: ExampleBoard, notes: Vec<String>) {
+        self.add_board_with_locale(board, None, notes);
+    }
+
+    pub(crate) fn add_board_with_locale(
+        &mut self,
+        board: ExampleBoard,
+        locale: Option<fusio_core::schema::LocaleRef>,
+        notes: Vec<String>,
+    ) {
+        let Some((name, edit)) = keyboards::adding_with_locale(&self.project, board, locale) else {
             return;
         };
         if self.edited(false, |_| edit) {
@@ -578,7 +686,6 @@ impl Studio {
             boards.is_sought = true;
             boards.notes = Some((name.clone(), notes));
             boards.search.clear();
-            boards.unfolded = None;
             boards.view = View::Placements;
             boards.question = has_missing.then(|| DeltaQuestion::for_board(&name, true));
         }
@@ -708,7 +815,7 @@ impl Studio {
                 })
             }
             DeltaChoice::NewKit => {
-                let title = capital(&question.board);
+                let title = addon_kit_title(&question.board, &placement, self.project.now());
                 let (new_id, add_empty) = kitting::empty_kit_edit(&self.keyset, &title);
                 let Edit::AddKit { id, mut kit, at } = add_empty else {
                     return Err("could not create a new kit".to_owned());
@@ -838,35 +945,6 @@ impl Studio {
             let mut seats = seats.0.iter();
             seats.position(|own| own.report.seat == seat)
         });
-    }
-
-    fn take_board(&mut self, board: String, layout: Option<String>) {
-        let Some(catalogue) = self.catalogue.clone() else {
-            return;
-        };
-        // A second click would add it twice.
-        if self.boards.taking.contains(&board) {
-            return;
-        }
-        let rows = self.keyset.rows();
-        self.boards.taking.push(board.clone());
-        self.later(move |tell_all| {
-            let taken = keyboards::take(catalogue.archive(), &board, layout.as_deref(), rows);
-            tell_all(tell(Message::Took(board, taken.map(Box::new))));
-        });
-    }
-
-    fn took(&mut self, board: &str, taken: Result<Box<Taken>, String>) {
-        self.boards.taking.retain(|own| own != board);
-        match taken {
-            Ok(taken) => {
-                let notes = taken.notes.iter().map(|note| capital(&note.message));
-                // Hundreds of keys can have the same to say.
-                let notes: BTreeSet<String> = notes.collect();
-                self.add_board(New::Taken(taken), notes.into_iter().collect());
-            }
-            Err(why) => self.refused = Some(format!("{board} cannot be taken: {why}")),
-        }
     }
 
     // ----------------------------------------------------------------------------- its seats
@@ -1094,7 +1172,6 @@ impl Studio {
             self.boards.open = None;
             self.boards.over = None;
         }
-        self.list_qmk();
         self.follow_keyset();
         self.follow_open();
         self.draw_cards();

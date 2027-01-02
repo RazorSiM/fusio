@@ -1,8 +1,8 @@
-//! Taking in a keyboard or a kit from elsewhere: from QMK, or from Keyboard Layout Editor.
+//! Taking in a keyboard or a kit from Keyboard Layout Editor (KLE / KLE-NG).
 //!
-//! What is asked for is a [`Wanted`]. Finding it, turning it into Fusio's own file and drawing that is
-//! done beside the window, one after the other, and is a [`Seen`]. The project changes only when
-//! somebody imports it, by one step.
+//! What is asked for is a [`Wanted`]. Turning it into Fusio's own file and drawing it happens
+//! beside the window, one after the other, producing a [`Seen`]. The project changes only when
+//! somebody imports it, as one undoable step.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -16,22 +16,19 @@ use fusio_core::layout::coverage::Totals;
 use fusio_core::layout::model::{Layout, TYPING_ANGLES};
 use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::Subject;
-use fusio_studio::catalogue::{Catalogue, Listed, first_choice};
 use fusio_studio::compiled::compile;
 use fusio_studio::draft::ProjectDraft;
 use fusio_studio::incoming::{self, Told};
 use fusio_studio::scaffold::said;
 use fusio_studio::seats::fit;
-use iced::widget::{operation, text_editor};
-use iced::{Size, Task};
+use iced::Size;
+use iced::widget::text_editor;
 
 use crate::app::{self, Shown, Studio};
 use crate::components::COMMAND;
 use crate::jobs::Picture;
 use crate::typing::number;
 
-/// The most keyboards that are listed at once. Whoever looks further types more of the name.
-const MOST: usize = 60;
 /// How the names of Keyboard Layout Editor's files end.
 pub const KLE_FILES: [&str; 3] = ["json", "txt", "kle"];
 /// A file that is larger is no keyboard. The largest that people draw have a hundredth of it.
@@ -39,26 +36,16 @@ const LARGEST: u64 = 4_000_000;
 
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Ask what to take in.
+    /// Open the KLE importer.
     Open,
-    OpenOn(Source),
     /// Open with an explicit KLE target and optional file (e.g. from the Hub import picker).
     OpenWith {
-        source: Source,
         target: Target,
         file: Option<PathBuf>,
     },
     /// A layout of Keyboard Layout Editor was dropped on the window.
     Dropped(PathBuf),
     Close,
-    Show(Source),
-
-    /// Look for a keyboard of QMK that has this in its name.
-    Search(String),
-    /// Take this keyboard.
-    Choose(String),
-    /// One of the layouts that it can have.
-    Variant(String),
 
     /// Ask for a file of Keyboard Layout Editor.
     Browse,
@@ -87,14 +74,6 @@ pub enum News {
     Seen(Box<Wanted>, Arc<Seen>),
 }
 
-/// Where something is taken from.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Source {
-    #[default]
-    Qmk,
-    Kle,
-}
-
 /// What becomes of a file of Keyboard Layout Editor.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Target {
@@ -110,7 +89,9 @@ pub enum Target {
 /// What somebody wants to see and may take in.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wanted {
-    what: What,
+    text: Arc<str>,
+    name: String,
+    target: Target,
     /// 0 for a kit, which does not lean.
     angle: f64,
     /// Of which time it is, see [`Import::time`].
@@ -119,20 +100,9 @@ pub struct Wanted {
     scale: f32,
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum What {
-    /// A keyboard of QMK, and which of its layouts. `None`: the first that can be used.
-    Board(String, Option<String>),
-    /// A text, and what it is called if it does not say that.
-    Text(Arc<str>, String, Target),
-}
-
 /// What that is.
 #[derive(Debug, Default)]
 pub struct Seen {
-    /// The layouts of the keyboard, how many keys they have, and whether they can be used.
-    pub variants: Vec<(String, usize, bool)>,
-    pub variant: Option<String>,
     /// Fusio's own file, or everything that is wrong, in plain words.
     pub found: Option<Result<Found, Vec<String>>>,
     pub notes: Vec<Told>,
@@ -150,18 +120,11 @@ pub enum Found {
     Both(KitImport, LayoutImport),
 }
 
-/// What is asked and found, while that is open.
+/// What is asked and found, while the importer is open.
 #[derive(Debug)]
 pub struct Import {
     pub is_open: bool,
-    pub source: Source,
     pub target: Target,
-
-    pub search: String,
-    pub hits: Hits,
-    /// The name of the keyboard that is chosen.
-    pub board: Option<String>,
-    variant: Option<String>,
 
     /// The text of a KLE file as it is edited, as it is read, and the name of that file.
     pub text: text_editor::Content,
@@ -179,35 +142,19 @@ pub struct Import {
     /// The free names for what is seen.
     free_file: String,
     free_kit_name: String,
-    /// Counts how often the project or QMK's keyboards may have changed, so that an answer from before
-    /// that does not count as one of now.
+    /// Counts how often the project may have changed, so stale answers are ignored.
     time: u64,
     /// The last answer, and what it is to. It stays until there is another one.
     seen: Option<(Wanted, Arc<Seen>)>,
     looking_at: Option<Wanted>,
     size: Size,
-    /// Whether it has just opened, and somebody begins to type.
-    begins: bool,
-}
-
-/// The keyboards that a search has found.
-#[derive(Debug, Clone, Default)]
-pub struct Hits {
-    pub boards: Vec<Listed>,
-    pub count: usize,
-    pub is_guess: bool,
 }
 
 impl Default for Import {
     fn default() -> Self {
         Self {
             is_open: false,
-            source: Source::default(),
             target: Target::default(),
-            search: String::new(),
-            hits: Hits::default(),
-            board: None,
-            variant: None,
             text: text_editor::Content::new(),
             kle: "".into(),
             origin: None,
@@ -222,7 +169,6 @@ impl Default for Import {
             seen: None,
             looking_at: None,
             size: Size::ZERO,
-            begins: false,
         }
     }
 }
@@ -237,9 +183,9 @@ impl Import {
 
     /// The same for what is asked for. Whatever is typed there, a kit has no angle.
     fn leaning(&self) -> Option<f64> {
-        match (self.source, self.target) {
-            (Source::Kle, Target::Kit) => Some(0.0),
-            _ => self.angle(),
+        match self.target {
+            Target::Kit => Some(0.0),
+            Target::Layout | Target::Both => self.angle(),
         }
     }
 
@@ -253,36 +199,22 @@ impl Import {
         self.kit_name.as_deref().unwrap_or(&self.free_kit_name)
     }
 
-    /// Whether somebody has chosen anything.
+    /// Whether somebody has pasted or loaded KLE data.
     pub fn has_choice(&self) -> bool {
-        match self.source {
-            Source::Qmk => self.board.is_some(),
-            Source::Kle => !self.kle.is_empty(),
-        }
+        !self.kle.is_empty()
     }
 
-    /// What is seen, and whether it is what is asked for now. Until that is there, it is what was asked
-    /// for before.
+    /// What is seen, and whether it is what is asked for now. Until that is there, it is what was
+    /// asked for before.
     pub fn seen(&self) -> Option<(&Seen, bool)> {
-        let what = self.what()?;
         let (wanted, seen) = self.seen.as_ref()?;
-        let is_same =
-            wanted.what == what && self.leaning() == Some(wanted.angle) && wanted.time == self.time;
+        let name = self.origin.as_deref().unwrap_or("Imported");
+        let is_same = wanted.text == self.kle
+            && wanted.name == name
+            && wanted.target == self.target
+            && self.leaning() == Some(wanted.angle)
+            && wanted.time == self.time;
         Some((&**seen, is_same))
-    }
-
-    /// The layouts of the keyboard that is chosen, and which of them it is. None as long as only
-    /// another keyboard was looked at.
-    pub fn variants(&self) -> (&[(String, usize, bool)], Option<&String>) {
-        let board = self.board.as_deref();
-        let seen = self.seen.as_ref().filter(|(wanted, _)| match &wanted.what {
-            What::Board(own, _) => Some(&**own) == board,
-            What::Text(..) => false,
-        });
-        seen.map_or((&[], None), |(_, seen)| {
-            let chosen = self.variant.as_ref().or(seen.variant.as_ref());
-            (&seen.variants, chosen)
-        })
     }
 
     /// What was found out may be another thing now.
@@ -298,59 +230,21 @@ impl Import {
         found.filter(|_| is_current)
     }
 
-    fn what(&self) -> Option<What> {
-        match self.source {
-            Source::Qmk => Some(What::Board(self.board.clone()?, self.variant.clone())),
-            Source::Kle => {
-                if self.kle.is_empty() {
-                    return None;
-                }
-                let name = self.origin.clone().unwrap_or_else(|| "Imported".to_owned());
-                Some(What::Text(Arc::clone(&self.kle), name, self.target))
-            }
-        }
-    }
-
     fn wanted(&self, scale: f32) -> Option<Wanted> {
-        let has_room = self.size.width > 0.0 && self.is_open;
+        let has_room = self.size.width > 0.0 && self.is_open && !self.kle.is_empty();
+        if !has_room {
+            return None;
+        }
+        let name = self.origin.clone().unwrap_or_else(|| "Imported".to_owned());
         Some(Wanted {
-            what: self.what().filter(|_| has_room)?,
+            text: Arc::clone(&self.kle),
+            name,
+            target: self.target,
             angle: self.leaning()?,
             time: self.time,
             size: self.size,
             scale,
         })
-    }
-
-    /// Find what is typed among QMK's keyboards.
-    fn search(&mut self, catalogue: Option<&Catalogue>) {
-        let Some(catalogue) = catalogue else {
-            return;
-        };
-        let found = catalogue.search(&self.search, MOST);
-        self.hits = Hits {
-            boards: found.boards.into_iter().cloned().collect(),
-            count: found.count,
-            is_guess: found.is_guess,
-        };
-    }
-
-    /// Begin in the field for a name, as soon as it is there.
-    pub fn begin(&mut self) -> Task<app::Message> {
-        if !std::mem::take(&mut self.begins) || self.source != Source::Qmk {
-            return Task::none();
-        }
-        let search = crate::views::import::SEARCH;
-        // What was looked for before is there, and gone with the first letter.
-        operation::focus(search).chain(operation::select_all(search))
-    }
-
-    fn choose(&mut self, board: Option<String>) {
-        if self.board != board {
-            self.board = board;
-            self.variant = None;
-            self.file = None;
-        }
     }
 }
 
@@ -359,7 +253,6 @@ impl Import {
 /// All that is needed to find something out beside the window.
 struct Look {
     wanted: Wanted,
-    catalogue: Option<Arc<Catalogue>>,
     folder: PathBuf,
     draft: ProjectDraft,
     /// The keyset in the colours that show.
@@ -370,10 +263,7 @@ struct Look {
 impl Look {
     fn run(&self) -> Seen {
         let mut seen = Seen::default();
-        let found = match &self.wanted.what {
-            What::Board(board, variant) => self.on_board(board, variant.as_deref(), &mut seen),
-            What::Text(text, name, target) => self.in_text(text, name, *target),
-        };
+        let found = self.in_text(&self.wanted.text, &self.wanted.name, self.wanted.target);
         let mut all_notes = Vec::new();
         let drawn = match &found {
             Ok(Found::Layout(import)) => {
@@ -406,41 +296,6 @@ impl Look {
             Err(error) => Err(vec![said(&error)]),
         });
         seen
-    }
-
-    fn on_board(
-        &self,
-        board: &str,
-        variant: Option<&str>,
-        seen: &mut Seen,
-    ) -> Result<Found, Vec<String>> {
-        let Some(catalogue) = &self.catalogue else {
-            return Err(Vec::new());
-        };
-        let rows = self.keyset.rows();
-        let variants = catalogue.variants(board, self.wanted.angle, rows);
-        let variants = variants.map_err(|error| vec![said(&error)])?;
-        let all = variants.iter();
-        let all = all.map(|of| (of.name.clone(), of.keys, of.import.is_ok()));
-        seen.variants = all.collect();
-        let named = variants.iter().find(|of| Some(&*of.name) == variant);
-        let chosen = named
-            .or_else(|| first_choice(&variants))
-            .or(variants.first());
-        let chosen = chosen.ok_or_else(Vec::new)?;
-        seen.variant = Some(chosen.name.clone());
-        let import = chosen.import.clone();
-        import.map(Found::Layout).map_err(|problems| {
-            let others = variants.iter().any(|of| of.import.is_ok());
-            let more = if others {
-                "Choose another layout variant above: there is one that can be used."
-            } else {
-                "This keyboard has no other layout that can be used."
-            };
-            let mut why = incoming::unusable(&problems);
-            why.push(more.to_owned());
-            why
-        })
     }
 
     fn in_text(&self, text: &str, name: &str, target: Target) -> Result<Found, Vec<String>> {
@@ -536,42 +391,23 @@ fn read(file: &Path) -> Result<String, String> {
 // ------------------------------------------------------------------------------- what is done
 
 impl Studio {
-    /// Something happened there.
+    /// Something happened in the KLE importer.
     pub fn in_import(&mut self, message: Message) {
-        let source = self.import.source;
         let import = &mut self.import;
         match message {
-            Message::Open => self.open_import(source),
-            Message::OpenOn(source) => self.open_import(source),
-            Message::OpenWith {
-                source,
-                target,
-                file,
-            } => {
-                self.open_import(source);
+            Message::Open => self.open_import(),
+            Message::OpenWith { target, file } => {
+                self.open_import();
                 self.import.target = target;
                 if let Some(file) = file {
                     self.read_file(file);
                 }
             }
             Message::Dropped(file) => {
-                self.open_import(Source::Kle);
+                self.open_import();
                 self.read_file(file);
             }
             Message::Close => import.is_open = false,
-            Message::Show(source) => import.source = source,
-            Message::Search(text) => {
-                import.search = text;
-                import.search(self.catalogue.as_deref());
-                let has_words = !import.search.trim().is_empty();
-                let best = import.hits.boards.first().filter(|_| has_words);
-                import.choose(best.map(|board| board.name.clone()));
-            }
-            Message::Choose(board) => import.choose(Some(board)),
-            Message::Variant(variant) => {
-                import.variant = Some(variant);
-                import.file = None;
-            }
             Message::Browse => {
                 let dialog = rfd::AsyncFileDialog::new()
                     .set_title("Import a file of Keyboard Layout Editor")
@@ -589,7 +425,6 @@ impl Studio {
                     import.kle = import.text.text().trim().into();
                 }
                 if import.kle.is_empty() {
-                    // The next text is another keyboard's.
                     (import.origin, import.file, import.kit_name) = (None, None, None);
                 }
             }
@@ -605,37 +440,11 @@ impl Studio {
         self.look_at_import();
     }
 
-    fn open_import(&mut self, source: Source) {
+    fn open_import(&mut self) {
         self.panel = None;
         let import = &mut self.import;
         import.is_open = true;
-        import.begins = true;
-        import.source = source;
-        // The project may be another one since it was open last.
         import.forget();
-        import.search(self.catalogue.as_deref());
-        // It is tried again if it has failed before.
-        self.in_qmk(crate::qmk::Message::Read);
-        self.list_qmk();
-    }
-
-    /// QMK's keyboards can be searched, for the first time or as there are newer ones.
-    pub fn import_listed(&mut self, is_first: bool) {
-        let import = &mut self.import;
-        if !import.is_open {
-            return;
-        }
-        // If there were none before, the field for a name is new.
-        import.begins = is_first;
-        import.search(self.catalogue.as_deref());
-        // Whoever has typed already gets the best one.
-        let has_words = !import.search.trim().is_empty();
-        let best = import.hits.boards.first().filter(|_| has_words);
-        if import.board.is_none() {
-            import.choose(best.map(|board| board.name.clone()));
-        }
-        import.forget();
-        self.look_at_import();
     }
 
     fn read_file(&mut self, file: PathBuf) {
@@ -658,11 +467,9 @@ impl Studio {
             News::Read(name, Err(why)) => {
                 import.unread = Some(format!("{name} cannot be read: {why}."));
             }
-            // It was asked for before the last import, which is done.
             News::Seen(wanted, _) if import.looking_at.as_ref() != Some(&*wanted) => {}
             News::Seen(wanted, seen) => {
                 import.looking_at = None;
-                // One from before somebody changed the project shows until there is another one.
                 self.name_import(&seen);
                 self.import.seen = Some((*wanted, seen));
             }
@@ -700,7 +507,6 @@ impl Studio {
         }
         self.import.looking_at = Some(wanted.clone());
         let look = Look {
-            catalogue: self.catalogue.clone(),
             folder: self.project.folder().to_owned(),
             draft: self.project.now().clone(),
             keyset: Arc::clone(&self.keyset),
@@ -759,7 +565,6 @@ impl Studio {
         };
         let path = self.import.file().to_owned();
         let is_placed = self.import.is_placed;
-        // Apply the kit edit to a temporary draft so the new placement includes the new kit too.
         let mut after_kit = now.clone();
         if new_kit.edit.apply(&mut after_kit).is_err() {
             return;
@@ -846,7 +651,6 @@ impl Studio {
     /// Close it, and begin with nothing when it opens again.
     fn close_import(&mut self) {
         self.import = Import {
-            source: self.import.source,
             target: self.import.target,
             time: self.import.time + 1,
             ..Import::default()

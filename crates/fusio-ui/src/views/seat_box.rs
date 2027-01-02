@@ -305,8 +305,8 @@ fn extra_notes(studio: &Studio, seat: &SeatAt, count_of: usize) -> Vec<String> {
         let only = audit.map_or(0, |a| a.lack_only(&seat.report.needs, legend(seat)));
         if only > 0 {
             notes.push(format!(
-                "{} of QMK lack only this cap",
-                count(only, "board")
+                "{} lack only this cap",
+                count(only, "built-in board")
             ));
         }
     } else if !seat.is_shown() {

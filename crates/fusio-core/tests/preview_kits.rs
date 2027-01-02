@@ -229,7 +229,7 @@ fn a_page_stands_alone_and_draws_what_repeats_once() {
             );
         }
     }
-    // 105 caps (TKL 87 + Numpad 18), and what is drawn of them.
+    // 146 caps (Base 126 + Numpad 20), and what is drawn of them.
     let symbols = |what: &str| {
         let ids = document
             .descendants()
@@ -237,11 +237,11 @@ fn a_page_stands_alone_and_draws_what_repeats_once() {
         ids.filter(|id| id.starts_with(what) && !id.contains("-g"))
             .count()
     };
-    assert_eq!(keys(&sheet.svg).len(), 105);
-    assert!(symbols("cherry") < 30, "{}", symbols("cherry"));
-    assert!(symbols("shadow") < 15, "{}", symbols("shadow"));
-    assert!(symbols("legend") < 105, "{}", symbols("legend"));
-    assert!(sheet.svg.len() < 500_000, "{}", sheet.svg.len());
+    assert_eq!(keys(&sheet.svg).len(), 146);
+    assert!(symbols("cherry") < 40, "{}", symbols("cherry"));
+    assert!(symbols("shadow") < 20, "{}", symbols("shadow"));
+    assert!(symbols("legend") < 146, "{}", symbols("legend"));
+    assert!(sheet.svg.len() < 750_000, "{}", sheet.svg.len());
 }
 
 #[test]

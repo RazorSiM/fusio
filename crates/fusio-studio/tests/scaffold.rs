@@ -88,7 +88,7 @@ fn check(starts: &[Start]) {
 #[test]
 fn every_choice_makes_a_project_without_problems() {
     let starts = all_starts();
-    assert_eq!(starts.len(), 5 * 11 * 7 * 3);
+    assert_eq!(starts.len(), 5 * (KitPreset::ALL.len() + 1) * 7 * 3);
     check(&starts);
 }
 
@@ -140,19 +140,23 @@ fn the_first_keyboard_is_one_that_the_kits_cover() {
         (outlook.keyboards, outlook.keyboard)
     };
     let best = FirstKeyboard::Best;
-    let base = [KitPreset::TklBase, KitPreset::Numpad];
+    let base = [KitPreset::Base, KitPreset::Numpad];
     let (all, chosen) = of(&base, best);
-    assert_eq!(all, [Board::FullAnsi, Board::TklAnsi, Board::SixtyAnsi]);
-    assert_eq!(chosen, Some(Board::FullAnsi), "it shows both kits");
+    assert_eq!(chosen, Some(Board::FullAnsi), "it shows both kits: {all:?}");
+    assert!(all.contains(&Board::TklAnsi) && all.contains(&Board::SixtyAnsi));
     let (_, chosen) = of(&base, FirstKeyboard::This(Board::SixtyAnsi));
     assert_eq!(chosen, Some(Board::SixtyAnsi));
     let (_, chosen) = of(&base, FirstKeyboard::This(Board::Alice));
     assert_eq!(chosen, Some(Board::FullAnsi), "these kits do not cover it");
     assert_eq!(of(&base, FirstKeyboard::None).1, None);
-    // No example board has only a numpad.
-    assert_eq!(of(&[KitPreset::Numpad], best), (vec![], None));
-    let (_, chosen) = of(&[KitPreset::Forty, KitPreset::Split], best);
-    assert_eq!(chosen, Some(Board::Split3x6));
+    // Numpad alone covers the standalone numpad board; ISO conversion alone covers no whole board.
+    assert_eq!(
+        of(&[KitPreset::Numpad], best),
+        (vec![Board::Numpad], Some(Board::Numpad))
+    );
+    assert_eq!(of(&[KitPreset::Iso], best), (vec![], None));
+    let (_, chosen) = of(&[KitPreset::Base, KitPreset::Ergo], best);
+    assert_eq!(chosen, Some(Board::SplitThumb76));
 }
 
 #[test]
@@ -166,12 +170,12 @@ fn a_profile_has_its_own_rows_and_brings_its_usual_one() {
     let caps = start.caps();
     start.set_profile(ProfileId::Sa);
     assert_eq!((start.bottom_row, start.rows().bottom), (None, R3));
-    assert_eq!(start.keys_of(KitPreset::Alice), 16, "one more than in R4");
+    assert_eq!(start.keys_of(KitPreset::Spacebars), 18);
     assert_eq!(caps, start.caps());
-    start.turn(KitPreset::Alice);
-    assert!(!start.kits.contains(&KitPreset::Alice));
-    start.turn(KitPreset::Alice);
-    assert!(start.kits.contains(&KitPreset::Alice));
+    start.turn(KitPreset::Spacebars);
+    assert!(!start.kits.contains(&KitPreset::Spacebars));
+    start.turn(KitPreset::Spacebars);
+    assert!(start.kits.contains(&KitPreset::Spacebars));
     start.kits.clear();
     let error = start.outlook("X").unwrap_err();
     assert!(error.to_string().contains("at least one kit"), "{error}");

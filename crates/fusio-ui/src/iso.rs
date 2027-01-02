@@ -15,7 +15,7 @@ use fusio_studio::kitting::{self, IsoDestination, IsoPlan};
 use fusio_studio::project::Project;
 
 use crate::app::{self, Studio};
-use crate::panel::Panel;
+use crate::panel::{AddKitTab, Panel};
 
 /// Widget ID for focusing the ISO kit name input.
 pub const KIT_NAME_ID: &str = "iso-kit-name-input";
@@ -335,6 +335,7 @@ struct PlanKey {
     full: bool,
     iso_mods: IsoMods,
     only_missing: bool,
+    into_kit: Option<String>,
     kit_name: String,
 }
 
@@ -346,6 +347,7 @@ impl PlanKey {
             full: iso.full,
             iso_mods: iso.iso_mods,
             only_missing: iso.only_missing,
+            into_kit: studio.kit_builder.into_kit.clone(),
             kit_name: iso.kit_name.clone(),
         }
     }
@@ -354,6 +356,7 @@ impl PlanKey {
         self.full == iso.full
             && self.iso_mods == iso.iso_mods
             && self.only_missing == iso.only_missing
+            && self.into_kit == studio.kit_builder.into_kit
             && self.kit_name == iso.kit_name
             && self.selected == iso.selected
             && self.stamp.matches(studio, &iso.custom_paths)
@@ -365,6 +368,7 @@ struct DeltasKey {
     selected: BTreeSet<IsoLocale>,
     iso_mods: IsoMods,
     only_missing: bool,
+    into_kit: Option<String>,
 }
 
 impl DeltasKey {
@@ -374,12 +378,14 @@ impl DeltasKey {
             selected: iso.selected.clone(),
             iso_mods: iso.iso_mods,
             only_missing: iso.only_missing,
+            into_kit: studio.kit_builder.into_kit.clone(),
         }
     }
 
     fn matches(&self, iso: &IsoBuilder, studio: &Studio) -> bool {
         self.iso_mods == iso.iso_mods
             && self.only_missing == iso.only_missing
+            && self.into_kit == studio.kit_builder.into_kit
             && self.selected == iso.selected
             && self.stamp.matches(studio, &iso.custom_paths)
     }
@@ -411,8 +417,6 @@ pub struct IsoBuilder {
     pub only_missing: bool,
     /// Optional kit display name when creating a new kit (`""` uses auto-suggested title).
     pub kit_name: String,
-    /// `None` = create a new kit; `Some(id)` = append cleanly into an existing kit.
-    pub into_kit: Option<String>,
     /// Whether to also add localized `TklIso` board placement(s) referencing the new kit.
     pub add_placements: bool,
     /// When `Some`, the panel displays the interactive Custom Locale Editor.
@@ -429,7 +433,6 @@ impl fmt::Debug for IsoBuilder {
             .field("iso_mods", &self.iso_mods)
             .field("only_missing", &self.only_missing)
             .field("kit_name", &self.kit_name)
-            .field("into_kit", &self.into_kit)
             .field("add_placements", &self.add_placements)
             .field("custom_editor", &self.custom_editor)
             .finish_non_exhaustive()
@@ -445,7 +448,6 @@ impl Clone for IsoBuilder {
             iso_mods: self.iso_mods,
             only_missing: self.only_missing,
             kit_name: self.kit_name.clone(),
-            into_kit: self.into_kit.clone(),
             add_placements: self.add_placements,
             custom_editor: self.custom_editor.clone(),
             cache: RefCell::new(IsoCache::default()),
@@ -461,7 +463,6 @@ impl PartialEq for IsoBuilder {
             && self.iso_mods == other.iso_mods
             && self.only_missing == other.only_missing
             && self.kit_name == other.kit_name
-            && self.into_kit == other.into_kit
             && self.add_placements == other.add_placements
             && self.custom_editor == other.custom_editor
     }
@@ -478,7 +479,6 @@ impl Default for IsoBuilder {
             iso_mods: IsoMods::Basic,
             only_missing: true,
             kit_name: String::new(),
-            into_kit: None,
             add_placements: true,
             custom_editor: None,
             cache: RefCell::new(IsoCache::default()),
@@ -575,13 +575,15 @@ impl IsoBuilder {
         } else {
             let full = self.full && resolved.len() == 1;
             let name = (!self.kit_name.trim().is_empty()).then(|| self.kit_name.trim().to_owned());
-            kitting::plan_iso_kit(
+            let legends = studio.kit_builder.legend_options(&studio.keyset);
+            kitting::plan_iso_kit_with_legends(
                 &studio.keyset,
                 resolved,
                 full,
                 self.iso_mods,
                 self.only_missing && !full,
                 name,
+                legends,
             )
             .ok()
         };
@@ -613,12 +615,14 @@ impl IsoBuilder {
             .copied()
             .map(ResolvedLocale::builtin)
             .collect();
-        let counts = kitting::iso_locale_deltas(
+        let legends = studio.kit_builder.legend_options(&studio.keyset);
+        let counts = kitting::iso_locale_deltas_with_legends(
             &studio.keyset,
             &selected_resolved,
             &candidates,
             self.iso_mods,
             self.only_missing,
+            legends,
         );
         let map: BTreeMap<IsoLocale, (usize, usize)> =
             IsoLocale::ALL.iter().copied().zip(counts).collect();
@@ -724,17 +728,13 @@ impl Studio {
         match message {
             Message::Open => {
                 self.iso.custom_editor = None;
-                // Drop stale custom_paths or into_kit if the project changed.
+                // Drop stale custom_paths or shared destination kit if the project changed.
                 let draft = self.project.now();
                 self.iso
                     .custom_paths
                     .retain(|p| draft.locales.contains_key(p));
-                if let Some(id) = &self.iso.into_kit
-                    && self.keyset.kit(id).is_none()
-                {
-                    self.iso.into_kit = None;
-                }
-                self.panel = Some(Panel::Iso);
+                self.kit_builder.prune(&self.keyset, draft);
+                self.panel = Some(Panel::AddKit(AddKitTab::RegionalIso));
             }
             Message::Bundle(bundle) => self.iso.toggle_bundle(bundle),
             Message::ToggleLocale(locale) => self.iso.toggle_locale(locale),
@@ -750,7 +750,7 @@ impl Studio {
             Message::Mods(mods) => self.iso.iso_mods = mods,
             Message::OnlyMissing(only) => self.iso.only_missing = only,
             Message::KitName(name) => self.iso.kit_name = name,
-            Message::Destination(into_kit) => self.iso.into_kit = into_kit,
+            Message::Destination(into_kit) => self.kit_builder.into_kit = into_kit,
             Message::AddPlacements(add) => self.iso.add_placements = add,
             Message::Commit => self.commit_iso_kit(),
 
@@ -814,7 +814,7 @@ impl Studio {
             );
             return;
         }
-        let dest = match &self.iso.into_kit {
+        let dest = match &self.kit_builder.into_kit {
             Some(id) if self.keyset.kit(id).is_some() => IsoDestination::IntoKit(id.clone()),
             _ => IsoDestination::NewKit {
                 name: self.iso.kit_name.clone(),
@@ -830,6 +830,9 @@ impl Studio {
         if self.edited(false, |_| edit) {
             self.panel = None;
             self.iso.kit_name.clear();
+            self.iso.selected.clear();
+            self.iso.custom_paths.clear();
+            self.iso.full = false;
             if let Some(kit_idx) = self.keyset.kits.iter().position(|k| k.id == target_id) {
                 self.show_kit(kit_idx);
             }
@@ -874,7 +877,7 @@ mod tests {
         let placements_before = studio.keyset.placements.len();
 
         studio.change(tell(Message::Open));
-        assert_eq!(studio.panel, Some(Panel::Iso));
+        assert_eq!(studio.panel, Some(Panel::AddKit(AddKitTab::RegionalIso)));
 
         studio.change(tell(Message::Bundle(IsoBundle::Nordeuk)));
         assert!(studio.iso.has_bundle(IsoBundle::Nordeuk));
@@ -1199,6 +1202,13 @@ mod tests {
         let before_commit = studio.iso.plan(&studio).expect("before commit");
         studio.change(tell(Message::Commit));
         studio.change(tell(Message::Open));
+        assert!(
+            studio.iso.selected.is_empty(),
+            "committing ISO kit must clear selected locales"
+        );
+        // Re-select the same locales to verify cache invalidation after commit.
+        studio.change(tell(Message::ToggleLocale(IsoLocale::SeFi)));
+        studio.change(tell(Message::ToggleLocale(IsoLocale::De)));
         let after_commit = studio.iso.plan(&studio).expect("after commit");
         assert!(
             after_commit.kit.keys.len() < before_commit.kit.keys.len(),
@@ -1388,6 +1398,56 @@ mod tests {
         assert!(
             err.starts_with("seat ;:"),
             "expected seat ; error message, got: {err}"
+        );
+    }
+
+    #[test]
+    fn iso_plan_and_deltas_follow_destination_kit_legend_options() {
+        use fusio_core::surface::legends::Script;
+
+        let folder = copy();
+        let mut studio = opened_in(folder.path(), &DARK);
+        assert!(
+            studio.keyset.kits.len() >= 2,
+            "demo keyset must have at least two kits"
+        );
+        let first_id = studio.keyset.kits[0].id.clone();
+        let second_id = studio.keyset.kits[1].id.clone();
+
+        // Give kit 0 Katakana script and kit 1 no script.
+        let mut first_opts = studio.keyset.kits[0].options.clone();
+        first_opts.script = Some(Script::Katakana);
+        studio.change(app::Message::Edit(Edit::SetKitLegends {
+            id: first_id,
+            options: first_opts,
+        }));
+        let mut second_opts = studio.keyset.kits[1].options.clone();
+        second_opts.script = None;
+        studio.change(app::Message::Edit(Edit::SetKitLegends {
+            id: second_id.clone(),
+            options: second_opts,
+        }));
+
+        studio.change(tell(Message::Open));
+        studio.change(tell(Message::ToggleLocale(IsoLocale::De)));
+        studio.change(tell(Message::FullMode(true)));
+
+        // New-kit destination falls back to the first kit's LegendOptions.
+        let plan_default = studio.iso.plan(&studio).expect("default plan");
+        assert_eq!(plan_default.kit.legends.script, Some(Script::Katakana));
+        let _ = studio.iso.locale_delta(&studio, IsoLocale::Fr);
+        let plan_runs = studio.iso.cache.borrow().plan_computations;
+        let delta_runs = studio.iso.cache.borrow().deltas_computations;
+
+        // Switching destination to the second kit invalidates both caches and inherits its options.
+        studio.change(tell(Message::Destination(Some(second_id))));
+        let plan_second = studio.iso.plan(&studio).expect("second kit plan");
+        assert_eq!(plan_second.kit.legends.script, None);
+        let _ = studio.iso.locale_delta(&studio, IsoLocale::Fr);
+        assert_eq!(studio.iso.cache.borrow().plan_computations, plan_runs + 1);
+        assert_eq!(
+            studio.iso.cache.borrow().deltas_computations,
+            delta_runs + 1
         );
     }
 }

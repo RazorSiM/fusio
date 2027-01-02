@@ -18,21 +18,21 @@ use iced::widget::{
 };
 use iced::{Color, Element, Length, Shadow, Vector, alignment};
 
-use super::inspector::{process_name, profile_name};
+use super::inspector::process_name;
 use super::project::count;
 use crate::app::{Message, Studio};
 use crate::canvas::cap_canvas::CapCanvas;
 use crate::components::color_picker::{colour_field, hue_line};
 use crate::components::{
-    Choice, Tone, badge, badge_mono, chip, danger, field, ghost, hairline, label, list, list_row,
-    primary, secondary, section_header, segments, thin_scrollbar,
+    Choice, Tone, badge, badge_mono, chip, danger, field, ghost, hairline, label, list, primary,
+    secondary, section_header, segments, thin_scrollbar,
 };
 use crate::hsv::Hsv;
 use crate::icons::colour;
 use crate::panel::{Entry, Panel, Shelf};
 use crate::theme::{
-    BASE, LG, MD, MEDIUM, MONO, MONO_MEDIUM, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM,
-    SMALL, Tokens, XS, line,
+    LG, MD, MEDIUM, MONO, MONO_MEDIUM, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL,
+    Tokens, XS, line,
 };
 use crate::typing::Field;
 
@@ -44,7 +44,7 @@ pub fn editor(studio: &Studio) -> Option<Element<'_, Message>> {
     match studio.panel.as_ref()? {
         Panel::Colour { name, hsv } => Some(of_colour(studio, name, *hsv, None)),
         Panel::Style { name } => Some(of_style(studio, name, None)),
-        Panel::Problems(_) | Panel::Presets | Panel::Iso => None,
+        Panel::Problems(_) | Panel::AddKit(_) => None,
     }
 }
 
@@ -66,8 +66,7 @@ fn placed<'a>(studio: &'a Studio, panel: &'a Panel, room: f32) -> Element<'a, Me
         Panel::Colour { name, hsv } => (of_colour(studio, name, *hsv, room), EDITOR),
         Panel::Style { name } => (of_style(studio, name, room), EDITOR),
         Panel::Problems(shelf) => (problems(studio, *shelf, room), 480.0),
-        Panel::Presets => (presets(studio, room), EDITOR),
-        Panel::Iso => (super::iso::view(studio, room), 540.0),
+        Panel::AddKit(tab) => (super::kit_builder::view(studio, *tab, room), 560.0),
     };
     let tokens = studio.tokens;
     let panel = container(content)
@@ -90,9 +89,6 @@ fn placed<'a>(studio: &'a Studio, panel: &'a Panel, room: f32) -> Element<'a, Me
         Some(Panel::Problems(_)) => around
             .align_right(Length::Fill)
             .padding(iced::padding::top(56).right(12).bottom(12)),
-        Some(Panel::Presets | Panel::Iso) => around
-            .align_bottom(Length::Fill)
-            .padding(iced::padding::left(276).bottom(12).top(56)),
         _ => around.padding(iced::padding::left(276).top(56).bottom(12)),
     }
     .into()
@@ -1056,95 +1052,36 @@ fn item<'a>(
 /// What a ready-made kit is, for people.
 pub fn about_preset(preset: KitPreset) -> (&'static str, &'static str) {
     match preset {
-        KitPreset::TklBase => ("TKL base", "ANSI, 87 keys"),
-        KitPreset::SixtyFive => ("65%", "ANSI with a gap before the arrows, 71 keys"),
-        KitPreset::Hhkb => ("HHKB 60%", "With a 7u spacebar, 60 keys"),
-        KitPreset::Numpad => ("Numpad", "18 keys"),
-        KitPreset::Iso => ("TKL ISO", "ISO, 88 keys"),
-        KitPreset::Forty => ("40% 12x4", "With a 2u spacebar, 47 keys"),
-        KitPreset::FortyStaggered => ("40% staggered", "With a 6.25u spacebar, 43 keys"),
-        KitPreset::Tsangan => ("Tsangan bottom row", "With a 7u spacebar, 7 keys"),
-        KitPreset::Alice => ("Alice extras", "What an Alice needs besides a base kit"),
-        KitPreset::Split => ("Split extras", "What a split board needs besides a 40% kit"),
+        KitPreset::Base => (
+            "Base",
+            "ANSI 60/65/75/TKL, Tsangan, WKL, HHKB, F13 & split BS/RShift, 126 keys",
+        ),
+        KitPreset::Hhkb => ("HHKB 60%", "Standalone 60% with a 7u spacebar, 60 keys"),
+        KitPreset::Numpad => (
+            "Numpad",
+            "Standard 17-key numpad plus 1u 0, 00 and =, 20 keys",
+        ),
+        KitPreset::Iso => (
+            "ISO conversion",
+            "ISO #, ISO \\, 1.25u Shift, 1.25u/1u/1.5u AltGr & ISO Enter, 7 keys",
+        ),
+        KitPreset::Spacebars => (
+            "Spacebars & Alice",
+            "Convex bars (incl. 2x 3u, 6u), second B & Alice mods, 18 keys",
+        ),
+        KitPreset::Forty => (
+            "40s & Ortho",
+            "Row-correct 1u mods, arrows & core 40s/ortho bars, 43 keys",
+        ),
+        KitPreset::Ergo => (
+            "Ergo & Split",
+            "1.5u outer columns & vertical plain thumb keys, 47 keys",
+        ),
+        KitPreset::Extensions => (
+            "Extensions",
+            "Non-R1 F3-F10, Mac Command/Option & extra accents, 24 keys",
+        ),
     }
-}
-
-fn presets(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
-    let tokens = studio.tokens;
-    let only_missing = studio.kitting.preset_only_missing;
-    let has_existing = !studio.keyset.kits.is_empty();
-    let rows_profile = studio.keyset.rows();
-    let mode_toggle = has_existing.then(|| {
-        segments(
-            tokens,
-            [
-                (
-                    "Only missing caps",
-                    only_missing,
-                    Some(Message::PresetOnlyMissing(true)),
-                ),
-                (
-                    "Full standalone kit",
-                    !only_missing,
-                    Some(Message::PresetOnlyMissing(false)),
-                ),
-            ],
-            Length::Fill,
-        )
-    });
-    let rows = KitPreset::ALL.iter().map(|&preset| {
-        let (name, hint) = about_preset(preset);
-        let kit = preset.kit_of(rows_profile);
-        let (badge_el, sub) = if only_missing && has_existing {
-            let delta = fusio_studio::kitting::dedupe_preset_keys(&studio.keyset, &kit);
-            let badge_el = if delta.unique.is_empty() {
-                badge_mono(tokens, Tone::Neutral, "All covered")
-            } else {
-                badge_mono(tokens, Tone::Ok, format!("+{} new", delta.unique.len()))
-            };
-            let sub = if delta.duplicates > 0 {
-                format!(
-                    "{} already in set · {} total",
-                    delta.duplicates, delta.total
-                )
-            } else {
-                hint.to_owned()
-            };
-            (badge_el, sub)
-        } else {
-            (
-                badge_mono(tokens, Tone::Neutral, format!("{} keys", kit.keys.len())),
-                hint.to_owned(),
-            )
-        };
-        let top = row![
-            label(name, SANS_MEDIUM, BASE, tokens.ink),
-            space::horizontal(),
-            badge_el,
-        ]
-        .align_y(alignment::Vertical::Center);
-        let content = column![top, label(sub, SANS, XS, tokens.subtle)].spacing(2);
-        list_row(tokens, content, [6, 8], false, Message::AddPreset(preset))
-    });
-    let head = row![
-        title(tokens, "Add a Kit"),
-        space::horizontal(),
-        ghost(tokens, "Close", Some(Message::ClosePanel)),
-    ];
-    let words = if only_missing && has_existing {
-        format!(
-            "Only unique {} caps not already in your set are added, auto-packed cleanly.",
-            profile_name(studio.keyset.profile)
-        )
-    } else {
-        format!(
-            "They are {} caps, in the keyset's own styles.",
-            profile_name(studio.keyset.profile)
-        )
-    };
-    let footer = label(words, SANS, XS, tokens.subtle);
-    let body = column![mode_toggle, Column::with_children(rows).spacing(2)].spacing(8);
-    frame(tokens, centred(head, 8.0), body.into(), footer.into(), room)
 }
 
 /// The name of a colour or a style that may be typed right now.

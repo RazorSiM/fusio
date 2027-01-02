@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use fusio_core::kit::iso::{IsoBundle, IsoLocale};
-use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::model::Layout;
@@ -15,11 +14,12 @@ use fusio_core::layout::place::place;
 use fusio_core::preview::render2d::Subject;
 use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::surface::legends::{ModifierForm, Script};
+use fusio_studio::keyboards::BoardFamily;
 use fusio_studio::palettes::Palette;
-use fusio_studio::reach::{Designs, Reach};
+use fusio_studio::reach::{Reach, reach};
 use fusio_studio::scaffold::{
-    FirstKeyboard, Git, KitGrouping, Made, Order, Outlook, Site, Start, StartMode, full,
-    look_at_site, new_name, said, short,
+    FirstKeyboard, Git, KitGrouping, Made, Order, Outlook, Site, Start, StartMode, WIZARD_BOARDS,
+    full, look_at_site, new_name, said, short,
 };
 use iced::Size;
 
@@ -39,6 +39,10 @@ pub enum Message {
     Mode(StartMode),
     /// Toggle a target keyboard in board-first mode.
     Board(ExampleBoard),
+    /// Filter boards shown in the board-first wizard (`None` = Featured 12).
+    BoardFamily(Option<BoardFamily>),
+    /// Search all 64 curated boards inside the board-first wizard.
+    BoardSearch(String),
     /// Choose whether deduplicated caps go into one Base kit or Base + add-on kits.
     Grouping(KitGrouping),
     /// Take a kit, or leave it out (raw kit presets mode).
@@ -63,9 +67,6 @@ pub enum Message {
 
     Site(Asked, Site),
     Drawn(Wanted, Result<Arc<Drawn>, String>),
-    /// How many of QMK's keyboards the kits of this keyset fit, and these keyboards for the next time.
-    /// `None`: they are not on this computer.
-    Counted(Arc<Keyset>, Option<(Designs, Reach)>),
     /// What came of an order.
     Made(Box<Order>, Result<Made, String>),
 }
@@ -96,21 +97,7 @@ pub enum Job {
     Site(Asked),
     /// If it is known what the start comes to, only its pictures are new.
     Draw(Wanted, Option<Arc<Outlook>>),
-    /// Count the keyboards that this keyset fits. Without keyboards, they are read first.
-    Count(Arc<Keyset>, Option<Designs>),
     Make(Box<Order>),
-}
-
-/// How far it is with counting the keyboards that the kits fit.
-#[derive(Debug, Default)]
-enum Counting {
-    #[default]
-    Never,
-    /// It is being done, for the kits of this keyset. What was known before stays meanwhile.
-    GoesOn(Arc<Keyset>, Option<Reach>),
-    Done(Arc<Keyset>, Reach),
-    /// QMK's keyboards are not here.
-    Impossible,
 }
 
 /// How far it is with writing the files.
@@ -129,6 +116,8 @@ pub struct Wizard {
     pub name: String,
     pub parent: String,
     pub start: Start,
+    pub board_family: Option<BoardFamily>,
+    pub board_search: String,
     pub wants_git: bool,
     pub has_schemas: bool,
     /// The place that it would have, and for which name and folder that was found out.
@@ -140,7 +129,6 @@ pub struct Wizard {
     pub failed: Option<String>,
     answered: Option<Wanted>,
     drawing: Option<Wanted>,
-    counting: Counting,
     /// Of the pictures: of the kits, and of the keyboard.
     sizes: [Size; 2],
     pub making: Making,
@@ -160,18 +148,6 @@ impl Job {
             Self::Draw(wanted, known) => {
                 let drawn = wanted.draw(known).map(Arc::new);
                 Message::Drawn(wanted, drawn.map_err(|error| said(&error)))
-            }
-            Self::Count(keyset, designs) => {
-                let rows = keyset.rows();
-                let designs = match designs {
-                    Some(designs) => designs.with_rows(rows),
-                    None => Designs::on_this_computer(rows),
-                };
-                let counted = designs.map(|designs| {
-                    let reach = designs.reach(&keyset);
-                    (designs, reach)
-                });
-                Message::Counted(keyset, counted)
             }
             Self::Make(order) => {
                 let made = order.make().map_err(|error| said(&error));
@@ -216,6 +192,8 @@ impl Wizard {
             name: new_name(parent),
             parent: short(parent),
             start,
+            board_family: None,
+            board_search: String::new(),
             wants_git: true,
             has_schemas: true,
             site: None,
@@ -224,7 +202,6 @@ impl Wizard {
             failed: None,
             answered: None,
             drawing: None,
-            counting: Counting::default(),
             sizes: [Size::ZERO; 2],
             making: Making::default(),
             ordered: None,
@@ -259,27 +236,39 @@ impl Wizard {
         self.drawn.as_ref()
     }
 
-    /// How many of QMK's keyboards the kits fit, if that is known, and whether it is of these kits.
-    pub fn reach(&self) -> Option<(&Reach, bool)> {
+    /// How many built-in curated keyboards the kits fit, computed synchronously.
+    pub fn reach(&self) -> Option<(Reach, bool)> {
         if self.start.is_empty() {
             return None;
         }
-        let is_of = |keyset: &Arc<Keyset>| {
-            let shown = self.drawn.as_ref();
-            let is_shown = shown.is_some_and(|drawn| Arc::ptr_eq(&drawn.outlook.keyset, keyset));
-            is_shown && self.failed.is_none()
-        };
-        match &self.counting {
-            Counting::Done(of, reach) => Some((reach, is_of(of))),
-            Counting::GoesOn(_, reach) => Some((reach.as_ref()?, false)),
-            Counting::Never | Counting::Impossible => None,
-        }
+        let drawn = self.drawn.as_ref()?;
+        let is_current = self.failed.is_none()
+            && self
+                .answered
+                .as_ref()
+                .is_some_and(|w| w.start == self.start);
+        Some((reach(&drawn.outlook.keyset), is_current))
     }
 
     /// Whether it can be made, as far as anybody knows.
     pub fn can_make(&self) -> bool {
         let is_free = self.site().is_none_or(|site| site.folder.is_ok());
         self.making == Making::No && !self.start.is_empty() && is_free
+    }
+
+    /// Boards currently visible under the active search query, family filter, or featured defaults.
+    #[must_use]
+    pub fn visible_boards(&self) -> Vec<ExampleBoard> {
+        if !self.board_search.trim().is_empty() {
+            fusio_studio::keyboards::search(&self.board_search)
+                .into_iter()
+                .map(|(board, _)| board)
+                .collect()
+        } else if let Some(family) = self.board_family {
+            family.boards()
+        } else {
+            WIZARD_BOARDS.to_vec()
+        }
     }
 
     pub fn change(&mut self, message: Message) {
@@ -290,6 +279,16 @@ impl Wizard {
             Message::Profile(profile) => self.start.set_profile(profile),
             Message::Mode(mode) => self.start.mode = mode,
             Message::Board(board) => self.start.turn_board(board),
+            Message::BoardFamily(family) => {
+                self.board_family = family;
+                self.board_search.clear();
+            }
+            Message::BoardSearch(text) => {
+                if !text.trim().is_empty() {
+                    self.board_family = None;
+                }
+                self.board_search = text;
+            }
             Message::Grouping(grouping) => self.start.grouping = grouping,
             Message::Kit(preset) => self.start.turn(preset),
             Message::IsoBundle(bundle) => self.start.toggle_iso_bundle(bundle),
@@ -336,17 +335,6 @@ impl Wizard {
                 }
                 return;
             }
-            Message::Counted(keyset, counted) => {
-                let is_it =
-                    matches!(&self.counting, Counting::GoesOn(of, _) if Arc::ptr_eq(of, &keyset));
-                if is_it {
-                    self.counting = match counted {
-                        Some((_, reach)) => Counting::Done(keyset, reach),
-                        None => Counting::Impossible,
-                    };
-                }
-                return;
-            }
             Message::Made(order, made) if self.awaits(&order) => {
                 (self.making, self.ordered) = (Making::No, None);
                 self.refused = made.err();
@@ -362,8 +350,8 @@ impl Wizard {
     }
 
     /// What has to be done beside the window, if nobody does it yet. `scale`: so many pixels of the
-    /// screen are one of the window. `designs`: QMK's keyboards, if they have been read before.
-    pub fn jobs(&mut self, scale: f32, designs: &mut Option<Designs>) -> Vec<Job> {
+    /// screen are one of the window.
+    pub fn jobs(&mut self, scale: f32) -> Vec<Job> {
         let mut jobs = Vec::new();
         // Until it is known whether the place is free, and what Git says there, it has to wait.
         if self.making == Making::Asked
@@ -397,25 +385,7 @@ impl Wizard {
             self.drawing = Some(wanted.clone());
             jobs.push(Job::Draw(wanted, known));
         }
-        if self.drawing.is_none() {
-            jobs.extend(self.count(designs));
-        }
         jobs
-    }
-
-    /// Count the keyboards for the kits that show now, when nothing else is to be done for them.
-    fn count(&mut self, designs: &mut Option<Designs>) -> Option<Job> {
-        let keyset = Arc::clone(&self.drawn.as_ref()?.outlook.keyset);
-        let before = match std::mem::take(&mut self.counting) {
-            Counting::Never => None,
-            Counting::Done(of, reach) if !Arc::ptr_eq(&of, &keyset) => Some(reach),
-            other => {
-                self.counting = other;
-                return None;
-            }
-        };
-        self.counting = Counting::GoesOn(Arc::clone(&keyset), before);
-        Some(Job::Count(keyset, designs.take()))
     }
 
     fn order(&self, site: &Site) -> Order {

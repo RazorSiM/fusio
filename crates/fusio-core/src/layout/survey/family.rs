@@ -20,12 +20,16 @@ registry! {
         NinetySix = "96",
         /// Wider than all others.
         FullSize = "full-size",
+        /// A standalone numeric keypad.
+        Numpad = "numpad",
         /// Four rows, up to 14.3u wide.
         Forty = "40",
         /// Keys in straight columns: only 1u keys above the last row.
         Ortho = "ortho",
         /// A bottom row in two parts, each with a spacebar.
         Alice = "alice",
+        /// A unibody angled columnar ergonomic keyboard.
+        Ergo = "ergo",
         /// Two halves.
         Split = "split",
         /// None of these.
@@ -156,12 +160,31 @@ mod tests {
             let layout = Layout::new(&board.layout(), "test.json", ProfileId::Cherry).unwrap();
             family(&layout, false)
         };
+        assert_eq!(of(ExampleBoard::SixtyIso), Family::Sixty);
+        assert_eq!(of(ExampleBoard::SixtyTsangan), Family::Sixty);
         assert_eq!(of(ExampleBoard::SixtyWkl), Family::Sixty);
+        assert_eq!(of(ExampleBoard::SixtyAnsiSplit), Family::Sixty);
+        assert_eq!(of(ExampleBoard::SixtyAnsiArrows), Family::Sixty);
+        assert_eq!(of(ExampleBoard::SixtyFiveIso), Family::SixtyFive);
+        assert_eq!(of(ExampleBoard::SixtyFiveAnsiCompact), Family::SixtyFive);
+        assert_eq!(of(ExampleBoard::SixtyFiveTsangan), Family::SixtyFive);
         assert_eq!(of(ExampleBoard::SixtyFiveWkl), Family::SixtyFive);
+        assert_eq!(of(ExampleBoard::SeventyFiveIso), Family::SeventyFive);
+        assert_eq!(of(ExampleBoard::SeventyFiveCompact), Family::SeventyFive);
         assert_eq!(of(ExampleBoard::SeventyFiveWkl), Family::SeventyFive);
         assert_eq!(of(ExampleBoard::TklIso), Family::Tkl);
         assert_eq!(of(ExampleBoard::TklTsangan), Family::Tkl);
         assert_eq!(of(ExampleBoard::TklWkl), Family::Tkl);
+        assert_eq!(of(ExampleBoard::TklF13Ansi), Family::Tkl);
+        assert_eq!(of(ExampleBoard::TklF13Wkl), Family::Tkl);
+        assert_eq!(of(ExampleBoard::TklF13Iso), Family::Tkl);
         assert_eq!(of(ExampleBoard::Compact1800), Family::NinetySix);
+        assert_eq!(of(ExampleBoard::Compact1800Iso), Family::NinetySix);
+        assert_eq!(of(ExampleBoard::NinetySixAnsi), Family::NinetySix);
+        assert_eq!(of(ExampleBoard::FullIso), Family::FullSize);
+        assert_eq!(of(ExampleBoard::Ortho4x12Grid), Family::Ortho);
+        assert_eq!(of(ExampleBoard::Ortho5x12), Family::Ortho);
+        assert_eq!(of(ExampleBoard::FortySplitSpace), Family::Forty);
+        assert_eq!(of(ExampleBoard::AliceSplitBs), Family::Alice);
     }
 }

@@ -30,6 +30,8 @@ pub use colour_strip::{chip, colour_strip};
 pub use cross::cross;
 pub use dialog::{dialog, dialog_head, modal_barrier, room};
 pub use drop_zone::drop_zone;
+#[cfg(test)]
+pub use inputs::set_escape_closed_list_for_test;
 pub use inputs::{
     Choice, beside_unit, entry, field, list, list_or, named, plain_entry, segments, select,
     take_escape_closed_list, toggle_row,

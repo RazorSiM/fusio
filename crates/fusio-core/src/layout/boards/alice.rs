@@ -36,8 +36,12 @@ const PARTS: f64 = 1e4;
 pub(in crate::layout) enum Kind {
     /// A column at the left, and no arrows.
     Plain,
+    /// The same with split backspace.
+    PlainSplitBs,
     /// A column at the right, and arrows.
     Arrows,
+    /// The same with a function row above it.
+    Arrows75,
     /// The same with the keys of an ISO board.
     IsoArrows,
 }
@@ -46,13 +50,23 @@ impl Kind {
     fn name(self) -> &'static str {
         match self {
             Self::Plain => "Alice",
+            Self::PlainSplitBs => "Alice Split BS",
             Self::Arrows => "Alice Arrows",
+            Self::Arrows75 => "Alice 75",
             Self::IsoArrows => "Alice Arrows ISO",
         }
     }
 
     fn has_arrows(self) -> bool {
-        self != Self::Plain
+        matches!(self, Self::Arrows | Self::Arrows75 | Self::IsoArrows)
+    }
+
+    fn has_f_row(self) -> bool {
+        self == Self::Arrows75
+    }
+
+    fn is_split_bs(self) -> bool {
+        self == Self::PlainSplitBs
     }
 
     fn is_iso(self) -> bool {
@@ -120,7 +134,7 @@ struct Turned {
 
 impl Turned {
     /// The two in the middle.
-    fn both(arrows: bool) -> [Self; 2] {
+    fn both(arrows: bool, iso: bool) -> [Self; 2] {
         let mut left = Self {
             corner: Point::ZERO,
             degrees: ANGLE,
@@ -147,7 +161,8 @@ impl Turned {
             left.rows[4] = wide(0.75, [(1.25, "Alt"), (2.25, "Space"), (1.0, "Fn")]);
             right.rows[1] = singles(0.0, "YUIOP");
             right.rows[3] = singles(-0.25, "BNM,.");
-            right.rows[4] = wide(-0.25, [(1.0, "Fn"), (2.75, "Space"), (1.0, "Alt")]);
+            let right_alt = if iso { "AltGr" } else { "Alt" };
+            right.rows[4] = wide(-0.25, [(1.0, "Fn"), (2.75, "Space"), (1.0, right_alt)]);
         }
         // They are as high as each other: 3 and 0 begin and end at the same height.
         right.corner.y = left.at(0.5, 0.0).y - right.at(right.rows[0].end(), 0.0).y;
@@ -223,7 +238,14 @@ fn straight(kind: Kind) -> [[Row; 4]; 2] {
         wide(
             0.0,
             [
-                (1.0, if kind.has_arrows() { "Esc" } else { "`" }),
+                (
+                    1.0,
+                    if kind.has_arrows() && !kind.has_f_row() {
+                        "Esc"
+                    } else {
+                        "`"
+                    },
+                ),
                 (1.0, "1"),
                 (1.0, "2"),
             ],
@@ -236,10 +258,17 @@ fn straight(kind: Kind) -> [[Row; 4]; 2] {
             wide(0.0, [(2.25, "Shift"), (1.0, "Z")])
         },
     ];
-    let digits = wide(0.0, [(1.0, "-"), (1.0, "="), (2.0, "Backspace")]);
+    let digits = if kind.is_split_bs() {
+        wide(
+            0.0,
+            [(1.0, "-"), (1.0, "="), (1.0, "Backspace"), (1.0, "Delete")],
+        )
+    } else {
+        wide(0.0, [(1.0, "-"), (1.0, "="), (2.0, "Backspace")])
+    };
     let home = wide(-0.25, [(1.0, ";"), (1.0, "'"), (2.25, "Enter")]);
     let right = match kind {
-        Kind::Plain => [
+        Kind::Plain | Kind::PlainSplitBs => [
             digits,
             wide(-0.5, [(1.0, "P"), (1.0, "["), (1.0, "]"), (1.5, "\\")]),
             home,
@@ -249,7 +278,7 @@ fn straight(kind: Kind) -> [[Row; 4]; 2] {
             ),
         ],
         // The last row is a unit shorter, for the arrow in front of it.
-        Kind::Arrows => [
+        Kind::Arrows | Kind::Arrows75 => [
             digits,
             wide(0.5, [(1.0, "["), (1.0, "]"), (1.5, "\\")]),
             home,
@@ -325,7 +354,7 @@ fn step() -> f64 {
 
 pub(in crate::layout) fn alice(kind: Kind) -> LayoutFile {
     let mut board = LayoutBuilder::new(kind.name());
-    let turned = Turned::both(kind.has_arrows());
+    let turned = Turned::both(kind.has_arrows(), kind.is_iso());
     for block in &turned {
         block.lay(&mut board);
     }
@@ -345,8 +374,42 @@ pub(in crate::layout) fn alice(kind: Kind) -> LayoutFile {
 
     let mut board = board.build();
     move_back(&mut board, &turned, smaller);
+    if kind.has_f_row() {
+        const F_ROW_WIDTH: f64 = 14.5;
+        let (min_x, max_x, min_y) = board_bounds(&board);
+        let fx = (min_x + max_x - F_ROW_WIDTH) / 2.0;
+        let fy = min_y - 1.35;
+        let mut f_row = LayoutBuilder::new(kind.name());
+        f_row
+            .row(fx, fy, R1)
+            .keys(["Esc"])
+            .gap(0.5)
+            .keys(["F1", "F2", "F3", "F4"])
+            .gap(0.5)
+            .keys(["F5", "F6", "F7", "F8"])
+            .gap(0.5)
+            .keys(["F9", "F10", "F11", "F12"]);
+        board.seats.extend(f_row.build().seats);
+    }
     settle(&mut board);
     board
+}
+
+fn board_bounds(board: &LayoutFile) -> (f64, f64, f64) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    for seat in &board.seats {
+        let turn =
+            Affine::rotate_about(seat.rotation_deg.to_radians(), Point::new(seat.rx, seat.ry));
+        for (across, down) in [(0.0, 0.0), (seat.w, 0.0), (seat.w, seat.h), (0.0, seat.h)] {
+            let corner = turn * Point::new(seat.x + across, seat.y + down);
+            min_x = min_x.min(corner.x);
+            max_x = max_x.max(corner.x);
+            min_y = min_y.min(corner.y);
+        }
+    }
+    (min_x, max_x, min_y)
 }
 
 /// Everything round the straight blocks: the keys in front of them, the column and the arrows. And

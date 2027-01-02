@@ -1,22 +1,22 @@
-//! Ready-made kits for common keyboards, and projects to start from.
+//! Ready-made modular kits for common keyboards, and projects to start from.
 
 use std::collections::BTreeMap;
 
-use kurbo::{Affine, Rect};
-
+use super::iso::{IsoKitOptions, IsoLocale, IsoMods, ResolvedLocale, build_iso_kit};
 use super::keyset::KEYSET_FILE;
 use super::kit::KitBuilder;
 use crate::FusioError;
 use crate::colour::HexColour;
-use crate::profile::CapShape;
 use crate::profile::SculptRow::{R1, R2, R3, R4};
-use crate::profile::bottom_row::{self, Place, Rows};
+use crate::profile::bottom_row::Rows;
+use crate::profile::{CapShape, ProfileId};
 use crate::registry::registry;
 use crate::schema::{
-    self, ColourRef, Fonts, KeyEntry, KeysetFile, KitEntry, KitFile, NameMap, SchemaVersion, Style,
+    self, ColourRef, Fonts, KeysetFile, KitEntry, KitFile, LegendOptions, NameMap, SchemaVersion,
+    Style,
 };
 
-/// The style of letters, digits and the Space.
+/// The style of letters, digits and spacebars.
 const ALPHA: &str = "alpha";
 /// The style of modifiers and all other keys.
 const MOD: &str = "mod";
@@ -27,99 +27,67 @@ const DIGITS: &str = "1234567890-=";
 const ARROWS: [&str; 3] = ["Left", "Down", "Right"];
 
 registry! {
-    /// A keyboard to scaffold a whole kit for. Its keys have the styles `alpha`, `mod` and `accent`.
+    /// A modular starter kit. Its keys have the styles `alpha`, `mod` and `accent`.
     pub enum KitPreset ("kit preset") {
-        /// A tenkeyless board, ANSI: 87 keys.
-        TklBase = "tkl-base",
-        /// A 65% board with a gap before the arrows, ANSI, and 4 keys for other boards: 71 keys.
-        SixtyFive = "65",
+        /// ANSI base covering 60/65/75/TKL, Tsangan, WKL, HHKB, F13, split BS and split right Shift: 126 keys.
+        Base = "base",
         /// An HHKB-style 60% board with a 7u spacebar: 60 keys.
         Hhkb = "hhkb",
-        /// A numpad, with a 1u 0 for compact boards: 18 keys.
+        /// A standard 17-key numpad with 1u Num 0, Num 00 and Num = for compact boards: 20 keys.
         Numpad = "numpad",
-        /// A tenkeyless board, ISO: 88 keys.
+        /// Physical ISO conversion keys (ISO #, ISO \, 1.25u Shift, 1.25u/1u/1.5u `AltGr`, ISO Enter): 7 keys.
         Iso = "iso",
-        /// A 40% board of 12 by 4 with a 2u spacebar: 47 keys.
-        Forty = "40",
-        /// A 40% board with staggered rows and a 6.25u spacebar: 43 keys.
-        FortyStaggered = "40-staggered",
-        /// The bottom row of a tsangan board, with a 7u spacebar between keys of 1.5u and 1u: 7 keys.
-        Tsangan = "tsangan",
-        /// What an Alice has besides `tkl-base`, or `iso` for one with ISO keys: 15 keys.
-        Alice = "alice",
-        /// What a split board with three rows of six needs besides a 40% kit: 3 keys, of which two are
-        /// 1.5u high for the thumbs.
-        Split = "split",
+        /// Convex split spacebars (including 2x 3u and 6u), second B, and Alice bottom mods: 18 keys.
+        Spacebars = "spacebars",
+        /// Child kit for 40% staggered and ortholinear boards (row-correct 1u mods, arrows, core bars): 43 keys.
+        Forty = "40s",
+        /// Child kit for ergonomic and split boards (1.5u outer columns, vertical plain thumbs): 47 keys.
+        Ergo = "ergo",
+        /// Child kit with non-R1 F3-F10, Mac Command/Option, and extra accent keys: 24 keys.
+        Extensions = "extensions",
     }
 }
 
-/// What is in front of the lower letters, in kits that only have some keys of a keyboard: there, the
-/// places of the keys do not say it.
-const BOTTOM_ROW: [&str; 7] = ["Ctrl", "Win", "Alt", "Menu", "Fn", "Space", "Enter"];
-
 impl KitPreset {
-    /// The kit for a profile, or for a keyset with another row at the bottom: its keys have the rows
-    /// that such caps have in their places.
+    /// The kit for a profile, or for a keyset with another row at the bottom. Each preset tags
+    /// fixed-row keys and bottom-row keys explicitly so packed multi-block kits keep exact sculpt
+    /// rows under every profile.
     #[must_use]
     pub fn kit_of(self, rows: impl Into<Rows>) -> KitFile {
-        let caps = rows.into();
-        let mut kit = self.kit();
-        let places = kit.keys.iter().map(|key| Place {
-            rect: Rect::new(key.x, key.y, key.x + key.w, key.y + key.h),
-            turn: Affine::IDENTITY,
-            row: key.row,
-        });
-        let rows = bottom_row::sculpted(caps, &places.collect::<Vec<_>>());
-        if !matches!(self, Self::Tsangan | Self::Alice | Self::Split) {
-            for (key, row) in kit.keys.iter_mut().zip(rows) {
-                key.row = row;
-            }
-            return kit;
+        let rows = rows.into();
+        match self {
+            Self::Base => base(rows),
+            Self::Hhkb => hhkb(rows),
+            Self::Numpad => numpad(rows),
+            Self::Iso => iso_addon(rows),
+            Self::Spacebars => spacebars(rows),
+            Self::Forty => forty(rows),
+            Self::Ergo => ergo(rows),
+            Self::Extensions => extensions(rows),
         }
-        let mut before = String::new();
-        for key in &mut kit.keys {
-            // The key after a short Shift is beside it on the keyboard too.
-            if key.row == R4 && BOTTOM_ROW.contains(&key.legend.as_str()) && before != "Shift" {
-                key.row = caps.bottom;
-            }
-            before.clone_from(&key.legend);
-        }
-        // One Alice has its second Fn beside the Shift, the other in the bottom row. Where those are
-        // not of one row, that takes a cap more.
-        let second = kit.keys.iter().rev().find(|key| key.legend == "Fn");
-        if let Some(second) = second.filter(|key| self == Self::Alice && key.row != R4) {
-            let right = kit.keys.iter().filter(|key| (key.y - second.y).abs() < 0.5);
-            let right = right.map(|key| key.x + key.w).fold(0.0, f64::max);
-            let more = KeyEntry {
-                x: right,
-                ..second.clone()
-            };
-            kit.keys.push(more);
-        }
-        kit
     }
 
     /// The kit for Cherry profile caps, whose rows are the names that layouts have for places.
     #[must_use]
     pub fn kit(self) -> KitFile {
-        match self {
-            Self::TklBase => tenkeyless("Base", false),
-            Self::SixtyFive => sixty_five(),
-            Self::Hhkb => hhkb(),
-            Self::Numpad => numpad(),
-            Self::Iso => tenkeyless("ISO Base", true),
-            Self::Forty => forty(),
-            Self::FortyStaggered => forty_staggered(),
-            Self::Tsangan => tsangan(),
-            Self::Alice => alice(),
-            Self::Split => split(),
-        }
+        self.kit_of(Rows::from(ProfileId::Cherry))
     }
 }
 
+/// A full standalone 88-key TKL ISO kit for `kit iso --full`.
+pub(crate) fn tkl_iso_kit(rows: Rows) -> KitFile {
+    tenkeyless("ISO Base", true, rows)
+}
+
 /// Six rows, with the navigation keys on the right.
-fn tenkeyless(name: &str, iso: bool) -> KitFile {
+fn tenkeyless(name: &str, iso: bool, rows: Rows) -> KitFile {
     let mut kit = KitBuilder::new(name);
+    fill_tenkeyless(&mut kit, iso, rows);
+    kit.build()
+}
+
+fn fill_tenkeyless(kit: &mut KitBuilder, iso: bool, rows: Rows) {
+    let bottom = rows.bottom;
     kit.row(0.0, 0.0, R1, ACCENT)
         .keys(["Esc"])
         .gap(1.0)
@@ -178,7 +146,7 @@ fn tenkeyless(name: &str, iso: bool) -> KitFile {
         .wide(2.75, "Shift")
         .gap(1.25)
         .keys(["Up"]);
-    kit.row(0.0, 5.25, R4, MOD)
+    kit.row(0.0, 5.25, bottom, MOD)
         .wide(1.25, "Ctrl")
         .wide(1.25, "Win")
         .wide(1.25, "Alt")
@@ -191,66 +159,56 @@ fn tenkeyless(name: &str, iso: bool) -> KitFile {
         .wide(1.25, "Ctrl")
         .gap(0.25)
         .keys(ARROWS);
-    kit.build()
 }
 
-/// The keys of the board, and below them a few that many others have instead: a Home where this one
-/// has Delete, and three 1u modifiers right of the space.
-fn sixty_five() -> KitFile {
-    let mut kit = sixty_five_board();
-    kit.row(0.0, 5.25, R1, MOD).keys(["Home"]);
-    kit.row(1.25, 5.25, R4, MOD).keys(["Alt", "Fn", "Ctrl"]);
-    kit.build()
-}
+/// ANSI base kit: TKL block plus compatibility keys for 60/65/75, Tsangan, WKL, HHKB, F13, split
+/// backspace and split right shift (126 keys, bounds `18.25 x 10.75`).
+fn base(rows: Rows) -> KitFile {
+    let bottom = rows.bottom;
+    let mut kit = KitBuilder::new("Base");
+    fill_tenkeyless(&mut kit, false, rows);
 
-/// Five rows of 16u, with a gap before the arrows: a key for each seat of the example board.
-pub(crate) fn sixty_five_board() -> KitBuilder {
-    let mut kit = KitBuilder::new("65");
-    kit.row(0.0, 0.0, R1, ACCENT)
-        .keys(["Esc"])
-        .style(ALPHA)
-        .keys(DIGITS.chars())
-        .style(MOD)
-        .wide(2.0, "Backspace")
-        .keys(["Delete"]);
-    kit.row(0.0, 1.0, R2, MOD)
-        .wide(1.5, "Tab")
-        .style(ALPHA)
-        .keys("QWERTYUIOP[]".chars())
-        .style(MOD)
-        .wide(1.5, "\\")
-        .keys(["Page Up"]);
-    kit.row(0.0, 2.0, R3, MOD)
-        .wide(1.75, "Caps Lock")
-        .style(ALPHA)
-        .keys("ASDFGHJKL;'".chars())
-        .style(ACCENT)
-        .wide(2.25, "Enter")
-        .style(MOD)
-        .keys(["Page Down"]);
-    kit.row(0.0, 3.0, R4, MOD)
-        .wide(2.25, "Shift")
-        .style(ALPHA)
-        .keys("ZXCVBNM,./".chars())
-        .style(MOD)
+    kit.row(0.0, 6.75, R1, MOD)
+        .keys(["F13", "Backspace", "Delete", "\\", "End", "Page Down"]);
+    kit.row(6.5, 6.75, R2, MOD)
+        .wide(1.5, "Backspace")
+        .keys(["Home", "Page Up", "Insert"]);
+
+    kit.row(0.0, 7.75, R3, MOD)
+        .add("Caps Lock", |key| {
+            key.w = 1.75;
+            key.shape = Some(CapShape::Stepped);
+        })
+        .wide(1.75, "Ctrl")
+        .keys(["Page Down", "End", "Home", "Delete"]);
+    kit.row(8.0, 7.75, R4, MOD)
+        .wide(2.0, "Shift")
         .wide(1.75, "Shift")
-        .keys(["Up", "End"]);
-    kit.row(0.0, 4.0, R4, MOD)
-        .wide(1.25, "Ctrl")
-        .wide(1.25, "Win")
-        .wide(1.25, "Alt")
+        .keys(["Shift", "Fn", "End", "Page Down", "Delete"]);
+
+    kit.row(0.0, 8.75, bottom, MOD)
+        .wide(1.5, "Ctrl")
+        .keys(["Win"])
+        .wide(1.5, "Alt")
         .style(ALPHA)
-        .wide(6.25, "Space")
+        .wide(7.0, "Space")
         .style(MOD)
-        .wide(1.25, "Alt")
+        .wide(1.5, "Alt")
+        .keys(["Win"])
+        .wide(1.5, "Ctrl");
+
+    kit.row(0.0, 9.75, bottom, MOD)
+        .wide(1.5, "Win")
+        .wide(1.5, "Win")
+        .keys(["Alt", "Alt", "Fn", "Ctrl", "Menu"])
         .wide(1.25, "Fn")
-        .gap(0.5)
-        .keys(ARROWS);
-    kit
+        .wide(1.5, "Fn");
+
+    kit.build()
 }
 
 /// Five rows of 15u, the last one without its corners.
-fn hhkb() -> KitFile {
+fn hhkb(rows: Rows) -> KitFile {
     let mut kit = KitBuilder::new("HHKB");
     kit.row(0.0, 0.0, R1, ACCENT)
         .keys(["Esc"])
@@ -277,7 +235,7 @@ fn hhkb() -> KitFile {
         .style(MOD)
         .wide(1.75, "Shift")
         .keys(["Fn"]);
-    kit.row(1.5, 4.0, R4, MOD)
+    kit.row(1.5, 4.0, rows.bottom, MOD)
         .keys(["Alt"])
         .wide(1.5, "Win")
         .style(ALPHA)
@@ -288,14 +246,16 @@ fn hhkb() -> KitFile {
     kit.build()
 }
 
-fn numpad() -> KitFile {
-    let mut kit = numpad_board();
-    kit.row(0.0, 5.25, R4, ALPHA).keys(["Num 0"]);
+fn numpad(rows: Rows) -> KitFile {
+    let mut kit = numpad_board(rows);
+    kit.row(0.0, 5.25, rows.bottom, ALPHA)
+        .keys(["Num 0", "Num 00"]);
+    kit.row(2.0, 5.25, R1, MOD).keys(["Num ="]);
     kit.build()
 }
 
-/// The 17 keys of a standard numpad (2u 0), without the 1u 0 extra.
-pub(crate) fn numpad_board() -> KitBuilder {
+/// The 17 keys of a standard numpad (2u 0), without the compact-board extras.
+fn numpad_board(rows: Rows) -> KitBuilder {
     let mut kit = KitBuilder::new("Numpad");
     kit.row(0.0, 0.0, R1, MOD)
         .keys(["Num Lock", "Num /", "Num *", "Num -"]);
@@ -309,128 +269,220 @@ pub(crate) fn numpad_board() -> KitBuilder {
     kit.row(0.0, 3.0, R4, ALPHA)
         .keys(["Num 1", "Num 2", "Num 3"])
         .style(ACCENT)
-        .add("Num Enter", |key| key.h = 2.0);
-    kit.row(0.0, 4.0, R4, ALPHA)
+        .add("Num Enter", |key| {
+            (key.h, key.row) = (2.0, rows.bottom);
+        });
+    kit.row(0.0, 4.0, rows.bottom, ALPHA)
         .wide(2.0, "Num 0")
         .keys(["Num ."]);
     kit
 }
 
-fn forty() -> KitFile {
-    let mut kit = KitBuilder::new("40");
-    kit.row(0.0, 0.0, R2, MOD)
-        .keys(["Tab"])
-        .style(ALPHA)
-        .keys("QWERTYUIOP".chars())
-        .style(MOD)
-        .keys(["Backspace"]);
-    kit.row(0.0, 1.0, R3, ACCENT)
-        .keys(["Esc"])
-        .style(ALPHA)
-        .keys("ASDFGHJKL;'".chars());
-    kit.row(0.0, 2.0, R4, MOD)
-        .keys(["Shift"])
-        .style(ALPHA)
-        .keys("ZXCVBNM,./".chars())
-        .style(ACCENT)
-        .keys(["Enter"]);
-    kit.row(0.0, 3.0, R4, MOD)
-        .keys(["Fn", "Ctrl", "Alt", "Win", "Lower"])
-        .style(ALPHA)
+/// Physical ISO conversion kit delegated to the single ISO source of truth.
+fn iso_addon(rows: Rows) -> KitFile {
+    build_iso_kit(IsoKitOptions {
+        name: Some("ISO".to_owned()),
+        locales: vec![ResolvedLocale::builtin(IsoLocale::Iso)],
+        rows,
+        full: false,
+        iso_mods: IsoMods::Basic,
+        existing: None,
+        dedupe: false,
+        legends: LegendOptions::default(),
+    })
+    .expect("built-in ISO preset is valid")
+    .kit
+}
+
+/// Convex split spacebars (including 2x 3u and 6u), a second B, and Alice bottom modifiers.
+fn spacebars(rows: Rows) -> KitFile {
+    let bottom = rows.bottom;
+    let mut kit = KitBuilder::new("Spacebars & Alice");
+    kit.row(0.0, 0.0, R4, ALPHA).keys(["B"]);
+    kit.row(1.25, 0.0, bottom, MOD)
+        .keys(["Fn"])
+        .wide(1.25, "Fn")
+        .wide(1.5, "Ctrl")
+        .wide(1.5, "Alt");
+    kit.row(6.75, 0.0, bottom, ALPHA)
+        .keys(["Space", "Space"])
+        .wide(1.25, "Space")
+        .wide(1.75, "Space");
+    kit.row(0.0, 1.0, bottom, ALPHA)
         .wide(2.0, "Space")
-        .style(MOD)
-        .keys(["Raise", "Left", "Down", "Up", "Right"]);
-    kit.build()
-}
-
-/// Four rows of 12.75u.
-fn forty_staggered() -> KitFile {
-    let mut kit = KitBuilder::new("40 Staggered");
-    kit.row(0.0, 0.0, R2, ACCENT)
-        .keys(["Esc"])
-        .style(ALPHA)
-        .keys("QWERTYUIOP".chars())
-        .style(MOD)
-        .wide(1.75, "Backspace");
-    kit.row(0.0, 1.0, R3, MOD)
-        .wide(1.25, "Tab")
-        .style(ALPHA)
-        .keys("ASDFGHJKL;".chars())
-        .style(ACCENT)
-        .wide(1.5, "Enter");
-    kit.row(0.0, 2.0, R4, MOD)
-        .wide(1.75, "Shift")
-        .style(ALPHA)
-        .keys("ZXCVBNM,./".chars())
-        .style(MOD)
-        .keys(["Shift"]);
-    kit.row(0.0, 3.0, R4, MOD)
-        .wide(1.25, "Ctrl")
-        .keys(["Win"])
-        .wide(1.25, "Alt")
-        .style(ALPHA)
-        .wide(6.25, "Space")
-        .style(MOD)
-        .keys(["Alt", "Fn", "Ctrl"]);
-    kit.build()
-}
-
-/// One row of 15u.
-fn tsangan() -> KitFile {
-    let mut kit = KitBuilder::new("Tsangan");
-    kit.row(0.0, 0.0, R4, MOD)
-        .wide(1.5, "Ctrl")
-        .keys(["Win"])
-        .wide(1.5, "Alt")
-        .style(ALPHA)
-        .wide(7.0, "Space")
-        .style(MOD)
-        .wide(1.5, "Alt")
-        .keys(["Win"])
-        .wide(1.5, "Ctrl");
-    kit.build()
-}
-
-/// The keys of every common Alice that no straight board has, or not in that size or row.
-fn alice() -> KitFile {
-    let mut kit = KitBuilder::new("Alice");
-    // A column beside the digits and the first letters. Those of a tenkeyless board are a row
-    // further back.
-    kit.row(0.0, 0.0, R1, MOD).keys(["Delete"]);
-    kit.row(1.0, 0.0, R2, MOD).keys(["Page Up"]);
-    kit.row(2.0, 0.0, R3, MOD).keys(["Page Down"]);
-    kit.row(3.25, 0.0, R4, ALPHA)
-        // There is one on each half.
-        .keys(["B"])
-        .gap(0.25)
-        .style(MOD)
-        .wide(1.75, "Shift")
-        .gap(0.25)
-        .keys(["Fn", "Fn", "Alt"]);
-    kit.row(0.0, 1.0, R4, MOD)
-        .wide(1.5, "Ctrl")
-        .wide(1.5, "Alt")
-        .wide(1.5, "Alt")
-        .wide(1.5, "Ctrl");
-    kit.row(0.0, 2.0, R4, ALPHA)
         .wide(2.0, "Space")
         .wide(2.25, "Space")
+        .wide(2.25, "Space")
+        .wide(2.75, "Space")
         .wide(2.75, "Space");
+    kit.row(0.0, 2.0, bottom, ALPHA)
+        .wide(3.0, "Space")
+        .wide(3.0, "Space")
+        .wide(6.0, "Space");
     kit.build()
 }
 
-/// Two thumb keys that are higher than wide, and a second Shift.
-fn split() -> KitFile {
-    let mut kit = KitBuilder::new("Split");
-    kit.row(0.0, 0.0, R4, ALPHA)
-        // A spacebar's shape is for keys that are wider than high.
+/// Child kit for 40% staggered and ortholinear boards.
+fn forty(rows: Rows) -> KitFile {
+    let bottom = rows.bottom;
+    let mut kit = KitBuilder::new("40s & Ortho");
+    kit.row(0.0, 0.0, R2, ACCENT)
+        .keys(["Esc"])
+        .style(MOD)
+        .keys(["Tab", "Backspace", "Delete"])
+        .wide(1.25, "Tab")
+        .wide(1.25, "Backspace")
+        .wide(1.75, "Backspace");
+    kit.row(0.0, 1.0, R3, ACCENT)
+        .keys(["Esc"])
+        .style(MOD)
+        .keys(["Caps Lock", "Ctrl", "Tab"])
+        .style(ACCENT)
+        .keys(["Enter"])
+        .style(MOD)
+        .wide(1.25, "Tab")
+        .wide(1.25, "Ctrl")
+        .style(ACCENT)
+        .wide(1.5, "Enter")
+        .wide(1.75, "Enter");
+    kit.row(0.0, 2.0, R4, MOD)
+        .keys(["Shift"])
+        .style(ACCENT)
+        .keys(["Enter"])
+        .style(MOD)
+        .keys(["Backspace", "Fn"])
+        .wide(1.25, "Shift")
+        .wide(1.5, "Shift")
+        .wide(1.75, "Shift");
+    // Up is tagged as bottom row so inline-arrow ortho and 40s boards match SA R3 / Cherry R5.
+    kit.row(0.0, 3.0, bottom, MOD)
+        .keys([
+            "Lower", "Raise", "Up", "Left", "Down", "Right", "Fn", "Ctrl", "Alt", "Win",
+        ])
+        .wide(1.25, "Lower")
+        .wide(1.5, "Raise");
+    kit.row(0.0, 4.0, bottom, ALPHA)
+        .keys(["Space", "Space"])
+        .wide(1.75, "Space")
+        .wide(2.0, "Space")
+        .wide(2.0, "Space")
+        .wide(2.25, "Space")
+        .wide(2.75, "Space")
+        .wide(3.0, "Space");
+    kit.build()
+}
+
+/// Child kit for ergonomic and split boards, with 1.5u outer columns and vertical plain thumbs.
+fn ergo(rows: Rows) -> KitFile {
+    let bottom = rows.bottom;
+    let mut kit = KitBuilder::new("Ergo & Split");
+    kit.row(0.0, 0.0, R1, ACCENT)
+        .wide(1.5, "Esc")
+        .style(MOD)
+        .wide(1.5, "Backspace")
+        .wide(1.5, "Delete")
+        .wide(1.5, "Fn");
+    kit.row(0.0, 1.0, R2, MOD)
+        .keys(["Tab"])
+        .style(ACCENT)
+        .keys(["Esc"])
+        .style(MOD)
+        .keys(["Backspace", "Delete"])
+        .wide(1.5, "Tab")
+        .wide(1.5, "Delete")
+        .wide(1.5, "Ctrl");
+    kit.row(0.0, 2.0, R3, ACCENT)
+        .keys(["Esc"])
+        .style(MOD)
+        .keys(["Tab", "Ctrl"])
+        .style(ACCENT)
+        .keys(["Enter"])
+        .style(MOD)
+        .wide(1.5, "Caps Lock")
+        .wide(1.5, "Ctrl")
+        .style(ACCENT)
+        .wide(1.5, "Enter")
+        .style(MOD)
+        .wide(1.5, "Fn");
+    kit.row(0.0, 3.0, R4, MOD)
+        .keys(["Shift", "Shift"])
+        .style(ACCENT)
+        .keys(["Enter"])
+        .style(MOD)
+        .keys(["Backspace"])
+        .wide(1.5, "Shift")
+        .wide(1.5, "Shift")
+        .wide(1.5, "Alt");
+    kit.row(0.0, 4.0, bottom, MOD)
+        .keys([
+            "Lower",
+            "Raise",
+            "Ctrl",
+            "Alt",
+            "Win",
+            "Fn",
+            "Backspace",
+            "Delete",
+        ])
+        .style(ACCENT)
+        .keys(["Enter"])
+        .style(ALPHA)
+        .keys(["Space"]);
+    kit.row(0.0, 5.0, bottom, ALPHA)
+        .wide(1.25, "Space")
+        .wide(1.5, "Space")
+        .wide(1.75, "Space")
+        .wide(2.0, "Space")
+        .wide(2.0, "Space");
+    // A convex spacebar profile is only valid when wider than high, so vertical thumbs are plain.
+    kit.row(0.0, 6.0, bottom, ALPHA)
         .add("Space", |key| {
             (key.h, key.shape) = (1.5, Some(CapShape::Plain));
         })
         .style(ACCENT)
         .add("Enter", |key| key.h = 1.5)
+        .gap(0.5)
+        .style(ALPHA)
+        .add("Space", |key| {
+            (key.h, key.shape) = (2.0, Some(CapShape::Plain));
+        })
+        .add("Space", |key| {
+            (key.h, key.shape) = (2.0, Some(CapShape::Plain));
+        })
         .style(MOD)
-        .keys(["Shift"]);
+        .add("Backspace", |key| key.h = 2.0)
+        .style(ACCENT)
+        .add("Enter", |key| key.h = 2.0);
+    kit.build()
+}
+
+/// Child kit with non-R1 XT column function keys, Mac modifiers, and extra accents.
+fn extensions(rows: Rows) -> KitFile {
+    let bottom = rows.bottom;
+    let mut kit = KitBuilder::new("Extensions");
+    kit.row(0.0, 0.0, R2, MOD).keys(["F3", "F4"]);
+    kit.row(2.0, 0.0, R3, MOD).keys(["F5", "F6"]);
+    kit.row(4.0, 0.0, R4, MOD).keys(["F7", "F8"]);
+    kit.row(6.0, 0.0, bottom, MOD).keys(["F9", "F10"]);
+
+    kit.row(0.0, 1.0, bottom, MOD)
+        .wide(1.25, "Command")
+        .wide(1.25, "Option")
+        .wide(1.25, "Option")
+        .wide(1.25, "Command")
+        .wide(1.5, "Command")
+        .wide(1.5, "Command")
+        .keys(["Option", "Command"]);
+
+    kit.row(0.0, 2.0, R1, MOD)
+        .keys(["Esc"])
+        .style(ACCENT)
+        .keys(["F13"]);
+    kit.row(2.0, 2.0, R3, MOD).wide(2.25, "Enter");
+    kit.row(4.25, 2.0, R4, ACCENT).keys(["Up"]);
+    kit.row(5.25, 2.0, bottom, ACCENT)
+        .keys(ARROWS)
+        .wide(6.25, "Space");
     kit.build()
 }
 
@@ -440,11 +492,13 @@ registry! {
     /// A project to start from.
     #[derive(Default)]
     pub enum ProjectTemplate ("template") {
-        /// One kit for a 60% board.
+        /// One kit for a 60% HHKB board.
         #[default]
         Minimal = "minimal",
-        /// A tenkeyless base kit and a numpad.
+        /// An ANSI base kit and a numpad.
         Tkl = "tkl",
+        /// All modular kits (base, numpad, iso, spacebars, 40s, ergo and extensions).
+        Complete = "complete",
     }
 }
 
@@ -457,28 +511,72 @@ impl ProjectTemplate {
         rows: impl Into<Rows>,
     ) -> Result<Vec<(String, String)>, FusioError> {
         let rows = rows.into();
-        let kits: &[(&str, KitPreset, [f64; 2])] = match self {
-            Self::Minimal => &[("base", KitPreset::Hhkb, [0.0, 0.0])],
-            Self::Tkl => &[
-                ("base", KitPreset::TklBase, [0.0, 0.0]),
-                // In line with the base's own rows.
-                ("numpad", KitPreset::Numpad, [18.75, 1.25]),
+        let built: Vec<(&str, KitFile, [f64; 2])> = match self {
+            Self::Minimal => vec![("base", KitPreset::Hhkb.kit_of(rows), [0.0, 0.0])],
+            Self::Tkl => vec![
+                ("base", KitPreset::Base.kit_of(rows), [0.0, 0.0]),
+                ("numpad", KitPreset::Numpad.kit_of(rows), [18.75, 1.25]),
             ],
+            Self::Complete => complete_kits(rows),
         };
-        let entries = kits.iter().map(|(id, _, at)| KitEntry {
+        let entries = built.iter().map(|(id, _, at)| KitEntry {
             kit: (*id).to_owned(),
             at: *at,
         });
         let keyset = keyset(name, rows, entries.collect());
         let mut files = vec![(KEYSET_FILE.to_owned(), schema::write(&keyset)?)];
-        for (id, preset, _) in kits {
-            files.push((
-                format!("kits/{id}.json"),
-                schema::write(&preset.kit_of(rows))?,
-            ));
+        for (id, kit, _) in built {
+            files.push((format!("kits/{id}.json"), schema::write(&kit)?));
         }
         Ok(files)
     }
+}
+
+fn complete_kits(rows: Rows) -> Vec<(&'static str, KitFile, [f64; 2])> {
+    const GAP: f64 = 1.0;
+    const MAX_WIDTH: f64 = 23.0;
+
+    let base = KitPreset::Base.kit_of(rows);
+    let numpad = KitPreset::Numpad.kit_of(rows);
+    let first_bottom = kit_bounds(&base)[1].max(1.25 + kit_bounds(&numpad)[1]);
+    let mut out = vec![
+        ("base", base, [0.0, 0.0]),
+        ("numpad", numpad, [18.75, 1.25]),
+    ];
+
+    let mut x = 0.0_f64;
+    let mut y = round_quarter(first_bottom + GAP);
+    let mut row_h = 0.0_f64;
+
+    for preset in [
+        KitPreset::Iso,
+        KitPreset::Spacebars,
+        KitPreset::Forty,
+        KitPreset::Ergo,
+        KitPreset::Extensions,
+    ] {
+        let kit = preset.kit_of(rows);
+        let [w, h] = kit_bounds(&kit);
+        if x > 0.0 && x + w > MAX_WIDTH {
+            x = 0.0;
+            y = round_quarter(y + row_h + GAP);
+            row_h = 0.0;
+        }
+        out.push((preset.as_str(), kit, [x, y]));
+        x = round_quarter(x + w + GAP);
+        row_h = row_h.max(h);
+    }
+    out
+}
+
+fn kit_bounds(kit: &KitFile) -> [f64; 2] {
+    kit.keys.iter().fold([0.0_f64; 2], |[w, h], key| {
+        [w.max(key.x + key.w), h.max(key.y + key.h)]
+    })
+}
+
+fn round_quarter(units: f64) -> f64 {
+    ((units * 4.0 - 1e-9).ceil() / 4.0) + 0.0
 }
 
 /// Light letters, blue-green modifiers and a warm accent, on a dark backdrop.

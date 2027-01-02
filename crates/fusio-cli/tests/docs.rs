@@ -429,9 +429,22 @@ fn every_example_board_is_described_with_kits_that_cover_it() {
         }
         let keyset = folder.path().join("keys/keyset.json");
         let mut file: Value = serde_json::from_str(&fs::read_to_string(&keyset).unwrap()).unwrap();
-        let listed = kits.iter().zip(0..);
-        let listed = listed.map(|(kit, n)| json!({"kit": kit, "at": [0, 7 * n]}));
-        file["kits"] = listed.collect();
+        let mut y = 0.0_f64;
+        let mut listed = Vec::new();
+        for kit in &kits {
+            let kit_path = folder.path().join(format!("keys/kits/{kit}.json"));
+            let kit_json: Value =
+                serde_json::from_str(&fs::read_to_string(&kit_path).unwrap()).unwrap();
+            let height = kit_json["keys"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|key| key["y"].as_f64().unwrap() + key["h"].as_f64().unwrap_or(1.0))
+                .fold(0.0_f64, f64::max);
+            listed.push(json!({"kit": kit, "at": [0.0, y]}));
+            y = ((y + height + 1.0) * 4.0).ceil() / 4.0;
+        }
+        file["kits"] = listed.into();
         fs::write(&keyset, file.to_string()).unwrap();
 
         let out = fusio(&format!("coverage keys --layout example:{board} --json"));

@@ -119,13 +119,13 @@ impl Scaffold {
     #[must_use]
     pub fn start(self) -> Start {
         let (profile, kits): (_, &[KitPreset]) = match self {
-            Self::Tkl => (ProfileId::Cherry, &[KitPreset::TklBase, KitPreset::Numpad]),
-            Self::Sa => (ProfileId::Sa, &[KitPreset::TklBase, KitPreset::Numpad]),
-            Self::Alice => (
+            Self::Tkl => (ProfileId::Cherry, &[KitPreset::Base, KitPreset::Numpad]),
+            Self::Sa => (ProfileId::Sa, &[KitPreset::Base, KitPreset::Numpad]),
+            Self::Alice => (ProfileId::Cherry, &[KitPreset::Base, KitPreset::Spacebars]),
+            Self::Forty => (
                 ProfileId::Cherry,
-                &[KitPreset::TklBase, KitPreset::Alice, KitPreset::Tsangan],
+                &[KitPreset::Base, KitPreset::Forty, KitPreset::Ergo],
             ),
-            Self::Forty => (ProfileId::Cherry, &[KitPreset::Forty, KitPreset::Split]),
         };
         let boards: &[ExampleBoard] = match self {
             Self::Tkl | Self::Sa => &[ExampleBoard::TklAnsi, ExampleBoard::FullAnsi],
@@ -190,10 +190,7 @@ impl Scaffold {
 /// What a kit is called in the files of a new project.
 #[must_use]
 pub fn kit_id(preset: KitPreset) -> &'static str {
-    match preset {
-        KitPreset::TklBase => "base",
-        other => other.as_str(),
-    }
+    preset.as_str()
 }
 
 /// Schema files written into `schema/` when a new project includes JSON Schemas.
@@ -733,7 +730,7 @@ fn iso_kit_slug(locales: &BTreeSet<IsoLocale>) -> String {
 }
 
 fn is_iso_board(board: ExampleBoard) -> bool {
-    matches!(board, ExampleBoard::TklIso | ExampleBoard::AliceArrowsIso)
+    board.is_iso()
 }
 
 fn primary_iso_locale(iso_locales: &BTreeSet<IsoLocale>) -> Option<IsoLocale> {
@@ -866,7 +863,7 @@ fn compute_board_deltas(
 ) -> BTreeMap<ExampleBoard, usize> {
     let rows = keyset.rows();
     let mut out = BTreeMap::new();
-    for &board in &WIZARD_BOARDS {
+    for &board in ExampleBoard::ALL {
         if selected.contains(&board) {
             if let Some(&added) = per_board_added.get(&board) {
                 out.insert(board, added);
@@ -901,11 +898,13 @@ fn lying(preset: KitPreset, kit: &KitFile) -> Lying {
     match preset {
         KitPreset::Numpad => Lying::Beside(size),
         // The digits are below a row of F keys.
-        KitPreset::TklBase | KitPreset::Iso => Lying::Board { size, digits: 1.25 },
-        KitPreset::SixtyFive | KitPreset::Hhkb | KitPreset::Forty | KitPreset::FortyStaggered => {
-            Lying::Board { size, digits: 0.0 }
-        }
-        KitPreset::Tsangan | KitPreset::Alice | KitPreset::Split => Lying::Alone(size),
+        KitPreset::Base => Lying::Board { size, digits: 1.25 },
+        KitPreset::Hhkb => Lying::Board { size, digits: 0.0 },
+        KitPreset::Iso
+        | KitPreset::Spacebars
+        | KitPreset::Forty
+        | KitPreset::Ergo
+        | KitPreset::Extensions => Lying::Alone(size),
     }
 }
 
@@ -1347,7 +1346,7 @@ mod tests {
     fn raw_presets_with_iso_locales_cover_localized_tkl_iso_and_count_caps() {
         for locale in [IsoLocale::De, IsoLocale::Fr] {
             let mut start = Scaffold::Tkl.start();
-            start.kits = [KitPreset::TklBase].into_iter().collect();
+            start.kits = [KitPreset::Base].into_iter().collect();
             start.iso_locales = [locale].into_iter().collect();
             start.keyboard = FirstKeyboard::Best;
             let outlook = start.outlook("Raw ISO").unwrap();
@@ -1358,11 +1357,11 @@ mod tests {
             );
             assert_eq!(
                 outlook.keyboard,
-                Some(ExampleBoard::TklIso),
-                "{locale:?} Best keyboard should prefer localized TklIso using both kits"
+                Some(ExampleBoard::TklF13Iso),
+                "{locale:?} Best keyboard should prefer largest localized ISO board using both kits"
             );
             assert_eq!(start.caps(), outlook.keyset.keys().count());
-            assert!(start.caps() > start.keys_of(KitPreset::TklBase));
+            assert!(start.caps() > start.keys_of(KitPreset::Base));
             let (ks, _) = validate_start(&start);
             assert_eq!(ks.placements.len(), 1);
             assert!(ks.placements[0].locale.is_some());

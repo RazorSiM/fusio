@@ -10,7 +10,7 @@ use fusio_studio::typography::script_name;
 use crate::app::{Message, PrintChoice, SheetMode, Shown, Studio, Tab};
 use crate::boards::{self, View as BoardsView};
 use crate::hsv::Hsv;
-use crate::import::{self, Source};
+use crate::import;
 use crate::legends::{self, Screen as LegendsScreen};
 use crate::panel::{Panel, Shelf};
 use crate::render;
@@ -280,6 +280,11 @@ fn push_kit_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
                 "Select Modifiers",
                 "shift ctrl alt enter",
             ),
+            (
+                KeyGroup::Spacebars,
+                "Select Spacebars",
+                "spacebars and convex thumbs",
+            ),
             (KeyGroup::FRow, "Select F row", "function keys f1-f12"),
             (KeyGroup::Numpad, "Select Numpad", "numeric keypad"),
         ] {
@@ -326,20 +331,7 @@ fn push_project_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
             action: Message::ToggleAddCap,
         });
     }
-    out.push(PaletteItem {
-        group: PaletteGroup::DoIt,
-        title: "Add ISO / international kit (+ ISO)".to_owned(),
-        meta: "Kits".to_owned(),
-        keywords: "iso nordeuk norde nordic euro uk de fr it es pt ch be nl pl cz hu is tr locale international language custom".to_owned(),
-        action: Message::InIso(crate::iso::Message::Open),
-    });
-    out.push(PaletteItem {
-        group: PaletteGroup::DoIt,
-        title: "Add an empty kit".to_owned(),
-        meta: "Kits".to_owned(),
-        keywords: "new empty kit add-on create".to_owned(),
-        action: Message::AddEmptyKit,
-    });
+    push_add_kit_items(out);
     out.push(PaletteItem {
         group: PaletteGroup::DoIt,
         title: "Try another colourway".to_owned(),
@@ -379,10 +371,10 @@ fn push_project_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
     });
     out.push(PaletteItem {
         group: PaletteGroup::DoIt,
-        title: "Import from QMK or KLE".to_owned(),
+        title: "Import from KLE".to_owned(),
         meta: "Ctrl I".to_owned(),
-        keywords: "import qmk kle keyboard kit json".to_owned(),
-        action: Message::InImport(import::Message::OpenOn(Source::Qmk)),
+        keywords: "import kle keyboard kit json".to_owned(),
+        action: Message::InImport(import::Message::Open),
     });
     out.push(PaletteItem {
         group: PaletteGroup::DoIt,
@@ -392,6 +384,41 @@ fn push_project_do_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
         action: Message::Render,
     });
     push_project_history_items(studio, out);
+}
+
+fn push_add_kit_items(out: &mut Vec<PaletteItem>) {
+    out.push(PaletteItem {
+        group: PaletteGroup::DoIt,
+        title: "Add a Kit (From Boards)".to_owned(),
+        meta: "Kits".to_owned(),
+        keywords: "compose kit from boards layout builder spacebars mods alphas numpad".to_owned(),
+        action: Message::InKitBuilder(crate::kit_builder::Message::Open(
+            crate::panel::AddKitTab::FromBoards,
+        )),
+    });
+    out.push(PaletteItem {
+        group: PaletteGroup::DoIt,
+        title: "Add Starter Preset Kit".to_owned(),
+        meta: "Kits".to_owned(),
+        keywords: "preset scaffold base hhkb numpad iso spacebars 40s ergo extensions".to_owned(),
+        action: Message::InKitBuilder(crate::kit_builder::Message::Open(
+            crate::panel::AddKitTab::Presets,
+        )),
+    });
+    out.push(PaletteItem {
+        group: PaletteGroup::DoIt,
+        title: "Add ISO / international kit (+ ISO)".to_owned(),
+        meta: "Kits".to_owned(),
+        keywords: "iso nordeuk norde nordic euro uk de fr it es pt ch be nl pl cz hu is tr locale international language custom".to_owned(),
+        action: Message::InIso(crate::iso::Message::Open),
+    });
+    out.push(PaletteItem {
+        group: PaletteGroup::DoIt,
+        title: "Add an empty kit".to_owned(),
+        meta: "Kits".to_owned(),
+        keywords: "new empty kit add-on create".to_owned(),
+        action: Message::AddEmptyKit,
+    });
 }
 
 fn push_project_history_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
@@ -436,9 +463,9 @@ fn push_go_items(studio: &Studio, out: &mut Vec<PaletteItem>) {
             Message::Go(Tab::Boards),
         ),
         (
-            "QMK Audit (3,000+ keyboards)",
+            "Compatibility Audit",
             "Boards & Coverage",
-            "qmk audit coverage survey compatibility",
+            "audit coverage survey compatibility built-in",
             Message::InBoards(boards::Message::See(BoardsView::Audit)),
         ),
         (
@@ -565,9 +592,9 @@ fn push_doc_items(out: &mut Vec<PaletteItem>) {
             "case colour color body layout placement fill seats without a cap swap",
         ),
         (
-            "QMK coverage, stand-ins and audit",
+            "Compatibility coverage, stand-ins and audit",
             "https://fusio.raz.wtf/layouts.html#coverage",
-            "qmk coverage audit stand-in wrong row missing cap",
+            "coverage audit stand-in wrong row missing cap",
         ),
         (
             "Novelties, custom legends and 3-ink SVGs",

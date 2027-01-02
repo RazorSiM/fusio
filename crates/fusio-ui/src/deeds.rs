@@ -116,12 +116,6 @@ impl Studio {
         self.iso
             .custom_paths
             .retain(|path| draft.locales.contains_key(path));
-        if let Some(id) = &self.iso.into_kit
-            && let Some(keyset) = draft.keyset.as_deref()
-            && !keyset.kits.iter().any(|entry| entry.kit == *id)
-        {
-            self.iso.into_kit = None;
-        }
         if self.iso.full && self.iso.total_selected() != 1 {
             self.iso.full = false;
         }
@@ -131,6 +125,7 @@ impl Studio {
         {
             editor.editing_path = None;
         }
+        self.kit_builder.prune(&self.keyset, draft);
     }
 
     /// Give the colour whose editor is open another one, for now.
@@ -517,7 +512,7 @@ impl Studio {
             .keys
             .iter()
             .enumerate()
-            .filter(|(_, key)| kitting::classify_legend(&key.legend) == group)
+            .filter(|(_, key)| kitting::classify_key(&key.legend, key.cap.shape()) == group)
             .map(|(key, _)| KeyAt { kit: kit_idx, key })
             .collect();
         if self.modifiers.shift() {
@@ -1189,7 +1184,10 @@ impl Studio {
             .selected
             .iter()
             .copied()
-            .filter(|&at| kitting::classify_legend(&self.key(at).1.legend) == group)
+            .filter(|&at| {
+                let key = self.key(at).1;
+                kitting::classify_key(&key.legend, key.cap.shape()) == group
+            })
             .collect();
         self.select_keys(filtered);
     }
@@ -1575,7 +1573,21 @@ impl Studio {
     /// Add a ready-made kit below the others. When `only_missing` is true, strips caps already
     /// covered by existing kits and auto-packs only the unique delta caps.
     pub fn add_preset(&mut self, preset: KitPreset, only_missing: bool) {
+        let append_into = (self.panel
+            == Some(crate::panel::Panel::AddKit(
+                crate::panel::AddKitTab::Presets,
+            )))
+        .then(|| self.kit_builder.into_kit.clone())
+        .flatten()
+        .filter(|id| self.keyset.kit(id).is_some());
+        let legends = append_into
+            .as_deref()
+            .and_then(|id| self.keyset.kit(id))
+            .or_else(|| self.keyset.kits.first())
+            .map(|k| k.options.clone())
+            .unwrap_or_default();
         let mut kit = preset.kit_of(self.keyset.rows());
+        kit.legends = legends;
         if only_missing && !self.keyset.kits.is_empty() {
             let delta = kitting::dedupe_preset_keys(&self.keyset, &kit);
             if delta.unique.is_empty() {
@@ -1589,9 +1601,6 @@ impl Studio {
             kitting::pack_entries(&mut unique, 0.0);
             kit.keys = unique;
         }
-        let kits = || self.keyset.kits.iter();
-        let id = free_name(preset.as_str(), "-", kits().map(|kit| &*kit.id));
-        kit.name = free_name(&kit.name, " ", kits().map(|kit| &*kit.name));
         // It has the usual styles, and the keyset may have none of these names.
         let known = |name: &str| self.keyset.styles.iter().any(|style| style.name == name);
         let first = self.keyset.styles.first().map(|style| style.name.clone());
@@ -1600,9 +1609,15 @@ impl Studio {
                 key.style.clone_from(first);
             }
         }
-        let at = kitting::next_kit_at(&self.keyset);
-        let new = id.clone();
-        if self.edited(false, |_| Edit::AddKit { id, kit, at }) {
+        let destination = match append_into {
+            Some(id) => kitting::IsoDestination::IntoKit(id),
+            None => kitting::IsoDestination::NewKit {
+                name: String::new(),
+            },
+        };
+        let (new, edit) =
+            kitting::apply_preset_kit_edit(&self.keyset, kit, destination, preset.as_str());
+        if self.edited(false, |_| edit) {
             self.panel = None;
             if let Some(kit) = self.keyset.kits.iter().position(|kit| kit.id == new) {
                 self.show_kit(kit);
@@ -1924,7 +1939,6 @@ mod tests {
 
     use crate::app::Message;
     use crate::iso;
-    use crate::panel::Panel;
     use crate::testing::{copy, opened, opened_in};
     use crate::theme::DARK;
 
@@ -2049,7 +2063,12 @@ mod tests {
             },
         }));
         studio.change(Message::InIso(iso::Message::Open));
-        assert_eq!(studio.panel, Some(Panel::Iso));
+        assert_eq!(
+            studio.panel,
+            Some(crate::panel::Panel::AddKit(
+                crate::panel::AddKitTab::RegionalIso
+            ))
+        );
         studio.change(Message::InIso(iso::Message::ToggleCustom(
             "locales/ro.json".to_owned(),
         )));
@@ -2062,7 +2081,7 @@ mod tests {
         )));
         assert!(studio.iso.custom_paths.contains("locales/ro.json"));
         assert!(studio.iso.full);
-        assert_eq!(studio.iso.into_kit.as_deref(), Some("kana"));
+        assert_eq!(studio.kit_builder.into_kit.as_deref(), Some("kana"));
         assert_eq!(
             studio
                 .iso
@@ -2093,11 +2112,11 @@ mod tests {
             "stale editing_path must clear when its locale file is gone"
         );
 
-        // Deleting the destination kit while Panel::Iso is open clears into_kit.
+        // Deleting the destination kit while Panel::AddKit is open clears shared into_kit.
         studio.change(Message::Edit(Edit::DeleteKit("kana".to_owned())));
         assert_eq!(
-            studio.iso.into_kit, None,
-            "deleted destination kit must be cleared from iso.into_kit"
+            studio.kit_builder.into_kit, None,
+            "deleted destination kit must be cleared from shared kit_builder.into_kit"
         );
     }
 }

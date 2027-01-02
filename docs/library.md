@@ -240,8 +240,7 @@ fn main() -> Result<(), FusioError> {
 | colour maths: linear light, CIE Lab, CIEDE2000 | `colour` |
 | what the plastics and inks look like | `material` |
 | importing KLE files | `kit::kle::Kle` |
-| keyboards of QMK as layouts | `qmk::archive::Cache`, `qmk::board::Boards`, `qmk::import::layout` |
-| what kits cover of many keyboards | `layout::survey::Survey`, `qmk::survey::Keyboards` |
+| what kits cover of all built-in keyboards | `layout::survey::Survey::curated` |
 | finished kit sheets, WebP and AVIF | `preview::kitsheet::KitSheets` |
 | rendering with Blender | `blender::Backend` |
 

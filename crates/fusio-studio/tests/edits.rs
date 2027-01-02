@@ -236,7 +236,7 @@ fn kits_come_and_go() {
         at: [0.0, 20.0],
     };
     add.apply(&mut draft).unwrap();
-    assert_eq!(draft.kits["iso"].keys.len(), 88);
+    assert_eq!(draft.kits["iso"].keys.len(), 7);
     assert_eq!(keyset(&draft).kits.last().unwrap().at, [0.0, 20.0]);
     assert!(matches!(
         add.apply(&mut draft),

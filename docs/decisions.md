@@ -17,7 +17,7 @@ The JSON formats are Fusio's own, and are generated as JSON Schemas from the Rus
 them, so the two cannot differ. An unknown field is an error. Otherwise a typing mistake would only
 show in a finished picture.
 
-Files of keyboard-layout-editor and boards of QMK can be imported, but are not formats to work in:
+Files of keyboard-layout-editor can be imported, but are not formats to work in:
 they have no place for styles, kits, inks or sculpt rows.
 
 ## A window is optional, and works on the same files
@@ -182,9 +182,8 @@ walls are brighter in it.
 
 ## Bring your own keyboard
 
-Keyboards are files of yours or imports. The examples in the repository are standard layouts, one for
-each common shape, so that a first look needs no file and no network. A longer list would only repeat
-what the import from QMK has.
+Keyboards are files of yours, imports from KLE, or Fusio's curated built-in layouts covering common
+form factors and kitting challenges offline with no network dependency.
 
 All that a file has to say is where the keys are, and every keyboard gets a case made round them.
 People judge a keyset on a keyboard, and caps that hang in the air look like none. Nobody should
@@ -194,25 +193,17 @@ none.
 The case is an original design made from numbers in the code. Models of other people's keyboards
 would bring their licences and mistakes with them.
 
-## Keyboards by name come from QMK
+## Curated built-in keyboards instead of QMK/Vial scraping
 
-Most people know what their keyboard is called and have no drawing of it. QMK's repository has the
-layouts of some 3,000 boards, and default keymaps that tell what the keys are.
+Earlier versions fetched the Vial-QMK archive at runtime to offer thousands of upstream boards.
+In practice, upstream firmware repositories contain broken layout orders, inconsistent legend
+conventions, flattened Alice/split angles, and unlabeled encoders — and required `curl`, gzip/tar
+parsing, and GPL archive handling.
 
-- **Nothing of QMK is in Fusio's repository or program.** It is under the GPL, and Fusio is not. It
-  also changes every week. So whoever wants a board gets it from QMK, and the answer says of which
-  day it is.
-- **The whole archive is fetched, once.** It is one file of about 15 MB. What a board is stands in
-  several files in several folders, close names can only be found among all of them, and `fusio
-  coverage --qmk` looks at all boards at once. With the archive that takes no more requests, works
-  without a network, and does not hang on a service that may change or go away. It is kept as it
-  came, and is never unpacked to disk.
-- **curl fetches it.** Fusio needs the network for this one file only. A client of its own would
-  bring a TLS library, certificates and proxies into a program that otherwise never speaks to
-  anybody. curl is there on nearly every system and knows its proxies, and without it the file can
-  be downloaded by hand.
-- **It is somebody else's data.** Keymaps are programs in C. Fusio reads them as text and runs
-  nothing.
+Fusio instead ships a curated, clean-room catalog of parametric built-in layouts under generic
+names. Every built-in board has verified geometry, clearances, 3D cases, accurate legends, and
+starter-kit coverage. `fusio coverage --all` and Studio's Compatibility Audit run instantaneously
+offline against that catalog, while users bring custom boards via `layout.json` or KLE import.
 
 ## Neutral words
 

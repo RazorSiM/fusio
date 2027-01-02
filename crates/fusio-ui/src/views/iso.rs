@@ -20,20 +20,13 @@ use crate::theme::{
     XS, line,
 };
 
-/// Render the ISO Kit Builder or Custom Locale Editor inside the overlay panel frame.
-pub fn view(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
-    if let Some(editor) = &studio.iso.custom_editor {
-        custom_locale_view(studio, editor, room)
-    } else {
-        builder_view(studio, room)
-    }
-}
-
+/// Render the body and footer of the Regional ISO builder for embedding inside the unified
+/// 3-tab Add a Kit panel.
 #[expect(
     clippy::too_many_lines,
     reason = "ISO builder panel brings together bundle chips, locale grid, custom locales and kit options"
 )]
-fn builder_view(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
+pub(super) fn builder_parts(studio: &Studio) -> (Element<'_, Message>, Element<'_, Message>) {
     let tokens = studio.tokens;
     let iso = &studio.iso;
     let draft = studio.project.now();
@@ -217,14 +210,14 @@ fn builder_view(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
         tokens,
         "Destination",
         dest_choices,
-        Some(&iso.into_kit),
+        Some(&studio.kit_builder.into_kit),
         |dest| tell(IsoMsg::Destination(dest)),
     );
 
     let suggested_name = plan
         .as_ref()
         .map_or_else(|| "ISO".to_owned(), |p| p.kit.name.clone());
-    let name_field = iso.into_kit.is_none().then(|| {
+    let name_field = studio.kit_builder.into_kit.is_none().then(|| {
         let input = text_input(&suggested_name, &iso.kit_name)
             .id(iced::widget::Id::new(KIT_NAME_ID))
             .on_input(|s| tell(IsoMsg::KitName(s)))
@@ -281,7 +274,7 @@ fn builder_view(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
             } else {
                 String::new()
             };
-            let action = if iso.into_kit.is_some() {
+            let action = if studio.kit_builder.into_kit.is_some() {
                 format!("Append {n} Caps")
             } else {
                 format!("Add ISO Kit ({n} caps)")
@@ -290,11 +283,6 @@ fn builder_view(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
         }
     };
 
-    let head = row![
-        title(tokens, "ISO & International Kits"),
-        space::horizontal(),
-        ghost(tokens, "Close", Some(Message::ClosePanel)),
-    ];
     let body = column![
         refused,
         column![bundles_head, bundles_row].spacing(6),
@@ -331,20 +319,14 @@ fn builder_view(studio: &Studio, room: Option<f32>) -> Element<'_, Message> {
         ),
     ];
 
-    frame(
-        tokens,
-        centred(head, 8.0),
-        body.into(),
-        centred(footer, 8.0),
-        room,
-    )
+    (body.into(), centred(footer, 8.0))
 }
 
 #[expect(
     clippy::too_many_lines,
     reason = "custom locale editor shows name/base, R1-R4 physical seat grid, and per-seat legend editor"
 )]
-fn custom_locale_view<'a>(
+pub(super) fn custom_locale_view<'a>(
     studio: &'a Studio,
     editor: &'a CustomLocaleEditor,
     room: Option<f32>,

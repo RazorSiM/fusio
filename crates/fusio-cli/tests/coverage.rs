@@ -72,41 +72,42 @@ fn a_project_that_covers_the_board_is_ok() {
 #[test]
 fn missing_caps_are_a_whole_report_and_exit_code_2() {
     let folder = init("tkl");
-    let (exit, report) = coverage(folder.path(), "example:hhkb-7u");
+    let (exit, report) = coverage(folder.path(), "example:tkl-iso");
     assert_eq!((exit, &report["ok"]), (Some(2), &json!(false)));
     let report = &report["reports"][0];
-    assert_eq!(report["seats"].as_array().unwrap().len(), 60);
-    assert_eq!(report["totals"]["missing"], 9);
+    assert_eq!(report["seats"].as_array().unwrap().len(), 88);
+    assert_eq!(report["totals"]["missing"], 3);
+    assert_eq!(report["totals"]["wrong_row"], 1);
+    assert_eq!(report["totals"]["could_fit"], 1);
     assert_eq!(
-        report["missing"][5],
-        json!({"legend": "Win", "or": ["Super"], "cap": "cherry R4 1.5u", "count": 2,
-            "seats": ["Win", "Win.2"]})
+        report["missing"][0],
+        json!({"legend": "Enter", "cap": "cherry R3 1.5x2u iso", "count": 1,
+            "seats": ["Enter"]})
     );
 
     let out = fusio(
         folder.path(),
-        &["coverage", "keys", "--layout", "example:hhkb-7u"],
+        &["coverage", "keys", "--layout", "example:tkl-iso"],
     );
     assert_eq!(out.status.code(), Some(2));
     assert!(out.stderr.is_empty(), "it is a report, not an error");
     assert_eq!(
         String::from_utf8(out.stdout).unwrap(),
         "\
-HHKB 7u: 50 of 60 seats as designed, 1 could fit, 9 missing.
+TKL ISO: 83 of 88 seats as designed, 1 could fit, 1 in a wrong row, 3 missing.
 
 Missing:
-  1 x \\             cherry R1 1u
-  1 x Backspace     cherry R2 1.5u
-  1 x Shift         cherry R4 1.75u
-  1 x Fn            cherry R4 1u
-  2 x Alt           cherry R4 1u
-  2 x Win or Super  cherry R4 1.5u
-  1 x Space         cherry R4 7u convex
+  1 x Enter  cherry R3 1.5x2u iso
+  1 x ISO #  cherry R3 1u
+  1 x Shift  cherry R4 1.25u
+
+Wrong row, so not covered:
+  1 x \\, the board has ISO \\  cherry R4 1u, has cherry R1 1u
 
 Could fit:
-  1 x Caps Lock, the board has Ctrl  cherry R3 1.75u
+  1 x Alt, the board has AltGr  cherry R4 1.25u
 
-Caps left over: 36 of 87 in base, 18 of 18 in numpad.
+Caps left over: 41 of 126 in base, 20 of 20 in numpad.
 "
     );
 }
@@ -144,8 +145,8 @@ fn placements_on_the_layout_say_where_its_caps_are_from() {
     let folder = init("tkl");
     edit(&folder.path().join("keys/keyset.json"), |keyset| {
         keyset["placements"] = json!({
-            "filled": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "mod"},
-            "pad": {"layout": "example:hhkb-7u", "kits": ["numpad"]},
+            "filled": {"layout": "example:tkl-iso", "kits": ["base"], "fill": "mod"},
+            "pad": {"layout": "example:tkl-iso", "kits": ["numpad"]},
             "own": {"layout": "layouts/own.json", "kits": ["numpad"]},
         });
     });
@@ -157,7 +158,7 @@ fn placements_on_the_layout_say_where_its_caps_are_from() {
         fs::write(folder.path().join(file), own.to_string()).unwrap();
     }
 
-    let (exit, report) = coverage(folder.path(), "example:hhkb-7u");
+    let (exit, report) = coverage(folder.path(), "example:tkl-iso");
     assert_eq!(exit, Some(2));
     let of = |report: &Value| {
         let totals = &report["totals"];
@@ -177,9 +178,9 @@ fn placements_on_the_layout_say_where_its_caps_are_from() {
     assert_eq!(
         reports,
         [
-            // The Caps Lock could go where the board has a Ctrl.
-            (json!("filled"), json!(true), json!(9), json!(0)),
-            (json!("pad"), json!(false), json!(0), json!(60)),
+            // ISO \ still only has an R1 cap in base, so filled stays not ok.
+            (json!("filled"), json!(false), json!(3), json!(0)),
+            (json!("pad"), json!(false), json!(0), json!(88)),
         ]
     );
 

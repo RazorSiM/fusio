@@ -30,7 +30,7 @@ cap follows. Look for a keyboard, and add the caps that it lacks with a click.
 ## It says what is missing
 
 Give Fusio the layout of a keyboard, and it tells which caps your kits lack, by row and size. Boards
-of nineteen common shapes are built in. Others come from QMK by their name, from KLE downloads or a
+of common shapes are built in. Others come from KLE downloads or your own `layouts/*.json`.
 short file of your own.
 
 [How coverage works](layouts.md#coverage) and [the boards that are built in](layouts.md#the-example-boards)

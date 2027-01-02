@@ -1,9 +1,9 @@
 # Keyboards
 
 A layout is the seats of a keyboard's switches. Caps from the kits go on them, to see whether the
-kits cover the keyboard and what it looks like. Fusio has nineteen [example boards](#the-example-boards)
+kits cover the keyboard and what it looks like. Fusio has sixty-four [example boards](#the-example-boards)
 of common shapes, such as `example:tkl-ansi`. Any other keyboard is a file, which Fusio can write if
-[QMK](#importing-from-qmk) knows the board or [KLE](#importing-from-kle) has a drawing of it.
+[KLE](#importing-from-kle) has a drawing of it.
 
 ## A layout file
 
@@ -44,37 +44,6 @@ out. `case` says whether it has a [case](#cases), and in which colour. A seat is
 
 There are no SA caps for a seat in `R0`, or in `R5` outside the bottom row, so a layout with one is
 only for keysets of the Cherry profile.
-
-## Importing from QMK
-
-[QMK](https://qmk.fm) is firmware for keyboards, and its repository has the layouts of some 3,000 of
-them. Name a board by its folder there, or a standard layout such as `60_ansi` or `tkl_iso`:
-
-```sh
-fusio import qmk 60_ansi_tsangan -o layouts/60.json
-fusio import qmk maker/board --layout 65_ansi -o layouts/board.json --angle 7
-```
-
-The first time, curl fetches QMK's repository, about 15 MB. After that Fusio reads its
-[own copy](install.md#optional-programs), until you ask for a newer one with `--refresh`.
-
-QMK says where the keys are. The rest is worked out, and the answer lists what to look at, see
-[the notes](problems.md#qmk-import):
-
-- **Legends** are what the keys do in the board's default keymap. That is not always what is printed
-  on them, above all right of the spacebar, so Alt, Win, Fn, Menu and Ctrl accept each other there,
-  and an Alt also AltGr.
-  A key for another layer is an Fn. If the keymap calls that layer lower or raise, as those of many
-  40% boards do, it is a Lower or a Raise, and also accepts what an Fn does there.
-  A key that has no legend for what it does, such as one for the volume, is a Blank. Above the
-  number row it is F1 to F12 if a later layer of the keymap has that there.
-- **Rows** go by where the keys are: three rows of letters are R2, R3 and R4, all above them R1.
-- **Angles** are lost if QMK draws the board straight, as it does with an Alice and with the thumb
-  keys of most splits. The [example boards](#the-example-boards) have three Alices with their angles.
-- **Halves** of a split keyboard get a [case](#cases) each. QMK draws them at any distance, so they
-  move apart until there are two units between them.
-- **Keys on each other:** some boards have a layout with all their options drawn at once. Fusio
-  writes it, but does not load it, and names the board's other layouts that it does load.
 
 ## Importing from KLE
 
@@ -138,11 +107,10 @@ A blank cap could go to all of these but the last, if nothing else could. Letter
 function keys, arrows and a numpad's keys only go where the keyboard has them, and so do larger keys,
 such as a Shift of 2.25u.
 
-A key for the volume, a knob, or one that the keymap leaves out has no legend that anybody knows. An
-import writes `Blank` for it, and in the report it has `unknown`. If you know the legend, write it into
-the layout. A knob needs no cap at all, but QMK seldom says that it is one: take its seat out of the
-layout, or it is missing there. A blank cap of the right row is `as-designed` on such a key, and one of
-another row is no cap for it. Fusio cannot tell whether you want a blank there, so other keys go first.
+A key for the volume, a knob, or one that has no standard legend can be written as `Blank` (or
+`unknown`). A knob needs no cap at all: take its seat out of the layout, or it is missing there. A
+blank cap of the right row is `as-designed` on such a key, and one of another row is no cap for it.
+Fusio cannot tell whether you want a blank there, so other keys go first.
 
 A legend of your own that prints the same as another counts as that one.
 
@@ -155,46 +123,29 @@ caps of the right row, then the keyboard's own legends, and then the first kits.
 A seat that only another cap could fit stays empty there, and `fusio validate` says which of the caps
 that are left over could go on it. To have one on the picture, add its legend to the list.
 
-### All keyboards of QMK
+### All built-in keyboards
 
-Which keyboards do the kits fit, and which few caps would win the most?
+Which curated keyboards do the kits fit, and which few caps would win the most?
 
 ```sh
-fusio coverage my-keyset --qmk
+fusio coverage my-keyset --all
+fusio coverage my-keyset --all --kits base --locale nordeuk
 ```
 
-This checks all keyboards that [QMK](#importing-from-qmk) knows with 30 keys or more, by the same
-rules, in about a second. All kits are used, in the keyset's order. All revisions of a board are one
-keyboard, and the kits fit it if they fit one of its layouts. The report has
+This checks all built-in curated keyboards offline, instantly and deterministically, using the same
+coverage rules. Use `--kits` to scope the check to specific kit IDs, and `--locale` to localize
+every physical ISO board in the survey. The report has:
 
-- **how many the kits fit**, and with which legends. A keyboard is as designed if every key has the
-  keyboard's own legend, and it could fit if some keys have another one. One that has a cap of a wrong
-  row somewhere is neither, and is counted apart.
-- **the same by kind of keyboard.** The kind goes by the shape: how many rows there are and how wide
-  they are. A split is what QMK calls one, or has a layout for halves. The standard layouts are listed
-  apart.
+- **how many the kits fit**, and with which legends (`as-designed`, `could-fit`, or `wrong-row`).
+- **the same by kind of keyboard**, grouped by family.
 - **which ones the kits just miss**: what keyboards lack that lack one to three caps, the most
-  frequent first. A key with a cap of a wrong row lacks one of its own row.
-- **what to add**, in up to eight steps. A step has up to six caps, and is the one that makes the most
-  keyboards fit for its size, so that one cap that wins many goes before a whole row that wins a few
-  more. Caps that have nothing to do with each other are steps of their own. Each step adds to those
-  before. If several legends would do, it names the one that the most keyboards in reach were designed
-  with: those that fit, or lack no more than six caps.
+  frequent first.
+- **what to add**, in up to eight steps, each adding to those before.
 - **which legends others stand in for**, on the keyboards that fit: up to twelve caps that would make
-  one more key as designed on the most of them. A kit without caps for 40% boards sees its Lower and
-  Raise here, and not among what to add, as an Fn could go there.
+  one more key as designed on the most of them.
 
-Read the numbers with care:
-
-- They count designs and not units sold. A keyboard that many people have counts as much as one that
-  was never made.
-- Legends and rows are worked out as for an import. A knob or a key for the volume has no legend, so
-  nobody knows which cap it needs, if any. If no cap is left over for it, the keyboard is counted apart,
-  and the advice leaves the key out.
-- Some boards have layouts with keys on each other only. They cannot be checked and count nowhere.
-
-The report has the date of QMK's data. With `--json` it has every keyboard by name, with the caps that
-stand in for others and what it lacks.
+With `--json`, the report lists `source`, `kits`, `locales`, and the full `survey` object with every
+board by name.
 
 ## Placements
 
@@ -278,27 +229,73 @@ scaffold`](cli.md#fusio-kit-scaffold) writes them.
 | Name | Keys | Starter kits | With their caps |
 | --- | --- | --- | --- |
 | `hhkb-7u` | 60 | `hhkb` | ![A 60% board without its two front corners, and a 7u spacebar](images/board-hhkb-7u.webp) |
-| `60-ansi` | 61 | `tkl-base` | ![A 60% board of five full rows](images/board-60-ansi.webp) |
-| `60-wkl` | 58 | `tkl-base` and `tsangan` | ![A 60% winkeyless board with a 7u spacebar and blocked 1u bottom corners](images/board-60-wkl.webp) |
-| `65-ansi` | 67 | `65` | ![A 65% board with a column at its right and a gap before the arrows](images/board-65-ansi.webp) |
-| `65-wkl` | 65 | `65` and `tsangan` | ![A 65% winkeyless board with a 7u spacebar, blocked Win key and a gap before the arrows](images/board-65-wkl.webp) |
-| `75-ansi` | 83 | `tkl-base` and `65` | ![A 75% board with a function row, a column at its right and the arrows a little lower](images/board-75-ansi.webp) |
-| `75-wkl` | 80 | `tkl-base`, `65` and `tsangan` | ![A 75% winkeyless board with a function row, a 7u spacebar and dropped arrows](images/board-75-wkl.webp) |
-| `tkl-ansi` | 87 | `tkl-base` | ![A tenkeyless board with the navigation keys and the arrows at its right](images/board-tkl-ansi.webp) |
-| `tkl-iso` | 88 | `iso` | ![A tenkeyless board with an ISO Enter, a short left Shift and AltGr](images/board-tkl-iso.webp) |
-| `tkl-tsangan` | 86 | `tkl-base` and `tsangan` | ![A tenkeyless board with a 7u spacebar and 1.5u and 1u modifiers in the bottom row](images/board-tkl-tsangan.webp) |
-| `tkl-wkl` | 84 | `tkl-base` and `tsangan` | ![A tenkeyless winkeyless board with a 7u spacebar and blocked Win keys](images/board-tkl-wkl.webp) |
-| `1800-ansi` | 98 | `tkl-base`, `65` and `numpad` | ![A compact 1800 board with a numpad, dropped arrows and a 1u 0](images/board-1800-ansi.webp) |
-| `full-ansi` | 104 | `tkl-base` and `numpad` | ![A full-size board with a numpad](images/board-full-ansi.webp) |
-| `ortho-4x12` | 47 | `40` | ![A 40% board of twelve straight columns with a 2u spacebar](images/board-ortho-4x12.webp) |
-| `40-staggered` | 43 | `40-staggered` | ![A 40% board with staggered rows and a 6.25u spacebar](images/board-40-staggered.webp) |
-| `alice` | 65 | `tkl-base` and `alice` | ![An Alice, whose letters are in two blocks that lean away from each other, with a column at its left](images/board-alice.webp) |
-| `alice-arrows` | 69 | `tkl-base` and `alice` | ![An Alice with arrows and a column at its right](images/board-alice-arrows.webp) |
-| `alice-arrows-iso` | 70 | `iso` and `alice` | ![An Alice with arrows, an ISO Enter and a short left Shift](images/board-alice-arrows-iso.webp) |
-| `split-3x6` | 42 | `40` and `split` | ![A split board with three rows of six keys and three thumb keys on each side, and a case round each half](images/board-split-3x6.webp) |
+| `60-ansi` | 61 | `base` | ![A 60% board of five full rows](images/board-60-ansi.webp) |
+| `60-iso` | 62 | `base` and `iso` | ![A 60% ISO board with an ISO Enter, short left Shift and AltGr](images/board-60-iso.webp) |
+| `60-iso-tsangan` | 61 | `base` and `iso` | ![A 60% ISO board with a 7u Tsangan bottom row and 1.5u AltGr](images/board-60-iso-tsangan.webp) |
+| `60-tsangan` | 60 | `base` | ![A 60% board with a 7u Tsangan bottom row](images/board-60-tsangan.webp) |
+| `60-wkl` | 58 | `base` | ![A 60% winkeyless board with a 7u spacebar and blocked 1u bottom corners](images/board-60-wkl.webp) |
+| `60-ansi-split` | 63 | `base` | ![A 60% ANSI board with split backspace and split right shift](images/board-60-ansi-split.webp) |
+| `60-ansi-arrows` | 63 | `base` | ![A 60% ANSI board with dedicated arrows and a 1.75u right shift](images/board-60-ansi-arrows.webp) |
+| `60-2u-shift` | 64 | `base` | ![A 60% ANSI board with a 2u left shift, 1u right shift and dedicated arrows](images/board-60-2u-shift.webp) |
+| `60-split-space` | 63 | `base` and `spacebars` | ![A 60% ANSI board with split spacebars](images/board-60-split-space.webp) |
+| `60-split-7u` | 62 | `base` and `spacebars` | ![A 60% Tsangan board with 3u/1u/3u split spacebars](images/board-60-split-7u.webp) |
+| `65-ansi` | 67 | `base` | ![A 65% board with a column at its right and a gap before the arrows](images/board-65-ansi.webp) |
+| `65-iso` | 68 | `base` and `iso` | ![A 65% ISO board with a column at its right and a gap before the arrows](images/board-65-iso.webp) |
+| `65-ansi-compact` | 68 | `base` | ![A compact 65% board without a gap before the arrows](images/board-65-ansi-compact.webp) |
+| `65-tsangan` | 66 | `base` | ![A 65% board with a 7u Tsangan bottom row and a gap before the arrows](images/board-65-tsangan.webp) |
+| `65-wkl` | 65 | `base` | ![A 65% winkeyless board with a 7u spacebar, blocked Win key and a gap before the arrows](images/board-65-wkl.webp) |
+| `65-split-bs` | 68 | `base` | ![A 65% ANSI board with split backspace and stepped Caps Lock](images/board-65-split-bs.webp) |
+| `65-xt` | 77 | `base` and `extensions` | ![A 65% ANSI board with a 2x5 left XT function column](images/board-65-xt.webp) |
+| `75-ansi` | 83 | `base` | ![A 75% board with a function row, a column at its right and the arrows a little lower](images/board-75-ansi.webp) |
+| `75-iso` | 84 | `base` and `iso` | ![A 75% ISO board with a function row, a column at its right and dropped arrows](images/board-75-iso.webp) |
+| `75-compact` | 84 | `base` | ![A compact 75% board with no gaps between its blocks](images/board-75-compact.webp) |
+| `75-wkl` | 80 | `base` | ![A 75% winkeyless board with a function row, a 7u spacebar and dropped arrows](images/board-75-wkl.webp) |
+| `tkl-ansi` | 87 | `base` | ![A tenkeyless board with the navigation keys and the arrows at its right](images/board-tkl-ansi.webp) |
+| `tkl-iso` | 88 | `base` and `iso` | ![A tenkeyless board with an ISO Enter, a short left Shift and AltGr](images/board-tkl-iso.webp) |
+| `tkl-tsangan` | 86 | `base` | ![A tenkeyless board with a 7u spacebar and 1.5u and 1u modifiers in the bottom row](images/board-tkl-tsangan.webp) |
+| `tkl-wkl` | 84 | `base` | ![A tenkeyless winkeyless board with a 7u spacebar and blocked Win keys](images/board-tkl-wkl.webp) |
+| `tkl-f13-ansi` | 88 | `base` | ![A tenkeyless ANSI board with an F13 key in the function row](images/board-tkl-f13-ansi.webp) |
+| `tkl-f13-wkl` | 85 | `base` | ![A tenkeyless winkeyless board with an F13 key and a 7u spacebar](images/board-tkl-f13-wkl.webp) |
+| `tkl-f13-iso` | 89 | `base` and `iso` | ![A tenkeyless ISO board with an F13 key in the function row](images/board-tkl-f13-iso.webp) |
+| `tkl-frl` | 71 | `base` | ![An F-rowless tenkeyless ANSI board](images/board-tkl-frl.webp) |
+| `1800-ansi` | 98 | `base` and `numpad` | ![A compact 1800 board with a numpad, dropped arrows and a 1u 0](images/board-1800-ansi.webp) |
+| `1800-iso` | 99 | `base`, `numpad` and `iso` | ![A compact 1800 ISO board with a numpad, dropped arrows and a 1u 0](images/board-1800-iso.webp) |
+| `1800-southpaw` | 98 | `base` and `numpad` | ![A compact 1800 board with the numpad on the left side](images/board-1800-southpaw.webp) |
+| `96-ansi` | 100 | `base` and `numpad` | ![A compact 96% ANSI board with a numpad and no gaps](images/board-96-ansi.webp) |
+| `full-ansi` | 104 | `base` and `numpad` | ![A full-size board with a numpad](images/board-full-ansi.webp) |
+| `full-iso` | 105 | `base`, `numpad` and `iso` | ![A full-size ISO board with a numpad](images/board-full-iso.webp) |
+| `numpad` | 17 | `numpad` | ![A standalone 17-key numeric keypad](images/board-numpad.webp) |
+| `ortho-4x12` | 47 | `base` and `40s` | ![A 40% board of twelve straight columns with a 2u spacebar](images/board-ortho-4x12.webp) |
+| `ortho-4x12-grid` | 48 | `base` and `40s` | ![A 40% grid board of twelve by four 1u keys](images/board-ortho-4x12-grid.webp) |
+| `ortho-4x12-2x2u` | 46 | `base` and `40s` | ![A 40% ortholinear board with dual 2u spacebars](images/board-ortho-4x12-2x2u.webp) |
+| `ortho-5x12` | 59 | `base` and `40s` | ![A 50% ortholinear board of twelve by five keys with a 2u spacebar](images/board-ortho-5x12.webp) |
+| `ortho-5x12-grid` | 60 | `base` and `40s` | ![A 50% grid board of twelve by five 1u keys](images/board-ortho-5x12-grid.webp) |
+| `ortho-5x15` | 75 | `base` and `40s` | ![A 60%-width ortholinear board of fifteen by five keys with center navigation](images/board-ortho-5x15.webp) |
+| `40-staggered` | 43 | `base` and `40s` | ![A 40% board with staggered rows and a 6.25u spacebar](images/board-40-staggered.webp) |
+| `40-split-space` | 45 | `base` and `40s` | ![A 40% staggered board with split spacebars](images/board-40-split-space.webp) |
+| `40-12u-split` | 43 | `base` and `40s` | ![A 12u staggered 40% board with 2u/2.25u split spacebars and inline arrows](images/board-40-12u-split.webp) |
+| `40-13u-3u` | 45 | `base` and `40s` | ![A 13u staggered 40% board with 2u and 3u spacebars](images/board-40-13u-3u.webp) |
+| `45-13u-arrows` | 49 | `base` and `40s` | ![A 13.75u staggered 45% board with dedicated arrows and split spacebars](images/board-45-13u-arrows.webp) |
+| `35-10u-staggered` | 37 | `base` and `40s` | ![A 10u staggered sub-40% board with split spacebars](images/board-35-10u-staggered.webp) |
+| `alice` | 65 | `base` and `spacebars` | ![An Alice, whose letters are in two blocks that lean away from each other, with a column at its left](images/board-alice.webp) |
+| `alice-split-bs` | 66 | `base` and `spacebars` | ![An Alice with split backspace and a column at its left](images/board-alice-split-bs.webp) |
+| `alice-arrows` | 69 | `base` and `spacebars` | ![An Alice with arrows and a column at its right](images/board-alice-arrows.webp) |
+| `alice-75` | 82 | `base` and `spacebars` | ![An Alice with arrows, a right column and a function row](images/board-alice-75.webp) |
+| `alice-arrows-iso` | 70 | `base`, `spacebars` and `iso` | ![An Alice with arrows, an ISO Enter and a short left Shift](images/board-alice-arrows-iso.webp) |
+| `ergo-unibody-3x6` | 41 | `base` and `ergo` | ![A unibody angled 3x6 columnar ergonomic board with a 2u center bar](images/board-ergo-unibody-3x6.webp) |
+| `ergo-unibody-4x6` | 52 | `base` and `ergo` | ![A unibody angled 4x6 columnar ergonomic board with dual 2u bars](images/board-ergo-unibody-4x6.webp) |
+| `split-3x6` | 42 | `base` and `ergo` | ![A split board with three rows of six keys and three thumb keys on each side, and a case round each half](images/board-split-3x6.webp) |
+| `split-3x5` | 36 | `base` and `ergo` | ![A compact split board with three rows of five keys and three 1u thumb keys per side](images/board-split-3x5.webp) |
+| `split-4x6` | 58 | `base` and `ergo` | ![A split board with four rows of six keys and five thumb keys per side](images/board-split-4x6.webp) |
+| `split-4x6-splay` | 50 | `base` and `ergo` | ![A split 4x6 board with splayed outer pinky columns and three thumb keys per side](images/board-split-4x6-splay.webp) |
+| `split-thumb-76` | 76 | `base` and `ergo` | ![A 76-key split ergonomic board with 1.5u outer columns and vertical 1x2u thumbs](images/board-split-thumb-76.webp) |
+| `split-ortho-4x12` | 48 | `base` and `40s` | ![A split 4x12 ortholinear board with two 4x6 halves](images/board-split-ortho-4x12.webp) |
+| `split-60-staggered` | 63 | `base` and `spacebars` | ![A row-staggered 60% split board with split spacebars](images/board-split-60-staggered.webp) |
+| `split-65-staggered` | 70 | `base` and `spacebars` | ![A row-staggered 65% split board with right column, arrows and split spacebars](images/board-split-65-staggered.webp) |
 
 Which row the caps on thumb keys have is a choice, as there is no usual one. The split has R4 there.
 
-There is one for each shape, plus `tkl-iso`, `tkl-tsangan`, `1800-ansi`, `alice-arrows-iso` and
-the winkeyless variants `60-wkl`, `65-wkl`, `75-wkl` and `tkl-wkl`. For other variants, such as
-`60_iso` or `60_ansi_tsangan`, [import a standard layout of QMK](#importing-from-qmk).
+These sixty-four boards cover the standard ANSI, ISO, Tsangan, winkeyless, split-backspace,
+arrow-60%, XT, F13 and F-rowless TKL, 1800, southpaw 1800, 96%, full-size, standalone numpad,
+ortholinear, 40%, sub-40%, Alice, unibody ergonomic and split form factors. For custom boards,
+[import from KLE](#importing-from-kle) or write a `layouts/*.json` file directly.

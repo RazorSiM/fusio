@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use fusio_core::ValidationError;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kle::{KitImport, Kle, LayoutImport};
-use fusio_core::kit::templates::KitPreset;
+use fusio_core::layout::ExampleBoard;
 use fusio_core::profile::SculptRow::{self, R1, R2, R3, R4};
 use fusio_core::profile::{CapShape, Homing, ProfileId};
 use fusio_core::schema::{self, FileKind, KeyEntry, KeyHoming, KitFile, LayoutFile, SeatEntry};
@@ -46,46 +46,57 @@ fn problems(text: &str) -> Vec<(String, String)> {
     problems.collect()
 }
 
-fn keys_at(keys: &[KeyEntry], (x, y): (f64, f64)) -> BTreeMap<String, KeyEntry> {
-    let moved = keys.iter().map(|key| KeyEntry {
-        x: key.x + x,
-        y: key.y + y,
-        ..key.clone()
-    });
-    moved
-        .map(|key| (format!("{:.4} {:.4}", key.x, key.y), key))
-        .collect()
-}
-
-// ------------------------------------------------------------------------------ whole keyboards
-
 #[test]
-fn standard_boards_are_the_ready_made_kits_key_by_key() {
-    let numpad = |board: KitPreset| vec![(board, (0.0, 0.0)), (KitPreset::Numpad, (18.75, 1.25))];
+fn standard_boards_are_the_example_boards_seat_by_seat() {
     let cases = [
-        (ANSI, numpad(KitPreset::TklBase)),
-        (ISO, numpad(KitPreset::Iso)),
-        (SIXTY, vec![(KitPreset::Hhkb, (0.0, 0.0))]),
-        (FORTY, vec![(KitPreset::Forty, (0.0, 0.0))]),
+        (ANSI, ExampleBoard::FullAnsi),
+        (ISO, ExampleBoard::FullIso),
+        (SIXTY, ExampleBoard::Hhkb7u),
+        (FORTY, ExampleBoard::Ortho4x12),
     ];
-    for (text, presets) in cases {
+    for (text, board) in cases {
         let imported = kit(text);
-        let mut keys = imported.kit.keys;
-        for key in &mut keys {
-            // The 40% has icons, which the ready-made kit leaves to its options.
-            key.form = None;
-        }
-        let mut expected = BTreeMap::new();
-        for (preset, at) in presets {
-            // The standard full-size KLE fixtures have the 17-key numpad without the extra 1u Num 0.
-            let mut keys = preset.kit().keys;
-            if preset == KitPreset::Numpad {
-                keys.retain(|k| !(k.legend == "Num 0" && (k.w - 1.0).abs() < 1e-6));
-            }
-            expected.extend(keys_at(&keys, at));
-        }
-        assert_eq!(keys.len(), expected.len());
-        assert_eq!(keys_at(&keys, (0.0, 0.0)), expected);
+        let mut actual: Vec<_> = imported
+            .kit
+            .keys
+            .into_iter()
+            .map(|key| {
+                (
+                    format!("{:.4} {:.4}", key.x, key.y),
+                    format!("{:.4} {:.4}", key.w, key.h),
+                    key.row,
+                    key.shape,
+                    key.legend,
+                )
+            })
+            .collect();
+        actual.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.4.cmp(&b.4)));
+
+        let mut expected: Vec<_> = board
+            .layout()
+            .seats
+            .into_iter()
+            .map(|seat| {
+                let x = if matches!(board, ExampleBoard::FullAnsi | ExampleBoard::FullIso)
+                    && seat.x >= 18.5
+                {
+                    seat.x + 0.25
+                } else {
+                    seat.x
+                };
+                (
+                    format!("{:.4} {:.4}", x, seat.y),
+                    format!("{:.4} {:.4}", seat.w, seat.h),
+                    seat.row,
+                    seat.shape,
+                    seat.accepted_legends[0].clone(),
+                )
+            })
+            .collect();
+        expected.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.4.cmp(&b.4)));
+
+        assert_eq!(actual.len(), expected.len(), "{board}");
+        assert_eq!(actual, expected, "{board}");
         assert!(imported.palette.contains("alpha-cap"));
         let styles: Vec<&str> = imported.styles.names().collect();
         assert_eq!(styles, ["alpha", "mod", "accent"]);

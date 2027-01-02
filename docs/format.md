@@ -5,8 +5,8 @@ A keyset project is a folder:
 | Path | What it is | Written by |
 | --- | --- | --- |
 | `keyset.json` | colours, styles, legends, the list of kits, cameras, keyboards | you |
-| `kits/<kit>.json` | the keys of one kit | you, `fusio kit scaffold`, `fusio kit iso`, `fusio import kle` |
-| `layouts/<layout>.json` | the seats of a keyboard, see [layouts](layouts.md) | you, `fusio import qmk`, `fusio import kle` |
+| `kits/<kit>.json` | the keys of one kit | you, `fusio kit build`, `fusio kit scaffold`, `fusio kit iso`, `fusio import kle` |
+| `layouts/<layout>.json` | the seats of a keyboard, see [layouts](layouts.md) | you, `fusio import kle` |
 | `locales/<locale>.json` | a custom ISO national layout, see [`locales/<name>.json`](#localesnamejson) | you, Fusio Studio |
 | `icons/<name>.svg`, `novelties/<name>.svg` | artwork, see [surface](surface.md) | you, `fusio cap template` |
 | `build/` | an [export](export.md) and Blender's files | `fusio blender build` |

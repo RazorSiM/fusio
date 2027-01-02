@@ -215,6 +215,11 @@ pub fn take_escape_closed_list() -> bool {
     ESCAPE_CLOSED_LIST.with(|flag| flag.replace(false))
 }
 
+#[cfg(test)]
+pub fn set_escape_closed_list_for_test() {
+    ESCAPE_CLOSED_LIST.with(|flag| flag.set(true));
+}
+
 /// A pick list that closes on Escape and captures that key so outer dialogs stay open.
 struct EscapablePickList<'a, M> {
     inner: Element<'a, M>,

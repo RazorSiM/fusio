@@ -163,11 +163,12 @@ struct Numpad {
 }
 
 impl Numpad {
-    /// Whether a place is on it. It has three columns of digits and one of signs, a row above the
-    /// digits, which can have a gap under it, and one below them.
+    /// Whether a place is on it. It has three columns of digits and one of signs (on the right for
+    /// standard numpads, or on the left for southpaw), a row above the digits, which can have a gap
+    /// under it, and one below them.
     fn has(&self, turn: Turn, at: Point) -> bool {
         let Point { x, y } = self.five;
-        turn == self.turn && Rect::new(x - 1.6, y - 2.4, x + 2.6, y + 2.4).contains(at)
+        turn == self.turn && Rect::new(x - 2.6, y - 2.4, x + 2.6, y + 2.4).contains(at)
     }
 }
 
@@ -267,6 +268,18 @@ pub fn is_before_letter(keys: &[(&Key, &str)], index: usize) -> bool {
     })
 }
 
+/// Whether the key at `index` is immediately left of an ISO Enter's lower leg.
+pub fn is_before_iso_enter(keys: &[(&Key, &str)], index: usize) -> bool {
+    let (key, _) = keys[index];
+    let next = Point::new(key.rect.x1, middle(key).y);
+    keys.iter().any(|(other, _)| {
+        let lower_left = Point::new(other.rect.x0 + 0.25, other.rect.y1 - 0.5);
+        other.shape == CapShape::Iso
+            && other.turn == key.turn
+            && (lower_left - next).hypot() < IN_LINE
+    })
+}
+
 /// Whether a key without labels is long enough for a spacebar, where it is.
 pub fn is_spacebar(keys: &[(&Key, &str)], index: usize) -> bool {
     /// No other key is as long.
@@ -297,4 +310,49 @@ pub fn is_right_of_space(keys: &[(&Key, &str)], index: usize) -> bool {
         };
         to.x > from.x && (to.y - from.y).abs() < 1.0 - IN_LINE
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kit::import::Key;
+    use kurbo::Rect;
+
+    fn key(x: f64, y: f64, w: f64, h: f64) -> Key {
+        Key {
+            rect: Rect::new(x, y, x + w, y + h),
+            turn: Turn::default(),
+            shape: CapShape::Plain,
+            row: None,
+            homing: false,
+            path: crate::JsonPath::root(),
+        }
+    }
+
+    #[test]
+    fn southpaw_numpad_relabels_left_side_signs_without_touching_main_block() {
+        let items = [
+            (key(0.0, 1.0, 1.0, 2.0), "Enter"),
+            (key(1.0, 1.0, 1.0, 1.0), "7"),
+            (key(2.0, 1.0, 1.0, 1.0), "8"),
+            (key(3.0, 1.0, 1.0, 1.0), "9"),
+            (key(1.0, 2.0, 1.0, 1.0), "4"),
+            (key(2.0, 2.0, 1.0, 1.0), "5"),
+            (key(3.0, 2.0, 1.0, 1.0), "6"),
+            (key(1.0, 3.0, 1.0, 1.0), "1"),
+            (key(2.0, 3.0, 1.0, 1.0), "2"),
+            (key(3.0, 3.0, 1.0, 1.0), "3"),
+            (key(0.0, 3.0, 1.0, 2.0), "Enter"),
+            (key(-1.25, 2.0, 2.25, 1.0), "Enter"),
+        ];
+        let pairs: Vec<(&Key, &str)> = items.iter().map(|(k, l)| (k, *l)).collect();
+        let renamed = on_numpads(&pairs);
+        assert_eq!(renamed[0].as_deref(), Some("Num Enter"));
+        assert_eq!(renamed[5].as_deref(), Some("Num 5"));
+        assert_eq!(renamed[10].as_deref(), Some("Num Enter"));
+        assert_eq!(
+            renamed[11], None,
+            "adjacent main Enter stays outside x - 2.6"
+        );
+    }
 }

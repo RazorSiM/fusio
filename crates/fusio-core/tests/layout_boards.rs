@@ -20,119 +20,365 @@ use manifold3d::{CrossSection, FillRule, JoinType};
 use serde_json::{Value, json};
 
 /// Each board with its number of keys, its size in units, and starter kits that cover it.
-const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 19] = [
+const BOARDS: [(ExampleBoard, usize, [f64; 2], &[KitPreset]); 64] = [
     (ExampleBoard::Hhkb7u, 60, [15.0, 5.0], &[KitPreset::Hhkb]),
+    (ExampleBoard::SixtyAnsi, 61, [15.0, 5.0], &[KitPreset::Base]),
     (
-        ExampleBoard::SixtyAnsi,
-        61,
+        ExampleBoard::SixtyIso,
+        62,
         [15.0, 5.0],
-        &[KitPreset::TklBase],
+        &[KitPreset::Base, KitPreset::Iso],
     ),
     (
-        ExampleBoard::SixtyWkl,
-        58,
+        ExampleBoard::SixtyIsoTsangan,
+        61,
         [15.0, 5.0],
-        &[KitPreset::TklBase, KitPreset::Tsangan],
+        &[KitPreset::Base, KitPreset::Iso],
+    ),
+    (
+        ExampleBoard::SixtyTsangan,
+        60,
+        [15.0, 5.0],
+        &[KitPreset::Base],
+    ),
+    (ExampleBoard::SixtyWkl, 58, [15.0, 5.0], &[KitPreset::Base]),
+    (
+        ExampleBoard::SixtyAnsiSplit,
+        63,
+        [15.0, 5.0],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SixtyAnsiArrows,
+        63,
+        [15.0, 5.0],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::Sixty2uShift,
+        64,
+        [15.0, 5.0],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SixtySplitSpace,
+        63,
+        [15.0, 5.0],
+        &[KitPreset::Base, KitPreset::Spacebars],
+    ),
+    (
+        ExampleBoard::SixtySplit7u,
+        62,
+        [15.0, 5.0],
+        &[KitPreset::Base, KitPreset::Spacebars],
     ),
     (
         ExampleBoard::SixtyFiveAnsi,
         67,
         [16.0, 5.0],
-        &[KitPreset::SixtyFive],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SixtyFiveIso,
+        68,
+        [16.0, 5.0],
+        &[KitPreset::Base, KitPreset::Iso],
+    ),
+    (
+        ExampleBoard::SixtyFiveAnsiCompact,
+        68,
+        [16.0, 5.0],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SixtyFiveTsangan,
+        66,
+        [16.0, 5.0],
+        &[KitPreset::Base],
     ),
     (
         ExampleBoard::SixtyFiveWkl,
         65,
         [16.0, 5.0],
-        &[KitPreset::SixtyFive, KitPreset::Tsangan],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SixtyFiveSplitBs,
+        68,
+        [16.0, 5.0],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SixtyFiveXt,
+        77,
+        [18.25, 5.0],
+        &[KitPreset::Base, KitPreset::Extensions],
     ),
     (
         ExampleBoard::SeventyFiveAnsi,
         83,
         [16.5, 6.5],
-        // The second has the short Shift, the column at the right and the 1u modifiers.
-        &[KitPreset::TklBase, KitPreset::SixtyFive],
+        &[KitPreset::Base],
+    ),
+    (
+        ExampleBoard::SeventyFiveIso,
+        84,
+        [16.5, 6.5],
+        &[KitPreset::Base, KitPreset::Iso],
+    ),
+    (
+        ExampleBoard::SeventyFiveCompact,
+        84,
+        [16.0, 6.0],
+        &[KitPreset::Base],
     ),
     (
         ExampleBoard::SeventyFiveWkl,
         80,
         [16.5, 6.5],
-        &[KitPreset::TklBase, KitPreset::SixtyFive, KitPreset::Tsangan],
+        &[KitPreset::Base],
     ),
+    (ExampleBoard::TklAnsi, 87, [18.25, 6.25], &[KitPreset::Base]),
     (
-        ExampleBoard::TklAnsi,
-        87,
+        ExampleBoard::TklIso,
+        88,
         [18.25, 6.25],
-        &[KitPreset::TklBase],
+        &[KitPreset::Base, KitPreset::Iso],
     ),
-    (ExampleBoard::TklIso, 88, [18.25, 6.25], &[KitPreset::Iso]),
     (
         ExampleBoard::TklTsangan,
         86,
         [18.25, 6.25],
-        &[KitPreset::TklBase, KitPreset::Tsangan],
+        &[KitPreset::Base],
+    ),
+    (ExampleBoard::TklWkl, 84, [18.25, 6.25], &[KitPreset::Base]),
+    (
+        ExampleBoard::TklF13Ansi,
+        88,
+        [18.25, 6.25],
+        &[KitPreset::Base],
     ),
     (
-        ExampleBoard::TklWkl,
-        84,
+        ExampleBoard::TklF13Wkl,
+        85,
         [18.25, 6.25],
-        &[KitPreset::TklBase, KitPreset::Tsangan],
+        &[KitPreset::Base],
     ),
+    (
+        ExampleBoard::TklF13Iso,
+        89,
+        [18.25, 6.25],
+        &[KitPreset::Base, KitPreset::Iso],
+    ),
+    (ExampleBoard::TklFrl, 71, [18.25, 5.0], &[KitPreset::Base]),
     (
         ExampleBoard::Compact1800,
         98,
         [19.5, 6.5],
-        &[KitPreset::TklBase, KitPreset::SixtyFive, KitPreset::Numpad],
+        &[KitPreset::Base, KitPreset::Numpad],
+    ),
+    (
+        ExampleBoard::Compact1800Iso,
+        99,
+        [19.5, 6.5],
+        &[KitPreset::Base, KitPreset::Numpad, KitPreset::Iso],
+    ),
+    (
+        ExampleBoard::Compact1800Southpaw,
+        98,
+        [20.75, 6.5],
+        &[KitPreset::Base, KitPreset::Numpad],
+    ),
+    (
+        ExampleBoard::NinetySixAnsi,
+        100,
+        [19.0, 6.0],
+        &[KitPreset::Base, KitPreset::Numpad],
     ),
     (
         ExampleBoard::FullAnsi,
         104,
         [22.5, 6.25],
-        &[KitPreset::TklBase, KitPreset::Numpad],
+        &[KitPreset::Base, KitPreset::Numpad],
     ),
+    (
+        ExampleBoard::FullIso,
+        105,
+        [22.5, 6.25],
+        &[KitPreset::Base, KitPreset::Numpad, KitPreset::Iso],
+    ),
+    (ExampleBoard::Numpad, 17, [4.0, 5.0], &[KitPreset::Numpad]),
     (
         ExampleBoard::Ortho4x12,
         47,
         [12.0, 4.0],
-        &[KitPreset::Forty],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Ortho4x12Grid,
+        48,
+        [12.0, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Ortho4x122x2u,
+        46,
+        [12.0, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Ortho5x12,
+        59,
+        [12.0, 5.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Ortho5x12Grid,
+        60,
+        [12.0, 5.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Ortho5x15,
+        75,
+        [15.0, 5.0],
+        &[KitPreset::Base, KitPreset::Forty],
     ),
     (
         ExampleBoard::FortyStaggered,
         43,
         [12.75, 4.0],
-        &[KitPreset::FortyStaggered],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::FortySplitSpace,
+        45,
+        [12.75, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Forty12uSplit,
+        43,
+        [12.0, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Forty13u3u,
+        45,
+        [13.0, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::FortyFive13uArrows,
+        49,
+        [13.75, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::ThirtyFive10uStaggered,
+        37,
+        [10.25, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
     ),
     (
         ExampleBoard::Alice,
         65,
         [18.0243, 6.0303],
-        &[KitPreset::TklBase, KitPreset::Alice],
+        &[KitPreset::Base, KitPreset::Spacebars],
+    ),
+    (
+        ExampleBoard::AliceSplitBs,
+        66,
+        [18.0243, 6.0303],
+        &[KitPreset::Base, KitPreset::Spacebars],
     ),
     (
         ExampleBoard::AliceArrows,
         69,
         [18.1315, 5.9783],
-        &[KitPreset::TklBase, KitPreset::Alice],
+        &[KitPreset::Base, KitPreset::Spacebars],
+    ),
+    (
+        ExampleBoard::Alice75,
+        82,
+        [18.1315, 7.3283],
+        &[KitPreset::Base, KitPreset::Spacebars],
     ),
     (
         ExampleBoard::AliceArrowsIso,
         70,
         [18.1315, 5.9783],
-        &[KitPreset::Iso, KitPreset::Alice],
+        &[KitPreset::Base, KitPreset::Spacebars, KitPreset::Iso],
+    ),
+    (
+        ExampleBoard::ErgoUnibody3x6,
+        41,
+        [14.8351, 5.2971],
+        &[KitPreset::Base, KitPreset::Ergo],
+    ),
+    (
+        ExampleBoard::ErgoUnibody4x6,
+        52,
+        [15.0351, 6.2819],
+        &[KitPreset::Base, KitPreset::Ergo],
     ),
     (
         ExampleBoard::Split3x6,
         42,
         // The innermost thumb key is turned about its front left corner by 24 degrees.
         [15.6, 4.4 + 0.406_736_643],
-        &[KitPreset::Forty, KitPreset::Split],
+        &[KitPreset::Base, KitPreset::Ergo],
+    ),
+    (
+        ExampleBoard::Split3x5,
+        36,
+        [13.6, 4.4 + 0.406_736_643],
+        &[KitPreset::Base, KitPreset::Ergo],
+    ),
+    (
+        ExampleBoard::Split4x6,
+        58,
+        [17.6, 5.53 + 0.406_736_643],
+        &[KitPreset::Base, KitPreset::Ergo],
+    ),
+    (
+        ExampleBoard::Split4x6Splay,
+        50,
+        [16.4410, 5.4 + 0.406_736_643],
+        &[KitPreset::Base, KitPreset::Ergo],
+    ),
+    (
+        ExampleBoard::SplitThumb76,
+        76,
+        [21.6, 6.0],
+        &[KitPreset::Base, KitPreset::Ergo],
+    ),
+    (
+        ExampleBoard::SplitOrtho4x12,
+        48,
+        [14.6, 4.0],
+        &[KitPreset::Base, KitPreset::Forty],
+    ),
+    (
+        ExampleBoard::Split60Staggered,
+        63,
+        [18.25, 5.0],
+        &[KitPreset::Base, KitPreset::Spacebars],
+    ),
+    (
+        ExampleBoard::Split65Staggered,
+        70,
+        [19.25, 5.0],
+        &[KitPreset::Base, KitPreset::Spacebars],
     ),
 ];
 
-/// The three whose letters are in turned blocks.
-const ALICES: [ExampleBoard; 3] = [
+/// The five whose letters are in turned blocks.
+const ALICES: [ExampleBoard; 5] = [
     ExampleBoard::Alice,
+    ExampleBoard::AliceSplitBs,
     ExampleBoard::AliceArrows,
+    ExampleBoard::Alice75,
     ExampleBoard::AliceArrowsIso,
 ];
 
@@ -308,7 +554,7 @@ fn the_blocks_of_an_alice_are_as_close_as_the_caps_allow() {
                 "{board}: {straight}: {units}"
             );
         }
-        let (right, range) = if board == ExampleBoard::Alice {
+        let (right, range) = if matches!(board, ExampleBoard::Alice | ExampleBoard::AliceSplitBs) {
             ([("-", "0"), ("P", "O"), (";", "L"), (".", ",")], 1.05..1.12)
         } else {
             ([("-", "0"), ("[", "P"), (";", "L"), ("/", ".")], 1.05..1.27)
@@ -379,11 +625,14 @@ fn is_case_between(board: ExampleBoard, one: &str, other: &str) -> bool {
 
 #[test]
 fn gaps_of_an_alice_are_case_and_narrow_wedges_are_open() {
-    let [plain, arrows, iso] = ALICES;
+    let [plain, split_bs, arrows, _f_row, iso] = ALICES;
     for (board, one, other) in [
         (plain, "Esc", "`"),
         (plain, "Page Up", "Tab"),
         (plain, "Page Down", "Caps Lock"),
+        (split_bs, "Esc", "`"),
+        (split_bs, "Page Up", "Tab"),
+        (split_bs, "Page Down", "Caps Lock"),
         (arrows, "Win", "Alt"),
         (arrows, "Backspace", "Delete"),
         (arrows, "\\", "Page Up"),
@@ -519,15 +768,19 @@ fn coverage(rows: impl Into<Rows>, presets: &[KitPreset], board: &LayoutFile) ->
     let files = ProjectTemplate::Minimal.files("Test", rows).unwrap();
     let keyset = files.iter().find(|(file, _)| file == "keyset.json");
     let mut keyset: Value = serde_json::from_str(&keyset.unwrap().1).unwrap();
-    let kits = presets.iter().zip(0..);
-    let kits = kits.map(|(preset, n)| json!({"kit": preset.to_string(), "at": [0, 8 * n]}));
-    keyset["kits"] = kits.collect();
-    fs::write(folder.path().join("keyset.json"), keyset.to_string()).unwrap();
     fs::create_dir(folder.path().join("kits")).unwrap();
+    let mut y = 0.0_f64;
+    let mut kits = Vec::new();
     for preset in presets {
+        let kit = preset.kit_of(rows);
+        let height = kit.keys.iter().map(|k| k.y + k.h).fold(0.0_f64, f64::max);
         let file = folder.path().join(format!("kits/{preset}.json"));
-        fs::write(file, schema::write(&preset.kit_of(rows)).unwrap()).unwrap();
+        fs::write(file, schema::write(&kit).unwrap()).unwrap();
+        kits.push(json!({"kit": preset.to_string(), "at": [0.0, y]}));
+        y = ((y + height + 1.0) * 4.0).ceil() / 4.0;
     }
+    keyset["kits"] = kits.into();
+    fs::write(folder.path().join("keyset.json"), keyset.to_string()).unwrap();
     let keyset = Keyset::load(folder.path()).unwrap_or_else(|problems| panic!("{problems}"));
     assert_eq!(keyset.rows(), rows);
     let layout = Layout::new(board, "board.json", keyset.rows()).unwrap();
@@ -536,13 +789,10 @@ fn coverage(rows: impl Into<Rows>, presets: &[KitPreset], board: &LayoutFile) ->
 
 #[test]
 fn starter_kits_cover_every_board_with_caps_of_the_right_rows() {
-    let tsangan = (
-        tsangan(),
-        &[KitPreset::TklBase, KitPreset::Tsangan] as &[KitPreset],
-    );
+    let tsangan = (tsangan(), &[KitPreset::Base] as &[KitPreset]);
     let without_a_gap = (
         sixty_five_without_a_gap(),
-        &[KitPreset::SixtyFive] as &[KitPreset],
+        &[KitPreset::Base] as &[KitPreset],
     );
     let boards = BOARDS.map(|(board, _, _, kits)| (board.layout(), kits));
     for (board, kits) in boards.into_iter().chain([tsangan, without_a_gap]) {
@@ -587,7 +837,7 @@ fn a_layout_written_for_other_caps_wants_those_of_the_keyset() {
     };
     let [cherry, sa] = [ProfileId::Cherry, ProfileId::Sa].map(written);
     assert_ne!(cherry, sa);
-    let kits = &[KitPreset::TklBase];
+    let kits = &[KitPreset::Base];
     let sa_with_r4 = Rows::new(ProfileId::Sa, Some(SculptRow::R4)).unwrap();
     for rows in [ProfileId::Cherry.into(), ProfileId::Sa.into(), sa_with_r4] {
         for board in [&cherry, &sa] {

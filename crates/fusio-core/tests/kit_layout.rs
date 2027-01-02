@@ -7,6 +7,7 @@ use fusio_core::kit::keyset::Keyset;
 use fusio_core::kit::kit::KitBuilder;
 use fusio_core::kit::templates::{KitPreset, ProjectTemplate};
 use fusio_core::profile::ProfileId;
+use fusio_core::profile::bottom_row::Rows;
 use fusio_core::profile::spec::CapSpec;
 use fusio_core::profile::{CapShape, Homing, SculptRow};
 use fusio_core::schema::{self, KeyHoming, KitFile};
@@ -158,11 +159,11 @@ fn rows(kit: &KitFile) -> Vec<Row> {
 
 #[test]
 fn presets_are_the_usual_boards() {
-    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 10] = [
+    let expected: [(KitPreset, usize, [f64; 2], &[Row]); 8] = [
         (
-            KitPreset::TklBase,
-            87,
-            [18.25, 6.25],
+            KitPreset::Base,
+            126,
+            [18.25, 10.75],
             &[
                 (18.25, 16),
                 (18.25, 17),
@@ -170,19 +171,10 @@ fn presets_are_the_usual_boards() {
                 (15.0, 13),
                 (17.25, 13),
                 (18.25, 11),
-            ],
-        ),
-        (
-            KitPreset::SixtyFive,
-            71,
-            [16.0, 6.25],
-            &[
-                (16.0, 15),
-                (16.0, 15),
-                (16.0, 14),
-                (16.0, 14),
-                (16.0, 9),
-                (4.25, 4),
+                (11.0, 10),
+                (16.75, 13),
+                (15.0, 7),
+                (10.75, 9),
             ],
         ),
         (
@@ -193,43 +185,48 @@ fn presets_are_the_usual_boards() {
         ),
         (
             KitPreset::Numpad,
-            18,
+            20,
             [4.0, 6.25],
-            &[(4.0, 4), (4.0, 4), (3.0, 3), (4.0, 4), (3.0, 2), (1.0, 1)],
+            &[(4.0, 4), (4.0, 4), (3.0, 3), (4.0, 4), (3.0, 2), (3.0, 3)],
         ),
         (
             KitPreset::Iso,
-            88,
-            [18.25, 6.25],
-            &[
-                (18.25, 16),
-                (18.25, 17),
-                (18.25, 17),
-                (13.75, 13),
-                (17.25, 14),
-                (18.25, 11),
-            ],
+            7,
+            [6.0, 4.0],
+            &[(1.0, 1), (6.0, 5), (1.5, 1)],
+        ),
+        (
+            KitPreset::Spacebars,
+            18,
+            [14.0, 3.0],
+            &[(11.75, 9), (14.0, 6), (12.0, 3)],
         ),
         (
             KitPreset::Forty,
-            47,
-            [12.0, 4.0],
-            &[(12.0, 12), (12.0, 12), (12.0, 12), (12.0, 11)],
-        ),
-        (
-            KitPreset::FortyStaggered,
             43,
-            [12.75, 4.0],
-            &[(12.75, 12), (12.75, 12), (12.75, 12), (12.75, 7)],
+            [15.75, 5.0],
+            &[(8.25, 7), (10.75, 9), (8.5, 7), (12.75, 12), (15.75, 8)],
         ),
-        (KitPreset::Tsangan, 7, [15.0, 1.0], &[(15.0, 7)]),
         (
-            KitPreset::Alice,
-            15,
-            [9.5, 3.0],
-            &[(9.5, 8), (6.0, 4), (7.0, 3)],
+            KitPreset::Ergo,
+            47,
+            [10.0, 8.0],
+            &[
+                (6.0, 4),
+                (8.5, 7),
+                (10.0, 8),
+                (8.5, 7),
+                (10.0, 10),
+                (8.5, 5),
+                (6.5, 6),
+            ],
         ),
-        (KitPreset::Split, 3, [3.0, 1.5], &[(3.0, 3)]),
+        (
+            KitPreset::Extensions,
+            24,
+            [14.5, 3.0],
+            &[(8.0, 8), (10.0, 8), (14.5, 8)],
+        ),
     ];
     assert_eq!(expected.len(), KitPreset::ALL.len());
     for (preset, count, [width, height], row_widths) in expected {
@@ -277,9 +274,13 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
             .map(|key| key.legend.as_str())
             .collect();
         let expected: &[&str] = match preset {
+            KitPreset::Base | KitPreset::Hhkb => &["F", "J"],
             KitPreset::Numpad => &["Num 5"],
-            KitPreset::Tsangan | KitPreset::Alice | KitPreset::Split => &[],
-            _ => &["F", "J"],
+            KitPreset::Iso
+            | KitPreset::Spacebars
+            | KitPreset::Forty
+            | KitPreset::Ergo
+            | KitPreset::Extensions => &[],
         };
         assert_eq!(homing, expected, "{preset}");
         for key in &kit.keys {
@@ -292,24 +293,80 @@ fn presets_load_without_a_problem_and_home_on_f_and_j() {
             assert_eq!(key.cap.row(), row, "{preset}: {}", key.legend);
         }
     }
+
+    // Fixed R4 keys stay R4 under SA while bottom-row keys follow rows.bottom.
+    let sa = Rows::from(ProfileId::Sa);
+    let base_sa = KitPreset::Base.kit_of(sa);
+    assert!(
+        base_sa
+            .keys
+            .iter()
+            .any(|k| k.legend == "Shift" && (k.w - 1.75).abs() < 1e-6 && k.row == SculptRow::R4),
+        "1.75u Shift must remain R4 in SA"
+    );
+    assert!(
+        base_sa
+            .keys
+            .iter()
+            .filter(|k| k.legend == "Space")
+            .all(|k| k.row == SculptRow::R3),
+        "Spacebars must follow SA bottom row (R3)"
+    );
+    let r5 = Rows::new(ProfileId::Cherry, Some(SculptRow::R5)).unwrap();
+    let base_r5 = KitPreset::Base.kit_of(r5);
+    assert!(
+        base_r5
+            .keys
+            .iter()
+            .filter(|k| k.legend == "Space")
+            .all(|k| k.row == SculptRow::R5),
+        "Spacebars must follow Cherry R5 bottom row"
+    );
 }
 
 #[test]
-fn presets_have_every_legend_once_but_modifiers() {
+fn presets_have_every_key_once_except_intentional_pairs() {
+    use std::collections::BTreeMap;
     for preset in KitPreset::ALL {
         let kit = preset.kit();
-        // An Alice has a spacebar for each thumb in several sizes; a Numpad has 2u and 1u Num 0.
-        let repeated: &[&str] = match preset {
-            KitPreset::Alice => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Space"],
-            KitPreset::Numpad => &["Shift", "Ctrl", "Alt", "Win", "Fn", "Num 0"],
-            _ => &["Shift", "Ctrl", "Alt", "Win", "Fn"],
+        let mut counts: BTreeMap<(SculptRow, u64, u64, Option<CapShape>, &str), usize> =
+            BTreeMap::new();
+        for key in &kit.keys {
+            *counts
+                .entry((
+                    key.row,
+                    key.w.to_bits(),
+                    key.h.to_bits(),
+                    key.shape,
+                    key.legend.as_str(),
+                ))
+                .or_default() += 1;
+        }
+        let max_allowed = |row: SculptRow, w: f64, h: f64, legend: &str| -> usize {
+            match (preset, legend) {
+                (KitPreset::Ergo, "Backspace" | "Enter")
+                    if (w - 1.0).abs() < 1e-6 && (h - 1.0).abs() < 1e-6 =>
+                {
+                    2
+                }
+                (KitPreset::Base, "Shift") if (w - 1.0).abs() < 1e-6 => 1,
+                (_, "Ctrl" | "Alt" | "Win" | "Fn" | "Shift" | "Space" | "Command" | "Option") => 2,
+                (KitPreset::Base, "Delete" | "End" | "Page Down" | "Home" | "Page Up")
+                    if row != SculptRow::R1 || (w - 1.0).abs() < 1e-6 && (h - 1.0).abs() < 1e-6 =>
+                {
+                    2
+                }
+                _ => 1,
+            }
         };
-        let mut legends: Vec<&str> = kit.keys.iter().map(|key| key.legend.as_str()).collect();
-        legends.retain(|legend| !repeated.contains(legend));
-        let count = legends.len();
-        legends.sort_unstable();
-        legends.dedup();
-        assert_eq!(legends.len(), count, "{preset}");
+        for ((row, w_bits, h_bits, shape, legend), count) in counts {
+            let (w, h) = (f64::from_bits(w_bits), f64::from_bits(h_bits));
+            let limit = max_allowed(row, w, h, legend);
+            assert!(
+                count <= limit,
+                "{preset}: {row:?} {w}x{h} {shape:?} {legend:?} appeared {count} times (limit {limit})"
+            );
+        }
     }
 }
 
@@ -321,7 +378,40 @@ fn project_templates_have_their_kits_side_by_side() {
         let kits = match template {
             ProjectTemplate::Minimal => 1,
             ProjectTemplate::Tkl => 2,
+            ProjectTemplate::Complete => 7,
         };
         assert_eq!(keyset.kits.len(), kits);
+    }
+
+    // Complete covers every built-in example board across every (profile, bottom_row) combo.
+    let combos = [
+        Rows::from(ProfileId::Cherry),
+        Rows::from(ProfileId::Sa),
+        Rows::new(ProfileId::Cherry, Some(SculptRow::R3)).unwrap(),
+        Rows::new(ProfileId::Cherry, Some(SculptRow::R5)).unwrap(),
+        Rows::new(ProfileId::Sa, Some(SculptRow::R4)).unwrap(),
+    ];
+    for rows in combos {
+        let folder = tempfile::tempdir().unwrap();
+        for (file, text) in ProjectTemplate::Complete.files("All", rows).unwrap() {
+            let file = folder.path().join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, text).unwrap();
+        }
+        let keyset = Keyset::load(folder.path()).unwrap();
+        for &board in fusio_core::layout::ExampleBoard::ALL {
+            let layout =
+                fusio_core::layout::model::Layout::new(&board.layout(), "board.json", rows)
+                    .unwrap();
+            let totals = fusio_core::layout::coverage::Coverage::new(
+                &fusio_core::layout::place::place(&keyset, &layout, None),
+            )
+            .totals;
+            assert_eq!(
+                totals.as_designed, totals.seats,
+                "Complete missed {board} under {rows:?}: {totals:?}"
+            );
+            assert_eq!(totals.wrong_row, 0, "{board} under {rows:?}");
+        }
     }
 }
