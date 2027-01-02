@@ -22,7 +22,6 @@ use crate::components::{
 };
 use crate::hub::{Card, HubImport, HubImportMsg, ImportDest, ago};
 use crate::icons::{self, colour};
-use crate::import::Source;
 use crate::shell::{Message, Shell};
 use crate::theme::{
     BASE, FULL, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens,
@@ -71,8 +70,7 @@ fn side(shell: &Shell) -> Element<'_, Message> {
         .spacing(8),
         column![
             section_header(tokens, "Import", None),
-            import_into(shell, "Import KLE / KLE-NG", Source::Kle),
-            import_into(shell, "Import QMK Keyboard", Source::Qmk),
+            import_into(shell, "Import KLE / KLE-NG"),
         ]
         .spacing(4),
         column![
@@ -106,18 +104,20 @@ fn side(shell: &Shell) -> Element<'_, Message> {
 }
 
 /// Start an import from the first screen: always enabled and asks where it goes first.
-fn import_into<'a>(shell: &'a Shell, name: &'a str, source: Source) -> Element<'a, Message> {
+fn import_into<'a>(shell: &'a Shell, name: &'a str) -> Element<'a, Message> {
     let tokens = shell.tokens;
-    let hint = match source {
-        Source::Kle => "New keyset or existing project",
-        Source::Qmk => "Add QMK board to new or existing set",
-    };
     let copy = column![
         label(name, SANS_MEDIUM, BASE, tokens.ink),
-        container(label(hint, SANS, XS, tokens.subtle)).clip(true),
+        container(label(
+            "New keyset or existing project",
+            SANS,
+            XS,
+            tokens.subtle
+        ))
+        .clip(true),
     ]
     .spacing(2);
-    list_row(tokens, copy, [8, 12], false, Message::ImportInto(source))
+    list_row(tokens, copy, [8, 12], false, Message::ImportInto)
 }
 
 fn import_dest_radio<'a>(
@@ -252,58 +252,41 @@ fn hub_import_dest_col<'a>(shell: &'a Shell, imp: &'a HubImport) -> Element<'a, 
 }
 
 fn hub_import_take_col<'a>(tokens: &'static Tokens, imp: &'a HubImport) -> Element<'a, Message> {
-    match imp.source {
-        Source::Kle => {
-            let file_btn = secondary(
-                tokens,
-                if imp.kle_file.is_some() {
-                    "Another File…"
-                } else {
-                    "Choose KLE File…"
-                },
-                Message::InHubImport(HubImportMsg::BrowseKleFile),
-            );
-            let file_note = imp.kle_file.as_ref().map_or_else(
-                || "Optional now — you can also paste raw KLE JSON in the next step.".to_owned(),
-                |p| format!("Selected: {}", p.display()),
-            );
-            column![
-                section_header(tokens, "What to Take", None),
-                toggle_row(
-                    tokens,
-                    "Its caps, as a kit",
-                    "Imports keys, colours, and styles as a kit",
-                    imp.take_kit,
-                    Message::InHubImport(HubImportMsg::ToggleKit),
-                ),
-                toggle_row(
-                    tokens,
-                    "Its seats, as a keyboard",
-                    "Imports the board layout for coverage & renders",
-                    imp.take_layout,
-                    Message::InHubImport(HubImportMsg::ToggleLayout),
-                ),
-                file_btn,
-                text(file_note).font(SANS).size(XS).color(tokens.subtle),
-            ]
-            .spacing(10)
-            .width(Length::Fill)
-            .into()
-        }
-        Source::Qmk => column![
-            section_header(tokens, "What to Take", None),
-            text(
-                "Browse 3,000+ QMK keyboards, preview your caps on any layout variant, and \
-                 import it as a keyboard in one undoable step."
-            )
-            .font(SANS)
-            .size(SM)
-            .color(tokens.muted),
-        ]
-        .spacing(10)
-        .width(Length::Fill)
-        .into(),
-    }
+    let file_btn = secondary(
+        tokens,
+        if imp.kle_file.is_some() {
+            "Another File…"
+        } else {
+            "Choose KLE File…"
+        },
+        Message::InHubImport(HubImportMsg::BrowseKleFile),
+    );
+    let file_note = imp.kle_file.as_ref().map_or_else(
+        || "Optional now — you can also paste raw KLE JSON in the next step.".to_owned(),
+        |p| format!("Selected: {}", p.display()),
+    );
+    column![
+        section_header(tokens, "What to Take", None),
+        toggle_row(
+            tokens,
+            "Its caps, as a kit",
+            "Imports keys, colours, and styles as a kit",
+            imp.take_kit,
+            Message::InHubImport(HubImportMsg::ToggleKit),
+        ),
+        toggle_row(
+            tokens,
+            "Its seats, as a keyboard",
+            "Imports the board layout for coverage & renders",
+            imp.take_layout,
+            Message::InHubImport(HubImportMsg::ToggleLayout),
+        ),
+        file_btn,
+        text(file_note).font(SANS).size(XS).color(tokens.subtle),
+    ]
+    .spacing(10)
+    .width(Length::Fill)
+    .into()
 }
 
 /// First-screen import target picker modal (`A new keyset` default, recent projects, or folder).
@@ -311,18 +294,11 @@ fn hub_import_modal<'a>(shell: &'a Shell, imp: &'a HubImport) -> Element<'a, Mes
     responsive(move |window| {
         let tokens = shell.tokens;
         let room = room(window, 780.0);
-        let (title, subtitle, tag) = match imp.source {
-            Source::Kle => (
-                "Import KLE / KLE-NG",
-                "Choose where the imported kit and/or keyboard should go.",
-                "KLE",
-            ),
-            Source::Qmk => (
-                "Import QMK Keyboard",
-                "Choose whether to start a new keyset or add the board to an existing one.",
-                "QMK",
-            ),
-        };
+        let (title, subtitle, tag) = (
+            "Import KLE / KLE-NG",
+            "Choose where the imported kit and/or keyboard should go.",
+            "KLE",
+        );
         let refused = imp
             .refused
             .as_ref()
@@ -339,7 +315,7 @@ fn hub_import_modal<'a>(shell: &'a Shell, imp: &'a HubImport) -> Element<'a, Mes
         let can_confirm = match imp.dest {
             ImportDest::NewKeyset => !imp.new_name.trim().is_empty(),
             ImportDest::Existing(_) => true,
-        } && (imp.source == Source::Qmk || imp.kle_target().is_some());
+        } && imp.kle_target().is_some();
         let cta = match &imp.dest {
             ImportDest::NewKeyset => "Import as a New Keyset".to_owned(),
             ImportDest::Existing(folder) => {
@@ -416,11 +392,6 @@ fn toolchain(shell: &Shell) -> Element<'_, Message> {
         Some(Ok(version)) => (version.clone(), tokens.ink),
         Some(Err(why)) => (why.clone(), tokens.warn),
     };
-    let qmk = match tools.qmk {
-        None => "Looking…",
-        Some(true) => "Fetched",
-        Some(false) => "Not fetched yet",
-    };
     let state = match &tools.blender {
         Some(Ok(_)) => badge(tokens, Tone::Ok, "Ready"),
         Some(Err(_)) => badge(tokens, Tone::Warn, "No Blender"),
@@ -443,7 +414,11 @@ fn toolchain(shell: &Shell) -> Element<'_, Message> {
     let content = column![
         title.align_y(alignment::Vertical::Center),
         line_of("Blender", blender, ink),
-        line_of("QMK Snapshot", qmk.to_owned(), tokens.ink),
+        line_of(
+            "Built-in Boards",
+            fusio_core::layout::ExampleBoard::ALL.len().to_string(),
+            tokens.ink
+        ),
         line_of("Format", "Git-native JSON".to_owned(), tokens.brand),
         hint,
     ];

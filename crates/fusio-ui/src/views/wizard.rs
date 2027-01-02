@@ -5,6 +5,7 @@ use fusio_core::kit::templates::KitPreset;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::profile::{ProfileId, SculptRow};
 use fusio_core::surface::legends::{ModifierForm, Script};
+use fusio_studio::keyboards::BoardFamily;
 use fusio_studio::palettes::{PALETTES, Palette};
 use fusio_studio::scaffold::{
     Git, KitGrouping, SCHEMA_FILES, Start, StartMode, StartSummary, WIZARD_BOARDS, short,
@@ -20,8 +21,9 @@ use super::panels::about_preset;
 use super::project::{count, thousands};
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, Tone, badge, badge_mono, chip, dialog, dialog_head, ghost, input_style, label, named,
-    note, primary, room, secondary, section_header, segments, select, thin_scrollbar, toggle_row,
+    Choice, Tone, badge, badge_mono, chip, dialog, dialog_head, ghost, input_style, label, list,
+    named, note, primary, room, secondary, section_header, segments, select, thin_scrollbar,
+    toggle_row,
 };
 use crate::icons::colour;
 use crate::jobs::Picture;
@@ -263,52 +265,132 @@ fn board_first_section<'a>(
     .spacing(8)
     .align_y(alignment::Vertical::Center);
 
-    let board_cols = if columns >= 3 { 4 } else { columns.max(1) };
-    let cards = WIZARD_BOARDS.map(|board| {
-        let is_chosen = start.boards.contains(&board);
-        let (name, _, hint) = wizard_board_info(board);
-        let delta = drawn.and_then(|d| d.outlook.board_deltas.get(&board).copied());
-        let (delta_text, delta_ink) = match (is_chosen, Some(board) == primary_board, delta) {
-            (true, true, Some(n)) => (format!("{n} caps"), tokens.brand),
-            (true, false, Some(0)) => ("0 extra".to_owned(), tokens.ok),
-            (true, false, Some(n)) => (format!("+{n} only"), tokens.ok),
-            (false, _, Some(0)) => ("already fit".to_owned(), tokens.ok),
-            (false, _, Some(n)) => (format!("+{n} caps"), tokens.subtle),
-            _ => (String::new(), tokens.subtle),
-        };
-        let top = row![
-            label(name, SANS_SEMIBOLD, SM, tokens.ink),
-            space::horizontal(),
-            label(delta_text, MONO, TINY, delta_ink),
-        ]
-        .align_y(alignment::Vertical::Center);
-        let content = column![top, label(hint, SANS, TINY, tokens.muted)].spacing(4);
-        choice(
-            tokens,
-            content.into(),
-            Padding::from([8, 10]),
-            Message::Board(board),
-            is_chosen,
+    let (filter_bar, visible_boards) = board_filter_controls(tokens, wizard);
+
+    let board_cols = columns.max(1);
+    let cards: Vec<Piece<'a>> = visible_boards
+        .into_iter()
+        .map(|board| board_card_choice(tokens, start, drawn, primary_board, board))
+        .collect();
+
+    let boards_area: Piece<'a> = if cards.is_empty() {
+        label(
+            "No curated boards match your search.",
+            SANS,
+            XS,
+            tokens.subtle,
         )
-    });
+        .into()
+    } else {
+        grid(cards, board_cols)
+    };
 
     let group_row = grouping_card(tokens, start, drawn, total_caps);
-    let qmk_hint = label(
-        "Need another board? You can add any QMK keyboard later in Boards & Coverage.",
-        SANS,
-        TINY,
-        tokens.subtle,
-    );
     column![
         column![head, crate::components::hairline(tokens)]
             .spacing(6)
             .padding([4, 0]),
-        grid(cards, board_cols),
+        filter_bar,
+        boards_area,
         group_row,
-        qmk_hint,
     ]
     .spacing(8)
     .into()
+}
+
+fn board_filter_controls<'a>(
+    tokens: &'static Tokens,
+    wizard: &'a Wizard,
+) -> (Piece<'a>, Vec<ExampleBoard>) {
+    let start = &wizard.start;
+    let search_input = text_input("Search all 64 boards…", &wizard.board_search)
+        .on_input(Message::BoardSearch)
+        .font(SANS)
+        .size(SM)
+        .padding([5, 8])
+        .style(move |_, status| input_style(tokens, status, true));
+
+    let default_family_label = if wizard.board_search.trim().is_empty() {
+        format!("Featured ({})", WIZARD_BOARDS.len())
+    } else {
+        format!("All {} boards", ExampleBoard::ALL.len())
+    };
+    let mut family_choices = vec![Choice::new(None, default_family_label)];
+    for family in BoardFamily::ALL {
+        let total = family.boards().len();
+        let count_sel = start
+            .boards
+            .iter()
+            .filter(|&&b| BoardFamily::of(b) == family)
+            .count();
+        let text_label = if count_sel > 0 {
+            format!("{} ({total}) · {count_sel} selected", family.short_label())
+        } else {
+            format!("{} ({total})", family.short_label())
+        };
+        family_choices.push(Choice::new(Some(family), text_label));
+    }
+    let filter_bar = row![
+        container(list(
+            tokens,
+            family_choices,
+            Some(&wizard.board_family),
+            Message::BoardFamily,
+        ))
+        .width(185),
+        search_input,
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center)
+    .into();
+
+    let visible_boards = wizard.visible_boards();
+
+    (filter_bar, visible_boards)
+}
+
+fn board_card_choice<'a>(
+    tokens: &'static Tokens,
+    start: &Start,
+    drawn: Option<&std::sync::Arc<crate::wizard::Drawn>>,
+    primary_board: Option<ExampleBoard>,
+    board: ExampleBoard,
+) -> Piece<'a> {
+    let is_chosen = start.boards.contains(&board);
+    let (name, _, raw_hint) = wizard_board_info(board);
+    let hint = if raw_hint.is_empty() {
+        format!("{} keys", board.layout().seats.len())
+    } else {
+        raw_hint.to_owned()
+    };
+    let delta = drawn.and_then(|d| d.outlook.board_deltas.get(&board).copied());
+    let (delta_text, delta_ink) = match (is_chosen, Some(board) == primary_board, delta) {
+        (true, true, Some(n)) => (format!("{n} caps"), tokens.brand),
+        (true, false, Some(0)) => ("0 extra".to_owned(), tokens.ok),
+        (true, false, Some(n)) => (format!("+{n} only"), tokens.ok),
+        (false, _, Some(0)) => ("already fit".to_owned(), tokens.ok),
+        (false, _, Some(n)) => (format!("+{n} caps"), tokens.subtle),
+        _ => (String::new(), tokens.subtle),
+    };
+    let title = container(label(name, SANS_SEMIBOLD, SM, tokens.ink))
+        .width(Length::Fill)
+        .clip(true);
+    let bottom = row![
+        container(label(hint, SANS, TINY, tokens.muted))
+            .width(Length::Fill)
+            .clip(true),
+        label(delta_text, MONO, TINY, delta_ink),
+    ]
+    .spacing(6)
+    .align_y(alignment::Vertical::Center);
+    let content = column![title, bottom].spacing(4);
+    choice(
+        tokens,
+        content.into(),
+        Padding::from([8, 10]),
+        Message::Board(board),
+        is_chosen,
+    )
 }
 
 fn grouping_card<'a>(
@@ -561,17 +643,15 @@ fn choice<'a>(
 }
 
 /// The kits of whole keyboards first, and then what others have besides.
-const KITS: [KitPreset; 10] = [
-    KitPreset::TklBase,
-    KitPreset::Iso,
-    KitPreset::SixtyFive,
+const KITS: [KitPreset; 8] = [
+    KitPreset::Base,
     KitPreset::Hhkb,
-    KitPreset::Forty,
-    KitPreset::FortyStaggered,
     KitPreset::Numpad,
-    KitPreset::Tsangan,
-    KitPreset::Alice,
-    KitPreset::Split,
+    KitPreset::Iso,
+    KitPreset::Spacebars,
+    KitPreset::Forty,
+    KitPreset::Ergo,
+    KitPreset::Extensions,
 ];
 
 fn kits<'a>(tokens: &'static Tokens, start: &Start, columns: usize) -> Piece<'a> {
@@ -875,7 +955,7 @@ fn summary<'a>(tokens: &'static Tokens, wizard: &'a Wizard) -> Piece<'a> {
             percent => format!("{percent}%"),
         };
         let words = format!(
-            "Fits {share} of QMK's {} keyboards",
+            "Fits {share} of {} built-in boards",
             thousands(reach.keyboards)
         );
         badge(tokens, tone, words)
@@ -903,23 +983,68 @@ pub fn board_name(board: ExampleBoard) -> &'static str {
     match board {
         ExampleBoard::Hhkb7u => "HHKB, 7u spacebar",
         ExampleBoard::SixtyAnsi => "60%, ANSI",
+        ExampleBoard::SixtyIso => "60%, ISO",
+        ExampleBoard::SixtyIsoTsangan => "60%, ISO Tsangan 7u",
+        ExampleBoard::SixtyTsangan => "60%, Tsangan 7u",
         ExampleBoard::SixtyWkl => "60%, Winkeyless",
+        ExampleBoard::SixtyAnsiSplit => "60%, Split BS / RShift",
+        ExampleBoard::SixtyAnsiArrows => "60%, Arrows",
+        ExampleBoard::Sixty2uShift => "60%, 2u LShift & arrows",
+        ExampleBoard::SixtySplitSpace => "60%, Split spacebars",
+        ExampleBoard::SixtySplit7u => "60%, Split 7u (3u/1u/3u)",
         ExampleBoard::SixtyFiveAnsi => "65%, ANSI",
+        ExampleBoard::SixtyFiveIso => "65%, ISO",
+        ExampleBoard::SixtyFiveAnsiCompact => "65%, Compact ANSI",
+        ExampleBoard::SixtyFiveTsangan => "65%, Tsangan 7u",
         ExampleBoard::SixtyFiveWkl => "65%, Winkeyless",
+        ExampleBoard::SixtyFiveSplitBs => "65%, Split BS & stepped Caps",
+        ExampleBoard::SixtyFiveXt => "65%, XT left column",
         ExampleBoard::SeventyFiveAnsi => "75%, ANSI",
+        ExampleBoard::SeventyFiveIso => "75%, ISO",
+        ExampleBoard::SeventyFiveCompact => "75%, Compact ANSI",
         ExampleBoard::SeventyFiveWkl => "75%, Winkeyless",
         ExampleBoard::TklAnsi => "Tenkeyless, ANSI",
         ExampleBoard::TklIso => "Tenkeyless, ISO",
         ExampleBoard::TklTsangan => "Tenkeyless, WKL / Tsangan 7u",
         ExampleBoard::TklWkl => "Tenkeyless, Winkeyless",
+        ExampleBoard::TklF13Ansi => "Tenkeyless F13, ANSI",
+        ExampleBoard::TklF13Wkl => "Tenkeyless F13, Winkeyless",
+        ExampleBoard::TklF13Iso => "Tenkeyless F13, ISO",
+        ExampleBoard::TklFrl => "Tenkeyless, F-rowless",
         ExampleBoard::Compact1800 => "1800 compact, ANSI",
+        ExampleBoard::Compact1800Iso => "1800 compact, ISO",
+        ExampleBoard::Compact1800Southpaw => "1800 compact, Southpaw",
+        ExampleBoard::NinetySixAnsi => "96% compact, ANSI",
         ExampleBoard::FullAnsi => "Full size, ANSI",
+        ExampleBoard::FullIso => "Full size, ISO",
+        ExampleBoard::Numpad => "Numpad (17-key)",
         ExampleBoard::Ortho4x12 => "40%, straight 4 x 12",
+        ExampleBoard::Ortho4x12Grid => "40%, grid 4 x 12",
+        ExampleBoard::Ortho4x122x2u => "40%, straight 4 x 12 (2x 2u)",
+        ExampleBoard::Ortho5x12 => "50%, straight 5 x 12",
+        ExampleBoard::Ortho5x12Grid => "50%, grid 5 x 12",
+        ExampleBoard::Ortho5x15 => "60%, straight 5 x 15",
         ExampleBoard::FortyStaggered => "40%, staggered",
+        ExampleBoard::FortySplitSpace => "40%, split spacebars",
+        ExampleBoard::Forty12uSplit => "40%, 12u split + arrows",
+        ExampleBoard::Forty13u3u => "40%, 13u with 3u bar",
+        ExampleBoard::FortyFive13uArrows => "45%, 13.75u arrows",
+        ExampleBoard::ThirtyFive10uStaggered => "35%, 10u staggered",
         ExampleBoard::Alice => "Alice",
+        ExampleBoard::AliceSplitBs => "Alice, split BS",
         ExampleBoard::AliceArrows => "Alice with arrows",
+        ExampleBoard::Alice75 => "Alice 75% with F-row",
         ExampleBoard::AliceArrowsIso => "Alice with arrows, ISO",
+        ExampleBoard::ErgoUnibody3x6 => "Ergo unibody, 3 x 6",
+        ExampleBoard::ErgoUnibody4x6 => "Ergo unibody, 4 x 6",
         ExampleBoard::Split3x6 => "Split, 3 x 6",
+        ExampleBoard::Split3x5 => "Split, 3 x 5",
+        ExampleBoard::Split4x6 => "Split, 4 x 6",
+        ExampleBoard::Split4x6Splay => "Split, 4 x 6 splayed",
+        ExampleBoard::SplitThumb76 => "Split thumb, 76-key",
+        ExampleBoard::SplitOrtho4x12 => "Split ortho, 4 x 12",
+        ExampleBoard::Split60Staggered => "Split 60%, staggered",
+        ExampleBoard::Split65Staggered => "Split 65%, staggered",
     }
 }
 

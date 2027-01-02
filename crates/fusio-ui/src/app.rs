@@ -13,10 +13,8 @@ use fusio_core::kit::footprint::{Footprint, Spare, each_overlap};
 use fusio_core::kit::keyset::{DEFAULT_COLOURWAY, Keyset};
 use fusio_core::kit::kit::{Key, Kit};
 use fusio_core::kit::templates::KitPreset;
-use fusio_core::qmk::archive::Archive;
 use fusio_core::schema::KeyEntry;
 use fusio_core::{Diagnostic, FusioError};
-use fusio_studio::catalogue::Catalogue;
 use fusio_studio::colourways::Seen;
 use fusio_studio::compiled::{Compiled, Looks};
 use fusio_studio::draft::kit_path;
@@ -42,10 +40,10 @@ use crate::hsv::Hsv;
 use crate::import::{self, Import};
 use crate::iso::{self, IsoBuilder};
 use crate::jobs::{Board, Done, Job, Picture, Sheet};
+use crate::kit_builder::{self, KitBuilder};
 use crate::legends::{self, Legends};
 use crate::palette::{self, PaletteState};
-use crate::panel::Panel;
-use crate::qmk::{self, Qmk};
+use crate::panel::{AddKitTab, Panel};
 use crate::render::{self, Render, Subject};
 use crate::theme::Tokens;
 use crate::typing::{Field, Typing};
@@ -254,10 +252,10 @@ pub enum Message {
     DrawAgain,
     InBoards(boards::Message),
     InIso(iso::Message),
+    InKitBuilder(kit_builder::Message),
     InLegends(legends::Message),
     InRender(render::Message),
     InImport(import::Message),
-    InQmk(qmk::Message),
     /// A file was dropped on the window that is no project.
     Dropped(PathBuf),
     /// The system's window for files is closed, and this comes of it if one was chosen.
@@ -470,14 +468,10 @@ pub struct Studio {
     pub tab: Tab,
     pub boards: Boards,
     pub iso: IsoBuilder,
+    pub kit_builder: KitBuilder,
     pub legends: Legends,
     pub render: Render,
     pub import: Import,
-    pub qmk: Qmk,
-    /// QMK's keyboards as they were read last. They stay if newer ones cannot be fetched.
-    pub catalogue: Option<Arc<Catalogue>>,
-    /// What the last list of them is made from, also while it is.
-    pub listing: Option<Arc<Archive>>,
     /// What is to be done beside the window's own work, until somebody begins with it.
     work: Vec<Work>,
     /// The system's window for files, until somebody opens it.
@@ -601,12 +595,10 @@ impl Studio {
             tab: Tab::default(),
             boards: Boards::default(),
             iso: IsoBuilder::default(),
+            kit_builder: KitBuilder::default(),
             legends: Legends::default(),
             render: Render::default(),
             import: Import::default(),
-            qmk: Qmk::default(),
-            catalogue: None,
-            listing: None,
             work: Vec::new(),
             dialog: None,
             is_asking: Rc::default(),
@@ -694,7 +686,6 @@ impl Studio {
         let waits = [save, rest].into_iter().flatten();
         let work = std::mem::take(&mut self.work).into_iter();
         let work = work.map(beside_with_news);
-        let begin = self.import.begin();
         let dialog = self.dialog.take().unwrap_or_else(Task::none);
         let focus = self
             .pending_focus
@@ -710,15 +701,9 @@ impl Studio {
             .pending_clipboard
             .take()
             .map_or_else(Task::none, iced::clipboard::write);
-        let rest = load.into_iter().chain([
-            seek,
-            begin,
-            dialog,
-            focus,
-            palette_scroll,
-            clipboard,
-            self.jobs(),
-        ]);
+        let rest =
+            load.into_iter()
+                .chain([seek, dialog, focus, palette_scroll, clipboard, self.jobs()]);
         Task::batch(waits.chain(work).chain(rest))
     }
 
@@ -944,9 +929,13 @@ impl Studio {
                 iso::Message::KitName(_)
                 | iso::Message::CustomName(_)
                 | iso::Message::CustomLegend(_),
+            )
+            | Message::InKitBuilder(
+                kit_builder::Message::KitName(_) | kit_builder::Message::Search(_),
             ) => Used::Field,
             Message::Leave
-                if self.panel == Some(Panel::Iso) && self.iso.custom_editor.is_some() =>
+                if self.panel == Some(Panel::AddKit(AddKitTab::RegionalIso))
+                    && self.iso.custom_editor.is_some() =>
             {
                 Used::Panel
             }
@@ -968,7 +957,8 @@ impl Studio {
             Message::Open(_)
             | Message::OpenColour(_)
             | Message::OpenStyle(_)
-            | Message::InIso(_) => Used::Panel,
+            | Message::InIso(_)
+            | Message::InKitBuilder(_) => Used::Panel,
             _ if self.panel.is_some() => Used::Panel,
             _ => Used::Sheet,
         }
@@ -1398,7 +1388,8 @@ impl Studio {
             | Message::AddEmptyKit
             | Message::TryAnother
             | Message::InIso(iso::Message::Open)
-            | Message::Open(Panel::Colour { .. } | Panel::Iso) => {
+            | Message::InKitBuilder(kit_builder::Message::Open(_))
+            | Message::Open(Panel::Colour { .. } | Panel::AddKit(_)) => {
                 if self.tab != Tab::Kits {
                     self.go(Tab::Kits);
                 }
@@ -1470,7 +1461,9 @@ impl Studio {
         if self.tab == Tab::Legends && self.panel.is_none() && self.leave_legends() {
             return;
         }
-        if self.panel == Some(Panel::Iso) && self.iso.custom_editor.take().is_some() {
+        if self.panel == Some(Panel::AddKit(AddKitTab::RegionalIso))
+            && self.iso.custom_editor.take().is_some()
+        {
             return;
         }
         if self.panel.take().is_none() {
@@ -1491,10 +1484,10 @@ impl Studio {
             Message::Render => self.render_outdated(),
             Message::InBoards(message) => self.in_boards(message),
             Message::InIso(message) => self.in_iso(message),
+            Message::InKitBuilder(message) => self.in_kit_builder(message),
             Message::InLegends(message) => self.in_legends(message),
             Message::InRender(message) => self.in_render(message),
             Message::InImport(message) => self.in_import(message),
-            Message::InQmk(message) => self.in_qmk(message),
             Message::Dropped(_) if self.render.export.is_open => {}
             Message::Dropped(file) => match kind_of(&file).as_deref() {
                 // What is open over everything takes other files.
@@ -2109,7 +2102,7 @@ impl Studio {
     /// Whether Delete, the arrows and the like are for the keys on the sheet. In a panel, somebody who
     /// has typed or picked something presses them without a thought of what is selected below it. A
     /// field without a panel keeps the keys that it knows, and up and down are none of those.
-    fn keys_are_for_sheet(&self) -> bool {
+    pub(crate) fn keys_are_for_sheet(&self) -> bool {
         match self.last_used {
             Used::Sheet => true,
             Used::Panel => self.panel.is_none(),
@@ -2369,7 +2362,6 @@ impl Message {
             | Self::HoverStyle(_)
             | Self::LeaveStyle(_)
             | Self::ModifiersChanged(_)
-            | Self::InQmk(_)
             | Self::InImport(import::Message::Came(_) | import::Message::Sized(_)) => true,
             Self::InBoards(message) => message.is_passive(),
             Self::InLegends(message) => message.is_passive(),
@@ -2457,20 +2449,17 @@ pub fn subscription(studio: &Studio, is_covered: bool) -> Subscription<Message> 
     } else if studio.palette.open {
         event::listen_with(event_in_palette)
     } else if studio.is_covered() {
-        event::listen_with(|event, _, _| match event {
-            Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => {
-                Some(Message::ModifiersChanged(m))
-            }
-            _ => is_escape(&event).then_some(Message::Leave),
-        })
+        event::listen_with(event_in_covered)
     } else if studio.inline_type.is_some() {
         event::listen_with(event_in_inline_type)
     } else if studio.add_cap.is_some() {
         event::listen_with(event_in_add_cap)
+    } else if studio.panel.is_some() {
+        event::listen_with(event_in_panel)
     } else if studio.keys_are_for_sheet() {
-        keyboard::listen().filter_map(shortcut)
+        event::listen_with(event_in_sheet)
     } else {
-        keyboard::listen().filter_map(shortcut_in_panel)
+        event::listen_with(event_in_field)
     };
     Subscription::batch([
         keys,
@@ -2542,6 +2531,79 @@ pub fn is_escape(event: &Event) -> bool {
     matches!(event, Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) if *key == escape)
 }
 
+/// Route an Escape key press while consuming any `ESCAPE_CLOSED_LIST` flag left by an
+/// [`EscapablePickList`](crate::components::list) so closing a dropdown never closes its enclosing
+/// panel/modal and never poisons subsequent Escape presses.
+fn escape_message(status: iced::event::Status, allow_captured: bool) -> Option<Message> {
+    match status {
+        iced::event::Status::Captured => {
+            if crate::components::take_escape_closed_list() {
+                None
+            } else {
+                allow_captured.then_some(Message::Leave)
+            }
+        }
+        iced::event::Status::Ignored => {
+            let _ = crate::components::take_escape_closed_list();
+            Some(Message::Leave)
+        }
+    }
+}
+
+fn event_in_covered(
+    event: Event,
+    status: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
+        event if is_escape(&event) => escape_message(status, true),
+        _ => None,
+    }
+}
+
+/// Events handled while a panel (`AddKit`, `Colour`, `Style`, `Problems`) is open: Escape closes
+/// an open dropdown first or steps back/closes the panel even if a text input holds focus, while
+/// all non-Escape panel shortcuts still fire on `Status::Ignored`.
+fn event_in_panel(
+    event: Event,
+    status: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
+        event if is_escape(&event) => escape_message(status, true),
+        Event::Keyboard(kb) if status == iced::event::Status::Ignored => shortcut_in_panel(kb),
+        _ => None,
+    }
+}
+
+fn event_in_sheet(
+    event: Event,
+    status: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
+        event if is_escape(&event) => escape_message(status, false),
+        Event::Keyboard(kb) if status == iced::event::Status::Ignored => shortcut(kb),
+        _ => None,
+    }
+}
+
+fn event_in_field(
+    event: Event,
+    status: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
+        event if is_escape(&event) => escape_message(status, false),
+        Event::Keyboard(kb) if status == iced::event::Status::Ignored => shortcut_in_panel(kb),
+        _ => None,
+    }
+}
+
 /// Events handled while the double-click inline typing popover is open (even when its
 /// `text_input` is focused): Escape cancels, Tab commits and jumps to the next cap.
 fn event_in_inline_type(
@@ -2559,25 +2621,27 @@ fn event_in_inline_type(
         return None;
     };
     match key.as_ref() {
-        keyboard::Key::Named(Named::Escape) => Some(Message::CancelInlineType),
+        keyboard::Key::Named(Named::Escape) => {
+            let _ = crate::components::take_escape_closed_list();
+            Some(Message::CancelInlineType)
+        }
         keyboard::Key::Named(Named::Tab) => Some(Message::CommitInlineType { advance: true }),
         _ => None,
     }
 }
 
 /// Events handled while the `+ Cap` popover is open: Escape closes an open Row/Style dropdown
-/// first (via `Leave`), or closes the popover itself.
-fn event_in_add_cap(event: Event, _: iced::event::Status, _: iced::window::Id) -> Option<Message> {
-    let Event::Keyboard(event) = event else {
-        return None;
-    };
-    if let keyboard::Event::ModifiersChanged(m) = event {
-        return Some(Message::ModifiersChanged(m));
+/// first (via `escape_message`), or closes the popover itself even with its input focused.
+fn event_in_add_cap(
+    event: Event,
+    status: iced::event::Status,
+    _: iced::window::Id,
+) -> Option<Message> {
+    match event {
+        Event::Keyboard(keyboard::Event::ModifiersChanged(m)) => Some(Message::ModifiersChanged(m)),
+        event if is_escape(&event) => escape_message(status, true),
+        _ => None,
     }
-    let keyboard::Event::KeyPressed { key, .. } = event else {
-        return None;
-    };
-    matches!(key.as_ref(), keyboard::Key::Named(Named::Escape)).then_some(Message::Leave)
 }
 
 /// Events handled while the `Ctrl+K` command palette is open (even with search input focused).
@@ -2592,7 +2656,10 @@ fn event_in_palette(event: Event, _: iced::event::Status, _: iced::window::Id) -
         return None;
     };
     match key.as_ref() {
-        keyboard::Key::Named(Named::Escape) => Some(Message::ClosePalette),
+        keyboard::Key::Named(Named::Escape) => {
+            let _ = crate::components::take_escape_closed_list();
+            Some(Message::ClosePalette)
+        }
         keyboard::Key::Named(Named::Enter) => Some(Message::PaletteRunCurrent),
         keyboard::Key::Named(Named::ArrowUp) => Some(Message::PaletteMove(-1)),
         keyboard::Key::Named(Named::ArrowDown) => Some(Message::PaletteMove(1)),
@@ -3611,13 +3678,13 @@ mod tests {
             studio.change(Message::AddPreset(preset));
             assert_eq!(studio.refused, None);
         }
-        assert_eq!(studio.keyset.kits.len(), 16);
+        assert_eq!(studio.keyset.kits.len(), 14);
         assert_eq!(
             studio.compiled.errors,
             [],
             "they lie on nothing and have names of their own"
         );
-        assert_eq!(studio.kit, 15);
+        assert_eq!(studio.kit, 13);
 
         // A keyboard that has only the numpad to wear.
         let placement =
@@ -3681,7 +3748,7 @@ mod tests {
         studio.change(Message::OpenColour("Ember".to_owned()));
         settle(&mut studio);
         picture(&studio, "colour.png");
-        studio.change(Message::Open(Panel::Presets));
+        studio.change(Message::Open(Panel::AddKit(AddKitTab::Presets)));
         settle(&mut studio);
         picture(&studio, "presets.png");
     }
@@ -3874,6 +3941,7 @@ mod tests {
             keyset[field] = serde_json::from_str(empty).unwrap();
         }
         std::fs::write(&file, keyset.to_string()).unwrap();
+        std::fs::remove_dir_all(folder.path().join("kits")).unwrap();
         let mut studio = opened_in(folder.path(), &DARK);
         for tab in Tab::ALL {
             studio.change(Message::Go(tab));
@@ -3897,7 +3965,10 @@ mod tests {
         click(&mut studio, "Add a Kit");
         studio.change(Message::AddPreset(KitPreset::ALL[0]));
         settle(&mut studio);
-        assert_eq!((studio.keyset.kits.len(), &studio.failed), (1, &None));
+        assert_eq!(
+            (studio.keyset.kits.len(), &studio.failed, &studio.refused),
+            (1, &None, &None)
+        );
     }
 
     #[test]
@@ -4020,7 +4091,7 @@ mod tests {
             Message::Show(Shown::Keyboard),
             Message::OpenColour("Ember".to_owned()),
             Message::OpenStyle("mod".to_owned()),
-            Message::Open(Panel::Presets),
+            Message::Open(Panel::AddKit(AddKitTab::Presets)),
             Message::ClosePanel,
             Message::Render,
             Message::InImport(import::Message::Open),
@@ -4413,7 +4484,7 @@ mod tests {
         studio.change(Message::Dropped(PathBuf::from("wave.svg")));
         assert_eq!(studio.tab, Tab::Kits);
         studio.change(Message::Dropped(PathBuf::from("mine.kle")));
-        assert_eq!(studio.import.source, import::Source::Kle);
+        assert!(studio.import.is_open);
         studio.change(Message::Leave);
         studio.change(Message::InRender(render::Message::OpenExport));
         for file in ["wave.svg", "mine.kle"] {
@@ -5244,7 +5315,7 @@ mod tests {
         // Opening `+ ISO` must switch last_used to Used::Panel so Delete/Backspace/Arrows do not
         // mutate selected caps behind the panel.
         studio.change(Message::InIso(iso::Message::Open));
-        assert_eq!(studio.panel, Some(Panel::Iso));
+        assert_eq!(studio.panel, Some(Panel::AddKit(AddKitTab::RegionalIso)));
         assert_eq!(studio.last_used, Used::Panel);
         assert!(!studio.keys_are_for_sheet());
         for key in [
@@ -5257,14 +5328,14 @@ mod tests {
         ] {
             assert!(
                 shortcut_in_panel(pressed(key)).is_none(),
-                "{key:?} must not trigger sheet actions while Panel::Iso is open"
+                "{key:?} must not trigger sheet actions while Panel::AddKit(RegionalIso) is open"
             );
         }
         assert_eq!(studio.keyset.kits[at.kit].keys.len(), before_count);
         assert_eq!(studio.key(at).1.rect, before_pos);
 
-        // Opening Custom Locale Editor and pressing Escape returns to ISO Builder (keeping
-        // Panel::Iso open and sheet keys blocked), then a second Escape closes Panel::Iso.
+        // Opening Custom Locale Editor and pressing Escape returns to Regional ISO tab (keeping
+        // Panel::AddKit open and sheet keys blocked), then a second Escape closes the panel.
         studio.change(Message::InIso(iso::Message::OpenNewCustom));
         assert!(studio.iso.custom_editor.is_some());
         studio.change(Message::Leave);
@@ -5274,8 +5345,8 @@ mod tests {
         );
         assert_eq!(
             studio.panel,
-            Some(Panel::Iso),
-            "Panel::Iso must remain open after stepping back from Custom Locale Editor"
+            Some(Panel::AddKit(AddKitTab::RegionalIso)),
+            "Panel::AddKit(RegionalIso) must remain open after stepping back from Custom Locale Editor"
         );
         assert_eq!(studio.last_used, Used::Panel);
         assert!(!studio.keys_are_for_sheet());
@@ -5283,5 +5354,70 @@ mod tests {
         studio.change(Message::Leave);
         assert_eq!(studio.panel, None, "second Escape should close Panel::Iso");
         assert!(studio.keys_are_for_sheet());
+    }
+
+    #[test]
+    fn panel_escape_works_on_captured_input_and_preserves_non_escape_shortcuts() {
+        let _ = crate::components::take_escape_closed_list();
+        let escape = Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(Named::Escape),
+            modified_key: keyboard::Key::Named(Named::Escape),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        });
+        let ctrl_key = |ch: &str| {
+            Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Character(ch.into()),
+                modified_key: keyboard::Key::Character(ch.into()),
+                physical_key: keyboard::key::Physical::Unidentified(
+                    keyboard::key::NativeCode::Unidentified,
+                ),
+                location: keyboard::Location::Standard,
+                modifiers: keyboard::Modifiers::CTRL,
+                text: None,
+                repeat: false,
+            })
+        };
+        let win = iced::window::Id::unique();
+
+        // Focused text input inside a panel emits Status::Captured Escape without setting
+        // ESCAPE_CLOSED_LIST: event_in_panel must emit Message::Leave on the first Escape.
+        assert!(matches!(
+            event_in_panel(escape.clone(), iced::event::Status::Captured, win),
+            Some(Message::Leave)
+        ));
+
+        // Non-Escape panel shortcuts still fire on Status::Ignored.
+        assert!(matches!(
+            event_in_panel(ctrl_key("z"), iced::event::Status::Ignored, win),
+            Some(Message::Undo)
+        ));
+        assert!(matches!(
+            event_in_panel(ctrl_key("k"), iced::event::Status::Ignored, win),
+            Some(Message::OpenPalette)
+        ));
+        assert!(matches!(
+            event_in_panel(ctrl_key("2"), iced::event::Status::Ignored, win),
+            Some(Message::Go(Tab::Boards))
+        ));
+
+        // Closing a dropdown outside a modal must consume ESCAPE_CLOSED_LIST so it cannot poison
+        // the next Captured Escape inside a panel.
+        crate::components::set_escape_closed_list_for_test();
+        assert!(event_in_sheet(escape.clone(), iced::event::Status::Captured, win).is_none());
+        assert!(matches!(
+            event_in_panel(escape.clone(), iced::event::Status::Captured, win),
+            Some(Message::Leave)
+        ));
+
+        // When ESCAPE_CLOSED_LIST is set inside a panel, the Captured Escape closes only the
+        // dropdown and does not emit Message::Leave.
+        crate::components::set_escape_closed_list_for_test();
+        assert!(event_in_panel(escape, iced::event::Status::Captured, win).is_none());
     }
 }

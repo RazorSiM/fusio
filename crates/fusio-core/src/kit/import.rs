@@ -42,8 +42,6 @@ use crate::{Diagnostic, JsonPath, ValidationError};
 /// | `homing-dropped` | A homing key whose cap cannot have a homing feature. |
 /// | `unknown-colour` | A colour that is not `#rrggbb`. |
 /// | `overlapping-keys` | Two keys lie on each other, which a keyset does not allow. |
-///
-/// A keyboard of QMK can have [two more](crate::qmk::import::layout).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Note {
     /// The key or the seat in the written file, by its place there.
@@ -418,6 +416,8 @@ fn by_place(keys: &[&Key], mut printed: Vec<Printed>, notes: &mut Vec<Note>) -> 
         .enumerate()
         .map(|(index, (key, legend))| match *legend {
             "\\" if place::is_before_letter(&placed, index) => Some("ISO \\"),
+            "\\" if place::is_before_iso_enter(&placed, index) => Some("ISO #"),
+            "ISO #" if key.rect.width() > 1.05 => Some("\\"),
             "Blank" if key.shape == CapShape::Convex => Some("Space"),
             "Blank" if place::is_spacebar(&placed, index) => {
                 let width = key.rect.width();

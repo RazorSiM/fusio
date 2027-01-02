@@ -185,18 +185,12 @@ fn words(svg: &str, group: &str) -> Vec<String> {
 
 #[test]
 fn no_label_touches_a_legend() {
-    let presets = [
-        KitPreset::TklBase,
-        KitPreset::SixtyFive,
-        KitPreset::Iso,
-        KitPreset::Forty,
-    ];
     let mut projects = vec![template(ProjectTemplate::Tkl, SIZE)];
     projects.push(keyset(&[
         ("specials", [0.0, 0.0], specials()),
         ("kana", [0.0, 5.0], kana()),
     ]));
-    for preset in presets {
+    for preset in KitPreset::ALL {
         let mut files = ProjectTemplate::Minimal
             .files("Test", ProfileId::default())
             .unwrap();
@@ -218,27 +212,65 @@ fn every_line_has_its_row_and_every_wide_cap_its_size() {
     let svg = |name| svg(project.path(), &sheets, camera(&sheets, name));
 
     let base = svg("Base");
-    assert_eq!(words(&base, "rows"), ["R1", "R1", "R2", "R3", "R4", "R4"]);
+    assert_eq!(
+        words(&base, "rows"),
+        ["R1", "R1", "R2", "R3", "R4", "R4", "R1", "R4", "R4", "R4"]
+    );
     let sizes = [
-        "2.00", "1.50", "1.50", "1.75", "2.25", "2.25", "2.75", "1.25", "1.25", "1.25", "6.25",
-        "1.25", "1.25", "1.25", "1.25",
+        "2.00",
+        "1.50",
+        "1.50",
+        "1.75",
+        "2.25",
+        "2.25",
+        "2.75",
+        "1.25",
+        "1.25",
+        "1.25",
+        "6.25",
+        "1.25",
+        "1.25",
+        "1.25",
+        "1.25",
+        "1.50 \u{b7} R2",
+        "R2",
+        "R2",
+        "R2",
+        "1.75 \u{b7} stepped \u{b7} R3",
+        "1.75 \u{b7} R3",
+        "R3",
+        "R3",
+        "R3",
+        "R3",
+        "2.00",
+        "1.75",
+        "1.50",
+        "1.50",
+        "7.00",
+        "1.50",
+        "1.50",
+        "1.50",
+        "1.50",
+        "1.25",
+        "1.50",
     ];
     assert_eq!(words(&base, "sizes"), sizes);
 
     // The 2u Plus lies on lines R2 and R3 and is R3, so the labels beside it tell its row.
-    // The extra 1u Num 0 sits on a separate R4 line below the main numpad.
+    // The extra row below the main numpad has R4 1u Num 0 / Num 00 and R1 Num =.
     let numpad = svg("Numpad");
     assert_eq!(words(&numpad, "rows"), ["R1", "R2", "R3", "R4", "R4", "R4"]);
-    assert_eq!(words(&numpad, "sizes"), ["2.00"; 3]);
+    assert_eq!(words(&numpad, "sizes"), ["2.00", "2.00", "2.00", "R1"]);
 
-    // The numpad's first five lines go on from the base's, half a unit to its left,
-    // and its extra 1u Num 0 row adds a trailing R4 line.
+    // The numpad's first five lines go on from the base's, half a unit to its left.
     let overview = svg("Overview");
     assert_eq!(
         words(&overview, "rows"),
-        ["R1", "R1", "R2", "R3", "R4", "R4", "R4"]
+        [
+            "R1", "R1", "R2", "R3", "R4", "R4", "R1", "R4", "R4", "R4", "R4"
+        ]
     );
-    assert_eq!(words(&overview, "sizes").len(), sizes.len() + 3);
+    assert_eq!(words(&overview, "sizes").len(), sizes.len() + 4);
 }
 
 #[test]

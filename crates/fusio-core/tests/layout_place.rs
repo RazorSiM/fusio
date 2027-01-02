@@ -872,48 +872,39 @@ fn the_minimal_project_covers_the_example() {
 }
 
 #[test]
-fn a_tenkeyless_kit_lacks_exactly_the_examples_own_sizes() {
+fn a_base_kit_covers_hhkb_and_lacks_only_iso_keys_on_tkl_iso() {
     let (_folder, keyset) = template(ProjectTemplate::Tkl, &[]);
-    let layout = example();
-    let report = Coverage::new(&place(&keyset, &layout, None));
+    let hhkb = example();
+    let report = Coverage::new(&place(&keyset, &hhkb, None));
+    assert!(missing(&report).is_empty(), "{:?}", missing(&report));
+    assert_eq!(report.totals.as_designed, 60);
+    assert_eq!(report.kits[0].unused, 66);
+    assert_eq!(report.kits[1].unused, 20);
+
+    let iso = Layout::new(
+        &ExampleBoard::TklIso.layout(),
+        "tkl-iso.json",
+        ProfileId::Cherry,
+    )
+    .unwrap();
+    let report = Coverage::new(&place(&keyset, &iso, None));
     assert_eq!(
         missing(&report),
         [
-            "1 \\ cherry R1 1u",
-            "1 Backspace cherry R2 1.5u",
-            "1 Ctrl cherry R3 1.75u",
-            "1 Shift cherry R4 1.75u",
-            "1 Fn cherry R4 1u",
-            "2 Alt cherry R4 1u",
-            "2 Win cherry R4 1.5u",
-            "1 Space cherry R4 7u convex",
+            "1 Enter cherry R3 1.5x2u iso",
+            "1 ISO # cherry R3 1u",
+            "1 Shift cherry R4 1.25u",
         ]
     );
     let totals = Totals {
-        seats: 60,
-        as_designed: 50,
-        missing: 10,
+        seats: 88,
+        as_designed: 83,
+        could_fit: 1,
+        wrong_row: 1,
+        missing: 3,
         ..Totals::default()
     };
     assert_eq!((report.ok, report.totals), (false, totals));
-    let kits: Vec<_> = report
-        .kits
-        .iter()
-        .map(|kit| (kit.kit.as_str(), kit.keys, kit.used, kit.unused))
-        .collect();
-    assert_eq!(kits, [("base", 87, 50, 37), ("numpad", 18, 0, 18)]);
-    let mut left: Vec<&str> = report.kits[0]
-        .unused_keys
-        .iter()
-        .map(|key| key.legend.as_str())
-        .collect();
-    left.sort_unstable();
-    let mut expected: Vec<String> = (1..=12).map(|n| format!("F{n}")).collect();
-    let others = "Print Screen,Scroll Lock,Pause,Backspace,Insert,Home,Page Up,\\,Delete,End,\
-                  Page Down,Caps Lock,Shift,Up,Ctrl,Win,Alt,Space,Alt,Win,Menu,Ctrl,Left,Down,Right";
-    expected.extend(others.split(',').map(str::to_owned));
-    expected.sort_unstable();
-    assert_eq!(left, expected);
 }
 
 #[test]

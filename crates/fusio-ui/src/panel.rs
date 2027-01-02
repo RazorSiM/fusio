@@ -6,6 +6,15 @@ use fusio_studio::compiled::{Advisory, Compiled, MissingCap};
 
 use crate::hsv::Hsv;
 
+/// Active tab inside the unified Add a Kit panel.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum AddKitTab {
+    #[default]
+    FromBoards,
+    RegionalIso,
+    Presets,
+}
+
 /// Something that is open over the kit sheet.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Panel {
@@ -15,10 +24,8 @@ pub enum Panel {
     Style { name: String },
     /// Everything that is wrong, or worth a look.
     Problems(Shelf),
-    /// The kits that can be added.
-    Presets,
-    /// Composable ISO / international kit builder and custom locale editor.
-    Iso,
+    /// Unified 3-tab Add a Kit panel (`From Boards | Regional ISO | Presets`).
+    AddKit(AddKitTab),
 }
 
 /// Which of the problems show.

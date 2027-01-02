@@ -36,12 +36,19 @@ pub fn read_kle(text: &str) -> Result<Kle, Vec<String>> {
             .as_ref()
             .is_ok_and(|object| object.contains_key(field))
     };
+    let is_via = object
+        .as_ref()
+        .ok()
+        .and_then(|obj| obj.get("layouts")?.get("keymap")?.as_array())
+        .is_some();
     let other = if has("seats") {
         "This is a layout of Fusio already: put the file into the folder layouts/ of the project."
     } else if has("keys") && has("schema_version") {
         "This is a kit of Fusio already: put the file into the folder kits/ of the project."
+    } else if is_via {
+        "This is a VIA/Vial keyboard file, which carries matrix positions rather than printed keycap legends. Choose one of Fusio's built-in boards, provide a layout.json file, or import a KLE layout with legends."
     } else if has("layouts") || has("matrix_pins") {
-        "This is a file of QMK about a keyboard. Look for its name among QMK's keyboards instead."
+        "This is a QMK keyboard definition, which carries geometry rather than printed keycap legends. Choose one of Fusio's built-in boards, provide a layout.json file, or import a KLE layout with legends."
     } else {
         return Err(plain(&problems));
     };
@@ -50,8 +57,7 @@ pub fn read_kle(text: &str) -> Result<Kle, Vec<String>> {
 
 // -------------------------------------------------------------------------------------- names
 
-/// The name of a file for something of this name: `65_ansi` is in `65-ansi`, and QMK's
-/// `maker/board LAYOUT_iso` in `maker-board-iso`.
+/// The name of a file for something of this name: `65_ansi` is in `65-ansi`.
 fn file_name(name: &str) -> String {
     let name = name.replace(" LAYOUT_", "-").replace(" LAYOUT", "");
     let name = name.replace(['_', '/'], "-");

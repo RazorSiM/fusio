@@ -1,5 +1,6 @@
-//! `fusio coverage`: how the kits fit a keyboard layout seat by seat, or which of QMK's keyboards.
+//! `fusio coverage`: how the kits fit a keyboard layout seat by seat, or all built-in keyboards.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use clap::Args as ClapArgs;
@@ -9,13 +10,11 @@ use fusio_core::layout::coverage::Coverage;
 use fusio_core::layout::model::Layout;
 use fusio_core::layout::place::{place_with_stand_ins, placements_on};
 use fusio_core::layout::survey::Survey;
-use fusio_core::qmk::survey::{Keyboards, LEAST_KEYS, Report};
 use fusio_core::schema::{LayoutRef, LocaleRef};
-use fusio_core::{Diagnostic, FusioError};
+use fusio_core::{Diagnostic, FusioError, ValidationError};
 use serde_json::json;
 
 use super::resolve_locale_path;
-use crate::commands::qmk;
 use crate::output::{CommandResult, Context, Outcome};
 
 /// What a coverage report means, below the help.
@@ -31,10 +30,10 @@ accepts, so a seat that another cap could fit can be empty there.
 Exit code 0 says that every seat has a cap that fits, 2 that some have none or one of a wrong row. The \
 report is there either way.
 
-With --qmk it is a survey of all keyboards that QMK knows: how many the kits fit, with the keyboards' \
-own legends or with others, which ones they just miss, and which caps would win the most. All kits are \
-used, in the keyset's order. The kits fit a keyboard if they fit one of its layouts. The exit code is \
-0 then, however few they fit.";
+With --all it is a survey of all built-in curated keyboards offline: how many the kits fit, with \
+the keyboards' own legends or with others, which ones they just miss, and which caps would win the \
+most. With --locale, physical ISO boards are localized to each requested locale. With --kits, only \
+the named kits of the keyset are checked. The exit code is 0 then, however few they fit.";
 
 #[derive(Debug, ClapArgs)]
 #[command(after_help = ABOUT)]
@@ -42,25 +41,25 @@ pub struct Args {
     /// The keyset project: a folder holding keyset.json, or that file.
     pub project: PathBuf,
     /// A layout file, or a built-in example such as `example:hhkb-7u`.
-    #[arg(long, required_unless_present = "qmk", conflicts_with = "qmk")]
+    #[arg(long, required_unless_present = "all", conflicts_with = "all")]
     pub layout: Option<String>,
-    /// Localize the layout to a built-in ISO locale (`de`, `fr`, `uk`, …), a multi-region bundle
-    /// (`nordeuk`, `nordic`, `euro` — checks each member locale), or a custom locale `.json` file.
-    #[arg(long, requires = "layout", conflicts_with = "qmk")]
-    pub locale: Option<String>,
-    /// All keyboards of QMK with 30 keys or more, in place of one layout. The first time, curl
-    /// fetches QMK's repository, about 15 MB, and Fusio keeps it.
+    /// Localize the layout (or all built-in ISO boards with `--all`) to a built-in ISO locale
+    /// (`de`, `fr`, `uk`, …), a multi-region bundle (`nordeuk`, `nordic`, `euro`), or a custom
+    /// locale `.json` file.
     #[arg(long)]
-    pub qmk: bool,
-    /// Fetch QMK's repository again, to have its newest boards.
-    #[arg(long, requires = "qmk", conflicts_with = "layout")]
-    pub refresh: bool,
+    pub locale: Option<String>,
+    /// Check only the named kit IDs (comma-separated or repeatable).
+    #[arg(long, value_delimiter = ',', value_name = "ID")]
+    pub kits: Vec<String>,
+    /// Survey all built-in curated keyboards offline in place of one layout.
+    #[arg(long)]
+    pub all: bool,
 }
 
 pub fn run(args: &Args, _context: Context) -> CommandResult {
     match &args.layout {
-        Some(layout) => on_layout(&args.project, layout, args.locale.as_deref()),
-        None => on_qmk(&args.project, args.refresh),
+        Some(layout) => on_layout(&args.project, layout, args.locale.as_deref(), &args.kits),
+        None => on_all(&args.project, args.locale.as_deref(), &args.kits),
     }
 }
 
@@ -92,11 +91,54 @@ fn resolve_coverage_locales(
     }
 }
 
-fn on_layout(project: &Path, layout: &str, locale: Option<&str>) -> CommandResult {
+fn resolve_kits(
+    keyset: &Keyset,
+    requested: &[String],
+) -> Result<Option<BTreeSet<String>>, FusioError> {
+    if requested.is_empty() {
+        return Ok(None);
+    }
+    let known: BTreeSet<&str> = keyset.kits.iter().map(|kit| kit.id.as_str()).collect();
+    let mut problems = ValidationError::new();
+    let mut selected = BTreeSet::new();
+    for id in requested {
+        let trimmed = id.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if known.contains(trimmed) {
+            selected.insert(trimmed.to_owned());
+        } else {
+            problems.push(Diagnostic::new(
+                "keyset.json",
+                "kits",
+                "unknown-kit",
+                format!("keyset has no kit '{trimmed}'"),
+            ));
+        }
+    }
+    if !problems.is_empty() {
+        return Err(problems.into());
+    }
+    Ok((!selected.is_empty()).then_some(selected))
+}
+
+fn on_layout(project: &Path, layout: &str, locale: Option<&str>, kits: &[String]) -> CommandResult {
     let named: LayoutRef = layout
         .parse()
         .map_err(|message: String| Diagnostic::new("", "", "unknown-layout", message))?;
-    let keyset = Keyset::load(project)?;
+    let loaded = Keyset::load(project)?;
+    let kit_ids = resolve_kits(&loaded, kits)?;
+    let filtered;
+    let keyset: &Keyset = match &kit_ids {
+        Some(ids) => {
+            let mut cloned = loaded.clone();
+            cloned.kits.retain(|kit| ids.contains(&kit.id));
+            filtered = cloned;
+            &filtered
+        }
+        None => &loaded,
+    };
     let base_layout = Layout::load(&named, keyset.rows())?;
     let layouts: Vec<Layout> = match locale {
         Some(raw) => resolve_coverage_locales(raw, &keyset.folder)?
@@ -105,21 +147,25 @@ fn on_layout(project: &Path, layout: &str, locale: Option<&str>) -> CommandResul
             .collect(),
         None => vec![base_layout],
     };
-    let placements = placements_on(&keyset, &named);
-    let placements = if placements.is_empty() || locale.is_some() {
+    let placements = if kit_ids.is_some() || locale.is_some() {
         vec![None]
     } else {
-        placements.into_iter().map(Some).collect()
+        let found = placements_on(keyset, &named);
+        if found.is_empty() {
+            vec![None]
+        } else {
+            found.into_iter().map(Some).collect()
+        }
     };
     let mut reports: Vec<Coverage> = Vec::new();
     for layout in &layouts {
         for placement in &placements {
             let effective = match placement {
-                Some(p) if locale.is_none() => Layout::for_placement(p, keyset.rows())?,
-                _ => layout.clone(),
+                Some(p) => Layout::for_placement(p, keyset.rows())?,
+                None => layout.clone(),
             };
             reports.push(Coverage::new(&place_with_stand_ins(
-                &keyset, &effective, *placement,
+                keyset, &effective, *placement,
             )));
         }
     }
@@ -133,20 +179,32 @@ fn outcome(reports: &[Coverage]) -> Result<Outcome, FusioError> {
     Ok(if ok { outcome } else { outcome.failing() })
 }
 
-fn on_qmk(project: &Path, refresh: bool) -> CommandResult {
+fn on_all(project: &Path, locale: Option<&str>, kits: &[String]) -> CommandResult {
     let keyset = Keyset::load(project)?;
-    let archive = qmk::open(refresh)?;
-    let Keyboards {
-        keyboards,
-        standard,
-    } = Keyboards::new(&archive, keyset.rows());
-    let survey = Survey::new(&keyset, &keyboards, &standard);
+    let kit_ids = resolve_kits(&keyset, kits)?;
+    let locales = match locale {
+        Some(raw) => resolve_coverage_locales(raw, &keyset.folder)?,
+        None => Vec::new(),
+    };
+    let survey = Survey::curated(&keyset, kit_ids.as_ref(), &locales);
+    let checked_kits: Vec<&str> = keyset
+        .kits
+        .iter()
+        .filter(|kit| kit_ids.as_ref().is_none_or(|ids| ids.contains(&kit.id)))
+        .map(|kit| kit.id.as_str())
+        .collect();
+    let locale_names: Vec<&str> = locales.iter().map(|loc| loc.name.as_str()).collect();
     let text = format!(
-        "{} on the keyboards of QMK with {LEAST_KEYS} keys or more, as of {}.\n\n{survey}\n\
-         These are designs and not units sold: a keyboard that many people have counts as much as \
-         one that was never made.",
-        keyset.name,
-        qmk::state(&archive),
+        "{} on {} built-in keyboards.\n\n{survey}",
+        keyset.name, survey.totals.keyboards
     );
-    Outcome::new(&Report::new(&archive, &survey), text)
+    Outcome::new(
+        &json!({
+            "source": "curated",
+            "kits": checked_kits,
+            "locales": locale_names,
+            "survey": survey,
+        }),
+        text,
+    )
 }

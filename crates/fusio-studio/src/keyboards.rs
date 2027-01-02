@@ -1,175 +1,193 @@
-//! Keyboards that a keyset can get: Fusio's own examples and all of QMK's [`Catalogue`], how to find
-//! one of them, and what adding it changes.
+//! Keyboards that a keyset can get: Fusio's curated built-in layouts, how to find one, and what
+//! adding it changes.
 
 use std::path::Path;
 use std::sync::LazyLock;
 
-use fusio_core::kit::import::Note;
 use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::model::Layout;
+use fusio_core::layout::survey::Family;
 use fusio_core::profile::bottom_row::Rows;
-use fusio_core::qmk::archive::Archive;
-use fusio_core::qmk::board::Boards;
-use fusio_core::qmk::import;
-use fusio_core::schema::{KeyboardCameras, LayoutFile, LayoutRef, NameMap, Placement};
-use fusio_core::{Diagnostic, FusioError, ValidationError, files};
+use fusio_core::schema::{KeyboardCameras, LayoutFile, LayoutRef, LocaleRef, NameMap, Placement};
+use fusio_core::{Diagnostic, files};
 
-use crate::catalogue::{Catalogue, Found, words};
+use crate::audit::family_name;
 use crate::edit::{Edit, free_name};
 use crate::project::Project;
 
-/// How far a keyboard of QMK's leans, which QMK does not say, in degrees.
-const USUAL_ANGLE: f64 = 6.0;
-
-/// What there is with some words in its name.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Matches<'a> {
-    /// Fusio's own, each with how many keys it has.
-    pub examples: Vec<(ExampleBoard, usize)>,
-    pub qmk: Found<'a>,
+/// The 9 curated keyboard families presented across the Wizard, Boards sidebar, and Kit Builder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum BoardFamily {
+    Sixty,
+    SixtyFive,
+    SeventyFive,
+    Tkl,
+    FullAndNum,
+    Forty,
+    Ortho,
+    AliceAndErgo,
+    Split,
 }
 
-/// Fusio's own, each with its names in small letters, without anything between their words, and its
-/// keys.
+impl BoardFamily {
+    /// All 9 families in display order, partitioning every board in [`ExampleBoard::ALL`].
+    pub const ALL: [Self; 9] = [
+        Self::Sixty,
+        Self::SixtyFive,
+        Self::SeventyFive,
+        Self::Tkl,
+        Self::FullAndNum,
+        Self::Forty,
+        Self::Ortho,
+        Self::AliceAndErgo,
+        Self::Split,
+    ];
+
+    /// Full heading label for sidebars and section headers.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Sixty => "60%",
+            Self::SixtyFive => "65%",
+            Self::SeventyFive => "75%",
+            Self::Tkl => "TKL (80%)",
+            Self::FullAndNum => "1800, 96%, Full & Numpad",
+            Self::Forty => "40% & Sub-40%",
+            Self::Ortho => "Ortholinear",
+            Self::AliceAndErgo => "Alice & Ergo",
+            Self::Split => "Split",
+        }
+    }
+
+    /// Compact label for filter pills and chips.
+    #[must_use]
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            Self::Sixty => "60%",
+            Self::SixtyFive => "65%",
+            Self::SeventyFive => "75%",
+            Self::Tkl => "TKL",
+            Self::FullAndNum => "1800 / Full",
+            Self::Forty => "40%",
+            Self::Ortho => "Ortho",
+            Self::AliceAndErgo => "Alice / Ergo",
+            Self::Split => "Split",
+        }
+    }
+
+    /// Classify a curated [`ExampleBoard`] into one of the 9 UI families.
+    #[must_use]
+    pub const fn of(board: ExampleBoard) -> Self {
+        match board.family() {
+            Family::Sixty => Self::Sixty,
+            Family::SixtyFive => Self::SixtyFive,
+            Family::SeventyFive => Self::SeventyFive,
+            Family::Tkl => Self::Tkl,
+            Family::NinetySix | Family::FullSize | Family::Numpad => Self::FullAndNum,
+            Family::Forty => Self::Forty,
+            Family::Ortho => Self::Ortho,
+            Family::Alice | Family::Ergo => Self::AliceAndErgo,
+            Family::Split | Family::Other => Self::Split,
+        }
+    }
+
+    /// Every curated board belonging to this family, preserving [`ExampleBoard::ALL`] order.
+    #[must_use]
+    pub fn boards(self) -> Vec<ExampleBoard> {
+        ExampleBoard::ALL
+            .iter()
+            .copied()
+            .filter(|&board| Self::of(board) == self)
+            .collect()
+    }
+}
+
+/// Normalized lowercase alphanumeric words from `text`.
+#[must_use]
+pub fn words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Fusio's built-in keyboards, each with its searchable text (slug, display name, family) and
+/// seat count.
 static EXAMPLES: LazyLock<Vec<(ExampleBoard, String, usize)>> = LazyLock::new(|| {
-    let boards = ExampleBoard::ALL.iter();
-    let boards = boards.map(|&board| {
-        let layout = board.layout();
-        let names = format!("{board} {}", layout.name).to_lowercase();
-        (board, words(&names).concat(), layout.seats.len())
-    });
-    boards.collect()
+    ExampleBoard::ALL
+        .iter()
+        .map(|&board| {
+            let layout = board.layout();
+            let names = format!("{board} {} {}", layout.name, family_name(board.family()));
+            (board, words(&names).concat(), layout.seats.len())
+        })
+        .collect()
 });
 
-/// Fusio's own keyboards, in their order, each with how many keys it has.
+/// Fusio's built-in keyboards, in their order, each with how many keys it has.
 pub fn examples() -> impl Iterator<Item = (ExampleBoard, usize)> {
     EXAMPLES.iter().map(|(board, _, keys)| (*board, *keys))
 }
 
-/// Fusio's own keyboards with all of these words in their names, and at most so many of QMK's, as
-/// [`Catalogue::search`] finds them. Those that are only alike are for when there is nothing else.
-/// Without words there is nothing to look for.
+/// Built-in keyboards with all of these words in their slug, name, or family.
+/// Returns an empty list when `text` has no searchable words.
 #[must_use]
-pub fn search<'a>(catalogue: Option<&'a Catalogue>, text: &str, most: usize) -> Matches<'a> {
-    let asked = words(&text.to_lowercase());
+pub fn search(text: &str) -> Vec<(ExampleBoard, usize)> {
+    let asked = words(text);
     if asked.is_empty() {
-        return Matches::default();
+        return Vec::new();
     }
-    let has_all = |name: &str| asked.iter().all(|word| name.contains(word));
-    let examples = EXAMPLES.iter().filter(|(_, name, _)| has_all(name));
-    let examples: Vec<_> = examples.map(|(board, _, keys)| (*board, *keys)).collect();
-    let qmk = catalogue.map(|catalogue| catalogue.search(text, most));
-    let qmk = qmk.filter(|found| !found.is_guess || examples.is_empty());
-    Matches {
-        qmk: qmk.unwrap_or_default(),
-        examples,
-    }
-}
-
-// ------------------------------------------------------------------------------------ taking one
-
-/// A keyboard that is taken in from elsewhere.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Taken {
-    /// What its placement and its file can be called.
-    pub name: String,
-    pub layout: LayoutFile,
-    /// What had to be guessed or left out.
-    pub notes: Vec<Note>,
-}
-
-/// Take a keyboard of QMK's for these caps. One with several layouts needs the name of one.
-pub fn take(
-    archive: &Archive,
-    board: &str,
-    layout: Option<&str>,
-    rows: Rows,
-) -> Result<Taken, String> {
-    let failed = |error: FusioError| match error {
-        FusioError::Validation(problems) => told(&problems),
-        FusioError::External(problem) => problem.message,
-        error => error.to_string(),
-    };
-    let board = Boards::new(archive).find(board).map_err(failed)?;
-    let own = board.layout(layout).map_err(failed)?;
-    let import = import::layout(archive, &board, own, USUAL_ANGLE).map_err(|error| told(&error))?;
-    Layout::new(&import.layout, &board.name, rows).map_err(|error| told(&error))?;
-    // Whose keyboard it is makes the name long, and the layout says it.
-    let short = board.name.split_once('/').map(|(_, name)| name);
-    let mut name = short.unwrap_or(&board.name).to_owned();
-    if board.layouts.len() > 1 {
-        let own = own.name.trim_start_matches("LAYOUT");
-        name = format!("{name} {own}");
-    }
-    let name = words(&name.to_lowercase()).join("-");
-    Ok(Taken {
-        // Not everything that QMK calls a keyboard can be the name of a file everywhere.
-        name: match files::unfit(&name) {
-            Some(_) => format!("keyboard-{name}").trim_end_matches('-').to_owned(),
-            None => name,
-        },
-        layout: import.layout,
-        notes: import.notes,
-    })
-}
-
-/// The first problem in words for people.
-fn told(problems: &ValidationError) -> String {
-    let first = problems.diagnostics.first();
-    first.map_or_else(String::new, |problem| match &*problem.code {
-        "overlapping-seats" => "its keys lie on each other here, because QMK draws all options of \
-                                this layout at once: take another of its layouts"
-            .to_owned(),
-        _ => problem.message.clone(),
-    })
-}
-
-/// The name of a board and that of its layout, as QMK calls them, from the name that an import gives a
-/// layout.
-#[must_use]
-pub fn origin(layout: &str) -> (&str, Option<&str>) {
-    match layout.split_once(' ') {
-        Some((board, layout)) => (board, Some(layout)),
-        None => (layout, None),
-    }
+    EXAMPLES
+        .iter()
+        .filter(|(_, name, _)| asked.iter().all(|word| name.contains(word)))
+        .map(|(board, _, keys)| (*board, *keys))
+        .collect()
 }
 
 // ---------------------------------------------------------------------------- what that changes
 
-/// A keyboard for a keyset.
-#[derive(Debug, Clone, PartialEq)]
-pub enum New {
-    Example(ExampleBoard),
-    Taken(Box<Taken>),
+/// The change that gives a project another built-in keyboard, taking caps from all kits in their
+/// order, and what it is called there. `None` if the project cannot be read.
+#[must_use]
+pub fn adding(project: &Project, board: ExampleBoard) -> Option<(String, Edit)> {
+    adding_with_locale(project, board, None)
 }
 
-/// The change that gives a project another keyboard, which takes caps from all kits in their order,
-/// and what it is called there. `None` if the project cannot be read.
+/// Like [`adding`], optionally attaching an ISO locale override and suffixing the placement name.
 #[must_use]
-pub fn adding(project: &Project, new: New) -> Option<(String, Edit)> {
+pub fn adding_with_locale(
+    project: &Project,
+    board: ExampleBoard,
+    locale: Option<LocaleRef>,
+) -> Option<(String, Edit)> {
     let keyset = project.now().keyset.as_deref()?;
-    let (name, file) = match new {
-        New::Example(board) => (board.to_string(), Err(LayoutRef::Example(board))),
-        New::Taken(taken) => (taken.name, Ok(taken.layout)),
-    };
-    let name = free_name(&name, "-", keyset.placements.names());
-    let (layout, file) = match file {
-        Ok(layout) => {
-            let path = project.layout_path(&name, &layout);
-            (LayoutRef::File(path.clone()), Some((path, layout)))
+    let base = match &locale {
+        Some(LocaleRef::Builtin(loc)) => format!("{board}-{}", loc.as_str()),
+        Some(LocaleRef::File(path)) => {
+            let stem = Path::new(path)
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            if stem.is_empty() || files::unfit(&stem).is_some() {
+                board.to_string()
+            } else {
+                format!("{board}-{stem}")
+            }
         }
-        Err(example) => (example, None),
+        None => board.to_string(),
     };
+    let name = free_name(&base, "-", keyset.placements.names());
     let placement = Placement {
-        layout,
-        locale: None,
+        layout: LayoutRef::Example(board),
+        locale,
         kits: keyset.kits.iter().map(|kit| kit.kit.clone()).collect(),
         fill: None,
         swap: NameMap::default(),
         camera: KeyboardCameras::default(),
         case: None,
     };
-    Some((name.clone(), with_file(name, placement, file)))
+    Some((name.clone(), Edit::SetPlacement { name, placement }))
 }
 
 /// The change that writes a built-in keyboard as a file of the project's own, for this placement of

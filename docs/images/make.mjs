@@ -299,7 +299,14 @@ const pictures = {
     const file = join(folder, 'keyset.json')
     const keyset = json(file)
     delete keyset.cameras
-    keyset.kits = kits.map((kit, n) => ({ kit, at: [0, 7 * n] }))
+    let y = 0
+    keyset.kits = kits.map((kit) => {
+      const kitJson = json(join(folder, `kits/${kit}.json`))
+      const height = kitJson.keys.reduce((max, key) => Math.max(max, key.y + (key.h ?? 1)), 0)
+      const entry = { kit, at: [0, y] }
+      y = Math.ceil((y + height + 1) * 4) / 4
+      return entry
+    })
     keyset.placements = Object.fromEntries(boards.map(({ name, kits }) => [name, { layout: `example:${name}`, kits }]))
     save(file, keyset)
     const picture = preview(folder)

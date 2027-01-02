@@ -11,7 +11,6 @@ use iced_test::Simulator;
 use tempfile::TempDir;
 
 use crate::app::{Message, Studio};
-use crate::qmk::Qmk;
 use crate::theme::{FONTS, SANS, Tokens};
 use crate::typing::Field;
 
@@ -87,8 +86,6 @@ pub fn opened(tokens: &'static Tokens) -> Studio {
 
 pub fn opened_in(folder: &Path, tokens: &'static Tokens) -> Studio {
     let mut studio = Studio::open(folder, tokens).unwrap();
-    // What this computer has of QMK makes no difference to a test.
-    studio.qmk = Qmk::Absent;
     // Pictures of tests have two pixels for one of the window.
     studio.change(Message::Scaled(2.0));
     settle(&mut studio);

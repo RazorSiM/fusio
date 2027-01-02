@@ -1,9 +1,7 @@
-//! Taking in a keyboard or a kit from elsewhere: from QMK, or from Keyboard Layout Editor.
+//! Taking in a keyboard or a kit from Keyboard Layout Editor (KLE / KLE-NG).
 
 use fusio_core::layout::body::ANGLES as CASE_ANGLES;
 use fusio_core::layout::coverage::Totals;
-use fusio_core::qmk::archive::MEGABYTES;
-use fusio_studio::catalogue::Listed;
 use fusio_studio::incoming::Told;
 use iced::widget::{
     Column, canvas, column, container, responsive, row, scrollable, space, stack, text,
@@ -12,29 +10,24 @@ use iced::widget::{
 use iced::{Element, Length, Padding, alignment};
 
 use super::inspector::capital;
-use super::project::{count, thousands, vertical};
+use super::project::vertical;
 use crate::app::{Message as Outer, Studio};
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::components::{
-    Choice, Tone, badge, badge_mono, beside_unit, dialog, dialog_head, ghost, hairline,
-    input_style, label, list_or, list_row, named, note, primary, room, secondary, section_header,
-    segments, thin_scrollbar, toggle_row,
+    Tone, badge_mono, beside_unit, dialog, dialog_head, ghost, input_style, label, named, note,
+    primary, room, secondary, section_header, segments, thin_scrollbar, toggle_row,
 };
 use crate::icons::colour;
-use crate::import::{Found, Message, Seen, Source, Target};
+use crate::import::{Found, Message, Seen, Target};
 use crate::legends::files::can_drop;
-use crate::qmk::{self, Qmk};
 use crate::theme::{
-    BASE, MEDIUM, MONO, MONO_MEDIUM, MONO_SMALL, SANS, SANS_MEDIUM, SM, SMALL, Tokens, XS, line,
+    BASE, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SM, SMALL, Tokens, XS, line,
 };
 
 /// How wide it is at the most, how wide its left side is, and how high what is in it.
 const WIDEST: f32 = 1160.0;
 const LEFT: f32 = 430.0;
 const HIGHEST: f32 = 600.0;
-
-/// What the field for a name is called, to begin there.
-pub const SEARCH: &str = "import-search";
 
 type Piece<'a> = Element<'a, Outer>;
 
@@ -48,199 +41,26 @@ pub fn view(studio: &Studio) -> Option<Piece<'_>> {
         let page = responsive(move |window| {
             let tokens = studio.tokens;
             let room = room(window, WIDEST);
-            let left = match studio.import.source {
-                Source::Qmk => boards(studio),
-                Source::Kle => editor(studio),
-            };
-            // In a narrow window, both sides become narrower.
-            let left = container(left).width(LEFT.min(room.width * 0.42));
+            let left = container(editor(studio)).width(LEFT.min(room.width * 0.42));
             let sides = row![left, vertical(tokens), right(studio)];
             let sides = sides.height((room.height - 55.0).min(HIGHEST));
-            let content = column![sources(studio), hairline(tokens), sides];
             let head = dialog_head(
                 tokens,
-                "Import Keyboard or Kit",
-                "Boards of QMK, and layouts and kits of KLE / KLE-NG, become Fusio's own files.",
+                "Import KLE / KLE-NG",
+                "KLE / KLE-NG files and raw data become Fusio's own kit or layout files.",
                 badge_mono(tokens, Tone::Brand, "fusio import"),
             );
             dialog(
                 tokens,
                 room.width,
                 head,
-                content.into(),
+                sides.into(),
                 footer(studio),
                 put(Message::Close),
             )
         });
         page.into()
     })
-}
-
-/// Where to take something from, and how old QMK's keyboards are.
-fn sources(studio: &Studio) -> Piece<'_> {
-    let tokens = studio.tokens;
-    let import = &studio.import;
-    let show = |source| {
-        let is_on = import.source == source;
-        (is_on, Some(put(Message::Show(source))))
-    };
-    let ((qmk, to_qmk), (kle, to_kle)) = (show(Source::Qmk), show(Source::Kle));
-    let tabs = segments(
-        tokens,
-        [
-            ("QMK Keyboards", qmk, to_qmk),
-            ("KLE / KLE-NG File or Text", kle, to_kle),
-        ],
-        Length::Shrink,
-    );
-    let state = studio.catalogue.as_ref().filter(|_| qmk).map(|catalogue| {
-        let known = format!(
-            "{} boards of {}",
-            thousands(catalogue.boards().len()),
-            catalogue.date()
-        );
-        let failed = match &studio.qmk {
-            Qmk::Failed(why) => Some(why),
-            _ => None,
-        };
-        let failed = failed.map(|why| {
-            let why = label(capital(why), SANS, XS, tokens.error);
-            container(why).max_width(420).clip(true)
-        });
-        let fetch = match &studio.qmk {
-            Qmk::Coming(Some(_)) => ghost(tokens, "Fetching…", None),
-            Qmk::Coming(None) => ghost(tokens, "Reading…", None),
-            _ => ghost(
-                tokens,
-                format!("Fetch Again ({MEGABYTES} MB)"),
-                Some(Outer::InQmk(qmk::Message::Fetch)),
-            ),
-        };
-        row![failed, fetch, badge(tokens, Tone::Ok, known)]
-            .spacing(8)
-            .align_y(alignment::Vertical::Center)
-    });
-    let bar = row![tabs, space::horizontal(), state];
-    container(bar.align_y(alignment::Vertical::Center))
-        .center_y(54)
-        .padding([0, 24])
-        .into()
-}
-
-// ------------------------------------------------------------------------- the keyboards of QMK
-
-fn boards(studio: &Studio) -> Piece<'_> {
-    let tokens = studio.tokens;
-    let import = &studio.import;
-    if studio.catalogue.is_none() {
-        return without_qmk(studio);
-    }
-    let search = text_input("Such as 65 ansi, or a maker and a name", &import.search)
-        .id(SEARCH)
-        .on_input(|text| put(Message::Search(text)))
-        .font(SANS)
-        .size(BASE)
-        .padding(iced::padding::horizontal(9).vertical(6))
-        .style(move |_, status| input_style(tokens, status, true));
-    let hits = &import.hits;
-    let has_words = !import.search.trim().is_empty();
-    let title = match (has_words, hits.is_guess) {
-        (true, true) => "Nearly Like It",
-        (true, false) => "Matches",
-        (false, _) => "All Keyboards",
-    };
-    let rows = hits.boards.iter().map(|board| {
-        let is_chosen = import.board.as_ref() == Some(&board.name);
-        hit(tokens, board, is_chosen)
-    });
-    let more = hits.count - hits.boards.len();
-    let more = (more > 0).then(|| {
-        let words = format!("and {} more: type more of the name", thousands(more));
-        container(label(words, SANS, XS, tokens.subtle)).padding([8, 10])
-    });
-    let list = Column::with_children(rows).spacing(2).push(more);
-    let list = scrollable(container(list).padding(iced::padding::right(10)));
-    let list = thin_scrollbar(tokens, list.width(Length::Fill).height(Length::Fill));
-    let list = if hits.boards.is_empty() {
-        let words = "QMK has no keyboard with such a name. A board can also be there under its maker, or you draw it in Keyboard Layout Editor.";
-        text(words)
-            .font(SANS)
-            .size(SM)
-            .color(tokens.muted)
-            .height(Length::Fill)
-            .into()
-    } else {
-        list
-    };
-    let content = column![
-        named(tokens, "Search a Keyboard or a Standard Layout", search),
-        section_header(tokens, title, Some(hits.count)),
-        list,
-    ];
-    container(content.spacing(6))
-        .padding(Padding::from([16, 24]).right(16))
-        .into()
-}
-
-fn hit<'a>(tokens: &'static Tokens, board: &'a Listed, is_chosen: bool) -> Piece<'a> {
-    let [least, most] = board.keys();
-    let keys = if least == most {
-        count(most, "key")
-    } else {
-        format!("{least} to {most} keys")
-    };
-    let about = match &board.layouts[..] {
-        [only] => format!("{keys} · {}", only.name),
-        several => format!("{keys} · {} layouts", several.len()),
-    };
-    let standard = board
-        .is_standard
-        .then(|| badge_mono(tokens, Tone::Neutral, "standard"));
-    let name = container(label(&board.name, MONO_MEDIUM, SM, tokens.ink));
-    let about = container(label(about, SANS, XS, tokens.muted));
-    let copy = column![
-        name.width(Length::Fill).clip(true),
-        about.width(Length::Fill).clip(true),
-    ];
-    let content = row![copy.spacing(2), standard].spacing(8);
-    list_row(
-        tokens,
-        content.align_y(alignment::Vertical::Center),
-        [6, 10],
-        is_chosen,
-        put(Message::Choose(board.name.clone())),
-    )
-}
-
-/// What there is to do before QMK's keyboards can be searched.
-fn without_qmk(studio: &Studio) -> Piece<'_> {
-    let tokens = studio.tokens;
-    let fetch = |words: String| secondary(tokens, words, Outer::InQmk(qmk::Message::Fetch));
-    let copy = |title: &'static str, words: String| {
-        column![
-            label(title, SANS_MEDIUM, BASE, tokens.ink),
-            text(words).font(SANS).size(SM).color(tokens.muted),
-        ]
-        .spacing(6)
-    };
-    let content = match &studio.qmk {
-        Qmk::Absent => copy(
-            "QMK's keyboards are not on this computer yet",
-            format!(
-                "QMK is the firmware of some 3,000 keyboards, and has all of their layouts. Fusio fetches them once, about {MEGABYTES} MB, and keeps them. Nothing else is sent or fetched."
-            ),
-        )
-        .push(space().height(6))
-        .push(fetch(format!("Fetch QMK's Keyboards ({MEGABYTES} MB)"))),
-        Qmk::Failed(why) => copy("QMK's keyboards cannot be read", capital(why))
-            .push(space().height(6))
-            .push(fetch(format!("Fetch Them ({MEGABYTES} MB)"))),
-        Qmk::Coming(Some(news)) => copy("Fetching QMK's keyboards…", capital(news)),
-        Qmk::Unasked | Qmk::Coming(None) | Qmk::Here(_) => {
-            copy("Reading QMK's keyboards…", String::new())
-        }
-    };
-    container(content).padding([20, 24]).into()
 }
 
 // --------------------------------------------------------------------------------- a text of KLE
@@ -317,14 +137,13 @@ fn editor(studio: &Studio) -> Piece<'_> {
 fn right(studio: &Studio) -> Piece<'_> {
     let import = &studio.import;
     let seen = import.seen().map(|(seen, _)| seen);
-    // Until something is chosen, there is nothing to say about it.
     let has_choice = import.has_choice();
-    let fields = has_choice.then(|| match (import.source, import.target) {
-        (Source::Kle, Target::Kit) => kit_fields(studio),
-        (Source::Kle, Target::Both) => column![kit_fields(studio), layout_fields(studio)]
+    let fields = has_choice.then(|| match import.target {
+        Target::Kit => kit_fields(studio),
+        Target::Both => column![kit_fields(studio), layout_fields(studio)]
             .spacing(10)
             .into(),
-        _ => layout_fields(studio),
+        Target::Layout => layout_fields(studio),
     });
     let notes = has_choice.then(|| notes(studio, seen));
     let content = column![fields, picture(studio, seen), notes];
@@ -359,22 +178,6 @@ fn layout_fields(studio: &Studio) -> Piece<'_> {
         .align_right(Length::Fill)
         .center_y(30)
         .padding([0, 9]);
-    let variant = (import.source == Source::Qmk).then(|| {
-        let (variants, chosen) = import.variants();
-        let choices = variants.iter().map(|(name, keys, is_good)| {
-            let keys = count(*keys, "key");
-            if *is_good {
-                format!("{name} ({keys})")
-            } else {
-                format!("{name} ({keys}, cannot be used)")
-            }
-        });
-        let choices = variants.iter().zip(choices);
-        let choices = choices.map(|((value, ..), name)| Choice::new(value.clone(), name));
-        let choose = |variant| put(Message::Variant(variant));
-        let list = list_or(tokens, "Looking…", choices.collect(), chosen, choose);
-        named(tokens, "Layout Variant", list)
-    });
     let places = toggle_row(
         tokens,
         "Add to the keyset's keyboards",
@@ -382,16 +185,13 @@ fn layout_fields(studio: &Studio) -> Piece<'_> {
         import.is_placed,
         put(Message::Placed(!import.is_placed)),
     );
-    let first = row![
-        variant,
-        container(named(tokens, "Output File", file)).width(Length::Fill),
-    ];
+    let first = container(named(tokens, "Output File", file)).width(Length::Fill);
     let second = row![
         container(places).width(Length::Fill),
         container(named(tokens, "Typing Angle", stack![angle, unit])).width(110),
     ];
     column![
-        first.spacing(12),
+        first,
         second.spacing(24).align_y(alignment::Vertical::Center)
     ]
     .spacing(10)
@@ -434,10 +234,10 @@ fn picture<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
     let words: Option<Piece> = if let Some(problems) = problems {
         Some(trouble(tokens, problems))
     } else if picture.is_none() {
-        let words = match import.source {
-            _ if import.has_choice() => "Drawing it…",
-            Source::Qmk => "Choose a keyboard to see it here",
-            Source::Kle => "What it looks like shows here",
+        let words = if import.has_choice() {
+            "Drawing it…"
+        } else {
+            "What it looks like shows here"
         };
         let words = label(words, SANS, SM, tokens.canvas_ink);
         Some(container(words).center(Length::Fill).into())
@@ -456,7 +256,6 @@ fn picture<'a>(studio: &'a Studio, seen: Option<&'a Seen>) -> Piece<'a> {
 
 /// Everything that is wrong, over the place of the picture.
 fn trouble<'a>(tokens: &'static Tokens, problems: &'a [String]) -> Piece<'a> {
-    /// Whoever corrects these sees the rest.
     const MOST: usize = 6;
     let lines = problems.iter().take(MOST);
     let lines = lines.map(|problem| {
@@ -618,10 +417,10 @@ fn footer(studio: &Studio) -> Piece<'_> {
         (None, _) => (String::new(), tokens.subtle),
     };
     let can = import.found().is_some() && unfit.is_none();
-    let name = match (import.source, import.target) {
-        (Source::Kle, Target::Kit) => "Import Kit",
-        (Source::Kle, Target::Both) => "Import Kit & Keyboard",
-        _ => "Import Keyboard",
+    let name = match import.target {
+        Target::Kit => "Import Kit",
+        Target::Both => "Import Kit & Keyboard",
+        Target::Layout => "Import Keyboard",
     };
     row![
         container(label(words, MONO, MONO_SMALL, ink))

@@ -60,7 +60,7 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
         }
         let loaded = Keyset::load_draft(Path::new(""), &memory);
         let existing = loaded.keyset.as_ref();
-        let built = build_iso_kit(IsoKitOptions {
+        let mut built = build_iso_kit(IsoKitOptions {
             name: None,
             locales: resolved,
             rows,
@@ -73,20 +73,32 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
         let mut problems = ValidationError::new();
         let mut keyset_file: KeysetFile =
             schema::read(&project[0].1, KEYSET_FILE, &mut problems).ok_or(problems)?;
-        let y = existing.map_or(7.5, |k| {
-            let bottom = k
-                .kits
-                .iter()
-                .map(|kit| kit.at.y + kit.bounds().y1)
-                .fold(0.0_f64, f64::max);
-            ((bottom + 1.0) * 4.0).ceil() / 4.0
-        });
-        keyset_file.kits.push(KitEntry {
-            kit: slug.clone(),
-            at: [0.0, y],
-        });
-        if args.template == ProjectTemplate::Tkl
-            && let [only] = labels.as_slice()
+        if !built.kit.keys.is_empty() {
+            let taken_ids: Vec<&str> = keyset_file.kits.iter().map(|k| k.kit.as_str()).collect();
+            let slug = free_name(&slug, "-", &taken_ids);
+            let taken_names: Vec<&str> = existing
+                .into_iter()
+                .flat_map(|ks| ks.kits.iter().map(|k| k.name.as_str()))
+                .collect();
+            built.kit.name = free_name(&built.kit.name, " ", &taken_names);
+            let y = existing.map_or(7.5, |k| {
+                let bottom = k
+                    .kits
+                    .iter()
+                    .map(|kit| kit.at.y + kit.bounds().y1)
+                    .fold(0.0_f64, f64::max);
+                ((bottom + 1.0) * 4.0).ceil() / 4.0
+            });
+            keyset_file.kits.push(KitEntry {
+                kit: slug.clone(),
+                at: [0.0, y],
+            });
+            project.push((format!("kits/{slug}.json"), schema::write(&built.kit)?));
+        }
+        if matches!(
+            args.template,
+            ProjectTemplate::Tkl | ProjectTemplate::Complete
+        ) && let [only] = labels.as_slice()
             && let Ok(locale_ref) = only.parse::<LocaleRef>()
         {
             let kits = keyset_file.kits.iter().map(|k| k.kit.clone()).collect();
@@ -104,7 +116,6 @@ pub fn run(args: &Args, _context: Context) -> CommandResult {
             );
         }
         project[0].1 = schema::write(&keyset_file)?;
-        project.push((format!("kits/{slug}.json"), schema::write(&built.kit)?));
     }
     // Before anything is written, so that there is a whole project or none.
     let there = project.iter().map(|(file, _)| args.dir.join(file));
@@ -147,6 +158,22 @@ fn name_of(folder: &Path) -> String {
     } else {
         name.into_owned()
     }
+}
+
+fn free_name(base: &str, join: &str, taken: &[&str]) -> String {
+    if !taken.iter().any(|name| name.eq_ignore_ascii_case(base)) {
+        return base.to_owned();
+    }
+    for n in 2.. {
+        let candidate = format!("{base}{join}{n}");
+        if !taken
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(&candidate))
+        {
+            return candidate;
+        }
+    }
+    unreachable!()
 }
 
 fn is_there(path: &Path) -> Diagnostic {

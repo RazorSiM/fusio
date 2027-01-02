@@ -3,15 +3,14 @@
 
 use fusio_core::Diagnostic;
 use fusio_core::kit::keyset::KEYSET_FILE;
+use fusio_core::layout::ExampleBoard;
 use fusio_core::layout::coverage::Totals;
 use fusio_core::profile::spec::CapSpec;
-use fusio_core::qmk::archive::MEGABYTES;
 use fusio_core::schema::{LayoutRef, Placement};
 use fusio_core::{JsonPath, kit::kit::usual_shape};
 use fusio_studio::audit::share;
-use fusio_studio::catalogue::Listed;
 use fusio_studio::compiled::Board;
-use fusio_studio::keyboards::{examples, search};
+use fusio_studio::keyboards::{BoardFamily, search};
 use iced::widget::{
     Column, button, canvas, column, container, pin, responsive, row, scrollable, space, stack,
     text, text_input,
@@ -21,25 +20,21 @@ use iced::{Color, Element, Length, Point, Size, alignment};
 use super::project::{count, side, vertical};
 use super::{audit, board_rules, seat_box};
 use crate::app::{self, Studio};
-use crate::boards::{CARDS, Message, SeatFilter, View, tell};
+use crate::boards::{CARDS, Message, SEARCH, SeatFilter, View, tell};
 use crate::canvas::dots::Dots;
 use crate::canvas::picture_canvas::PictureCanvas;
 use crate::canvas::seats_canvas::{OnScreen, SeatsCanvas};
 use crate::components::{
-    BoardCard, Tone, badge, badge_mono, board_card, card, dot, hairline, input_style, label, link,
+    BoardCard, Tone, badge, badge_mono, board_card, card, dot, hairline, input_style, label,
     list_row, primary, secondary, section_header, segments, tag_button, tags, thin_scrollbar,
 };
 use crate::icons::colour;
 use crate::import;
 use crate::jobs::Picture;
-use crate::qmk::{self, Qmk};
 use crate::theme::{
     BASE, MD, MEDIUM, MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens, XS,
     line,
 };
-
-/// The most keyboards that show of those that were found.
-const MOST_FOUND: usize = 60;
 
 pub fn view(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
@@ -56,7 +51,7 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
     body.into()
 }
 
-/// The choice between the keyset's keyboards and QMK's.
+/// The choice between the keyset's keyboards and the curated Compatibility Audit.
 pub fn switch(studio: &Studio) -> Element<'_, app::Message> {
     let see = |name, view| {
         let press = tell(Message::See(view));
@@ -64,7 +59,7 @@ pub fn switch(studio: &Studio) -> Element<'_, app::Message> {
     };
     let views = [
         see("Board Placements", View::Placements),
-        see("QMK Audit", View::Audit),
+        see("Compatibility Audit", View::Audit),
     ];
     segments(studio.tokens, views, Length::Shrink)
 }
@@ -125,10 +120,9 @@ fn state_of(board: &Board) -> (Tone, String) {
 fn left(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let boards = &studio.boards;
-    let listed = studio.catalogue.as_ref().map(|all| all.boards().len());
-    let listed = listed.map(|all| format!(" / {} QMK", fusio_studio::audit::thousands(all)));
-    let about = format!("Search Keyboards (Built-in{})", listed.unwrap_or_default());
-    let field = text_input("tkl, 65_ansi, alice…", &boards.search)
+    let about = format!("Search Keyboards ({} Built-in)", ExampleBoard::ALL.len());
+    let field = text_input("tkl, 65-ansi, alice, split…", &boards.search)
+        .id(iced::widget::Id::new(SEARCH))
         .on_input(|text| tell(Message::Search(text)))
         .font(SANS)
         .size(BASE)
@@ -141,107 +135,72 @@ fn left(studio: &Studio) -> Element<'_, app::Message> {
         let list = container(list).padding(iced::padding::horizontal(14).bottom(14));
         scrollable(list).height(Length::Fill)
     };
+    // Keep `container(field)` at child index [0] in both branches so Iced's positional
+    // Tree::diff preserves the TextInput state and keyboard focus across the first keystroke.
+    let top = container(field).padding(iced::padding::horizontal(14).top(14).bottom(if looks {
+        6
+    } else {
+        8
+    }));
     if looks {
-        // Search results appear immediately below the search input; QMK fetch / import actions
-        // move beneath so results are never pushed down by status banners.
-        let top = container(field).padding(iced::padding::horizontal(14).top(14).bottom(6));
         let results = thin_scrollbar(tokens, list(found(studio)));
-        let foot = column![
-            qmk_note(studio, looks),
-            secondary(tokens, "+ QMK / KLE", open),
-        ]
-        .spacing(8);
-        let foot = container(foot).padding(iced::padding::horizontal(14).vertical(10));
+        let foot = container(secondary(tokens, "+ Import KLE", open))
+            .padding(iced::padding::horizontal(14).vertical(10));
         return column![top, results, hairline(tokens), foot].into();
     }
-    let upper = column![
-        field,
-        qmk_note(studio, looks),
-        secondary(tokens, "+ QMK / KLE", open),
-    ];
-    let upper = container(upper.spacing(12));
-    let upper = upper.padding(iced::padding::horizontal(14).top(14).bottom(8));
-    let list = thin_scrollbar(tokens, list(placements(studio)).id(CARDS));
-    column![upper, list].into()
+    let import_btn = container(secondary(tokens, "+ Import KLE", open))
+        .padding(iced::padding::horizontal(14).bottom(8));
+    let body = column![placements(studio), builtin_picker(tokens)].spacing(16);
+    let list = thin_scrollbar(tokens, list(body.into()).id(CARDS));
+    column![top, import_btn, list].into()
 }
 
-/// What there is to know about QMK's keyboards, if they are not there.
-fn qmk_note(studio: &Studio, looks: bool) -> Option<Element<'_, app::Message>> {
-    let tokens = studio.tokens;
-    let fetch = app::Message::InQmk(qmk::Message::Fetch);
-    let (words, action) = match &studio.qmk {
-        Qmk::Absent => (
-            format!(
-                "QMK knows some 3,000 more. They have to be fetched once, about {MEGABYTES} MB."
-            ),
-            Some(("Fetch Them", fetch)),
-        ),
-        Qmk::Coming(Some(news)) => (format!("Fetching {news}"), None),
-        Qmk::Coming(None) if looks => ("Reading QMK's keyboards…".to_owned(), None),
-        Qmk::Here(_) if looks && studio.catalogue.is_none() => {
-            ("Reading QMK's keyboards…".to_owned(), None)
-        }
-        Qmk::Failed(why) => (why.clone(), Some(("Fetch Them Again", fetch))),
-        _ => return None,
-    };
-    let words = text(words).font(SANS).size(XS).color(tokens.muted);
-    let action = action.map(|(name, press)| link(tokens, name, press));
-    Some(column![words, action].spacing(4).into())
-}
-
-fn found(studio: &Studio) -> Element<'_, app::Message> {
-    let tokens = studio.tokens;
-    let found = search(
-        studio.catalogue.as_deref(),
-        &studio.boards.search,
-        MOST_FOUND,
-    );
-    let (examples, qmk) = (found.examples, found.qmk);
-    let (all, more) = (examples.len() + qmk.count, qmk.count - qmk.boards.len());
-    let title = if qmk.is_guess {
-        "Nearly Like It"
-    } else {
-        "Found"
-    };
-    let examples = examples.into_iter().map(|(board, keys)| {
-        let press = tell(Message::AddExample(board));
-        let keys = count(keys, "key");
-        row_of(tokens, board.as_str(), Some("Built-in"), keys, press)
+fn builtin_picker<'a>(tokens: &'static Tokens) -> Element<'a, app::Message> {
+    let groups = BoardFamily::ALL.into_iter().map(|family| {
+        let items = family.boards().into_iter().map(|board| {
+            tag_button(
+                tokens,
+                board.as_str(),
+                Some(tell(Message::AddExample(board))),
+            )
+        });
+        column![
+            label(family.label(), SANS_MEDIUM, XS, tokens.muted),
+            tags(items)
+        ]
+        .spacing(4)
+        .into()
     });
-    let rows = examples.chain(qmk.boards.into_iter().map(|board| found_row(studio, board)));
-    let rows = Column::with_children(rows);
-    let more = (more > 0).then(|| {
-        let more = fusio_studio::audit::thousands(more);
-        format!("and {more} more: type more of the name")
-    });
-    let none = (all == 0).then(|| "No keyboard has a name like that.".to_owned());
-    let taking = studio.boards.taking.join(" and ");
-    let taking = (!taking.is_empty()).then(|| format!("Taking {taking}…"));
-    let says = |words| text(words).font(SANS).size(SM).color(tokens.muted);
     column![
-        section_header(tokens, title, Some(all)),
-        taking.map(says),
-        none.map(says),
-        rows.spacing(1),
-        more.map(says),
+        section_header(tokens, "Built-in Boards", Some(ExampleBoard::ALL.len())),
+        Column::with_children(groups).spacing(8),
     ]
     .spacing(6)
     .into()
 }
 
-/// A keyboard of QMK's. One with several layouts shows them first.
-fn found_row<'a>(studio: &'a Studio, board: &'a Listed) -> Element<'a, app::Message> {
+fn found(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
-    let kind = board.is_standard.then_some("Standard");
-    if let [only] = &board.layouts[..] {
-        let press = tell(Message::Take(board.name.clone(), None));
-        return row_of(tokens, &board.name, kind, count(only.keys, "key"), press);
+    let examples = search(&studio.boards.search);
+    if examples.is_empty() {
+        return text("No built-in keyboard has a name like that.")
+            .font(SANS)
+            .size(SM)
+            .color(tokens.muted)
+            .into();
     }
-    let layouts = format!("{} layouts", board.layouts.len());
-    let press = tell(Message::Unfold(board.name.clone()));
-    let own = row_of(tokens, &board.name, kind, layouts, press);
-    let is_open = studio.boards.unfolded.as_ref() == Some(&board.name);
-    column![own, is_open.then(|| layouts_of(tokens, board))].into()
+    let example_count = examples.len();
+    let example_rows = examples.into_iter().map(|(board, keys)| {
+        let press = tell(Message::AddExample(board));
+        let keys = count(keys, "key");
+        row_of(tokens, board.as_str(), Some("Built-in"), keys, press)
+    });
+    column![
+        section_header(tokens, "Built-in", Some(example_count)),
+        Column::with_children(example_rows).spacing(1),
+    ]
+    .spacing(4)
+    .into()
 }
 
 fn row_of<'a>(
@@ -261,17 +220,6 @@ fn row_of<'a>(
     ];
     let content = content.spacing(8).align_y(alignment::Vertical::Center);
     list_row(tokens, content, [6, 8], false, press)
-}
-
-/// The layouts of a keyboard that has several, below it.
-fn layouts_of<'a>(tokens: &'static Tokens, board: &'a Listed) -> Element<'a, app::Message> {
-    let layouts = board.layouts.iter().map(|layout| {
-        let press = tell(Message::Take(board.name.clone(), Some(layout.name.clone())));
-        let name = layout.name.strip_prefix("LAYOUT_").unwrap_or(&layout.name);
-        row_of(tokens, name, None, count(layout.keys, "key"), press)
-    });
-    let layouts = Column::with_children(layouts);
-    container(layouts).padding(iced::padding::left(14)).into()
 }
 
 /// The keyset's keyboards.
@@ -385,7 +333,7 @@ fn middle(studio: &Studio) -> Element<'_, app::Message> {
     let audit = studio.boards.counting.audit().map(|audit| {
         let totals = audit.survey.totals;
         let share = share(totals.fitting(), totals.keyboards);
-        let badge = badge_mono(tokens, Tone::Neutral, format!("{share} of QMK"));
+        let badge = badge_mono(tokens, Tone::Neutral, format!("{share} of built-in"));
         let badge = button(badge).padding(0);
         let badge = badge.on_press(tell(Message::See(View::Audit)));
         badge.style(|_, _| button::Style::default())
@@ -653,14 +601,26 @@ fn nothing_yet<'a>(tokens: &'static Tokens) -> Element<'a, app::Message> {
          look for any other on the left.",
     );
     let about = about.font(SANS).size(BASE).color(tokens.muted).center();
-    let boards = examples().map(|(board, _)| {
-        let press = tell(Message::AddExample(board));
-        tag_button(tokens, board.as_str(), Some(press))
+    let groups = BoardFamily::ALL.into_iter().map(|family| {
+        let items = family.boards().into_iter().map(|board| {
+            tag_button(
+                tokens,
+                board.as_str(),
+                Some(tell(Message::AddExample(board))),
+            )
+        });
+        row![
+            container(label(family.short_label(), SANS_MEDIUM, XS, tokens.muted)).width(84),
+            tags(items),
+        ]
+        .spacing(10)
+        .align_y(alignment::Vertical::Center)
+        .into()
     });
     let content = column![
         label("No keyboard yet", SANS_SEMIBOLD, MD, tokens.ink),
-        container(about).max_width(420),
-        container(tags(boards)).max_width(440),
+        container(about).max_width(460),
+        container(Column::with_children(groups).spacing(8)).max_width(640),
     ];
     let content = content.spacing(14).align_x(alignment::Horizontal::Center);
     container(content).center(Length::Fill).into()

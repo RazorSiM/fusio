@@ -1,33 +1,32 @@
-//! How many of QMK's keyboards the kits fit, for people who watch the number while they work.
-//!
-//! The numbers are those of `fusio coverage --qmk`. Finding them takes about a second, of which most
-//! goes into reading the keyboards. These stay the same as long as the archive and the rows of the
-//! caps do, so keep them.
+//! How many of the built-in curated keyboards the kits fit, computed synchronously offline.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use fusio_core::FusioError;
+use fusio_core::kit::iso::ResolvedLocale;
 use fusio_core::kit::keyset::Keyset;
 use fusio_core::layout::survey::{Family, KeyboardReport, NeededCap, OwnLegend, Survey};
 use fusio_core::profile::spec::CapSpec;
-use fusio_core::qmk::archive::Archive;
-use fusio_core::qmk::survey::{Keyboards, Report};
 use fusio_core::schema::KeysetFile;
+use serde_json::json;
 
 use crate::compiled::MissingCap;
 
 /// The most caps that a keyboard lacks which the kits just miss.
 const JUST_MISSED: usize = 3;
 
-/// A survey with what it is of.
+/// A survey of all built-in curated keyboards, with the kits and locales it checked.
 #[derive(Debug, Clone)]
 pub struct Audit {
     pub survey: Survey,
-    archive: Arc<Archive>,
-    /// The names of the kits, in their order.
+    /// The names of the checked kits, in their order.
     pub kits: Vec<String>,
+    /// The IDs of the checked kits, in their order (matching `fusio coverage --all --json`).
+    pub kit_ids: Vec<String>,
+    /// Names of any locales applied to physical ISO boards.
+    pub locales: Vec<String>,
     /// Whether this audit covers a strict subset of the keyset's kits.
     pub is_subset: bool,
 }
@@ -49,60 +48,54 @@ pub struct FamilyDrilldown<'a> {
 }
 
 impl Audit {
-    /// Look at all of these keyboards, which are those of the archive for the keyset's rows.
+    /// Survey all built-in curated keyboards using all kits of the keyset.
     #[must_use]
-    pub fn new(keyset: &Keyset, archive: &Arc<Archive>, keyboards: &Keyboards) -> Self {
-        Self::new_scoped(keyset, None, archive, keyboards)
+    pub fn new(keyset: &Keyset) -> Self {
+        Self::new_scoped(keyset, None, &[])
     }
 
-    /// Look at all of these keyboards using only the selected kit IDs (or all kits when `kit_ids`
-    /// is `None` or empty).
+    /// Survey all built-in curated keyboards using only the selected kit IDs (or all kits when
+    /// `kit_ids` is `None` or empty) and optional locales applied to physical ISO boards.
     #[must_use]
     pub fn new_scoped(
         keyset: &Keyset,
         kit_ids: Option<&BTreeSet<String>>,
-        archive: &Arc<Archive>,
-        keyboards: &Keyboards,
+        locales: &[ResolvedLocale],
     ) -> Self {
-        let filtered;
-        let active: &Keyset = match kit_ids {
-            Some(ids) if !ids.is_empty() => {
-                let mut cloned = keyset.clone();
-                cloned.kits.retain(|kit| ids.contains(&kit.id));
-                filtered = cloned;
-                &filtered
-            }
-            _ => keyset,
-        };
         let name = |kit: &fusio_core::kit::kit::Kit| match &*kit.name {
             "" => kit.id.clone(),
             name => name.to_owned(),
         };
-        let is_subset = active.kits.len() < keyset.kits.len();
+        let matched: Vec<_> = keyset
+            .kits
+            .iter()
+            .filter(|kit| kit_ids.is_none_or(|ids| ids.is_empty() || ids.contains(&kit.id)))
+            .collect();
+        let active_kits: Vec<String> = matched.iter().map(|kit| name(kit)).collect();
+        let active_ids: Vec<String> = matched.iter().map(|kit| kit.id.clone()).collect();
+        let is_subset = active_ids.len() < keyset.kits.len();
         Self {
-            survey: Survey::new(active, &keyboards.keyboards, &keyboards.standard),
-            archive: Arc::clone(archive),
-            kits: active.kits.iter().map(name).collect(),
+            survey: Survey::curated(keyset, kit_ids, locales),
+            kits: active_kits,
+            kit_ids: active_ids,
+            locales: locales.iter().map(|loc| loc.name.clone()).collect(),
             is_subset,
         }
     }
 
-    /// The day of the archive.
-    #[must_use]
-    pub fn date(&self) -> &str {
-        self.archive.date()
-    }
-
-    /// The report as `fusio coverage --qmk --json` answers it, for a file.
+    /// The report as `fusio coverage --all --json` answers it, for a file.
     pub fn json(&self) -> Result<String, FusioError> {
-        let report = Report::new(&self.archive, &self.survey);
-        // The program sorts what it answers, and a file with the same in it should look the same.
-        let report = serde_json::to_value(report).and_then(|report| {
-            let mut text = serde_json::to_string_pretty(&report)?;
-            text.push('\n');
-            Ok(text)
+        let report = json!({
+            "source": "curated",
+            "kits": self.kit_ids,
+            "locales": self.locales,
+            "survey": self.survey,
         });
-        report.map_err(|error| FusioError::runtime(error.to_string()))
+        let text = serde_json::to_string_pretty(&report).map(|mut text| {
+            text.push('\n');
+            text
+        });
+        text.map_err(|error| FusioError::runtime(error.to_string()))
     }
 
     /// How many keyboards lack one to three caps.
@@ -326,11 +319,13 @@ pub fn family_name(family: Family) -> &'static str {
         Family::SixtyFive => "65%",
         Family::SeventyFive => "75%",
         Family::Tkl => "TKL (80%)",
-        Family::NinetySix => "96%",
+        Family::NinetySix => "1800 / 96%",
         Family::FullSize => "Full size",
+        Family::Numpad => "Numpad",
         Family::Forty => "40%",
         Family::Ortho => "Ortho",
         Family::Alice => "Alice",
+        Family::Ergo => "Ergo unibody",
         Family::Split => "Split",
         Family::Other => "Other shapes",
     }
@@ -345,8 +340,8 @@ mod tests {
     fn family_drilldown_deduplicates_top_blocker_per_board() {
         let cap: CapSpec = "cherry R4 1.25u".parse().unwrap();
         let report = KeyboardReport {
-            name: "board/one".to_owned(),
-            layout: "LAYOUT".to_owned(),
+            name: "60-ansi".to_owned(),
+            layout: "60 ANSI".to_owned(),
             family: Family::Sixty,
             status: BoardStatus::Missing,
             lacks: vec![
@@ -387,14 +382,38 @@ mod tests {
             keyboards: vec![report],
             unchecked: Vec::new(),
         };
-        let archive = Arc::new(Archive::from_files("deadbeef", "2026-01-01", []));
         let audit = Audit {
             survey,
-            archive,
             kits: vec!["Base".to_owned()],
+            kit_ids: vec!["base".to_owned()],
+            locales: Vec::new(),
             is_subset: false,
         };
         let drill = audit.family_drilldown(Family::Sixty, 5, 3);
         assert_eq!(drill.top_blocker, Some((cap, "Alt".to_owned(), 1)));
+    }
+
+    #[test]
+    fn json_reports_kit_ids_matching_cli_coverage_all() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/demo");
+        let keyset = Keyset::load(&folder).unwrap();
+        let expected_all: Vec<&str> = keyset.kits.iter().map(|k| k.id.as_str()).collect();
+        assert!(
+            keyset.kits.iter().any(|k| k.id != k.name),
+            "demo keyset should distinguish kit IDs from display names"
+        );
+
+        let full = Audit::new(&keyset);
+        let parsed: serde_json::Value = serde_json::from_str(&full.json().unwrap()).unwrap();
+        assert_eq!(parsed["source"], "curated");
+        assert_eq!(parsed["kits"], serde_json::json!(expected_all));
+
+        let first_id = keyset.kits[0].id.clone();
+        let mut scope = BTreeSet::new();
+        scope.insert(first_id.clone());
+        let scoped = Audit::new_scoped(&keyset, Some(&scope), &[]);
+        let parsed_scoped: serde_json::Value =
+            serde_json::from_str(&scoped.json().unwrap()).unwrap();
+        assert_eq!(parsed_scoped["kits"], serde_json::json!([first_id]));
     }
 }

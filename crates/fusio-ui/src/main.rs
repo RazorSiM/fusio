@@ -8,7 +8,6 @@
 //! - [`panel`] and [`typing`]: what is open over the kit sheet, and what is typed into fields.
 //! - [`attempts`], [`boards`], [`legends`], [`render`], [`import`]: what the parts of the studio know
 //!   besides the project. Each has its screen in [`views`].
-//! - [`qmk`]: QMK's keyboards, which two of them need.
 //! - [`jobs`]: drawing those pictures beside the window's own work.
 //! - [`wizard`]: a new keyset that somebody puts together on the first screen.
 //!
@@ -30,10 +29,10 @@ mod icons;
 mod import;
 mod iso;
 mod jobs;
+mod kit_builder;
 mod legends;
 mod palette;
 mod panel;
-mod qmk;
 mod render;
 mod shell;
 #[cfg(test)]

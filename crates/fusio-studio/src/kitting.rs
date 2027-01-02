@@ -4,6 +4,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use kurbo::Rect;
 
+pub use fusio_core::kit::compose::{
+    ComposeOptions, ComposeResult, ComposeTarget, KeyCategory, classify_category, compose_kit,
+    default_style_for_cap, existing_supply,
+};
+use fusio_core::kit::compose::{is_f_row_legend, is_named_punctuation, is_numpad_legend};
 use fusio_core::kit::iso::{
     ISO_SEATS, IsoKitOptions, IsoMods, IsoSeat, ResolvedLocale, build_iso_kit, iso_seat,
 };
@@ -21,7 +26,7 @@ use fusio_core::schema::{
     self, KeyEntry, KeyboardCameras, KeysetFile, KitEntry, KitFile, LayoutRef, LegendOptions,
     LocaleRef, NameMap, Placement,
 };
-use fusio_core::surface::legends::standard::{KeySpec, is_literal, own_name, parse_key_spec};
+use fusio_core::surface::legends::standard::{KeySpec, own_name, parse_key_spec};
 use fusio_core::surface::legends::{ModifierForm, Script};
 use fusio_core::{FusioError, ValidationError};
 
@@ -140,57 +145,7 @@ pub fn canonical_legend(legend: &str) -> &str {
 /// and spacebars, `"accent"` for Esc/Enter, `"mod"` for modifiers and navigation.
 #[must_use]
 pub fn default_style_for(legend: &str, available: &[&str]) -> String {
-    let pick = |wanted: &str| {
-        if available.contains(&wanted) {
-            wanted.to_owned()
-        } else {
-            available.first().copied().unwrap_or("alpha").to_owned()
-        }
-    };
-    let canon = canonical_legend(legend);
-    if matches!(canon, "Esc" | "Enter") && available.contains(&"accent") {
-        return "accent".to_owned();
-    }
-    let own = own_name(canon);
-    let is_alpha = own.chars().count() == 1
-        || matches!(
-            own,
-            "Space"
-                | "Blank"
-                | "Num 0"
-                | "Num 00"
-                | "Num 1"
-                | "Num 2"
-                | "Num 3"
-                | "Num 4"
-                | "Num 5"
-                | "Num 6"
-                | "Num 7"
-                | "Num 8"
-                | "Num 9"
-                | "Num ."
-                | "Num +"
-                | "Num -"
-                | "Num *"
-                | "Num /"
-        )
-        || (own.starts_with("JIS ") && own != "JIS Caps")
-        || own.starts_with("ISO ")
-        || parse_key_spec(own).is_some()
-        || (is_literal(own)
-            && !matches!(own, "Up" | "Down" | "Left" | "Right" | "Num Lock")
-            && !own.starts_with('F'));
-    if is_alpha { pick("alpha") } else { pick("mod") }
-}
-
-/// Build a multiset of `(CapSpec, canonical_legend)` already supplied by `keyset`.
-fn existing_supply(keyset: &Keyset) -> BTreeMap<CapKey, usize> {
-    let mut supply = BTreeMap::new();
-    for (_, key) in keyset.keys() {
-        let id = (key.cap, canonical_legend(&key.legend).to_owned());
-        *supply.entry(id).or_insert(0) += 1;
-    }
-    supply
+    fusio_core::kit::compose::default_style_for(legend, available)
 }
 
 /// Compute the cap spec of a `KeyEntry` within a kit.
@@ -501,23 +456,25 @@ pub fn empty_kit_edit(keyset: &Keyset, requested_name: &str) -> (String, Edit) {
     (id.clone(), Edit::AddKit { id, kit, at })
 }
 
-/// Functional keycap group inferred from a cap's legend ID (independent of its style).
+/// Functional keycap group inferred from a cap's legend ID and shape (independent of its style).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum KeyGroup {
     Alphas,
     Numbers,
     Punctuation,
     Modifiers,
+    Spacebars,
     FRow,
     Numpad,
 }
 
 impl KeyGroup {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::Alphas,
         Self::Numbers,
         Self::Punctuation,
         Self::Modifiers,
+        Self::Spacebars,
         Self::FRow,
         Self::Numpad,
     ];
@@ -529,35 +486,27 @@ impl KeyGroup {
             Self::Numbers => "Numbers",
             Self::Punctuation => "Punctuation",
             Self::Modifiers => "Modifiers",
+            Self::Spacebars => "Spacebars",
             Self::FRow => "F row",
             Self::Numpad => "Numpad",
         }
     }
 }
 
-/// Classify a keycap legend into its functional group.
+/// Classify a keycap legend and physical shape into its functional group.
 #[must_use]
-pub fn classify_legend(legend: &str) -> KeyGroup {
-    let trimmed = legend.trim();
-    let lower = trimmed.to_ascii_lowercase();
-    if lower.starts_with("num ")
-        || lower.starts_with("kp ")
-        || lower.starts_with("numpad")
-        || matches!(lower.as_str(), "numlock" | "num lock")
-    {
+pub fn classify_key(legend: &str, shape: CapShape) -> KeyGroup {
+    let own = own_name(legend.trim());
+    let lower = own.to_ascii_lowercase();
+    if own.eq_ignore_ascii_case("Space") || shape == CapShape::Convex {
+        return KeyGroup::Spacebars;
+    }
+    if is_numpad_legend(&lower) {
         return KeyGroup::Numpad;
     }
-    if let Some(rest) = trimmed
-        .strip_prefix('F')
-        .or_else(|| trimmed.strip_prefix('f'))
-        && !rest.is_empty()
-        && rest.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(n) = rest.parse::<u8>()
-        && (1..=24).contains(&n)
-    {
+    if is_f_row_legend(own) {
         return KeyGroup::FRow;
     }
-    let own = own_name(trimmed);
     let mut chars = own.chars();
     if let (Some(ch), None) = (chars.next(), chars.next()) {
         if ch.is_alphabetic() {
@@ -587,29 +536,16 @@ pub fn classify_legend(legend: &str) -> KeyGroup {
             }
         };
     }
-    if matches!(
-        lower.as_str(),
-        "grave"
-            | "minus"
-            | "equal"
-            | "lbracket"
-            | "rbracket"
-            | "backslash"
-            | "semicolon"
-            | "quote"
-            | "comma"
-            | "period"
-            | "slash"
-            | "iso #"
-            | "iso \\"
-            | "iso hash"
-            | "iso backslash"
-            | "non-us #"
-            | "non-us \\"
-    ) {
+    if is_named_punctuation(&lower) {
         return KeyGroup::Punctuation;
     }
     KeyGroup::Modifiers
+}
+
+/// Classify a plain-shaped keycap legend into its functional group.
+#[must_use]
+pub fn classify_legend(legend: &str) -> KeyGroup {
+    classify_key(legend, CapShape::Plain)
 }
 
 /// Non-empty functional groups in `kit`, in display order, with the key indices belonging to each.
@@ -618,7 +554,7 @@ pub fn kit_groups(kit: &fusio_core::kit::kit::Kit) -> Vec<(KeyGroup, Vec<usize>)
     let mut buckets: BTreeMap<KeyGroup, Vec<usize>> = BTreeMap::new();
     for (idx, key) in kit.keys.iter().enumerate() {
         buckets
-            .entry(classify_legend(&key.legend))
+            .entry(classify_key(&key.legend, key.cap.shape()))
             .or_default()
             .push(idx);
     }
@@ -761,24 +697,68 @@ fn compute_cascade_shifts(boxes: &mut [(String, [f64; 4])], root: &str) -> Vec<(
 /// Short kit id & display name for a secondary board's delta kit.
 fn board_kit_label(board: ExampleBoard) -> (&'static str, &'static str) {
     match board {
-        ExampleBoard::FullAnsi => ("numpad", "Numpad"),
+        ExampleBoard::FullAnsi | ExampleBoard::Numpad => ("numpad", "Numpad"),
+        ExampleBoard::FullIso => ("full-iso", "Full ISO"),
         ExampleBoard::Compact1800 => ("1800", "1800 Compact"),
+        ExampleBoard::Compact1800Iso => ("1800-iso", "1800 ISO"),
+        ExampleBoard::Compact1800Southpaw => ("1800-southpaw", "1800 Southpaw"),
+        ExampleBoard::NinetySixAnsi => ("96", "96% Compact"),
         ExampleBoard::TklAnsi => ("tkl", "TKL Extras"),
         ExampleBoard::TklIso => ("iso", "ISO"),
         ExampleBoard::TklTsangan => ("tsangan", "Tsangan"),
         ExampleBoard::TklWkl => ("tkl-wkl", "TKL WKL"),
+        ExampleBoard::TklF13Ansi => ("tkl-f13", "TKL F13"),
+        ExampleBoard::TklF13Wkl => ("tkl-f13-wkl", "TKL F13 WKL"),
+        ExampleBoard::TklF13Iso => ("tkl-f13-iso", "TKL F13 ISO"),
+        ExampleBoard::TklFrl => ("tkl-frl", "TKL FRL"),
         ExampleBoard::SeventyFiveAnsi => ("75", "75% Extras"),
+        ExampleBoard::SeventyFiveIso => ("75-iso", "75% ISO"),
+        ExampleBoard::SeventyFiveCompact => ("75-compact", "75% Compact"),
         ExampleBoard::SeventyFiveWkl => ("75-wkl", "75% WKL"),
         ExampleBoard::SixtyFiveAnsi => ("65", "65% Extras"),
+        ExampleBoard::SixtyFiveIso => ("65-iso", "65% ISO"),
+        ExampleBoard::SixtyFiveAnsiCompact => ("65-compact", "65% Compact"),
+        ExampleBoard::SixtyFiveTsangan => ("65-tsangan", "65% Tsangan"),
         ExampleBoard::SixtyFiveWkl => ("65-wkl", "65% WKL"),
+        ExampleBoard::SixtyFiveSplitBs => ("65-split-bs", "65% Split BS"),
+        ExampleBoard::SixtyFiveXt => ("65-xt", "65% XT"),
         ExampleBoard::SixtyAnsi => ("60", "60% Extras"),
+        ExampleBoard::SixtyIso => ("60-iso", "60% ISO"),
+        ExampleBoard::SixtyIsoTsangan => ("60-iso-tsangan", "60% ISO Tsangan"),
+        ExampleBoard::SixtyTsangan => ("60-tsangan", "60% Tsangan"),
         ExampleBoard::SixtyWkl => ("60-wkl", "60% WKL"),
+        ExampleBoard::SixtyAnsiSplit => ("60-split", "60% Split"),
+        ExampleBoard::SixtyAnsiArrows => ("60-arrows", "60% Arrows"),
+        ExampleBoard::Sixty2uShift => ("60-2u-shift", "60% 2u Shift"),
+        ExampleBoard::SixtySplitSpace => ("60-split-space", "60% Split Space"),
+        ExampleBoard::SixtySplit7u => ("60-split-7u", "60% Split 7u"),
         ExampleBoard::Hhkb7u => ("hhkb", "HHKB"),
         ExampleBoard::Ortho4x12 => ("ortho", "40% Ortho"),
+        ExampleBoard::Ortho4x12Grid => ("ortho-grid", "40% Ortho Grid"),
+        ExampleBoard::Ortho4x122x2u => ("ortho-2x2u", "40% Ortho 2x2u"),
+        ExampleBoard::Ortho5x12 => ("ortho-5x12", "50% Ortho"),
+        ExampleBoard::Ortho5x12Grid => ("ortho-5x12-grid", "50% Ortho Grid"),
+        ExampleBoard::Ortho5x15 => ("ortho-5x15", "60% Ortho 5x15"),
         ExampleBoard::FortyStaggered => ("forty", "40% Staggered"),
+        ExampleBoard::FortySplitSpace => ("forty-split", "40% Split Space"),
+        ExampleBoard::Forty12uSplit => ("40-12u-split", "40% 12u Split"),
+        ExampleBoard::Forty13u3u => ("40-13u-3u", "40% 13u 3u"),
+        ExampleBoard::FortyFive13uArrows => ("45-13u-arrows", "45% 13u Arrows"),
+        ExampleBoard::ThirtyFive10uStaggered => ("35-10u", "35% 10u"),
         ExampleBoard::Alice | ExampleBoard::AliceArrows => ("alice", "Alice"),
+        ExampleBoard::AliceSplitBs => ("alice-split-bs", "Alice Split BS"),
+        ExampleBoard::Alice75 => ("alice-75", "Alice 75"),
         ExampleBoard::AliceArrowsIso => ("alice-iso", "Alice ISO"),
+        ExampleBoard::ErgoUnibody3x6 => ("ergo-3x6", "Ergo 3x6"),
+        ExampleBoard::ErgoUnibody4x6 => ("ergo-4x6", "Ergo 4x6"),
         ExampleBoard::Split3x6 => ("split", "Split"),
+        ExampleBoard::Split3x5 => ("split-3x5", "Split 3x5"),
+        ExampleBoard::Split4x6 => ("split-4x6", "Split 4x6"),
+        ExampleBoard::Split4x6Splay => ("split-4x6-splay", "Split 4x6 Splay"),
+        ExampleBoard::SplitThumb76 => ("split-thumb-76", "Split Thumb 76"),
+        ExampleBoard::SplitOrtho4x12 => ("split-ortho-4x12", "Split Ortho 4x12"),
+        ExampleBoard::Split60Staggered => ("split-60", "Split 60%"),
+        ExampleBoard::Split65Staggered => ("split-65", "Split 65%"),
     }
 }
 
@@ -817,7 +797,7 @@ pub fn build_board_first_kits(
         .and_then(|(file, text)| schema::read(text, file, &mut problems))
         .ok_or(problems)?;
 
-    let base_kit = initial_base_kit(boards, rows, &options, &base_keyset)?;
+    let base_kit = initial_base_kit(boards, rows, &options)?;
     let initial_base_caps = base_kit.keys.len();
 
     let mut planned = vec![PlannedKit {
@@ -834,40 +814,36 @@ pub fn build_board_first_kits(
             continue;
         }
         let is_first = seen_boards.len() == 1;
-        let keyset = load_planned(&base_keyset, &planned)?;
-        let layout = Layout::new(&board.layout(), board.as_str(), rows)?;
-        let delta = board_delta_as_designed(&keyset, &layout);
-        if !is_first {
-            deduped_count += delta.as_designed;
+        if is_first {
+            per_board_added.insert(board, initial_base_caps);
+            continue;
         }
-        let added_now = delta.keys_to_add.len();
-        let contribution = if is_first {
-            initial_base_caps + added_now
-        } else {
-            added_now
-        };
-        per_board_added.insert(board, contribution);
-        if delta.keys_to_add.is_empty() {
+        let keyset = load_planned(&base_keyset, &planned)?;
+        let built = compose_kit(ComposeOptions {
+            name: None,
+            targets: vec![ComposeTarget::example(board, rows)?],
+            locales: Vec::new(),
+            rows,
+            categories: BTreeSet::new(),
+            dedupe: true,
+            existing: Some(&keyset),
+            style_override: None,
+            legends: options.clone(),
+        })?;
+        deduped_count += built.duplicates_skipped;
+        let added_now = built.kit.keys.len();
+        per_board_added.insert(board, added_now);
+        if built.kit.keys.is_empty() {
             continue;
         }
         let (wanted_id, wanted_name) = board_kit_label(board);
         // Merge into an existing delta kit if one has the same id (e.g. Alice + AliceArrows).
         if let Some(existing) = planned.iter_mut().find(|k| k.id == wanted_id) {
-            existing.kit.keys.extend(delta.keys_to_add);
+            existing.kit.keys.extend(built.kit.keys);
             pack_entries(&mut existing.kit.keys, 0.0);
         } else {
-            let mut kit = KitFile {
-                name: wanted_name.to_owned(),
-                legends: options.clone(),
-                keys: delta.keys_to_add,
-                ..KitFile::default()
-            };
-            for entry in &mut kit.keys {
-                let usual = usual_homing(rows.profile, &entry.legend, entry.cap_shape(), &options);
-                if entry.homing.map(Option::from) == Some(usual) {
-                    entry.homing = None;
-                }
-            }
+            let mut kit = built.kit;
+            wanted_name.clone_into(&mut kit.name);
             planned.push(PlannedKit {
                 id: wanted_id.to_owned(),
                 name: wanted_name.to_owned(),
@@ -889,38 +865,25 @@ fn initial_base_kit(
     boards: &[ExampleBoard],
     rows: Rows,
     options: &LegendOptions,
-    base_keyset: &KeysetFile,
 ) -> Result<KitFile, FusioError> {
-    let exact_single = match boards[0] {
-        ExampleBoard::TklAnsi => Some(KitPreset::TklBase),
-        ExampleBoard::TklIso => Some(KitPreset::Iso),
-        ExampleBoard::Hhkb7u => Some(KitPreset::Hhkb),
-        ExampleBoard::Ortho4x12 => Some(KitPreset::Forty),
-        ExampleBoard::FortyStaggered => Some(KitPreset::FortyStaggered),
-        _ => None,
-    };
-    if let Some(preset) = exact_single {
-        let mut kit = preset.kit_of(rows);
+    if boards[0] == ExampleBoard::Hhkb7u {
+        let mut kit = KitPreset::Hhkb.kit_of(rows);
         "Base".clone_into(&mut kit.name);
         kit.legends = options.clone();
         return Ok(kit);
     }
-    let empty = load_planned(base_keyset, &[])?;
-    let layout = Layout::new(&boards[0].layout(), boards[0].as_str(), rows)?;
-    let delta = board_delta_as_designed(&empty, &layout);
-    let mut kit = KitFile {
-        name: "Base".to_owned(),
+    let built = compose_kit(ComposeOptions {
+        name: Some("Base".to_owned()),
+        targets: vec![ComposeTarget::example(boards[0], rows)?],
+        locales: Vec::new(),
+        rows,
+        categories: BTreeSet::new(),
+        dedupe: false,
+        existing: None,
+        style_override: None,
         legends: options.clone(),
-        keys: delta.keys_to_add,
-        ..KitFile::default()
-    };
-    for entry in &mut kit.keys {
-        let usual = usual_homing(rows.profile, &entry.legend, entry.cap_shape(), options);
-        if entry.homing.map(Option::from) == Some(usual) {
-            entry.homing = None;
-        }
-    }
-    Ok(kit)
+    })?;
+    Ok(built.kit)
 }
 
 fn load_planned(base: &KeysetFile, planned: &[PlannedKit]) -> Result<Keyset, FusioError> {
@@ -1156,7 +1119,7 @@ pub struct IsoPlan {
     pub total_before_dedupe: usize,
 }
 
-/// Plan a deduplicated ISO kit against `keyset` for live preview and one-click creation.
+/// Plan a deduplicated ISO kit against `keyset` using its first kit's `LegendOptions` (or defaults).
 pub fn plan_iso_kit(
     keyset: &Keyset,
     locales: Vec<ResolvedLocale>,
@@ -1170,6 +1133,20 @@ pub fn plan_iso_kit(
         .first()
         .map(|k| k.options.clone())
         .unwrap_or_default();
+    plan_iso_kit_with_legends(keyset, locales, full, iso_mods, only_missing, name, legends)
+}
+
+/// Plan a deduplicated ISO kit against `keyset` using explicit `LegendOptions` (such as the
+/// destination kit's options when appending).
+pub fn plan_iso_kit_with_legends(
+    keyset: &Keyset,
+    locales: Vec<ResolvedLocale>,
+    full: bool,
+    iso_mods: IsoMods,
+    only_missing: bool,
+    name: Option<String>,
+    legends: LegendOptions,
+) -> Result<IsoPlan, ValidationError> {
     let built = build_iso_kit(IsoKitOptions {
         name,
         locales,
@@ -1201,14 +1178,9 @@ struct IsoDeltaContext {
 }
 
 impl IsoDeltaContext {
-    fn new(keyset: &Keyset, iso_mods: IsoMods, only_missing: bool) -> Self {
+    fn new(keyset: &Keyset, iso_mods: IsoMods, only_missing: bool, legends: LegendOptions) -> Self {
         let profile = keyset.profile;
         let rows = keyset.rows();
-        let legends = keyset
-            .kits
-            .first()
-            .map(|k| k.options.clone())
-            .unwrap_or_default();
         let existing_supply = only_missing.then(|| {
             let mut supply = HashMap::new();
             for (_, key) in keyset.keys() {
@@ -1224,6 +1196,8 @@ impl IsoDeltaContext {
             let phys = [
                 (SculptRow::R4, [1.25, 1.0], CapShape::Plain, "Shift", 1usize),
                 (rows.bottom, [1.25, 1.0], CapShape::Plain, "AltGr", 1usize),
+                (rows.bottom, [1.0, 1.0], CapShape::Plain, "AltGr", 1usize),
+                (rows.bottom, [1.5, 1.0], CapShape::Plain, "AltGr", 1usize),
                 (
                     SculptRow::R3,
                     [1.5, 2.0],
@@ -1315,7 +1289,8 @@ fn is_reused_from_ansi(
 }
 
 /// Compute `(new_caps, shared_caps)` for every locale in `candidates` against `already_selected`
-/// (and optionally `keyset` when `only_missing` is true) in a single pass.
+/// (and optionally `keyset` when `only_missing` is true) using the keyset's first kit's
+/// `LegendOptions`.
 #[must_use]
 pub fn iso_locale_deltas(
     keyset: &Keyset,
@@ -1324,7 +1299,33 @@ pub fn iso_locale_deltas(
     iso_mods: IsoMods,
     only_missing: bool,
 ) -> Vec<(usize, usize)> {
-    let ctx = IsoDeltaContext::new(keyset, iso_mods, only_missing);
+    let legends = keyset
+        .kits
+        .first()
+        .map(|k| k.options.clone())
+        .unwrap_or_default();
+    iso_locale_deltas_with_legends(
+        keyset,
+        already_selected,
+        candidates,
+        iso_mods,
+        only_missing,
+        legends,
+    )
+}
+
+/// Compute `(new_caps, shared_caps)` for every locale in `candidates` using explicit
+/// `LegendOptions` (such as the destination kit's options when appending).
+#[must_use]
+pub fn iso_locale_deltas_with_legends(
+    keyset: &Keyset,
+    already_selected: &[ResolvedLocale],
+    candidates: &[ResolvedLocale],
+    iso_mods: IsoMods,
+    only_missing: bool,
+    legends: LegendOptions,
+) -> Vec<(usize, usize)> {
+    let ctx = IsoDeltaContext::new(keyset, iso_mods, only_missing, legends);
     let mut base_caps = HashSet::new();
     for locale in already_selected {
         ctx.collect_locale_caps(locale, &mut base_caps);
@@ -1463,6 +1464,131 @@ pub fn apply_iso_kit_edit(
     (target_kit_id, edit)
 }
 
+/// Build an atomic [`Edit`] that adds a composed [`KitFile`] to the project (either as a new kit
+/// or appended below an existing kit with cascade shifts) and optionally creates board placements
+/// referencing all kits (attaching `locale_ref` to physical ISO boards only).
+#[must_use]
+pub fn apply_composed_kit_edit(
+    keyset: &Keyset,
+    kit: KitFile,
+    destination: IsoDestination,
+    target_boards: &[ExampleBoard],
+    locale_ref: Option<&LocaleRef>,
+) -> (String, Edit) {
+    let mut edits = Vec::new();
+    let target_kit_id = match destination {
+        IsoDestination::NewKit { name } => {
+            let requested = if name.trim().is_empty() {
+                kit.name.as_str()
+            } else {
+                name.trim()
+            };
+            let (id, display) = sanitize_kit_id_and_name(keyset, requested, "kit", "Custom Kit");
+            let mut kit = kit;
+            kit.name = display;
+            let at = next_kit_at(keyset);
+            edits.push(Edit::AddKit {
+                id: id.clone(),
+                kit,
+                at,
+            });
+            id
+        }
+        IsoDestination::IntoKit(id) => {
+            let mut keys = kit.keys;
+            let start_y = keyset
+                .kit(&id)
+                .filter(|k| !k.keys.is_empty())
+                .map_or(0.0, |k| round_grid(k.bounds().y1 + 0.5));
+            pack_entries(&mut keys, start_y);
+            if let Some(bounds) = keys.iter().map(entry_bounds).reduce(|a, b| a.union(b)) {
+                edits.extend(kit_shifts_for_growth(keyset, &id, bounds));
+            }
+            edits.push(Edit::AddKeys {
+                kit: id.clone(),
+                keys,
+            });
+            id
+        }
+    };
+
+    if !target_boards.is_empty() {
+        let mut all_kits: Vec<String> = keyset.kits.iter().map(|k| k.id.clone()).collect();
+        if !all_kits.contains(&target_kit_id) {
+            all_kits.push(target_kit_id.clone());
+        }
+        let mut taken: Vec<String> = keyset.placements.iter().map(|p| p.name.clone()).collect();
+        for &board in target_boards {
+            let loc = board.is_iso().then(|| locale_ref.cloned()).flatten();
+            let base = match &loc {
+                Some(LocaleRef::Builtin(l)) => format!("{board}-{}", l.as_str()),
+                Some(LocaleRef::File(path)) => {
+                    let stem = std::path::Path::new(path)
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase();
+                    if stem.is_empty() || fusio_core::files::unfit(&stem).is_some() {
+                        board.to_string()
+                    } else {
+                        format!("{board}-{stem}")
+                    }
+                }
+                None => board.to_string(),
+            };
+            let name = free_name(&base, "-", taken.iter().map(String::as_str));
+            taken.push(name.clone());
+            edits.push(Edit::SetPlacement {
+                name,
+                placement: Placement {
+                    layout: LayoutRef::Example(board),
+                    locale: loc,
+                    kits: all_kits.clone(),
+                    fill: None,
+                    swap: NameMap::default(),
+                    camera: KeyboardCameras::default(),
+                    case: None,
+                },
+            });
+        }
+    }
+
+    let edit = if edits.len() == 1 {
+        edits.remove(0)
+    } else {
+        Edit::Several(edits)
+    };
+    (target_kit_id, edit)
+}
+
+/// Build an atomic [`Edit`] adding a preset [`KitFile`] either as a new kit or appended into an
+/// existing kit (with cascade shifts).
+#[must_use]
+pub fn apply_preset_kit_edit(
+    keyset: &Keyset,
+    kit: KitFile,
+    destination: IsoDestination,
+    default_id: &str,
+) -> (String, Edit) {
+    match destination {
+        IsoDestination::NewKit { name } => {
+            let requested = if name.trim().is_empty() {
+                kit.name.as_str()
+            } else {
+                name.trim()
+            };
+            let (id, display) = sanitize_kit_id_and_name(keyset, requested, default_id, &kit.name);
+            let mut kit = kit;
+            kit.name = display;
+            let at = next_kit_at(keyset);
+            (id.clone(), Edit::AddKit { id, kit, at })
+        }
+        IsoDestination::IntoKit(id) => {
+            apply_composed_kit_edit(keyset, kit, IsoDestination::IntoKit(id), &[], None)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1533,11 +1659,11 @@ mod tests {
     fn dedupe_preset_keys_removes_existing_caps_and_keeps_unique_ones() {
         let keyset = demo();
         let rows = keyset.rows();
-        let sixty_five = KitPreset::SixtyFive.kit_of(rows);
-        let delta = dedupe_preset_keys(&keyset, &sixty_five);
-        assert!(delta.duplicates > 50, "most 65% caps exist in demo");
+        let base = KitPreset::Base.kit_of(rows);
+        let delta = dedupe_preset_keys(&keyset, &base);
+        assert!(delta.duplicates > 50, "most base caps exist in demo");
         assert!(
-            delta.unique.len() < sixty_five.keys.len(),
+            delta.unique.len() < base.keys.len(),
             "duplicates were stripped"
         );
         assert_eq!(delta.unique.len() + delta.duplicates, delta.total);
@@ -1619,6 +1745,10 @@ mod tests {
     fn classify_legend_and_default_style_handle_iso_and_jis_caps() {
         assert_eq!(classify_legend("ISO #"), KeyGroup::Punctuation);
         assert_eq!(classify_legend("ISO \\"), KeyGroup::Punctuation);
+        assert_eq!(classify_legend("Space"), KeyGroup::Spacebars);
+        assert_eq!(classify_key("Blank", CapShape::Convex), KeyGroup::Spacebars);
+        assert_eq!(classify_key("Blank", CapShape::Plain), KeyGroup::Modifiers);
+        assert_eq!(default_style_for("Space", &["alpha", "mod"]), "alpha");
         assert_eq!(default_style_for("JIS Caps", &["alpha", "mod"]), "mod");
         assert_eq!(default_style_for("JIS 2", &["alpha", "mod"]), "alpha");
     }

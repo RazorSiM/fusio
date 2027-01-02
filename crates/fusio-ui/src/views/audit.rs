@@ -1,8 +1,9 @@
-//! Which of QMK's keyboards the kits fit: how many, of which kinds, which caps would win the most, and
-//! which would have more keys as designed.
+//! Which of the built-in curated keyboards the kits fit: how many, of which kinds, which caps would
+//! win the most, and which would have more keys as designed.
 
-use fusio_core::layout::survey::{BoardStatus, NeededCap, Step};
-use fusio_core::qmk::archive::MEGABYTES;
+use fusio_core::kit::iso::{IsoBundle, IsoLocale};
+use fusio_core::layout::ExampleBoard;
+use fusio_core::layout::survey::{NeededCap, Step};
 use fusio_studio::audit::{Audit, family_name, percent, share, thousands, whole_share};
 use fusio_studio::compiled::MissingCap;
 use iced::widget::{Column, button, column, container, row, scrollable, space, text};
@@ -11,14 +12,13 @@ use iced::{Element, Length, alignment};
 use super::boards::{cap_words, invitation, switch};
 use super::project::count;
 use crate::app::{self, Studio};
-use crate::audit::{Exported, Message, Over};
+use crate::audit::{AuditLocale, Exported, Message, Over};
 use crate::boards;
 use crate::components::{
     Choice, Tone, badge, badge_mono, card, dot, ghost, hairline, label, link, list, note,
     number_card, primary, secondary, section_header, section_header_beside, share_bar, sign, tag,
     tag_button, tag_to_add, tags, thin_scrollbar,
 };
-use crate::qmk::{self, Qmk};
 use crate::theme::{
     MONO, MONO_SMALL, SANS, SANS_MEDIUM, SANS_SEMIBOLD, SM, SMALL, Tokens, XS, line,
 };
@@ -42,12 +42,12 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
     };
     let content = container(content).width(Length::Fill).height(Length::Fill);
     let content = content.style(|_| tokens.canvas.into());
-    let scope = (audit.is_some() && studio.keyset.kits.len() > 1).then(|| scope_bar(studio));
+    let scope = audit.is_some().then(|| scope_bar(studio));
     let scope_line = scope.is_some().then(|| hairline(tokens));
     column![bar(studio), hairline(tokens), scope, scope_line, content].into()
 }
 
-/// Interactive kit-scope filter strip so designers can audit `Base only` vs any subset of kits.
+/// Interactive kit-scope and ISO locale filter strip for the Compatibility Audit.
 fn scope_bar(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let counting = &studio.boards.counting;
@@ -89,41 +89,50 @@ fn scope_bar(studio: &Studio) -> Element<'_, app::Message> {
                 .into()
         };
 
-    let kit_chips = studio.keyset.kits.iter().map(|kit| {
-        let on = counting.includes_kit(&kit.id);
-        let title = if kit.name.is_empty() {
-            kit.id.as_str()
-        } else {
-            kit.name.as_str()
-        };
-        let mark = if on { "✓ " } else { "" };
-        chip(
-            format!("{mark}{title} ({})", kit.keys.len()),
-            on,
-            tell(Message::ToggleKit(kit.id.clone())),
-        )
-    });
-    let quick = row![
-        chip(
-            "Base only".to_owned(),
-            base_only,
-            tell(Message::ScopeBaseOnly)
-        ),
-        chip(
-            format!("All {}", studio.keyset.kits.len()),
-            all_active,
-            tell(Message::ScopeAll),
-        ),
-    ]
-    .spacing(6);
-    let strip = row![
-        label("AUDIT KITS:", SANS_SEMIBOLD, XS, tokens.muted),
-        tags(kit_chips),
-        space::horizontal(),
-        quick,
-    ]
-    .spacing(8)
-    .align_y(alignment::Vertical::Center);
+    let kit_section: Option<Element<'_, app::Message>> =
+        (studio.keyset.kits.len() > 1).then(|| {
+            let kit_chips = studio.keyset.kits.iter().map(|kit| {
+                let on = counting.includes_kit(&kit.id);
+                let title = if kit.name.is_empty() {
+                    kit.id.as_str()
+                } else {
+                    kit.name.as_str()
+                };
+                let mark = if on { "✓ " } else { "" };
+                chip(
+                    format!("{mark}{title} ({})", kit.keys.len()),
+                    on,
+                    tell(Message::ToggleKit(kit.id.clone())),
+                )
+            });
+            let quick = row![
+                chip(
+                    "Base only".to_owned(),
+                    base_only,
+                    tell(Message::ScopeBaseOnly)
+                ),
+                chip(
+                    format!("All {}", studio.keyset.kits.len()),
+                    all_active,
+                    tell(Message::ScopeAll),
+                ),
+            ]
+            .spacing(6);
+            row![
+                label("AUDIT KITS:", SANS_SEMIBOLD, XS, tokens.muted),
+                tags(kit_chips),
+                quick,
+            ]
+            .spacing(8)
+            .align_y(alignment::Vertical::Center)
+            .into()
+        });
+
+    let locale_picker = iso_locale_picker(studio);
+
+    let strip = row![kit_section, space::horizontal(), locale_picker]
+        .spacing(12)
+        .align_y(alignment::Vertical::Center);
     container(strip)
         .padding([6, 14])
         .width(Length::Fill)
@@ -131,21 +140,68 @@ fn scope_bar(studio: &Studio) -> Element<'_, app::Message> {
         .into()
 }
 
+fn iso_locale_picker(studio: &Studio) -> Element<'_, app::Message> {
+    let tokens = studio.tokens;
+    let counting = &studio.boards.counting;
+    let mut locale_choices = vec![Choice::new(AuditLocale::None, "US-ISO (default)")];
+    for &bundle in IsoBundle::ALL {
+        if bundle != IsoBundle::IsoAddon {
+            locale_choices.push(Choice::new(
+                AuditLocale::Bundle(bundle),
+                format!("Bundle: {}", bundle.title()),
+            ));
+        }
+    }
+    for &loc in IsoLocale::ALL {
+        if loc != IsoLocale::Iso {
+            locale_choices.push(Choice::new(
+                AuditLocale::Builtin(loc),
+                format!("{} — {}", loc.code(), loc.title()),
+            ));
+        }
+    }
+    for (path, file) in &studio.project.now().locales {
+        let title_text = if file.name.trim().is_empty() {
+            path.clone()
+        } else {
+            format!("{} ({path})", file.name)
+        };
+        locale_choices.push(Choice::new(AuditLocale::Custom(path.clone()), title_text));
+    }
+    row![
+        label("ISO LOCALE:", SANS_SEMIBOLD, XS, tokens.muted),
+        container(list(
+            tokens,
+            locale_choices,
+            Some(&counting.locale),
+            |loc| tell(Message::SetLocale(loc)),
+        ))
+        .width(190),
+    ]
+    .spacing(8)
+    .align_y(alignment::Vertical::Center)
+    .into()
+}
+
 fn bar(studio: &Studio) -> Element<'_, app::Message> {
     let tokens = studio.tokens;
     let counting = &studio.boards.counting;
     let audit = counting.audit();
-    let date =
-        audit.map(|audit| badge_mono(tokens, Tone::Neutral, format!("QMK {}", audit.date())));
-    let fetch = app::Message::InQmk(qmk::Message::Fetch);
-    let refresh = match &studio.qmk {
-        Qmk::Coming(Some(news)) => Some(badge(tokens, Tone::Brand, format!("Fetching {news}"))),
-        Qmk::Coming(None) => Some(badge(tokens, Tone::Brand, "Reading QMK's keyboards")),
-        Qmk::Here(_) => Some(ghost(tokens, "Refresh QMK", Some(fetch))),
-        _ => None,
+    let locale_badge = (counting.locale != AuditLocale::None).then(|| {
+        badge_mono(
+            tokens,
+            Tone::Brand,
+            format!("ISO: {}", counting.locale.label(studio.project.now())),
+        )
+    });
+    let curated = ExampleBoard::ALL.len();
+    let evaluated = audit.map_or(curated, |a| a.survey.totals.keyboards);
+    let badge_text = if evaluated > curated {
+        format!("{curated} boards · {evaluated} variants")
+    } else {
+        format!("Built-in ({curated} boards)")
     };
-    let old = (audit.is_some() && counting.is_old())
-        .then(|| badge(tokens, Tone::Brand, "Counting again…"));
+    let badge_curated = badge_mono(tokens, Tone::Neutral, badge_text);
     let say = |words: String, tone| badge(tokens, tone, words);
     let export = |over| tell(Message::Export(over));
     let exported = match &counting.exported {
@@ -168,10 +224,9 @@ fn bar(studio: &Studio) -> Element<'_, app::Message> {
     let bar = row![
         switch(studio),
         space::horizontal(),
-        old,
         exported,
-        date,
-        refresh,
+        locale_badge,
+        badge_curated,
         report,
     ];
     let bar = container(bar.spacing(8).align_y(alignment::Vertical::Center));
@@ -181,46 +236,17 @@ fn bar(studio: &Studio) -> Element<'_, app::Message> {
 
 /// What it says before there is a count.
 fn nothing_yet(studio: &Studio) -> Element<'_, app::Message> {
-    let tokens = studio.tokens;
-    let fetch = app::Message::InQmk(qmk::Message::Fetch);
-    let title = "How many keyboards do your kits fit?";
-    let (about, action) = match &studio.qmk {
-        Qmk::Absent => (
-            format!(
-                "QMK's repository has the layouts of some 3,000 keyboards. It has to be fetched once, \
-                 about {MEGABYTES} MB, and then stays on this computer."
-            ),
-            Some(("Fetch QMK's Keyboards", fetch)),
-        ),
-        Qmk::Coming(Some(news)) => (format!("Fetching {news}"), None),
-        Qmk::Failed(why) => (why.clone(), Some(("Try Again", fetch))),
-        Qmk::Unasked | Qmk::Coming(None) => ("Reading QMK's keyboards…".to_owned(), None),
-        Qmk::Here(_) => ("Counting…".to_owned(), None),
-    };
-    invitation(tokens, title, about, action)
+    invitation(
+        studio.tokens,
+        "How many built-in keyboards do your kits fit?",
+        "Add a kit or open the Compatibility Audit to evaluate every built-in curated board offline."
+            .to_owned(),
+        None,
+    )
 }
 
 fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message> {
     let tokens = studio.tokens;
-    let failed = match &studio.qmk {
-        Qmk::Failed(why) => Some(column![
-            note(why, tokens.error, tokens.error_soft),
-            row![
-                secondary(
-                    tokens,
-                    "Read the Last One",
-                    app::Message::InQmk(qmk::Message::Read)
-                ),
-                secondary(
-                    tokens,
-                    "Try Again",
-                    app::Message::InQmk(qmk::Message::Fetch)
-                ),
-            ]
-            .spacing(8),
-        ]),
-        _ => None,
-    };
     let refused = studio.refused.as_ref();
     // It stays in view, however far somebody has scrolled to what was clicked.
     let refused = refused.map(|why| {
@@ -228,7 +254,6 @@ fn counted<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message
         container(refused).padding(iced::padding::horizontal(24).top(14))
     });
     let content = column![
-        failed.map(|failed| failed.spacing(8)),
         numbers(tokens, audit),
         row![
             container(families(studio, audit)).width(Length::FillPortion(4)),
@@ -360,19 +385,7 @@ fn families<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Messag
         let name = name.spacing(6).align_y(alignment::Vertical::Center);
         name.into()
     });
-    let standard = &audit.survey.standard;
-    let fare = |is: fn(BoardStatus) -> bool| {
-        let same = standard.iter().filter(|layout| is(layout.status));
-        same.count()
-    };
-    let fitting = fare(BoardStatus::fits);
-    let as_designed = fare(|status| status == BoardStatus::AsDesigned);
     let totals = audit.survey.totals;
-    let unknown = totals.unknown_only;
-    let unknown = (unknown > 0).then(|| {
-        let unknown = thousands(unknown);
-        format!("The kits fit {unknown} more but for keys whose legend nobody knows, like a knob.")
-    });
     let wrong_row = totals.wrong_row;
     let wrong_row = (wrong_row > 0).then(|| {
         let (has, does) = if wrong_row == 1 {
@@ -383,26 +396,8 @@ fn families<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Messag
         let all = count(wrong_row, "keyboard");
         format!("{all} only {has} caps of a wrong row on some keys, and {does} not count.")
     });
-    let all = standard.len();
-    let standard =
-        (all > 0).then(|| format!(
-            "The kits fit {fitting} of QMK's {all} standard layouts, {as_designed} of them as designed."
-        ));
-    let unchecked = totals.unchecked;
-    let unchecked = (unchecked > 0).then(|| {
-        format!(
-            "Cannot be checked, and so not counted: {}.",
-            thousands(unchecked)
-        )
-    });
-    let first = "Click any family bar to inspect its top blocker and boards. These are designs and not units sold.";
-    let words = [
-        Some(first.to_owned()),
-        wrong_row,
-        unknown,
-        standard,
-        unchecked,
-    ];
+    let first = "Click any family bar to inspect its top blocker and built-in boards.";
+    let words = [Some(first.to_owned()), wrong_row];
     let words = words.into_iter().flatten().collect::<Vec<_>>().join(" ");
     let words = text(words).font(SANS).size(XS).color(tokens.subtle);
     let content = column![
@@ -425,7 +420,6 @@ fn family_drawer<'a>(
     let Some(drill) = studio.boards.counting.family_drills.get(&family) else {
         return space().into();
     };
-    let taking = !studio.boards.taking.is_empty();
     let title = format!(
         "{} · {} ({} fit)",
         family_name(family).to_uppercase(),
@@ -459,7 +453,7 @@ fn family_drawer<'a>(
         .iter()
         .map(|item| {
             let preview = cap_preview(&item.caps);
-            let press = (!taking).then(|| tell(Message::Open(item.layout.clone())));
+            let press = Some(tell(Message::Open(item.name.clone())));
             row![
                 container(label(&item.name, SANS_MEDIUM, XS, tokens.ink))
                     .width(Length::Fill)
@@ -486,8 +480,8 @@ fn family_drawer<'a>(
     });
 
     let passing_block = (!drill.passing.is_empty()).then(|| {
-        let pills = drill.passing.iter().map(|(name, layout)| {
-            let press = (!taking).then(|| tell(Message::Open(layout.clone())));
+        let pills = drill.passing.iter().map(|name| {
+            let press = Some(tell(Message::Open(name.clone())));
             tag_button(tokens, name.clone(), press)
         });
         column![
@@ -532,7 +526,7 @@ fn cap_preview(lacks: &[NeededCap]) -> String {
     }
 }
 
-/// Dropdown target for `Caps go to` in QMK Audit.
+/// Dropdown target for `Caps go to` in Compatibility Audit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum TargetChoice {
     Kit(String),
@@ -541,10 +535,7 @@ enum TargetChoice {
 
 /// The caps to add, for more keyboards and for more keys as designed.
 fn advice<'a>(studio: &'a Studio, audit: &'a Audit) -> Element<'a, app::Message> {
-    let is_old = studio.boards.counting.is_old();
-    let kit = if is_old {
-        None
-    } else if studio.boards.counting.new_kit_target {
+    let kit = if studio.boards.counting.new_kit_target {
         Some("new kit")
     } else {
         studio.kit_for_audit()
@@ -719,9 +710,8 @@ fn nearest(studio: &Studio) -> Option<Element<'_, app::Message>> {
     if nearest.is_empty() {
         return None;
     }
-    let taking = !studio.boards.taking.is_empty();
     let boards = nearest.iter().take(NEAREST).map(|item| {
-        let press = (!taking).then(|| tell(Message::Open(item.layout.clone())));
+        let press = Some(tell(Message::Open(item.name.clone())));
         let preview = cap_preview(&item.caps);
         let content = row![
             label(

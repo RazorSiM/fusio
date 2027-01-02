@@ -12,13 +12,8 @@ use super::*;
 use crate::audit::{Exported, Over};
 use crate::canvas::seats_canvas::OnScreen;
 use crate::panel::{Panel, Shelf};
-use crate::qmk::{self, Qmk};
 use crate::testing::{click, copy, opened, opened_in, picture, settle, type_into, window};
-use crate::theme::{DARK, LIGHT};
-use small_qmk::small_qmk;
-
-#[path = "../../../fusio-studio/tests/small_qmk/mod.rs"]
-mod small_qmk;
+use crate::theme::DARK;
 
 fn send(studio: &mut Studio, message: Message) {
     studio.change(tell(message));
@@ -29,10 +24,9 @@ fn audit(studio: &mut Studio, message: audit::Message) {
     send(studio, Message::InAudit(message));
 }
 
-/// The project in a folder with this part of the studio open, and with a small QMK.
+/// The project in a folder with Boards & Coverage open.
 fn at_boards(folder: &Path) -> Studio {
     let mut studio = opened_in(folder, &DARK);
-    studio.qmk = Qmk::Here(small_qmk());
     click(&mut studio, "Boards & Coverage");
     settle(&mut studio);
     studio
@@ -127,38 +121,10 @@ fn a_keyboard_is_found_added_and_taken_back() {
     assert_eq!(studio.boards.search, "");
     picture(&studio, "boards-two.png");
 
-    // One of QMK's with one layout is a click away, and one with several a click more.
-    send(&mut studio, Message::Search("alder".to_owned()));
-    click(&mut studio, "maker/alder");
-    assert_eq!(studio.boards.taking, ["maker/alder"]);
+    send(&mut studio, Message::Search("alice".to_owned()));
+    click(&mut studio, "alice-arrows");
     settle(&mut studio);
-    assert_eq!(studio.boards.taking, [""; 0]);
-    send(&mut studio, Message::Search("birch".to_owned()));
-    click(&mut studio, "maker/birch/rev1");
-    settle(&mut studio);
-    picture(&studio, "boards-found.png");
-    click(&mut studio, "a");
-    settle(&mut studio);
-    let expected = ["hhkb", "65-ansi", "alder", "birch-rev1-a"];
-    assert_eq!(names(&studio), expected);
-    save(&mut studio);
-    let file = json_of(folder.path(), "layouts/birch-rev1-a.json");
-    assert_eq!(file["name"], "maker/birch/rev1 LAYOUT_a");
-
-    // One that cannot be shown is not taken.
-    let all = Some("LAYOUT_all".to_owned());
-    send(
-        &mut studio,
-        Message::Take("maker/birch/rev1".to_owned(), all),
-    );
-    assert!(
-        studio
-            .refused
-            .as_ref()
-            .is_some_and(|why| why.contains("another of its layouts"))
-    );
-    assert_eq!(names(&studio).len(), 4);
-
+    assert_eq!(names(&studio), ["hhkb", "65-ansi", "alice-arrows"]);
     undo_all(&mut studio);
     save(&mut studio);
     assert_eq!(
@@ -168,60 +134,6 @@ fn a_keyboard_is_found_added_and_taken_back() {
             .len(),
         1
     );
-}
-
-/// Whoever clicks a second one before the first is there gets both, and hears of the right one.
-#[test]
-fn two_keyboards_are_taken_at_once() {
-    let folder = copy();
-    let mut studio = at_boards(folder.path());
-    let take = |name: &str, layout: Option<&str>| {
-        tell(Message::Take(name.to_owned(), layout.map(str::to_owned)))
-    };
-    studio.change(take("maker/birch/rev1", Some("LAYOUT_all")));
-    studio.change(take("maker/alder", None));
-    studio.change(take("maker/alder", None));
-    assert_eq!(studio.boards.taking, ["maker/birch/rev1", "maker/alder"]);
-    let mut news = Vec::new();
-    for work in studio.take_work() {
-        work(&mut |message| news.push(message));
-    }
-    // The one that cannot be taken is the first to answer.
-    let mut told = Vec::new();
-    for message in news {
-        studio.change(message);
-        told.extend(studio.refused.clone());
-    }
-    assert!(told[0].starts_with("maker/birch/rev1 cannot"), "{told:?}");
-    assert_eq!(names(&studio), ["hhkb", "alder"]);
-    assert_eq!(studio.boards.taking, [""; 0]);
-}
-
-#[test]
-fn without_qmk_there_are_fusios_own_and_a_way_to_fetch_the_others() {
-    let mut studio = opened(&LIGHT);
-    click(&mut studio, "Boards & Coverage");
-    send(&mut studio, Message::Search("alice".to_owned()));
-    picture(&studio, "boards-no-qmk.png");
-    let mut ui = window(&studio);
-    ui.click("Fetch Them").unwrap();
-    let messages: Vec<_> = ui.into_messages().collect();
-    let fetches =
-        |message: &app::Message| matches!(message, app::Message::InQmk(qmk::Message::Fetch));
-    assert!(
-        messages.iter().any(fetches),
-        "and nothing before that click"
-    );
-    click(&mut studio, "QMK Audit");
-    settle(&mut studio);
-    picture(&studio, "audit-no-qmk.png");
-    window(&studio).find("Fetch QMK's Keyboards").unwrap();
-    studio.qmk = Qmk::Failed("there is no curl".to_owned());
-    window(&studio).find("there is no curl").unwrap();
-    studio.qmk = Qmk::Coming(Some("15 MB from somewhere".to_owned()));
-    window(&studio)
-        .find("Fetching 15 MB from somewhere")
-        .unwrap();
 }
 
 #[test]
@@ -820,54 +732,34 @@ fn what_an_agent_changes_shows_at_once() {
 fn the_audit_counts_again_when_the_kits_change() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    click(&mut studio, "QMK Audit");
+    click(&mut studio, "Compatibility Audit");
     settle(&mut studio);
     picture(&studio, "audit.png");
     let totals = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.totals;
-    assert_eq!(
-        (totals(&studio).fitting(), totals(&studio).keyboards),
-        (2, 4)
-    );
-    let steps = studio.boards.counting.audit().unwrap().survey.advice.len();
-    assert_eq!(steps, 2);
+    assert_eq!(totals(&studio).keyboards, ExampleBoard::ALL.len());
+    assert!(totals(&studio).fitting() > 0);
+    let before_fitting = totals(&studio).fitting();
 
-    // All caps of a step are one change, and a second click adds nothing.
+    // Adding advised caps updates the audit synchronously in one Undo step.
     let caps = |studio: &Studio| studio.keyset.kits[0].keys.len();
     let before = caps(&studio);
-    let mut ui = window(&studio);
-    ui.click("+ Add to base").unwrap();
-    let messages: Vec<_> = ui.into_messages().collect();
-    studio.change(tell(Message::InAudit(audit::Message::Add(1))));
-    assert_eq!(caps(&studio), before + 4);
-    assert!(studio.boards.counting.is_old());
-    for message in messages {
-        studio.change(message);
-    }
-    assert_eq!(caps(&studio), before + 4);
+    click(&mut studio, "+ Add to base");
+    settle(&mut studio);
+    assert!(caps(&studio) > before);
+    assert!(totals(&studio).fitting() >= before_fitting);
     assert_eq!(studio.compiled.errors, [], "they lie on nothing");
-    settle(&mut studio);
-    assert!(!studio.boards.counting.is_old());
-    assert_eq!(totals(&studio).fitting(), 3);
-    audit(&mut studio, audit::Message::Into("numpad".to_owned()));
-    click(&mut studio, "+ Add to numpad");
-    settle(&mut studio);
-    assert_eq!(totals(&studio).fitting(), 4);
-    window(&studio)
-        .find("There is nothing to add: all keyboards fit.")
-        .unwrap();
-    picture(&studio, "audit-all.png");
     studio.change(app::Message::Undo);
     settle(&mut studio);
-    assert_eq!(totals(&studio).fitting(), 3);
+    assert_eq!(caps(&studio), before);
 
-    // Another colour is no reason to count, and neither is another keyboard.
+    // Another keyboard is no reason to recount.
     let last = Arc::as_ptr(studio.boards.counting.audit().unwrap());
     send(&mut studio, Message::AddExample(ExampleBoard::TklAnsi));
     send(&mut studio, Message::See(View::Audit));
     assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
-    // Elsewhere nobody counts, and here they do again.
+    // Changing kits recounts when returning to Boards & Coverage.
     studio.change(app::Message::Go(Tab::Kits));
-    studio.change(app::Message::AddPreset(KitPreset::Alice));
+    studio.change(app::Message::AddPreset(KitPreset::Spacebars));
     assert_eq!(studio.refused, None);
     settle(&mut studio);
     assert_eq!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
@@ -876,75 +768,8 @@ fn the_audit_counts_again_when_the_kits_change() {
     assert_ne!(Arc::as_ptr(studio.boards.counting.audit().unwrap()), last);
 }
 
-/// QMK with one keyboard: numbers and letters, and an Insert right of the numbers.
-fn qmk_with_an_insert() -> Arc<Archive> {
-    let rows = [
-        "1 2 3 4 5 6 7 8 9 0 INS",
-        "Q W E R T Y U I O P",
-        "A S D F G H J K L SCLN",
-        "Z X C V B N M COMM DOT SLSH",
-    ];
-    let keys = rows.iter().enumerate().flat_map(|(y, row)| {
-        let codes = row.split(' ').enumerate();
-        codes.map(move |(x, code)| (json!({"x": x, "y": y}), format!("KC_{code}")))
-    });
-    let (keys, codes): (Vec<Value>, Vec<String>) = keys.unzip();
-    let info = json!({"layouts": {"LAYOUT": {"layout": keys}}});
-    let keymap = json!({"layout": "LAYOUT", "layers": [codes]});
-    let files = [
-        ("keyboards/maker/fir/keyboard.json", info),
-        ("keyboards/maker/fir/keymaps/default/keymap.json", keymap),
-    ];
-    let files = files.map(|(path, json)| (path.to_owned(), json.to_string().into_bytes()));
-    Arc::new(Archive::from_files("0123abc", "2026-12-21", files))
-}
-
 #[test]
-fn a_cap_is_added_that_has_another_one_in_its_place() {
-    let folder = copy();
-    change_keys(folder.path(), "Insert", "legend", "Page Up");
-    let mut studio = opened_in(folder.path(), &DARK);
-    studio.qmk = Qmk::Here(qmk_with_an_insert());
-    click(&mut studio, "Boards & Coverage");
-    settle(&mut studio);
-    click(&mut studio, "QMK Audit");
-    settle(&mut studio);
-    picture(&studio, "audit-could-fit.png");
-    let survey = |studio: &Studio| studio.boards.counting.audit().unwrap().survey.clone();
-    let before = survey(&studio);
-    assert_eq!((before.totals.as_designed, before.totals.could_fit), (0, 1));
-    assert_eq!(before.own_legends.len(), 1);
-    // A second click adds nothing.
-    let caps = |studio: &Studio| studio.keyset.kits[0].keys.len();
-    let count = caps(&studio);
-    click(&mut studio, "R1 1u Insert");
-    studio.change(tell(Message::InAudit(audit::Message::AddOwn(0))));
-    assert_eq!(caps(&studio), count + 1);
-    let last = studio.keyset.kits[0].keys.last().unwrap();
-    assert_eq!((&*last.legend, last.cap.width()), ("Insert", 1.0));
-    studio.change(app::Message::Undo);
-    settle(&mut studio);
-    // If it cannot be added, that is told, also where no keyboard is a near miss.
-    assert_eq!(survey(&studio).near_misses, []);
-    save(&mut studio);
-    let file = folder.path().join("kits/base.json");
-    let good = std::fs::read_to_string(&file).unwrap();
-    write(&mut studio, folder.path(), "kits/base.json", "{");
-    click(&mut studio, "R1 1u Insert");
-    let why = studio.refused.clone().unwrap();
-    window(&studio).find(why.as_str()).unwrap();
-    write(&mut studio, folder.path(), "kits/base.json", &good);
-    click(&mut studio, "R1 1u Insert");
-    settle(&mut studio);
-    let after = survey(&studio);
-    assert_eq!((after.totals.as_designed, after.totals.could_fit), (1, 0));
-    assert_eq!(after.own_legends, []);
-    assert!(window(&studio).find("FOR MORE KEYS AS DESIGNED").is_err());
-}
-
-/// QMK's keyboards are read for the rows of a profile, which takes the longest.
-#[test]
-fn a_change_of_the_rows_while_it_counts_is_counted_for_the_new_ones() {
+fn a_change_of_the_rows_recounts_for_the_new_ones() {
     let count = |studio: &Studio| {
         let audit = studio.boards.counting.audit().unwrap();
         audit.json().unwrap()
@@ -955,67 +780,43 @@ fn a_change_of_the_rows_while_it_counts_is_counted_for_the_new_ones() {
             bottom_row: Some(bottom_row),
         })
     };
-    let [first, second] = [SculptRow::R4, SculptRow::R3];
-    let folder = copy();
-    let mut fresh = at_boards(folder.path());
-    fresh.change(rows(second));
-    send(&mut fresh, Message::See(View::Audit));
-    let expected = count(&fresh);
-    assert_ne!(expected, {
-        fresh.change(rows(first));
-        settle(&mut fresh);
-        count(&fresh)
-    });
-
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    studio.change(tell(Message::See(View::Audit)));
-    // Somebody counts, and has not told yet.
-    studio.boards.counting = Counting::default();
-    studio.count_again();
-    let mut told = Vec::new();
-    for work in studio.take_work() {
-        work(&mut |message| told.push(message));
-    }
-    for message in told {
-        studio.change(message);
-    }
-    let counting = studio.take_work();
-    assert_eq!(counting.len(), 1);
-    studio.change(rows(second));
-    for work in counting {
-        work(&mut |message| studio.change(message));
-    }
+    studio.change(rows(SculptRow::R3));
+    send(&mut studio, Message::See(View::Audit));
+    let r3 = count(&studio);
+    studio.change(rows(SculptRow::R4));
     settle(&mut studio);
-    assert_eq!(count(&studio), expected);
+    let r4 = count(&studio);
+    assert_ne!(r3, r4);
 }
 
 #[test]
 fn a_near_miss_becomes_a_keyboard_of_the_keyset_once() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    for _ in 0..2 {
-        click(&mut studio, "QMK Audit");
-        settle(&mut studio);
-        click(&mut studio, "maker/tkl_cedar (−1)");
-        settle(&mut studio);
-        assert_eq!(studio.boards.view, View::Placements);
-        assert_eq!(names(&studio), ["hhkb", "tkl-cedar"]);
-        assert_eq!(studio.own_board().unwrap().0, "tkl-cedar");
-        send(&mut studio, Message::Choose("hhkb".to_owned()));
-    }
-    send(&mut studio, Message::Choose("tkl-cedar".to_owned()));
-    let missing = seats(&studio, SeatStatus::Missing);
-    assert_eq!(missing.len(), 1);
-    send(&mut studio, Message::Press(missing[0]));
-    picture(&studio, "near-miss.png");
+    click(&mut studio, "Compatibility Audit");
+    settle(&mut studio);
+    let first = studio.boards.counting.nearest[0].name.clone();
+    audit(&mut studio, audit::Message::Open(first.clone()));
+    settle(&mut studio);
+    assert_eq!(studio.boards.view, View::Placements);
+    assert_eq!(names(&studio), ["hhkb", first.as_str()]);
+    assert_eq!(studio.own_board().unwrap().0, first);
+    send(&mut studio, Message::Choose("hhkb".to_owned()));
+    // Opening the same board again focuses it instead of duplicating it.
+    click(&mut studio, "Compatibility Audit");
+    audit(&mut studio, audit::Message::Open(first.clone()));
+    settle(&mut studio);
+    assert_eq!(names(&studio), ["hhkb", first.as_str()]);
+    assert_eq!(studio.own_board().unwrap().0, first);
 }
 
 #[test]
 fn a_report_is_written_and_nothing_is_written_over_without_asking() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    click(&mut studio, "QMK Audit");
+    click(&mut studio, "Compatibility Audit");
     settle(&mut studio);
     let report = folder.path().join("coverage.json");
     click(&mut studio, "Export JSON Report");
@@ -1024,8 +825,11 @@ fn a_report_is_written_and_nothing_is_written_over_without_asking() {
     assert_eq!(studio.boards.counting.exported, written("coverage.json"));
     let text = std::fs::read_to_string(&report).unwrap();
     let json: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(json["source"]["date"], "2026-12-21");
-    assert_eq!(json["totals"]["as_designed"], 2);
+    assert_eq!(json["source"], "curated");
+    assert_eq!(
+        json["survey"]["totals"]["keyboards"],
+        ExampleBoard::ALL.len()
+    );
     // The same again is no reason to ask.
     click(&mut studio, "Export JSON Report");
     settle(&mut studio);
@@ -1117,7 +921,6 @@ fn without_kits_nothing_dresses_a_keyboard_and_nothing_breaks() {
     own["kits"] = json!([]);
     std::fs::write(&path, own.to_string()).unwrap();
     let mut studio = Studio::open(folder.path(), &DARK).unwrap();
-    studio.qmk = Qmk::Here(small_qmk());
     studio.tab = Tab::Boards;
     settle(&mut studio);
     assert_eq!(seats(&studio, SeatStatus::Missing).len(), 60);
@@ -1133,72 +936,27 @@ fn without_kits_nothing_dresses_a_keyboard_and_nothing_breaks() {
 
 /// While another part of the studio shows, nobody asks for a count of what the kits are by then.
 #[test]
-fn a_count_is_of_the_kits_that_it_was_asked_for() {
+fn a_count_is_of_the_current_kits_synchronously() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    click(&mut studio, "QMK Audit");
+    click(&mut studio, "Compatibility Audit");
     settle(&mut studio);
     let covered = |studio: &Studio| {
         let audit = studio.boards.counting.audit().unwrap();
         audit.survey.totals.fitting()
     };
-    let answers = |studio: &mut Studio| {
-        let mut told = Vec::new();
-        for work in studio.take_work() {
-            work(&mut |message| told.push(message));
-        }
-        told
-    };
-    studio.change(tell(Message::InAudit(audit::Message::Add(1))));
-    let asked = answers(&mut studio);
-    // Somebody goes away before it is counted, and takes the caps out of the kits.
-    studio.change(app::Message::Go(Tab::Kits));
+    let before = covered(&studio);
+    assert!(before > 0);
     studio.change(app::Message::Edit(Edit::DeleteKit("base".to_owned())));
-    for message in asked.clone() {
-        studio.change(message);
-    }
-    let counted = answers(&mut studio);
-    for message in counted {
-        studio.change(message);
-    }
-    assert_eq!(covered(&studio), 3, "with the caps that were added");
-    // It is known, whoever asks for it once more.
-    for message in asked {
-        studio.change(message);
-    }
-    assert!(answers(&mut studio).is_empty(), "nothing is counted twice");
-
+    settle(&mut studio);
+    let after = covered(&studio);
+    assert!(
+        after < before,
+        "expected fewer fitting boards after deleting base: {after} < {before}"
+    );
     studio.change(app::Message::Undo);
-    studio.change(app::Message::Go(Tab::Boards));
     settle(&mut studio);
-    assert!(!studio.boards.counting.is_old());
-    assert_eq!(covered(&studio), 3);
-    studio.change(app::Message::Edit(Edit::DeleteKit("base".to_owned())));
-    settle(&mut studio);
-    assert_eq!(covered(&studio), 0);
-}
-
-/// It comes when it comes, and somebody may be at something else.
-#[test]
-fn a_keyboard_that_was_taken_in_does_not_get_in_the_way() {
-    let folder = copy();
-    let mut studio = at_boards(folder.path());
-    let take = Message::Take("maker/tkl_cedar".to_owned(), None);
-    studio.change(tell(take));
-    let work = studio.take_work();
-    type_into(&mut studio, Field::KeysetName, &["Harb"]);
-    let why = "that is not possible".to_owned();
-    studio.refused = Some(why.clone());
-    for work in work {
-        work(&mut |message| studio.change(message));
-    }
-    assert_eq!(names(&studio), ["hhkb", "tkl-cedar"]);
-    assert_eq!(studio.refused, Some(why));
-    assert_eq!(studio.keyset.name, "Harb", "what is typed is not lost");
-    assert!(studio.typing.is_some());
-    type_into(&mut studio, Field::KeysetName, &["Harbour"]);
-    studio.change(app::Message::Submit);
-    assert_eq!(studio.keyset.name, "Harbour");
+    assert_eq!(covered(&studio), before);
 }
 
 #[test]
@@ -1265,11 +1023,11 @@ fn one_question_delta_card_resolves_all_missing_caps_in_one_step() {
     assert!(own(&studio).fill.is_some());
     assert_eq!(seats(&studio, SeatStatus::Missing).len(), 0);
 
-    // `+ Scaffold` defaults to `Only missing caps`: adding `Forty` (already in demo) is refused
-    // cleanly, while `Alice` adds only unique caps with zero duplicate alphas.
+    // `+ Scaffold` defaults to `Only missing caps`: adding `Hhkb` (already in demo) is refused
+    // cleanly, while `Spacebars` adds only unique caps with zero duplicate alphas.
     studio.change(app::Message::Go(Tab::Kits));
     assert!(studio.kitting.preset_only_missing);
-    studio.change(app::Message::AddPreset(KitPreset::Forty));
+    studio.change(app::Message::AddPreset(KitPreset::Hhkb));
     assert!(
         studio
             .refused
@@ -1278,7 +1036,7 @@ fn one_question_delta_card_resolves_all_missing_caps_in_one_step() {
         "{:?}",
         studio.refused
     );
-    studio.change(app::Message::AddPreset(KitPreset::Alice));
+    studio.change(app::Message::AddPreset(KitPreset::Spacebars));
     assert_eq!(studio.refused, None);
     let added = studio.keyset.kits.last().unwrap();
     assert!(
@@ -1341,7 +1099,7 @@ fn boards_filter_bar_fix_all_case_swatch_and_search_work() {
 fn audit_scope_family_drilldown_new_kit_target_and_near_miss_preview_work() {
     let folder = copy();
     let mut studio = at_boards(folder.path());
-    click(&mut studio, "QMK Audit");
+    click(&mut studio, "Compatibility Audit");
     settle(&mut studio);
     let all_fitting = studio
         .boards
@@ -1601,4 +1359,324 @@ fn boards_locale_picker_localizes_coverage_and_resolves_missing_caps() {
         "expected custom key:ă Ă in missing caps, got: {:?}",
         ro_board.missing
     );
+}
+
+#[test]
+fn search_input_keeps_focus_across_first_and_subsequent_characters() {
+    use iced::keyboard;
+    use iced_test::Simulator;
+
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    let settings = iced::Settings {
+        fonts: crate::theme::FONTS.map(Into::into).to_vec(),
+        default_font: crate::theme::SANS,
+        ..iced::Settings::default()
+    };
+
+    // Click the search field on frame 1 to focus it (empty search, looks == false).
+    let bounds = {
+        let mut ui = Simulator::with_size(
+            settings.clone(),
+            crate::testing::WINDOW,
+            crate::views::project::view(&studio),
+        );
+        ui.find("tkl, 65-ansi, alice, split…").unwrap().bounds()
+    };
+    let mut tree = iced::advanced::widget::Tree::new(crate::views::project::view(&studio));
+    let focus_click = iced::Point::new(bounds.x + 12.0, bounds.y + bounds.height / 2.0);
+    let key_press = |ch: &str| {
+        iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Character(ch.into()),
+            modified_key: keyboard::Key::Character(ch.into()),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: Some(ch.into()),
+            repeat: false,
+        })
+    };
+
+    let run_events =
+        |studio: &mut Studio, tree: &mut iced::advanced::widget::Tree, events: Vec<iced::Event>| {
+            use iced::advanced::layout;
+            let renderer = crate::testing::renderer();
+            let mut clipboard = iced::advanced::clipboard::Null;
+            let mut messages = Vec::new();
+            let mut shell = iced::advanced::Shell::new(&mut messages);
+            let mut elem = crate::views::project::view(studio);
+            tree.diff(elem.as_widget());
+            let node = elem.as_widget_mut().layout(
+                tree,
+                &renderer,
+                &layout::Limits::new(iced::Size::ZERO, crate::testing::WINDOW),
+            );
+            let viewport = iced::Rectangle::new(Point::ORIGIN, crate::testing::WINDOW);
+            let cursor = mouse::Cursor::Available(focus_click);
+            for event in &events {
+                elem.as_widget_mut().update(
+                    tree,
+                    event,
+                    iced::advanced::Layout::new(&node),
+                    cursor,
+                    &renderer,
+                    &mut clipboard,
+                    &mut shell,
+                    &viewport,
+                );
+            }
+            drop(elem);
+            for message in messages {
+                studio.change(message);
+            }
+        };
+
+    run_events(
+        &mut studio,
+        &mut tree,
+        vec![
+            iced::Event::Mouse(mouse::Event::CursorMoved {
+                position: focus_click,
+            }),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
+        ],
+    );
+    for ch in ["e", "r", "g", "o"] {
+        run_events(&mut studio, &mut tree, vec![key_press(ch)]);
+    }
+    assert_eq!(studio.boards.search, "ergo");
+}
+
+#[test]
+fn editing_custom_locale_invalidates_audit_cache_immediately() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+    audit(
+        &mut studio,
+        audit::Message::SetLocale(audit::AuditLocale::Custom("locales/ro.json".to_owned())),
+    );
+    let mut keys = fusio_core::schema::NameMap::default();
+    keys.insert("[".to_owned(), "text:ă".to_owned());
+    studio.change(app::Message::Edit(Edit::SetLocale {
+        path: "locales/ro.json".to_owned(),
+        locale: fusio_core::schema::LocaleFile {
+            schema: None,
+            schema_version: fusio_core::schema::SchemaVersion,
+            name: "Romanian".to_owned(),
+            base: fusio_core::kit::iso::IsoLocale::Iso,
+            keys,
+        },
+    }));
+    audit(
+        &mut studio,
+        audit::Message::SetLocale(audit::AuditLocale::Custom("locales/ro.json".to_owned())),
+    );
+    settle(&mut studio);
+    let before = studio
+        .boards
+        .counting
+        .audit()
+        .expect("initial audit")
+        .clone();
+    assert_eq!(before.locales, vec!["Romanian"]);
+
+    // Edit the custom locale in place without switching AuditLocale.
+    let mut updated_keys = fusio_core::schema::NameMap::default();
+    updated_keys.insert("[".to_owned(), "text:ț".to_owned());
+    studio.change(app::Message::Edit(Edit::SetLocale {
+        path: "locales/ro.json".to_owned(),
+        locale: fusio_core::schema::LocaleFile {
+            schema: None,
+            schema_version: fusio_core::schema::SchemaVersion,
+            name: "Romanian v2".to_owned(),
+            base: fusio_core::kit::iso::IsoLocale::Iso,
+            keys: updated_keys,
+        },
+    }));
+    settle(&mut studio);
+    let after = studio.boards.counting.audit().expect("updated audit");
+    assert_eq!(after.locales, vec!["Romanian v2"]);
+}
+
+#[test]
+fn addon_kit_title_humanizes_curated_boards_locales_and_custom_slugs() {
+    let folder = copy();
+    let studio = at_boards(folder.path());
+    let draft = studio.project.now();
+
+    let tkl_no = Placement {
+        layout: LayoutRef::Example(ExampleBoard::TklIso),
+        locale: Some(LocaleRef::Builtin(fusio_core::kit::iso::IsoLocale::No)),
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    assert_eq!(
+        addon_kit_title("tkl-iso-no", &tkl_no, draft),
+        "Tenkeyless, ISO (Norwegian)"
+    );
+
+    let ergo = Placement {
+        layout: LayoutRef::Example(ExampleBoard::ErgoUnibody4x6),
+        locale: None,
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    assert_eq!(
+        addon_kit_title("ergo-unibody-4x6", &ergo, draft),
+        "Ergo unibody, 4 x 6"
+    );
+
+    let custom = Placement {
+        layout: LayoutRef::File("layouts/my-tkl-iso.json".to_owned()),
+        locale: None,
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    assert_eq!(addon_kit_title("my-tkl-iso", &custom, draft), "My TKL ISO");
+
+    // Every curated board's humanized title must pass files::unfit and survive empty_kit_edit verbatim.
+    for &board in ExampleBoard::ALL {
+        let placement = Placement {
+            layout: LayoutRef::Example(board),
+            locale: None,
+            kits: Vec::new(),
+            fill: None,
+            swap: fusio_core::schema::NameMap::default(),
+            camera: fusio_core::schema::KeyboardCameras::default(),
+            case: None,
+        };
+        let title = addon_kit_title(board.as_str(), &placement, draft);
+        assert_eq!(
+            fusio_core::files::unfit(&title),
+            None,
+            "{board:?} produced unfit title {title:?}"
+        );
+        let (_, edit) = kitting::empty_kit_edit(&studio.keyset, &title);
+        let Edit::AddKit { kit, .. } = edit else {
+            panic!("expected AddKit");
+        };
+        assert_eq!(
+            kit.name, title,
+            "{board:?} title was rewritten by sanitize_kit_id_and_name"
+        );
+    }
+}
+
+#[test]
+fn addon_kit_title_sanitizes_custom_locales_and_reserved_names() {
+    let folder = copy();
+    let mut studio = at_boards(folder.path());
+
+    // Custom locale names containing forbidden filename chars sanitize cleanly.
+    let mut keys = fusio_core::schema::NameMap::default();
+    keys.insert("[".to_owned(), "text:ä".to_owned());
+    studio.change(app::Message::Edit(Edit::SetLocale {
+        path: "locales/custom.json".to_owned(),
+        locale: fusio_core::schema::LocaleFile {
+            schema: None,
+            schema_version: fusio_core::schema::SchemaVersion,
+            name: "Nordic / Alt: v1.".to_owned(),
+            base: fusio_core::kit::iso::IsoLocale::Iso,
+            keys,
+        },
+    }));
+    let with_custom = Placement {
+        layout: LayoutRef::Example(ExampleBoard::TklIso),
+        locale: Some(LocaleRef::File("locales/custom.json".to_owned())),
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    let custom_title = addon_kit_title("tkl-iso-custom", &with_custom, studio.project.now());
+    assert_eq!(fusio_core::files::unfit(&custom_title), None);
+    assert_eq!(custom_title, "Tenkeyless, ISO (Nordic - Alt v1)");
+
+    // Punctuation-only custom locale names fall back to the humanized filename stem.
+    studio.change(app::Message::Edit(Edit::SetLocale {
+        path: "locales/ro-alt.json".to_owned(),
+        locale: fusio_core::schema::LocaleFile {
+            schema: None,
+            schema_version: fusio_core::schema::SchemaVersion,
+            name: "///".to_owned(),
+            base: fusio_core::kit::iso::IsoLocale::Iso,
+            keys: fusio_core::schema::NameMap::default(),
+        },
+    }));
+    let with_slashes = Placement {
+        layout: LayoutRef::Example(ExampleBoard::TklIso),
+        locale: Some(LocaleRef::File("locales/ro-alt.json".to_owned())),
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    assert_eq!(
+        addon_kit_title("tkl-iso-ro-alt", &with_slashes, studio.project.now()),
+        "Tenkeyless, ISO (Ro Alt)"
+    );
+
+    // Embedded Windows device-like locale names stay readable and valid inside parentheses.
+    studio.change(app::Message::Edit(Edit::SetLocale {
+        path: "locales/con-test.json".to_owned(),
+        locale: fusio_core::schema::LocaleFile {
+            schema: None,
+            schema_version: fusio_core::schema::SchemaVersion,
+            name: "CON".to_owned(),
+            base: fusio_core::kit::iso::IsoLocale::Iso,
+            keys: fusio_core::schema::NameMap::default(),
+        },
+    }));
+    let with_con = Placement {
+        layout: LayoutRef::Example(ExampleBoard::TklIso),
+        locale: Some(LocaleRef::File("locales/con-test.json".to_owned())),
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    let con_title = addon_kit_title("tkl-iso-con", &with_con, studio.project.now());
+    assert_eq!(con_title, "Tenkeyless, ISO (CON)");
+    assert_eq!(fusio_core::files::unfit(&con_title), None);
+    let (_, con_edit) = kitting::empty_kit_edit(&studio.keyset, &con_title);
+    let Edit::AddKit { kit: con_kit, .. } = con_edit else {
+        panic!("expected AddKit");
+    };
+    assert_eq!(con_kit.name, con_title);
+
+    // Placement named "overview" must not collide with the reserved kit name "Overview".
+    let overview_placement = Placement {
+        layout: LayoutRef::File("layouts/overview.json".to_owned()),
+        locale: None,
+        kits: Vec::new(),
+        fill: None,
+        swap: fusio_core::schema::NameMap::default(),
+        camera: fusio_core::schema::KeyboardCameras::default(),
+        case: None,
+    };
+    let overview_title = addon_kit_title("overview", &overview_placement, studio.project.now());
+    assert_eq!(overview_title, "Overview Add-on");
+    let (_, overview_edit) = kitting::empty_kit_edit(&studio.keyset, &overview_title);
+    let Edit::AddKit {
+        kit: overview_kit, ..
+    } = overview_edit
+    else {
+        panic!("expected AddKit");
+    };
+    assert_eq!(overview_kit.name, overview_title);
 }

@@ -8,13 +8,11 @@ use std::time::{Duration, SystemTime};
 use fusio_core::colour::HexColour;
 use fusio_core::process::quiet;
 use fusio_core::profile::ProfileId;
-use fusio_core::qmk::archive::Cache;
 use fusio_studio::config::Config;
 use fusio_studio::overview::{Overview, look_at};
-use fusio_studio::reach::Designs;
 use iced::widget::image::Handle;
 
-use crate::import::{Source, Target as ImportTarget};
+use crate::import::Target as ImportTarget;
 use crate::wizard::Wizard;
 
 /// Where a first-screen import goes: a brand-new keyset (default), or an existing project folder.
@@ -27,7 +25,6 @@ pub enum ImportDest {
 /// First-screen import target picker modal state.
 #[derive(Debug, Clone)]
 pub struct HubImport {
-    pub source: Source,
     pub dest: ImportDest,
     pub new_name: String,
     pub take_kit: bool,
@@ -37,9 +34,8 @@ pub struct HubImport {
 }
 
 impl HubImport {
-    pub fn new(source: Source) -> Self {
+    pub fn new() -> Self {
         Self {
-            source,
             dest: ImportDest::NewKeyset,
             new_name: "Imported Keyset".to_owned(),
             take_kit: true,
@@ -117,8 +113,6 @@ pub struct Toolchain {
     pub asked: Option<PathBuf>,
     /// The version of Blender, or why there is none.
     pub blender: Option<Result<String, String>>,
-    /// Whether QMK's keyboards have been fetched.
-    pub qmk: Option<bool>,
 }
 
 /// What has to be found out for the first screen.
@@ -146,8 +140,6 @@ pub struct Hub {
     pub new: Option<Wizard>,
     /// First-screen import target picker modal.
     pub import: Option<HubImport>,
-    /// QMK's keyboards, once they were read for one. They are large, so only this screen keeps them.
-    pub designs: Option<Designs>,
     /// What was not possible.
     pub refused: Option<String>,
 }
@@ -162,7 +154,6 @@ impl Look {
             Self::ForTools(blender) => Seen::Tools(Toolchain {
                 blender: Some(version_of(blender.as_deref())),
                 asked: blender,
-                qmk: Some(Cache::of_this_system().is_ok_and(|cache| cache.file().exists())),
             }),
         }
     }

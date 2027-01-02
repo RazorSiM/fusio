@@ -7,6 +7,7 @@ pub mod hub;
 pub mod import;
 pub mod inspector;
 pub mod iso;
+pub mod kit_builder;
 pub mod kits;
 pub mod legends;
 pub mod palette;

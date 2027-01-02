@@ -19,7 +19,7 @@ use iced::{Element, Size, Subscription, Task, window};
 
 use crate::app::{self, Studio, beside};
 use crate::hub::{Hub, HubImport, HubImportMsg, ImportDest, Look, Seen, Toolchain};
-use crate::import::{self, Source, Target as ImportTarget};
+use crate::import;
 use crate::render;
 use crate::theme::{DARK, FONTS, LIGHT, SANS, Tokens};
 use crate::views;
@@ -62,7 +62,7 @@ pub enum Message {
     /// First-screen import target picker actions.
     InHubImport(HubImportMsg),
     /// Open the first-screen import target picker for this source.
-    ImportInto(Source),
+    ImportInto,
     Settings(bool),
     /// Close what is open over everything else.
     Leave,
@@ -227,8 +227,7 @@ impl Shell {
     fn jobs(&mut self) -> Vec<wizard::Job> {
         let scale = self.scale();
         let new = self.hub.new.as_mut();
-        new.map(|new| new.jobs(scale, &mut self.hub.designs))
-            .unwrap_or_default()
+        new.map(|new| new.jobs(scale)).unwrap_or_default()
     }
 
     /// Let the project that is open hear something. What comes of that later is news for this project
@@ -279,7 +278,7 @@ impl Shell {
             Message::Saw(seen) => self.hub.saw(seen),
             Message::InNew(message) => return self.in_new(message),
             Message::InHubImport(message) => return self.in_hub_import(message),
-            Message::ImportInto(source) => return self.import_into(source),
+            Message::ImportInto => return self.import_into(),
             Message::OpenFolder(folder) => show(&folder.to_string_lossy()),
             Message::NewFromAnywhere => return self.new_from_anywhere(),
             Message::New(scaffold) => return self.open_wizard(scaffold.board_first()),
@@ -435,12 +434,8 @@ impl Shell {
                     if !crate::components::take_escape_closed_list() {
                         self.hub.new = None;
                     }
-                } else if !self
-                    .studio
-                    .as_ref()
-                    .is_some_and(|s| s.is_covered() || s.add_cap.is_some())
-                {
-                    // Clear any flag recorded when a non-modal dropdown closed so it never lingers.
+                } else if self.studio.is_none() {
+                    // Clear any flag recorded when a non-modal Hub dropdown closed so it never lingers.
                     let _ = crate::components::take_escape_closed_list();
                 }
             }
@@ -542,7 +537,7 @@ impl Shell {
                 }
                 self.config.opened(studio.project.folder());
                 // Nobody sees any more what was put together meanwhile.
-                (self.hub.new, self.hub.designs) = (None, None);
+                self.hub.new = None;
                 self.opened += 1;
                 self.studio = Some(Box::new(studio));
                 let told = [self.scaled(), self.tell_of_renderer()];
@@ -590,8 +585,8 @@ impl Shell {
         self.look()
     }
 
-    fn import_into(&mut self, source: Source) -> Task<Message> {
-        self.hub.import = Some(HubImport::new(source));
+    fn import_into(&mut self) -> Task<Message> {
+        self.hub.import = Some(HubImport::new());
         Task::none()
     }
 
@@ -658,14 +653,8 @@ impl Shell {
         let Some(imp) = self.hub.import.clone() else {
             return Task::none();
         };
-        let target = match imp.source {
-            Source::Qmk => ImportTarget::Layout,
-            Source::Kle => {
-                let Some(t) = imp.kle_target() else {
-                    return Task::none();
-                };
-                t
-            }
+        let Some(target) = imp.kle_target() else {
+            return Task::none();
         };
         let folder = match imp.dest {
             ImportDest::Existing(folder) => folder,
@@ -702,7 +691,6 @@ impl Shell {
             return opened;
         }
         let open_import = app::Message::InImport(import::Message::OpenWith {
-            source: imp.source,
             target,
             file: imp.kle_file,
         });
@@ -711,12 +699,6 @@ impl Shell {
 
     /// Something happened to the new project that is put together.
     fn in_new(&mut self, message: wizard::Message) -> Task<Message> {
-        if let wizard::Message::Counted(_, Some((designs, _))) = &message
-            && self.studio.is_none()
-        {
-            // The next one needs them as well, also if this one is closed by now.
-            self.hub.designs = Some(designs.clone());
-        }
         let Some(new) = &mut self.hub.new else {
             return Task::none();
         };
@@ -790,15 +772,7 @@ impl Shell {
     }
 
     fn subscription(&self) -> Subscription<Message> {
-        let events = iced::event::listen_with(|event, _, _| match event {
-            event if app::is_escape(&event) => Some(Message::Leave),
-            iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
-            // Somebody may have edited a file elsewhere.
-            iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
-            iced::Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
-            iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::Dropped(path)),
-            _ => None,
-        });
+        let events = iced::event::listen_with(shell_events);
         let shortcuts = keyboard::listen().filter_map(shortcut);
         let studio = self.studio.as_ref();
         let studio = studio.map_or_else(Subscription::none, |studio| {
@@ -806,6 +780,20 @@ impl Shell {
         });
         let close = window::close_requests().map(Message::Close);
         Subscription::batch([events, shortcuts, studio, close])
+    }
+}
+
+fn shell_events(event: iced::Event, _: iced::event::Status, _: window::Id) -> Option<Message> {
+    if app::is_escape(&event) {
+        return Some(Message::Leave);
+    }
+    match event {
+        iced::Event::Window(window::Event::Rescaled(scale)) => Some(Message::Scaled(scale)),
+        // Somebody may have edited a file elsewhere.
+        iced::Event::Window(window::Event::Focused) => Some(Message::Focused),
+        iced::Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+        iced::Event::Window(window::Event::FileDropped(path)) => Some(Message::Dropped(path)),
+        _ => None,
     }
 }
 
@@ -849,12 +837,11 @@ fn show(page: &str) {
 
 #[cfg(test)]
 mod tests {
+    use crate::import::Target as ImportTarget;
     use fusio_core::kit::templates::KitPreset;
     use fusio_core::layout::ExampleBoard;
     use fusio_core::profile::ProfileId;
-    use fusio_core::qmk::archive::Archive;
     use fusio_core::surface::legends::{ModifierForm, Script};
-    use fusio_studio::reach::Designs;
     use fusio_studio::scaffold::Order;
     use std::sync::Arc;
 
@@ -905,12 +892,7 @@ mod tests {
                 return;
             }
             for job in jobs {
-                let news = match job {
-                    // Which keyboards are on this computer has nothing to do with a test.
-                    wizard::Job::Count(keyset, _) => wizard::Message::Counted(keyset, None),
-                    job => job.run(),
-                };
-                drop(shell.act(Message::InNew(news)));
+                drop(shell.act(Message::InNew(job.run())));
             }
         }
     }
@@ -1018,11 +1000,11 @@ mod tests {
         let mut shell = started(&folder);
         picture(&shell, "hub-without-projects.png");
 
-        // Clicking Import QMK on an empty Hub opens the target picker defaulting to A new keyset.
-        click(&mut shell, "Import QMK Keyboard");
+        // Clicking Import KLE on an empty Hub opens the target picker defaulting to A new keyset.
+        click(&mut shell, "Import KLE / KLE-NG");
         let imp = shell.hub.import.as_ref().expect("target picker opened");
         assert_eq!(imp.dest, ImportDest::NewKeyset);
-        assert_eq!(imp.source, Source::Qmk);
+        assert_eq!(imp.kle_target(), Some(ImportTarget::Both));
         // Cancel changes nothing and leaves the user on the first screen.
         click(&mut shell, "Cancel");
         assert!(shell.hub.import.is_none());
@@ -1043,13 +1025,12 @@ mod tests {
         let studio = shell.studio.as_ref().expect("it is open");
         assert_eq!(studio.keyset.name, "Harbour");
         assert!(studio.import.is_open);
-        assert_eq!(studio.import.source, Source::Kle);
         assert_eq!(studio.import.target, ImportTarget::Both);
 
         // Return to Hub and import into a brand-new keyset.
         send(&mut shell, Message::Projects);
         look(&mut shell);
-        click(&mut shell, "Import QMK Keyboard");
+        click(&mut shell, "Import KLE / KLE-NG");
         send(
             &mut shell,
             Message::InHubImport(HubImportMsg::NewName("Fresh Board".to_owned())),
@@ -1058,7 +1039,6 @@ mod tests {
         let studio = shell.studio.as_ref().expect("new keyset created & opened");
         assert_eq!(studio.keyset.name, "Fresh Board");
         assert!(studio.import.is_open);
-        assert_eq!(studio.import.source, Source::Qmk);
     }
 
     #[test]
@@ -1114,13 +1094,13 @@ mod tests {
             );
             click(&mut shell, "Pick Raw Kit Presets");
             let caps = |shell: &Shell| new(shell).start.caps();
-            assert_eq!(caps(&shell), 87 + 18);
+            assert_eq!(caps(&shell), 126 + 20);
             click(&mut shell, "Numpad");
-            click(&mut shell, "Alice extras");
+            click(&mut shell, "Spacebars & Alice");
             for words in ["SA", "Peat & Bone"] {
                 click(&mut shell, words);
             }
-            assert_eq!(caps(&shell), 87 + 16, "an Alice has one key more in SA");
+            assert_eq!(caps(&shell), 126 + 18);
             let drawn = new(&shell).drawn().unwrap();
             assert_eq!(drawn.outlook.keyset.profile, ProfileId::Sa);
             assert_eq!(drawn.outlook.keyset.keys().count(), caps(&shell));
@@ -1134,10 +1114,10 @@ mod tests {
             picture(&shell, &format!("wizard-chosen-{name}.png"));
 
             // Without the Alice's caps, there is no such keyboard.
-            click(&mut shell, "Alice extras");
+            click(&mut shell, "Spacebars & Alice");
             let keyboard = new(&shell).drawn().unwrap().outlook.keyboard;
-            assert_eq!(keyboard, Some(ExampleBoard::TklAnsi));
-            click(&mut shell, "Alice extras");
+            assert_eq!(keyboard, Some(ExampleBoard::TklF13Ansi));
+            click(&mut shell, "Spacebars & Alice");
             click(&mut shell, "Create & Open Studio");
             let keyset = &shell.studio.as_ref().unwrap().keyset;
             assert_eq!((keyset.profile, keyset.kits.len()), (ProfileId::Sa, 2));
@@ -1156,23 +1136,12 @@ mod tests {
         drop(shell.act(Message::InNew(wizard::Message::Mode(
             fusio_studio::scaffold::StartMode::RawPresets,
         ))));
-        let keys = "{\"x\": 0, \"y\": 0}, ".repeat(39);
-        let board = format!(
-            "{{\"layouts\": {{\"LAYOUT\": {{\"layout\": [{keys}{{\"x\": 1, \"y\": 0}}]}}}}}}"
-        );
-        let file = (
-            "keyboards/maker/board/keyboard.json".to_owned(),
-            board.into_bytes(),
-        );
-        let archive = Arc::new(Archive::from_files("0123abc", "2026-12-21", [file]));
-        shell.hub.designs = Designs::new(archive, ProfileId::Cherry.into());
         let mut ui = window(&shell);
         ui.simulate([iced::Event::Window(window::Event::Focused)]);
         for message in ui.into_messages().collect::<Vec<_>>() {
             drop(shell.act(message));
         }
-        let mut counted = Vec::new();
-        for preset in [None, Some(KitPreset::Alice)] {
+        for preset in [None, Some(KitPreset::Spacebars)] {
             if let Some(preset) = preset {
                 drop(shell.act(Message::InNew(wizard::Message::Kit(preset))));
             }
@@ -1182,29 +1151,20 @@ mod tests {
                     break;
                 }
                 for job in jobs {
-                    if let wizard::Job::Count(keyset, designs) = &job {
-                        assert!(designs.is_some(), "they are read only once");
-                        counted.push(keyset.kits.len());
-                    }
                     drop(shell.act(Message::InNew(job.run())));
                 }
             }
-            assert!(
-                new(&shell)
-                    .reach()
-                    .is_some_and(|(_, is_current)| is_current)
-            );
+            assert!(new(&shell).reach().is_some_and(|(reach, is_current)| {
+                is_current && reach.keyboards == ExampleBoard::ALL.len()
+            }));
         }
-        assert_eq!(counted, [2, 3], "once for each choice of kits");
-        for preset in [KitPreset::TklBase, KitPreset::Numpad, KitPreset::Alice] {
+        for preset in [KitPreset::Base, KitPreset::Numpad, KitPreset::Spacebars] {
             assert!(new(&shell).reach().is_some());
             drop(shell.act(Message::InNew(wizard::Message::Kit(preset))));
         }
         assert!(new(&shell).reach().is_none(), "no kit fits no keyboard");
         drop(shell.act(Message::CloseNew));
-        assert!(shell.hub.designs.is_some());
         drop(shell.open(&made(&folder, "Mine")));
-        assert!(shell.hub.designs.is_none());
     }
 
     /// There is no picture there, and everything else is as in a wide one.
@@ -1216,20 +1176,14 @@ mod tests {
         drop(shell.act(Message::InNew(wizard::Message::Mode(
             fusio_studio::scaffold::StartMode::RawPresets,
         ))));
-        let mut counts = 0;
-        let mut go_on = |shell: &mut Shell| {
+        let go_on = |shell: &mut Shell| {
             loop {
                 let jobs = shell.jobs();
                 if jobs.is_empty() {
                     return;
                 }
                 for job in jobs {
-                    counts += usize::from(matches!(job, wizard::Job::Count(..)));
-                    let news = match job {
-                        wizard::Job::Count(keyset, _) => wizard::Message::Counted(keyset, None),
-                        job => job.run(),
-                    };
-                    drop(shell.act(Message::InNew(news)));
+                    drop(shell.act(Message::InNew(job.run())));
                 }
             }
         };
@@ -1244,7 +1198,6 @@ mod tests {
         go_on(&mut shell);
         let drawn = new(&shell).drawn().unwrap();
         assert!(drawn.sheet.is_some() && drawn.board.is_some());
-        assert_eq!(counts, 1);
     }
 
     #[test]
@@ -1253,7 +1206,7 @@ mod tests {
         let mut shell = started(&folder);
         click(&mut shell, "New Keyset Project");
         click(&mut shell, "Pick Raw Kit Presets");
-        click(&mut shell, "TKL base");
+        click(&mut shell, "Base");
         click(&mut shell, "Numpad");
         assert!(!new(&shell).can_make());
         picture(&shell, "wizard-without-kits.png");
@@ -1340,9 +1293,9 @@ mod tests {
         put(&mut shell, wizard::Message::Name("Harbour".to_owned()));
 
         let mut ui = window(&shell);
-        // Open the Second Script dropdown directly below its "Second Script" label.
-        let label = ui.find("Second Script").unwrap().bounds();
-        let dropdown = iced::Point::new(label.x + 24.0, label.y + label.height + 16.0);
+        // Open the visible Board Family dropdown immediately to the left of the board search box.
+        let search = ui.find("Search all 64 boards…").unwrap().bounds();
+        let dropdown = iced::Point::new(search.x - 40.0, search.y + search.height / 2.0);
         let open_statuses = click_point(&mut ui, dropdown);
         assert_eq!(open_statuses[1], iced::event::Status::Captured);
 
@@ -1429,6 +1382,62 @@ mod tests {
         assert!(shell.hub.new.is_none());
     }
 
+    #[test]
+    fn dropdown_escape_outside_modal_does_not_poison_next_escape_in_panel() {
+        let escape = escape_event();
+        let folder = tempfile::tempdir().unwrap();
+        let mut shell = started(&folder);
+        let project = made(&folder, "Mine");
+        drop(shell.open(&project));
+        settle(&mut shell);
+
+        // Open Inspector Profile dropdown outside any modal, then press Escape to close it.
+        let mut ui = window(&shell);
+        let label = ui.find("Profile").unwrap().bounds();
+        let dropdown = iced::Point::new(label.x + 24.0, label.y + label.height + 16.0);
+        let open_statuses = click_point(&mut ui, dropdown);
+        assert_eq!(open_statuses[1], iced::event::Status::Captured);
+        let statuses = ui.simulate([escape.clone()]);
+        assert_eq!(statuses, [iced::event::Status::Captured]);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        drop(ui);
+        for message in messages {
+            send(&mut shell, message);
+        }
+
+        // Now open Add a Kit and press Escape once (even with search focused): it must close
+        // immediately on the FIRST Escape, proving ESCAPE_CLOSED_LIST was not poisoned.
+        send(
+            &mut shell,
+            Message::Studio(crate::kit_builder::tell(crate::kit_builder::Message::Open(
+                crate::panel::AddKitTab::FromBoards,
+            ))),
+        );
+        let mut ui = window(&shell);
+        let search_bounds = ui
+            .find("Search 64 boards (tkl, alice, split, 40…)")
+            .unwrap()
+            .bounds();
+        let search_point = iced::Point::new(
+            search_bounds.x + 12.0,
+            search_bounds.y + search_bounds.height / 2.0,
+        );
+        click_point(&mut ui, search_point);
+        let statuses = ui.simulate([escape.clone()]);
+        drop(ui);
+        let messages = subscribed_messages(&shell, &escape, statuses[0]);
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Studio(app::Message::Leave))),
+            "expected first Escape after dropdown close to leave Add a Kit, got {messages:?}"
+        );
+        for message in messages {
+            send(&mut shell, message);
+        }
+        assert_eq!(shell.studio.as_ref().unwrap().panel, None);
+    }
+
     /// In a window of this size.
     fn window_of(shell: &Shell, size: Size) -> Simulator<'_, Message> {
         let settings = Settings {
@@ -1456,19 +1465,19 @@ mod tests {
         let mut shell = started(&folder);
         let is_inside = |shell: &Shell, words| is_inside(shell, Size::new(1100.0, 480.0), words);
         assert!(is_inside(&shell, "LOCAL TOOLCHAIN"));
-        assert!(is_inside(&shell, "QMK Snapshot"));
+        assert!(is_inside(&shell, "Built-in Boards"));
         drop(shell.open(&made(&folder, "Mine")));
         let keyset = Arc::clone(&shell.studio.as_ref().unwrap().keyset);
         let colour = keyset.palette.names().next().unwrap();
         for message in [
             app::Message::OpenColour(colour.to_owned()),
             app::Message::OpenStyle(keyset.styles[0].name.clone()),
-            app::Message::Open(Panel::Presets),
+            app::Message::Open(Panel::AddKit(crate::panel::AddKitTab::Presets)),
             app::Message::Open(Panel::Problems(Shelf::All)),
         ] {
             let last = match &message {
                 app::Message::OpenColour(_) | app::Message::OpenStyle(_) => "Done",
-                app::Message::Open(Panel::Presets) => {
+                app::Message::Open(Panel::AddKit(crate::panel::AddKitTab::Presets)) => {
                     "Only unique Cherry caps not already in your set are added, auto-packed cleanly."
                 }
                 _ => "fusio validate",
@@ -1503,7 +1512,6 @@ mod tests {
             let tools = Toolchain {
                 asked,
                 blender: Some(Ok("5.3".to_owned())),
-                qmk: None,
             };
             drop(shell.act(Message::Saw(Seen::Tools(tools))));
             assert_eq!(shell.hub.tools.blender.is_some(), counts);
@@ -1965,18 +1973,29 @@ mod tests {
         let [first, second] = ["First", "Second"].map(|name| made(&folder, name));
         drop(shell.open(&first));
         let news = || {
-            let why = Err("that is not possible".to_owned());
-            app::Message::InBoards(crate::boards::Message::Took("a/b".to_owned(), why))
+            let exported = crate::audit::Exported::Failed("that is not possible".to_owned());
+            app::Message::InBoards(crate::boards::Message::InAudit(
+                crate::audit::Message::Exported(exported),
+            ))
         };
         let of_first = Message::Came(shell.opened, news());
         drop(shell.act(of_first.clone()));
-        assert!(shell.studio.as_mut().unwrap().refused.take().is_some());
+        assert!(matches!(
+            shell.studio.as_ref().unwrap().boards.counting.exported,
+            Some(crate::audit::Exported::Failed(_))
+        ));
         drop(shell.open(&second));
         drop(shell.act(of_first));
-        assert_eq!(shell.studio.as_ref().unwrap().refused, None);
+        assert_eq!(
+            shell.studio.as_ref().unwrap().boards.counting.exported,
+            None
+        );
         let of_second = Message::Came(shell.opened, news());
         drop(shell.act(of_second));
-        assert!(shell.studio.as_ref().unwrap().refused.is_some());
+        assert!(matches!(
+            shell.studio.as_ref().unwrap().boards.counting.exported,
+            Some(crate::audit::Exported::Failed(_))
+        ));
     }
 
     #[test]
@@ -2055,7 +2074,7 @@ mod tests {
                     match job {
                         wizard::Job::Make(order) => orders.push(order),
                         wizard::Job::Site(_) => drop(shell.act(Message::InNew(job.run()))),
-                        _ => {}
+                        wizard::Job::Draw(..) => {}
                     }
                 }
             }
@@ -2122,15 +2141,15 @@ mod tests {
         told(&mut shell, NARROW);
         let drawn = new(&shell).drawn().unwrap();
         assert!(drawn.sheet.is_none() && drawn.board.is_none());
-        for words in ["First Keyboard", "TKL base"] {
+        for words in ["First Keyboard", "Base"] {
             assert!(is_inside(&shell, NARROW, words), "{words}");
         }
-        for preset in [KitPreset::TklBase, KitPreset::Numpad] {
+        for preset in [KitPreset::Base, KitPreset::Numpad] {
             drop(shell.act(Message::InNew(wizard::Message::Kit(preset))));
         }
         told(&mut shell, NARROW);
         assert!(is_inside(&shell, NARROW, "Choose a kit to begin with."));
-        drop(shell.act(Message::InNew(wizard::Message::Kit(KitPreset::TklBase))));
+        drop(shell.act(Message::InNew(wizard::Message::Kit(KitPreset::Base))));
         told(&mut shell, WINDOW);
         assert!(new(&shell).drawn().unwrap().sheet.is_some());
     }
@@ -2150,14 +2169,14 @@ mod tests {
             found.bounds()
         };
         let all = [
-            ("TKL base", "87 keys"),
-            ("TKL ISO", "88 keys"),
-            ("65%", "71 keys"),
+            ("Base", "126 keys"),
             ("HHKB 60%", "60 keys"),
-            ("40% 12x4", "47 keys"),
-            ("40% staggered", "43 keys"),
-            ("Numpad", "18 keys"),
-            ("Tsangan bottom row", "7 keys"),
+            ("Numpad", "20 keys"),
+            ("ISO conversion", "7 keys"),
+            ("Spacebars & Alice", "18 keys"),
+            ("40s & Ortho", "43 keys"),
+            ("Ergo & Split", "47 keys"),
+            ("Extensions", "24 keys"),
         ];
         let widest = all.map(|(name, keys)| {
             [name, keys].map(|words| width_of(Size::new(1440.0, 1600.0), words).width)

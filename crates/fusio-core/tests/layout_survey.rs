@@ -61,6 +61,7 @@ fn keyboard(name: &str, layouts: &[&str]) -> Keyboard {
     Keyboard {
         name: name.to_owned(),
         is_split: false,
+        explicit_family: None,
         layouts: layouts
             .map(|(seats, letter)| layout(&format!("{name} {letter}"), seats))
             .collect(),
@@ -635,6 +636,7 @@ fn family(layout: Layout, is_split: bool) -> Family {
     let board = Keyboard {
         name: "x".to_owned(),
         is_split,
+        explicit_family: None,
         layouts: vec![Candidate {
             layout: Ok(layout),
             is_guessed: false,

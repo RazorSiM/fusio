@@ -10,9 +10,8 @@
 //! - [`typography`] and [`artwork`]: the faces, rules and legends of a keyset, and its SVG files.
 //! - [`specimen`]: caps to look at that no kit has.
 //! - [`scaffold`], [`palettes`] and [`sheet`]: new projects, their colours, and where their kits lie.
-//! - [`reach`]: how many of QMK's keyboards the kits fit.
+//! - [`reach`]: how many of the built-in curated keyboards the kits fit.
 //! - [`overview`]: the projects that there are, at a glance.
-//! - [`catalogue`]: QMK's keyboards, to search and to take a layout from.
 //! - [`config`]: what is remembered between two starts.
 //! - [`session`]: how a project was looked at when it was left.
 //! - [`render`] and [`image`]: pictures with Blender, and looking at them.
@@ -22,13 +21,12 @@
 //! - [`spatial`]: which cap is where, and where a dragged one stops.
 //! - [`keyboards`]: the keyboards that a keyset can get, and adding one.
 //! - [`seats`]: which seat of a keyboard is where, what it needs and what it has.
-//! - [`audit`]: how many of QMK's keyboards the kits cover.
+//! - [`audit`]: how many of the built-in curated keyboards the kits cover.
 //!
 //! None of it needs a screen, so all of it can be tested without one.
 
 pub mod artwork;
 pub mod audit;
-pub mod catalogue;
 pub mod colourways;
 pub mod compiled;
 pub mod config;

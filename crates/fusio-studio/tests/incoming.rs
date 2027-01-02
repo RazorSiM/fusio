@@ -352,7 +352,7 @@ fn a_file_of_something_else_is_told_apart() {
     let layout = serde_json::to_string(&layout()).unwrap();
     assert!(why(&layout)[0].contains("a layout of Fusio"));
     assert!(why(r#"{"schema_version": 1, "keys": []}"#)[0].contains("a kit of Fusio"));
-    assert!(why(r#"{"layouts": {}}"#)[0].contains("file of QMK"));
+    assert!(why(r#"{"layouts": {}}"#)[0].contains("QMK keyboard definition"));
     assert!(
         why("{}")[0].contains("Not a keyboard-layout-editor file"),
         "{:?}",

@@ -113,8 +113,8 @@ fn with_placements() -> TempDir {
     let file = folder.path().join("keys/keyset.json");
     let mut keyset: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
     keyset["placements"] = json!({
-        "bare": {"layout": "example:hhkb-7u", "kits": ["base"]},
-        "desk": {"layout": "example:hhkb-7u", "kits": ["base"], "fill": "mod"},
+        "bare": {"layout": "example:tkl-iso", "kits": ["base"]},
+        "desk": {"layout": "example:tkl-iso", "kits": ["base"], "fill": "mod"},
     });
     fs::write(&file, keyset.to_string()).unwrap();
     folder
@@ -140,8 +140,8 @@ fn every_placement_is_a_keyboard() {
     let (exit, report) = preview(folder.path(), &[]);
     assert_eq!(exit, Some(0), "a seat without a cap is no error");
     let expected = [
-        (json!("bare"), json!("HHKB 7u"), json!(10)),
-        (json!("desk"), json!("HHKB 7u"), json!(0)),
+        (json!("bare"), json!("TKL ISO"), json!(3)),
+        (json!("desk"), json!("TKL ISO"), json!(0)),
     ];
     assert_eq!(keyboards(&report), expected);
     assert_eq!(report["previews"].as_array().unwrap().len(), 5);
@@ -153,8 +153,8 @@ fn every_placement_is_a_keyboard() {
     let out = fusio(folder.path(), &["preview", "keys", "-o", "out"]);
     let text = String::from_utf8(out.stdout).unwrap();
     for line in [
-        "  HHKB 7u: all 60 seats have a cap, 10 of them in no kit and made up by the placement\n",
-        "  HHKB 7u: 50 of 60 seats have a cap\n",
+        "  TKL ISO: all 88 seats have a cap, 1 of them with another legend than the keyboard has, 1 of them sculpted for another row, 3 of them in no kit and made up by the placement\n",
+        "  TKL ISO: 85 of 88 seats have a cap, 1 of them with another legend than the keyboard has, 1 of them sculpted for another row\n",
     ] {
         assert!(text.contains(line), "{text}");
     }
@@ -164,7 +164,7 @@ fn every_placement_is_a_keyboard() {
 fn a_cap_with_another_legend_is_counted() {
     let folder = with_placements();
     let seat = |x: u32, legends: &[&str]| json!({"x": x, "y": 0, "row": "R1", "accepted_legends": legends});
-    let seats = [seat(0, &["Esc"]), seat(1, &["Del", "F1"])];
+    let seats = [seat(0, &["Esc"]), seat(1, &["Lower", "F1"])];
     let board = json!({"schema_version": 1, "name": "Own", "seats": seats});
     std::fs::write(folder.path().join("own.json"), board.to_string()).unwrap();
     let out = fusio(
@@ -193,7 +193,7 @@ fn a_keyboard_alone_by_its_placement_or_its_layout() {
             .collect::<Vec<_>>()
     };
     assert_eq!(named("bare"), [json!("bare")]);
-    assert_eq!(named("example:hhkb-7u"), [json!("bare"), json!("desk")]);
+    assert_eq!(named("example:tkl-iso"), [json!("bare"), json!("desk")]);
 
     // No placement is on this one, so all kits can give it caps.
     let own = json!({"schema_version": 1, "name": "Two Keys", "seats": [

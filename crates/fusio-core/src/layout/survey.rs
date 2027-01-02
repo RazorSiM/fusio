@@ -24,10 +24,12 @@ pub use self::family::Family;
 
 use self::advice::{KeyboardId, MOST_CAPS, Wishes};
 use self::check::{Fit, KindId, PatternId, Patterns};
+use super::ExampleBoard;
 use super::coverage::OtherCap;
 use super::model::Layout;
 use super::place::Offer;
 use crate::ValidationError;
+use crate::kit::iso::ResolvedLocale;
 use crate::kit::keyset::Keyset;
 use crate::kit::kit::usual_shape;
 use crate::profile::spec::CapSpec;
@@ -44,6 +46,8 @@ pub struct Keyboard {
     pub name: String,
     /// Whether it is in two halves: that cannot be seen by its layouts.
     pub is_split: bool,
+    /// Known family for built-in curated boards. When `None`, the family is inferred from geometry.
+    pub explicit_family: Option<Family>,
     /// All that it can have. Kits that fit one of them fit the keyboard.
     pub layouts: Vec<Candidate>,
 }
@@ -329,6 +333,64 @@ impl Survey {
             unchecked,
         }
     }
+
+    /// Survey all built-in curated keyboards offline.
+    ///
+    /// When `kit_ids` is `Some(ids)` and non-empty, only those kits of `keyset` are considered.
+    /// When `locales` is non-empty, each physical ISO board is localized to each requested locale
+    /// (named `"<board> (<locale>)"` when multiple locales are given, or `"<board> (<locale>)"`
+    /// consistently so localized results are never confused with US-ISO).
+    #[must_use]
+    pub fn curated(
+        keyset: &Keyset,
+        kit_ids: Option<&BTreeSet<String>>,
+        locales: &[ResolvedLocale],
+    ) -> Self {
+        let filtered;
+        let active: &Keyset = match kit_ids {
+            Some(ids) if !ids.is_empty() => {
+                let mut cloned = keyset.clone();
+                cloned.kits.retain(|kit| ids.contains(&kit.id));
+                filtered = cloned;
+                &filtered
+            }
+            _ => keyset,
+        };
+        let rows = active.rows();
+        let mut keyboards = Vec::with_capacity(ExampleBoard::ALL.len());
+        for &board in ExampleBoard::ALL {
+            let file = board.layout();
+            let base = Layout::new(&file, board.as_str(), rows);
+            if board.is_iso() && !locales.is_empty() {
+                for locale in locales {
+                    let layout = base
+                        .as_ref()
+                        .map(|layout| layout.clone().with_locale(locale))
+                        .map_err(Clone::clone);
+                    keyboards.push(Keyboard {
+                        name: format!("{} ({})", board.as_str(), locale.name),
+                        is_split: board.is_split(),
+                        explicit_family: Some(board.family()),
+                        layouts: vec![Candidate {
+                            layout,
+                            is_guessed: false,
+                        }],
+                    });
+                }
+            } else {
+                keyboards.push(Keyboard {
+                    name: board.as_str().to_owned(),
+                    is_split: board.is_split(),
+                    explicit_family: Some(board.family()),
+                    layouts: vec![Candidate {
+                        layout: base,
+                        is_guessed: false,
+                    }],
+                });
+            }
+        }
+        Self::new(active, &keyboards, &[])
+    }
 }
 
 /// The keyboards with the layouts that can be checked, and those that have none.
@@ -395,7 +457,10 @@ fn report(known: &Known, fits: &[Fit], needed: &Needed, offer: &Offer) -> Keyboa
     let lacks = fit.lacks().into_iter();
     KeyboardReport {
         name: known.keyboard.name.clone(),
-        family: family::family(largest, known.keyboard.is_split),
+        family: known
+            .keyboard
+            .explicit_family
+            .unwrap_or_else(|| family::family(largest, known.keyboard.is_split)),
         layout: best.layout.name.clone(),
         status: BoardStatus::of(fit),
         could_fit: stand_ins(&fit.others, needed, offer),

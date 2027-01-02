@@ -10,7 +10,6 @@ pub mod init;
 pub mod kit;
 pub mod list;
 pub mod preview;
-pub mod qmk;
 pub mod schema;
 pub mod sheet;
 pub mod validate;

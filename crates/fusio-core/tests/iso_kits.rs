@@ -19,6 +19,25 @@ use fusio_core::schema::{
     LegendOptions, LocaleFile, LocaleRef, NameMap, Placement, SeatEntry,
 };
 
+fn next_kit_y(memory: &MemoryFiles, keyset_file: &KeysetFile) -> f64 {
+    let bottom = keyset_file
+        .kits
+        .iter()
+        .map(|entry| {
+            let text = memory
+                .files
+                .get(&format!("kits/{}.json", entry.kit))
+                .expect("kit file exists");
+            let mut problems = fusio_core::ValidationError::new();
+            let kit: fusio_core::schema::KitFile =
+                schema::read(text, "kit.json", &mut problems).expect("valid kit");
+            let height = kit.keys.iter().map(|k| k.y + k.h).fold(0.0_f64, f64::max);
+            entry.at[1] + height
+        })
+        .fold(0.0_f64, f64::max);
+    ((bottom + 1.0) * 4.0).ceil() / 4.0
+}
+
 fn load_with_kit(rows: Rows, extra_id: &str, extra_kit: &fusio_core::schema::KitFile) -> Keyset {
     let mut memory = MemoryFiles::default();
     let template = ProjectTemplate::Tkl.files("ISO Test", rows).unwrap();
@@ -33,9 +52,10 @@ fn load_with_kit(rows: Rows, extra_id: &str, extra_kit: &fusio_core::schema::Kit
             memory.files.insert(path, text);
         }
     }
+    let y = next_kit_y(&memory, &keyset_file);
     keyset_file.kits.push(KitEntry {
         kit: extra_id.to_owned(),
-        at: [0.0, 10.0],
+        at: [0.0, y],
     });
     memory
         .files
@@ -421,9 +441,10 @@ fn placement_with_builtin_and_custom_locale_file_covers_and_validates() {
             memory.files.insert(path, text);
         }
     }
+    let y = next_kit_y(&memory, &keyset_file);
     keyset_file.kits.push(KitEntry {
         kit: "ro".to_owned(),
-        at: [0.0, 10.0],
+        at: [0.0, y],
     });
     keyset_file.placements.insert(
         "desk-ro",
@@ -539,9 +560,10 @@ fn full_mode_keeps_all_88_keys_and_remaps_custom_styles_without_dedupe() {
         "styles should be remapped to existing custom styles"
     );
 
+    let y = next_kit_y(&memory, &keyset_file);
     keyset_file.kits.push(KitEntry {
         kit: "tkl-de".to_owned(),
-        at: [0.0, 10.0],
+        at: [0.0, y],
     });
     memory
         .files
@@ -601,9 +623,10 @@ fn addon_mode_with_dedupe_false_keeps_all_delta_keys_and_remaps_custom_styles() 
         "styles must still remap even when dedupe is false"
     );
 
+    let y = next_kit_y(&memory, &keyset_file);
     keyset_file.kits.push(KitEntry {
         kit: "de".to_owned(),
-        at: [0.0, 10.0],
+        at: [0.0, y],
     });
     memory
         .files

@@ -14,10 +14,12 @@ use iced::widget::{Column, button, canvas, column, container, row, scrollable, s
 use iced::{Element, Length, alignment};
 
 use super::boards::fixed;
-use super::inspector::{capital, footer};
+use super::inspector::footer;
 use super::project::count;
 use crate::app::{self, Studio};
-use crate::boards::{DeltaChoice, DeltaQuestion, Message, case_options, leans_too_far, tell};
+use crate::boards::{
+    DeltaChoice, DeltaQuestion, Message, addon_kit_title, case_options, leans_too_far, tell,
+};
 use crate::canvas::seats_canvas::{Sample, Sign};
 use crate::components::{
     Choice, Tone, badge, badge_mono, chip, danger, entry, field, hairline, label, link, list_or,
@@ -46,7 +48,7 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
             .active_question(name)
             .zip(board_report.filter(|b| !b.missing.is_empty()));
         let body = if let Some((q, report)) = question {
-            delta_question(studio, name, q, report)
+            delta_question(studio, name, own, q, report)
         } else {
             of_board(studio, name, own)
         };
@@ -65,6 +67,7 @@ pub fn view(studio: &Studio) -> Element<'_, app::Message> {
 fn delta_question<'a>(
     studio: &'a Studio,
     name: &'a str,
+    placement: &'a Placement,
     question: &'a DeltaQuestion,
     report: &'a fusio_studio::compiled::Board,
 ) -> Element<'a, app::Message> {
@@ -85,7 +88,7 @@ fn delta_question<'a>(
     .size(XS)
     .color(tokens.muted);
 
-    let choices = delta_choices(studio, name, question, total);
+    let choices = delta_choices(studio, name, placement, question, total);
     let style_choices: Vec<_> = std::iter::once(Choice::new(None, "Auto-matched (alpha / mod)"))
         .chain(
             studio
@@ -189,10 +192,10 @@ fn delta_radio<'a>(
     };
     let top = row![
         label(mark, SANS_SEMIBOLD, SM, mark_ink),
-        label(heading, SANS_SEMIBOLD, SM, tokens.ink),
+        text(heading).font(SANS_SEMIBOLD).size(SM).color(tokens.ink),
     ]
     .spacing(7)
-    .align_y(alignment::Vertical::Center);
+    .align_y(alignment::Vertical::Top);
     let copy = column![top, text(detail).font(SANS).size(XS).color(tokens.muted)].spacing(4);
     button(copy)
         .width(Length::Fill)
@@ -227,6 +230,7 @@ fn delta_radio<'a>(
 fn delta_choices<'a>(
     studio: &'a Studio,
     name: &'a str,
+    placement: &'a Placement,
     question: &'a DeltaQuestion,
     total: usize,
 ) -> Vec<Element<'a, app::Message>> {
@@ -234,7 +238,7 @@ fn delta_choices<'a>(
     let first_kit = studio.keyset.kits.first();
     let base_name = first_kit.map_or("Base Kit", |k| k.name.as_str());
     let base_count = first_kit.map_or(0, |k| k.keys.len());
-    let kit_title = capital(name);
+    let kit_title = addon_kit_title(name, placement, studio.project.now());
 
     let mut choices = vec![delta_radio(
         tokens,

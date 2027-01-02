@@ -38,7 +38,7 @@ to have the others for yourself. Nothing else changes.
   optional grid snap) or nudge them with arrow keys. Kit headers and subtle frames remain visible
   even at Fit zoom, and sheet-only controls hide automatically in **Keyboard** view.
 - **Group chips and `+ Cap`:** chips above the sheet (*Alphas*, *Numbers*, *Punctuation*,
-  *Modifiers*, *F row*, *Numpad*, *All*) select functional groups by legend (`Shift` adds). Click
+  *Modifiers*, *Spacebars*, *F row*, *Numpad*, *All*) select functional groups by legend (`Shift` adds). Click
   *+ Cap* to add a cap from ranked missing-cap, international ISO legend, `key:` stacked/AltGr, or
   usual-size suggestions with `Enter`.
 - **Click colour or style to apply:** when caps are selected, choose *Caps* or *Letters* above the
@@ -67,16 +67,20 @@ to have the others for yourself. Nothing else changes.
 - **Isolate by board:** when a keyset has multiple keyboards, chips in the toolbar (*All*, *Shared
   core*, `<board>-only`) isolate caps by board usage and dim the rest so board-exclusive caps can be
   extracted into an add-on kit in two clicks.
-- **+ ISO (ISO & International Kits):** click *+ ISO* beside the kits (or search *ISO* in `Ctrl K`)
-  to compose any European or custom ISO kit with live deduplication. Pick quick bundles (*NorDeUK*,
-  *NorDe*, *Nordic*, *Euro*, *ISO Basics*), multi-select any of the 18 built-in European locales
-  with live `+N / M shared` counts, or click *+ Custom Locale…* to map physical ISO seats (`R1`–`R4`)
-  with built-in, `key:`, or `text:` legends saved to `locales/<name>.json`. Choose *Add-on kit* or
-  *Full ISO board*, physical ISO modifiers (*None* / *Basic* / *Both*), destination (*New kit* or
-  *Append into* an existing kit), and optional localized *TKL ISO* board placements in one `Ctrl Z`
-  step.
-- **+ Scaffold:** defaults to *Only missing caps* so adding a preset kit never duplicates alphas or
-  modifiers already in your set, with a switch for a *Full standalone kit*.
+- **+ Add Kit (From Boards | Regional ISO | Presets):** click *+ Add Kit* (or *+ ISO*) beside the
+  kits (or search `Ctrl K`) to open the unified three-tab kit builder:
+  - *From Boards:* pick any mix of curated boards across 9 families with search, filter by functional
+    category (*Alphas*, *Mods*, *Spacebars*, *Numpad*), toggle *Don't duplicate* vs *Duplicate*,
+    optionally apply a style override or ISO locale, and choose whether to create a new kit or
+    append into an existing one (with optional board placements).
+  - *Regional ISO:* pick quick bundles (*NorDeUK*, *NorDe*, *Nordic*, *Euro*, *ISO Basics*),
+    multi-select any of the 18 built-in European locales with live `+N / M shared` counts, or click
+    *+ Custom Locale…* to map physical ISO seats (`R1`–`R4`) with built-in, `key:`, or `text:`
+    legends saved to `locales/<name>.json`. Choose *Add-on kit* or *Full ISO board*, physical ISO
+    modifiers (*None* / *Basic* / *Both*), destination (*New kit* or *Append into* an existing kit),
+    and optional localized *TKL ISO* board placements in one `Ctrl Z` step.
+  - *Presets:* add any of the 8 modular starter kits, defaulting to *Don't duplicate (only missing)*
+    with a switch for *Duplicate (full standalone)* and the shared destination picker.
 
 **Colourways** (always visible in the left sidebar and toolbar) shows
 [colourways](format.md#colourways) beside each other. *Try Another* begins one that looks like the
@@ -89,13 +93,11 @@ the keyset's own. Those that it had stay as the colourway `earlier`.
 The left side has the keyboards of the keyset, the middle one of them with your caps on it, and the
 right side what its [placement](layouts.md#placements) says.
 
-**Another keyboard:** look for it by parts of its name, such as `65 ansi`; matching keyboards appear
-directly below the search box. If nothing is called that, you see what is nearly like it. Fusio's own
-[example boards](layouts.md#the-example-boards) come first, then all that
-[QMK](layouts.md#importing-from-qmk) knows. A click adds it, with all kits in their order. One of
-QMK's becomes a file in `layouts/`, and the right side says what had to be guessed about it. QMK's
-keyboards are fetched only when you ask for that. *+ QMK / KLE* opens the
-[import](#new-keysets-and-imports), which shows a keyboard before you take it.
+**Another keyboard:** look for it by parts of its name, such as `65 ansi`; matching built-in
+keyboards appear directly below the search box. All 64 curated
+[example boards](layouts.md#the-example-boards) appear grouped into 9 families with no search needed.
+A click adds one, with all kits in their order. *+ Import KLE* opens the
+[import](#new-keysets-and-imports), which shows a KLE keyboard or kit before you take it.
 
 **What a keyboard lacks:** when a newly added keyboard needs more caps, one decision card asks where
 all of its unique missing caps should go — into a new add-on kit, packed into an existing kit, or
@@ -134,15 +136,18 @@ pick a palette swatch for `Placement.case` directly in `keyset.json` without cop
 typing angle and split geometry live in the layout's file (*Copy to layouts/* creates a local copy of
 a built-in keyboard). *Delete* sits at the bottom of the inspector away from the name field.
 
-**QMK Audit** says [how many of QMK's keyboards the kits fit](layouts.md#all-keyboards-of-qmk), as
-designed or with other legends, for all of them and by kind of keyboard. Use the *AUDIT KITS* filter
-strip at the top to toggle individual kits or switch between *Base only* and *All* kits. Click any
-bar in *By Kind of Keyboard* to expand an inline family drilldown showing its top blocking cap,
-near-miss boards, and passing samples. There are two lists of caps to add: *For More Keyboards to
-Fit* (step by step) and *For More Keys as Designed* (legends most often replaced by stand-ins).
-Choose any existing kit or *+ New kit* in *Caps go to* — a click adds the caps in one `Ctrl Z` step
-and recounts. Near-miss pills at the bottom preview the exact missing cap(s) before you click to add
-the board. *Export JSON Report* writes what `fusio coverage --qmk --json` answers to `coverage.json`.
+**Compatibility Audit** says [how many built-in curated keyboards the kits fit](layouts.md#all-built-in-keyboards),
+offline and instantaneously, as designed or with other legends, for all of them and by kind of
+keyboard. Use the filter strip at the top to toggle individual kits, switch between *Base only* and
+*All* kits, or pick an *ISO LOCALE* (a single built-in locale, multi-region bundle, or custom
+`locales/*.json`) to localize physical ISO boards synchronously. Click any bar in *By Kind of
+Keyboard* to expand an inline family drilldown showing its top blocking cap, near-miss boards, and
+passing samples. There are two lists of caps to add: *For More Keyboards to Fit* (step by step) and
+*For More Keys as Designed* (legends most often replaced by stand-ins). Choose any existing kit or
+*+ New kit* in *Caps go to* — a click adds the caps in one `Ctrl Z` step and recounts. Near-miss
+pills at the bottom preview the exact missing cap(s) before you click to add the board (with its
+matching locale when an ISO locale filter is active). *Export JSON Report* writes what
+`fusio coverage --all --json` answers to `coverage.json`.
 
 ## Legends and art
 
@@ -215,7 +220,8 @@ This film makes a keyset from the first click to the render, in seven steps. It 
 
 <Film name="making-of" title="Film, 2 minutes: making the keyset Disc Two from scratch, in seven steps" />
 
-*New Keyset Project* on the first screen defaults to **Pick Keyboards**: choose the target
+*New Keyset Project* on the first screen defaults to **Pick Keyboards**: browse Featured boards,
+filter by any of the 9 families, or search all 64 curated
 [example boards](layouts.md#the-example-boards) your set should fit, optionally pick any **ISO /
 Languages** bundles or locales (*NorDeUK*, *UK*, *DE*, *FR*, *IT*, …), and Fusio builds deduplicated
 kits with zero duplicate alphas or modifiers — either as *One Base Kit* or *Base + add-on kits* —
@@ -223,30 +229,25 @@ with live delta cap counts and localized board previews. Switch to *Pick Raw Kit
 [ready-made kits](cli.md#fusio-kit-scaffold) directly. Whatever you choose, `fusio validate` finds
 nothing wrong with the new project.
 
-If QMK's keyboards are on your computer, a line says how many of them the kits fit, by the rules of
-[`fusio coverage --qmk`](layouts.md#all-keyboards-of-qmk).
+A line says how many built-in curated keyboards the kits fit, by the rules of
+[`fusio coverage --all`](layouts.md#all-built-in-keyboards).
 
 The project gets a folder of its own, called after the keyset. With *Git repository*, it is one, and
 Git leaves `build/` and `renders/` alone. The first commit is yours. With *JSON Schema links*, the
 project has the [schemas](format.md#rules-for-all-files), so that editors complete its files.
 
-**Import from the first screen** (*Import KLE / KLE-NG* or *Import QMK Keyboard*) asks where the
-import goes first: **A new keyset** (selected by default), one of your recent projects, or *Another
-Folder…*. For KLE files, toggle *Its caps, as a kit*, *Its seats, as a keyboard*, or both together
-from one file. Cancelling leaves the first screen untouched and creates no files.
+**Import from the first screen** (*Import KLE / KLE-NG*) asks where the import goes first: **A new
+keyset** (selected by default), one of your recent projects, or *Another Folder…*. Toggle *Its caps,
+as a kit*, *Its seats, as a keyboard*, or both together from one file. Cancelling leaves the first
+screen untouched and creates no files.
 
-**+ Import** beside the kits, or `Ctrl I`, takes a keyboard, a kit, or both into the project that is
-open:
-
-- **from QMK**, any of its keyboards and standard layouts. Type a part of the name. The first time,
-  Studio offers to fetch them, about 15 MB, and does so only if you say it. See [Importing from
-  QMK](layouts.md#importing-from-qmk) for what QMK says and what is guessed.
-- **from Keyboard Layout Editor**, a downloaded file or the text of its Raw data tab. It becomes a
-  keyboard, a kit, or both in one `Ctrl Z` step. You can also drop the file on the window, but not
-  on Wayland. See [Importing from KLE](layouts.md#importing-from-kle).
+**+ Import KLE** beside the keyboards, or `Ctrl I`, takes a keyboard, a kit, or both from a
+downloaded KLE / KLE-NG file or the text of its Raw data tab into the project that is open, in one
+`Ctrl Z` step. You can also drop the file on the window, but not on Wayland. See
+[Importing from KLE](layouts.md#importing-from-kle).
 
 Before anything changes, you see the keyboard with your caps on it, or the kit in its colours, and
-[notes](problems.md#qmk-import) say what was guessed or left out. A kit brings its colours and styles.
+[notes](problems.md#kle-import) say what was guessed or left out. A kit brings its colours and styles.
 Those that the keyset has already are used, and one that only has the same name gets another, so
 nothing that is there changes. The kit goes below the others on the sheet.
 

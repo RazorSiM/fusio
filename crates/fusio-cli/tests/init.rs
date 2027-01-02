@@ -20,7 +20,7 @@ fn json(out: &Output) -> Value {
 
 #[test]
 fn every_template_is_a_valid_project() {
-    for (template, kits, keys) in [("minimal", 1, 60), ("tkl", 2, 105)] {
+    for (template, kits, keys) in [("minimal", 1, 60), ("tkl", 2, 146), ("complete", 7, 285)] {
         let parent = tempfile::tempdir().unwrap();
         let folder = parent.path().join("my-keyset");
         let out = fusio(&["init", "--template", template, "--json"], &folder);
@@ -109,4 +109,59 @@ fn a_project_that_is_there_is_left_alone() {
     assert_eq!(fs::read_to_string(&mine).unwrap(), "mine");
     // Not half a project either.
     assert!(!folder.path().join("keyset.json").exists());
+}
+
+#[test]
+fn complete_template_with_overlapping_or_redundant_iso_stays_valid() {
+    for (template, iso, expected_kits, expect_iso_file) in [
+        ("complete", "iso", 7, true),
+        ("complete", "iso-addon", 7, true),
+        ("complete", "de", 8, true),
+        ("tkl", "iso", 3, true),
+    ] {
+        let parent = tempfile::tempdir().unwrap();
+        let folder = parent.path().join("proj");
+        let out = fusio(
+            &["init", "--template", template, "--iso", iso, "--json"],
+            &folder,
+        );
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "template={template} iso={iso} stdout={} stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        let report = json(&out);
+        let files: Vec<&str> = report["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert_eq!(
+            files.contains(&"kits/iso.json"),
+            expect_iso_file,
+            "{template} {iso}: {files:?}"
+        );
+        if iso == "iso-addon" {
+            assert!(
+                !folder.join("kits/iso-addon.json").exists(),
+                "0-key kits/iso-addon.json must not be emitted"
+            );
+        }
+
+        let validated = fusio(&["validate", "--json"], &folder);
+        assert_eq!(
+            validated.status.code(),
+            Some(0),
+            "validate failed for template={template} iso={iso}: {}",
+            String::from_utf8_lossy(&validated.stdout),
+        );
+        assert_eq!(
+            json(&validated)["kits"].as_array().unwrap().len(),
+            expected_kits,
+            "{template} {iso}"
+        );
+    }
 }
