@@ -5370,7 +5370,7 @@ mod tests {
             text: None,
             repeat: false,
         });
-        let ctrl_key = |ch: &str| {
+        let command_key = |ch: &str| {
             Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Character(ch.into()),
                 modified_key: keyboard::Key::Character(ch.into()),
@@ -5378,7 +5378,7 @@ mod tests {
                     keyboard::key::NativeCode::Unidentified,
                 ),
                 location: keyboard::Location::Standard,
-                modifiers: keyboard::Modifiers::CTRL,
+                modifiers: keyboard::Modifiers::COMMAND,
                 text: None,
                 repeat: false,
             })
@@ -5394,15 +5394,15 @@ mod tests {
 
         // Non-Escape panel shortcuts still fire on Status::Ignored.
         assert!(matches!(
-            event_in_panel(ctrl_key("z"), iced::event::Status::Ignored, win),
+            event_in_panel(command_key("z"), iced::event::Status::Ignored, win),
             Some(Message::Undo)
         ));
         assert!(matches!(
-            event_in_panel(ctrl_key("k"), iced::event::Status::Ignored, win),
+            event_in_panel(command_key("k"), iced::event::Status::Ignored, win),
             Some(Message::OpenPalette)
         ));
         assert!(matches!(
-            event_in_panel(ctrl_key("2"), iced::event::Status::Ignored, win),
+            event_in_panel(command_key("2"), iced::event::Status::Ignored, win),
             Some(Message::Go(Tab::Boards))
         ));
 
