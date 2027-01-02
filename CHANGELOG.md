@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.13.0](https://github.com/RazorSiM/fusio/compare/v0.12.0...v0.13.0) (2027-01-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* Removed `fusio qmk`, `fusio import qmk`, and `fusio coverage --qmk` (and the `fusio_core::qmk` / `fusio_studio::catalogue` APIs). Use offline `fusio coverage --all` against the curated built-in catalog, or bring custom boards via `layout.json` / `fusio import kle`.
+
+### Features
+
+* replace QMK/Vial scraping with curated 64-board catalog and layout-driven kit builder ([#49](https://github.com/RazorSiM/fusio/issues/49)) ([67ab12c](https://github.com/RazorSiM/fusio/commit/67ab12c855ddfd9b05ca9836b13c9b2a27ec968f))
+
 ## [0.12.0](https://github.com/RazorSiM/fusio/compare/v0.11.1...v0.12.0) (2027-01-01)
 
 
